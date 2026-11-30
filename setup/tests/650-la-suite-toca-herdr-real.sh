@@ -75,15 +75,22 @@ teardown() {
   fi
   herdr session delete "$SESSION" --json >/dev/null 2>&1 || true
 }
+# rm_tree <path>... — rm -rf that tries again: a process we closed can still add a file while the tree goes, and `rm: Directory not empty` under set -e ends the subject
+rm_tree() { local i; for i in 1 2 3 4 5; do rm -rf "$@" 2>/dev/null && return 0; sleep 0.5; done; rm -rf "$@"; }
 cleanup() {
   local rc=$?
   # HW650_KEEP_EV=<dir>: keep what the fakes wrote, for diagnosis.
   [ -z "${HW650_KEEP_EV:-}" ] || cp -R "$TMP/ev" "$HW650_KEEP_EV" 2>/dev/null || true
   teardown
-  rm -rf "$SHORT" "$TMP"
+  rm_tree "$SHORT" "$TMP"
   exit "$rc"
 }
 trap cleanup EXIT
+
+( d="$TMP/t0"; mkdir -p "$d/w"; : > "$d/w/f"; n=0
+  rm() { n=$((n + 1)); [ "$n" -gt 1 ] || return 1; command rm "$@"; }
+  rm_tree "$d" ) && [ ! -e "$TMP/t0" ] || fail "650 T0: a failed first rm ended the teardown instead of being retried"
+pass "650 T0: the teardown's rm is retried when a late writer makes the first one fail"
 
 # ── a brain of our own, with one temporary repoless lane ────────────────────
 BRAIN="$TMP/brain"
@@ -185,8 +192,9 @@ created="$(h workspace create --cwd "$BRAIN/$LANE" --label h650-brain --no-focus
 BRAINER="$(printf '%s' "$created" | jq -r '.result.root_pane.pane_id')"
 [ -n "$BRAINER" ] && [ "$BRAINER" != null ] || fail "650 could not create the brainer workspace: $created"
 h pane rename "$BRAINER" brain >/dev/null
+START_MS=$((20000 * $(load_scale_live 3)))   # herdr's agent-startup wait stretches with the load
 for _ in $(seq 1 15); do
-  out="$(h agent start brain650 --kind claude --pane "$BRAINER" --timeout 20000 2>&1 || true)"
+  out="$(h agent start brain650 --kind claude --pane "$BRAINER" --timeout "$START_MS" 2>&1 || true)"
   case "$out" in *agent_pane_busy*) sleep 1 ;; *) break ;; esac
 done
 # A start that never gets ready says why only on the pane's screen: on Git Bash

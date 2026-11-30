@@ -21,6 +21,8 @@ type app struct {
 	args   []string
 	getenv func(string) string
 	stdin  io.Reader
+
+	dockerDown bool // docker is absent or its daemon does not answer: said once, and not asked again by the next worktree of a reap
 }
 
 func realGetenv(k string) string { return os.Getenv(k) }
@@ -213,11 +215,8 @@ func runWith(args []string, stdout, stderr io.Writer, color bool, getenv func(st
 		return a.cmdOutbox()
 	case "reports":
 		return a.cmdReports()
-	case "reap": // T2 surveys; T4 applies (bin/hw sends a call with --apply here only for the writer); -h/--help is T4's usage, which cmd_reap answers
-		if hasApply(a.args) || hasHelp(a.args) {
-			return a.cmdReapApply()
-		}
-		return a.cmdReap()
+	case "reap": // the dry run and --apply are one run: the plan is what --apply would do; -h/--help is its usage
+		return a.cmdReapApply()
 	case "sweep":
 		if hasApply(a.args) {
 			return a.cmdSweepApply()

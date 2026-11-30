@@ -99,7 +99,10 @@ def run_case(publication, caller, route, delivery):
                     # `herdr agent get`); done-invoker on a refused delivery may not, and no notice is no false claim
                     notices = (case/'herdr').read_text() if (case/'herdr').is_file() else ''
                     assert not re.search(r'remains recorded|[Ii][Ss] recorded on this pane|question published on', output+notices), (label, 'false durable record claim', output, notices)
-                assert not (state/'done').exists() and not (case/'closed').exists() and not (state/'close.log').exists(), (label, 'failure marked or closed task')
+                # done-invoker's exit 5 report MAY have landed: its done marker says state=uncertain (hw done and status see it); nothing closes
+                uncertain = caller == 'done-invoker' and delivery == 5
+                marked = (state/'done').read_text().splitlines()[:1] == ['state=uncertain'] if uncertain else not (state/'done').exists()
+                assert marked and not (case/'closed').exists() and not (state/'close.log').exists(), (label, 'failure marked or closed task')
                 assert (state/'ask-count').read_text() == '1', (label, 'failure consumed ask')
             elif caller == 'ask-invoker':
                 assert (state/'ask-count').read_text() == '2', (label, 'delivered ask not counted')

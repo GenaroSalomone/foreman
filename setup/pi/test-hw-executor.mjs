@@ -17,6 +17,8 @@
 //   specialists       the lane's `.claude/agents` registered with pi-subagents (HW_PI_CLAUDE_AGENT_DIRS):
 //                     tools mapped, the lane profile's model/thinking resolved for each, a `.pi/agents` copy left alone
 //                     (needs HW_PI_SUBAGENTS_DIR to hold a stub src/agents/frontmatter.js)
+//   global-hooks      the two global bash rules (kill, Keychain read), their files present and missing (HOOK=, KILL=)
+//   settings-hooks    every other Bash PreToolUse hook the Claude settings declare (user and workdir), run for a pi bash call
 //   plugin-agents     the declared plugins' own agents registered as `plugin:name` (HW_PI_PLUGIN_AGENT_DIRS), the name a
 //                     Claude executor reads from --plugin-dir: `pstack:comment-sicko` was `Unknown agent` before
 import { spawnSync } from "node:child_process";
@@ -27,7 +29,7 @@ const productRepos = () => JSON.parse(spawnSync("python3", [`${process.env.HW_BR
   { input: JSON.stringify({ lane: "brain", op: "product_repos" }), encoding: "utf8" }).stdout).repos;
 const [adapter, mode] = process.argv.slice(2);
 if (!adapter || !mode) {
-  console.error("usage: node --experimental-strip-types test-hw-executor.mjs <adapter.ts> <mode>\n  modes: guard child-guard secret product-executor brain-guard turn-end runtime budget fallback specialists plugin-agents (see the header of this file)");
+  console.error("usage: node --experimental-strip-types test-hw-executor.mjs <adapter.ts> <mode>\n  modes: guard child-guard secret product-executor brain-guard turn-end runtime budget fallback specialists plugin-agents global-hooks settings-hooks (see the header of this file)");
   process.exit(2);
 }
 const mod = await import(adapter);
@@ -809,6 +811,67 @@ if (mode === "guard") {
   const { readFileSync, existsSync } = await import("node:fs");
   const row = (existsSync(`${process.env.HW_WORKDIR}/.hw/${process.env.HW_RUN}/receipt.jsonl`) ? readFileSync(`${process.env.HW_WORKDIR}/.hw/${process.env.HW_RUN}/receipt.jsonl`, "utf8") : "").split("\n").filter(Boolean).map((l) => JSON.parse(l)).find((x) => x.key === "pi_global_rules");
   ok(row && row.value.startsWith(file), "the receipt says which file was added");
+} else if (mode === "global-hooks") {
+  // THE TWO GLOBAL BASH RULES. Env: HOOK=present|missing (a ~/.claude/hooks/block-keychain-secret-read.py in the fake HOME),
+  // KILL=tree|missing (the tree's setup/guards/deny-blind-process-kill.py).
+  const tc = (toolName, input) => call("tool_call", { type: "tool_call", toolCallId: "t1", toolName, input });
+  const { readFileSync } = await import("node:fs");
+  let r;
+  if (process.env.KILL === "tree") {
+    for (const c of ["kill -9 -1", "kill 1234 -1", "kill 00"]) {
+      r = await tc("bash", { command: c });
+      ok(r?.block === true && /pid `-1`|`0`/.test(r.reason), `\`${c}\` is judged under pi and refused`);
+    }
+    r = await tc("bash", { command: "kill -9 12345" });
+    ok(r === undefined, "a plain pid kill passes");
+    r = await tc("bash", { command: "pkill -u 501" });
+    ok(r?.block === true, "pkill is still judged");
+    r = await tc("bash", { command: "go -C=core test ./..." });
+    ok(r?.block === true && /go-test-core\.sh/.test(r.reason), "`go -C=core test` reaches the sleep rule under pi");
+  } else {
+    r = await tc("bash", { command: "kill -9 -1" });
+    ok(r === undefined, `with no kill rule in the tree the command is not judged by it${r ? ` (${r.reason})` : ""}`);
+    const rows = () => readFileSync(`${process.env.HW_WORKDIR}/.hw/${process.env.HW_RUN}/receipt.jsonl`, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)).filter((x) => x.key === "pi_global_hook");
+    ok(rows().length === 1 && /NOT LOADED.*deny-blind-process-kill\.py/.test(rows()[0].value), "and the receipt says so, once");
+    await tc("bash", { command: "kill 1" });
+    ok(rows().length === 1, "a second kill command does not repeat the row");
+  }
+  if (process.env.HOOK === "present") {
+    r = await tc("bash", { command: "security find-generic-password -s pi-test -w" });
+    ok(r?.block === true && /fake keychain refusal/.test(r.reason), "an installed Keychain hook judges the command and its reason is the refusal");
+    r = await tc("bash", { command: "security find-generic-password -s pi-test" });
+    ok(r === undefined, "and passes what it passes");
+  } else {
+    r = await tc("bash", { command: "security find-generic-password -s pi-test" });
+    ok(r?.block === true && /block-keychain-secret-read\.py is not installed/.test(r.reason) && !/can't open file/.test(r.reason), "no Keychain hook: a command that names `security` is REFUSED, and the reason names the missing file");
+    r = await tc("bash", { command: "ls -la" });
+    ok(r === undefined, `no Keychain hook: a command that does not name \`security\` is not touched${r ? ` (${r.reason})` : ""}`);
+  }
+} else if (mode === "settings-hooks") {
+  // THE BASH HOOKS THE CLAUDE SETTINGS DECLARE (user: $HOME/.claude/settings.json, lane: $HW_WORKDIR/.claude/settings.json), run
+  // for a pi `bash` call. The fake HOME declares the tree's real Bitwarden, sd, PR-attribution and headless-Chrome guards plus stubs.
+  const tc = (toolName, input) => call("tool_call", { type: "tool_call", toolCallId: "t1", toolName, input });
+  const refused = (r, hook) => r?.block === true && r.reason.includes(hook);
+  let r = await tc("bash", { command: "bw list items" });
+  ok(refused(r, "deny-bitwarden-secrets"), `bitwarden: the vault-listing verb is refused${r ? "" : " (it was ALLOWED)"}`);
+  r = await tc("bash", { command: "bw status" });
+  ok(r === undefined, `bitwarden: \`bw status\` passes${r ? ` (${r.reason})` : ""}`);
+  r = await tc("bash", { command: "sd 'a' '$foo' file.txt" });
+  ok(refused(r, "deny-sd-shell-var"), `sd-shell-var: an sd replacement carrying a literal $name is refused${r ? "" : " (it was ALLOWED)"}`);
+  r = await tc("bash", { command: "google-chrome --headless https://example.com" });
+  ok(refused(r, "deny-headless-chrome-keychain"), `headless-chrome: a headless launch with no mock keychain is refused${r ? "" : " (it was ALLOWED)"}`);
+  r = await tc("bash", { command: `gh pr create --title x --body "${process.env.ATTRIBUTION}"` });
+  ok(refused(r, "deny-pr-attribution"), `pr-attribution: a PR body carrying AI attribution is refused${r ? "" : " (it was ALLOWED)"}`);
+  r = await tc("bash", { command: "ls -la" });
+  ok(r === undefined, `a plain command passes every hook${r ? ` (${r.reason})` : ""}`);
+  r = await tc("bash", { command: "echo lane-forbidden" });
+  ok(refused(r, "lane stub refusal"), `a hook of the workdir's own settings is run, with CLAUDE_PROJECT_DIR set: ${r ? r.reason : "ALLOWED"}`);
+  r = await tc("bash", { command: "echo no-verdict" });
+  ok(refused(r, "no verdict is not an allow"), `a hook that ends with exit 1 reached no verdict, so the call is refused: ${r ? r.reason.slice(0, 90) : "ALLOWED"}`);
+  r = await tc("bash", { command: "echo async-forbidden" });
+  ok(r === undefined, `an async hook (a notifier) is not a guard and is not run${r ? ` (${r.reason})` : ""}`);
+  r = await tc("read", { path: "/tmp/x" });
+  ok(r === undefined, "a read is not a Bash call: the Bash hooks do not judge it");
 } else {
   console.error(`unknown mode ${mode}`); process.exit(2);
 }

@@ -210,14 +210,14 @@ func (a *app) briefsCommitOps(top, subject string, ops []briefsOp) (string, bool
 			expect[p] = true
 		}
 		r := git(nil, "diff-tree", "-r", "--no-renames", "--name-only", oldtree, newtree)
-		var extra bool
+		extra := r.RC != 0 // a diff that could not be taken proves nothing: it lists nothing, and nothing looks like the named paths only
 		for _, p := range strings.Split(r.Out, "\n") {
 			if p != "" && !expect[p] {
 				extra = true
 			}
 		}
 		if extra {
-			a.warn("briefs: REFUSED — the tree it built differs from HEAD's in more than the paths it names; nothing was committed")
+			a.warn("briefs: REFUSED — the tree it built could not be proved to differ from HEAD's in the paths it names and no other; nothing was committed")
 			failed = true
 		}
 	}

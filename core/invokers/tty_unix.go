@@ -14,5 +14,3 @@ func ttyDevice(f *os.File) bool {
 	_, _, e := syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), ioctlReadTermios, uintptr(unsafe.Pointer(&t)))
 	return e == 0
 }
-
-func kill0(pid int) bool { return syscall.Kill(pid, 0) == nil }

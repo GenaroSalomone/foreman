@@ -27,6 +27,13 @@ usage: brain <lane> [--claude] [--reset [--self] [--force]]
 
     brain <lane>            open the lane's brainer, or focus it if it is open
     brain <lane> --reset    replace the agent, keeping the space, tab and pane
+    brain <lane> --reset --self   reset the pane you are typing in: arms a detached
+                            reset that waits out your own turn, then replaces the
+                            agent. Refused unless HERDR_PANE_ID is that lane's brainer.
+    brain <lane> --reset --force  reset although executors that have not reported are
+                            addressed to the pane (their reports land in a brainer
+                            with no context), or the brainer is working, or herdr-core
+                            cannot say whether they have. Without it each is refused.
     brain <lane> --no-cockpit   open a claude brainer without the cockpit mod
                             (FOREMAN_COCKPIT=0 does the same)
     brain <lane> --resume ID    the same launch, resuming that conversation (a live

@@ -13,8 +13,9 @@
 //      load its module blocks every bash/edit/write.
 //      A PRODUCT executor also carries the INVERSE guard (`HW_PI_BRAIN_GUARD=1`, set
 //      by hw): it does not write in brain, work from it or commit a path into it —
-//      the same Python decision (`deny_brain_writes.py`) the claude hook asks. The two global hooks every agent is under (Keychain
-//      secret reads, blind `pkill`) are asked here too: `-ne` drops the user-level
+//      the same Python decision (`deny_brain_writes.py`) the claude hook asks. The global hooks every agent is under (Keychain
+//      secret reads, blind `pkill`, and every other Bash PreToolUse hook the Claude settings declare, user and lane:
+//      `settingsHookVerdict`) are asked here too: `-ne` drops the user-level
 //      extension that would otherwise be their only pi door.
 //      THE GUARD TRAVELS WITH THE SUBAGENTS: pi-subagents' children are sessions of
 //      this process, and an extension is not inherited by them unless the host
@@ -75,7 +76,7 @@ import { execFile, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir, userInfo } from "node:os";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const HERE = dirname(realpathSync(fileURLToPath(import.meta.url)));
@@ -264,7 +265,7 @@ export function scanInput(input: unknown, depth = 0): { paths: string[]; command
 }
 
 // `~` as the guard reads it: the password-database home, not $HOME.
-function absolutePath(p: string, cwd: string): string {
+export function absolutePath(p: string, cwd: string): string {
   const expanded = p.startsWith("~/") ? join(userInfo().homedir, p.slice(2)) : p;
   return resolve(isAbsolute(expanded) ? expanded : join(cwd, expanded));
 }
@@ -623,7 +624,7 @@ function sleepPollGuard(): string | null {
 function sleepPollVerdict(command: string, bg: boolean): string | null {
   // The guard's own early exit, asked before the interpreter starts: a command with none of these words is never
   // judged by it (measured by Judgment Day round 1: a python start on every bash call is a cost for nothing).
-  if (!command.includes("sleep") && !command.includes("tail") && !command.includes("pgrep") && !/go\s+test/.test(command)) return null;
+  if (!command.includes("sleep") && !command.includes("tail") && !command.includes("pgrep") && !/\bgo\s+(?:--?C(?:=\S*|\s+\S+)\s+)?test\b/.test(command)) return null;  // # MUTATION-ANCHOR: 983-M02
   const file = sleepPollGuard();
   if (!file) return null;
   const r = spawnGuard(file, JSON.stringify({ tool_name: "Bash", tool_input: { command, run_in_background: bg }, background_tool: BG_TOOL, cwd: process.cwd(), active_work: activeWork() }), 20000);
@@ -632,20 +633,90 @@ function sleepPollVerdict(command: string, bg: boolean): string | null {
   return null;
 }
 
-// THE TWO GLOBAL HOOKS EVERY AGENT IS UNDER (~/.claude/hooks, one Python rule set each, the same
-// one Claude asks): a Keychain secret read, a blind pkill/killall.
-// Exit 2 is their refusal; a python that could not start reached no verdict, so it refuses too.
-const GLOBAL_BASH_HOOKS: Array<{ file: string; applies: RegExp }> = [
-  { file: "block-keychain-secret-read.py", applies: /\bsecurity\b/ },
-  { file: "deny-blind-process-kill.py", applies: /\b(?:pkill|killall|pgrep)\b/ },
+// THE TWO GLOBAL BASH RULES EVERY AGENT IS UNDER, one Python rule set each, the same one Claude asks: a Keychain secret read
+// (~/.claude/hooks, the maintainer's own hook) and a blind kill (the tree's setup/guards copy, like the sleep rule above: the personal
+// copy is an older revision on some machines, and `kill -9 -1` is judged only by the new one). Exit 2 is a refusal; a python that
+// could not start reached no verdict, so it refuses too.
+// A public install ships neither file (setup/export/manifest): a missing Keychain hook REFUSES (a secret guard), a missing kill rule is a receipt row.
+const KILL_GUARD = join(BRAIN, "setup", "guards", "deny-blind-process-kill.py");
+const GLOBAL_BASH_HOOKS: Array<{ name: string; script: string; applies: RegExp; whenMissing: "refuse" | "skip" }> = [
+  { name: "block-keychain-secret-read.py", script: join(homedir(), ".claude", "hooks", "block-keychain-secret-read.py"), applies: /\bsecurity\b/, whenMissing: "refuse" },
+  { name: "deny-blind-process-kill.py", script: KILL_GUARD, applies: /\b(?:pkill|killall|pgrep)\b|\bkill\b[\s\S]*[-0]/, whenMissing: "skip" },  // # MUTATION-ANCHOR: 983-M01
 ];
+const GLOBAL_HOOKS_MISSING = new Set<string>();
 function globalHookVerdict(command: string): string | null {
   for (const h of GLOBAL_BASH_HOOKS) {
     if (!h.applies.test(command)) continue;
-    const script = join(homedir(), ".claude", "hooks", h.file);
+    const script = h.script;
+    if (!existsSync(script)) {
+      if (h.whenMissing === "refuse") {
+        return `Blocked: ${h.name} is not installed (${script}), so this command that names \`security\` was not judged. ` +
+          "Install that hook, or run the command without `security`.";
+      }
+      if (!GLOBAL_HOOKS_MISSING.has(h.name)) {
+        GLOBAL_HOOKS_MISSING.add(h.name);
+        receiptRow("pi_global_hook", `NOT LOADED — no ${script} in this tree, so ${h.name} does not run for pi here`, "hw-executor.ts judge");
+      }
+      continue;
+    }
     const r = spawnGuard(script, JSON.stringify({ tool_name: "Bash", tool_input: { command } }), 20000);
-    if (r.error) return `Blocked: the global guard ${h.file} could not run (${r.error.message}), so this command was not judged.`;
-    if (r.status === 2) return (r.stderr || "").trim() || `Blocked by ${h.file}`;
+    if (r.error) return `Blocked: the global guard ${h.name} could not run (${r.error.message}), so this command was not judged.`;
+    if (r.status === 2) return (r.stderr || "").trim() || `Blocked by ${h.name}`;
+  }
+  return null;
+}
+
+// EVERY OTHER BASH HOOK THE CLAUDE SETTINGS DECLARE, read from where Claude Code reads it (the user's settings.json, $CLAUDE_CONFIG_DIR or
+// ~/.claude, and the workdir's .claude/settings.json and settings.local.json), at every call, as setup/guards/agy_hook.py does: a hook
+// added there reaches pi without an edit here (Bitwarden, sd, PR attribution, headless Chrome and a lane's own were missing). The three
+// rules above that pi asks itself (the Keychain one with its refusal, the kill rule's tree copy, the sleep rule with its work count) are
+// not run twice. Claude's reading of a hook: exit 2 or a deny/block on stdout refuses; a hook that reached no verdict (timeout, no start,
+// another exit code, an unparseable JSON answer) refuses too. `async` hooks (notifiers) are not guards.
+const SELF_ASKED = [...GLOBAL_BASH_HOOKS.map((x) => x.name), basename(SLEEP_POLL_GUARD)];
+const matchesBash = (m: string): boolean => {
+  if (m === "" || m === "*") return true;
+  try { return new RegExp(`^(?:${m})$`).test("Bash"); } catch { return m === "Bash"; }
+};
+type SettingsHook = { command: string; timeout: number };
+function settingsBashHooks(workdir: string): SettingsHook[] {
+  const cfg = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
+  const found: SettingsHook[] = [];
+  for (const file of [join(cfg, "settings.json"), join(workdir, ".claude", "settings.json"), join(workdir, ".claude", "settings.local.json")]) {
+    let groups: any;
+    try { groups = JSON.parse(readFileSync(file, "utf8"))?.hooks?.PreToolUse; } catch { continue; }
+    for (const g of Array.isArray(groups) ? groups : []) {
+      if (!matchesBash(typeof g?.matcher === "string" ? g.matcher : "")) continue;
+      for (const h of Array.isArray(g?.hooks) ? g.hooks : []) {
+        if (h?.type !== "command" || !h.command || h.async) continue;
+        if (SELF_ASKED.some((n) => String(h.command).includes(n))) continue;
+        found.push({ command: String(h.command), timeout: (Number(h.timeout) || 60) * 1000 });
+      }
+    }
+  }
+  return found;
+}
+let settingsHooksNoted = false;
+function settingsHookVerdict(command: string, cwd: string): string | null {
+  const workdir = process.env.HW_WORKDIR || cwd;
+  const hooks = settingsBashHooks(workdir);
+  if (!settingsHooksNoted) {
+    settingsHooksNoted = true;
+    receiptRow("pi_settings_hooks", `${hooks.length} Bash PreToolUse hook(s) read from the Claude settings: ${hooks.map((h) => h.command).join(" ; ") || "none"}`, "hw-executor.ts judge");
+  }
+  const stdin = JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command }, cwd });
+  for (const h of hooks) {
+    const none = (why: string) => `Blocked: the settings hook \`${h.command}\` ${why}, so this command was not judged: no verdict is not an allow.`;
+    const r = spawnSync("sh", ["-c", h.command], { input: stdin, encoding: "utf8", timeout: h.timeout, cwd: existsSync(cwd) ? cwd : undefined, env: { ...process.env, CLAUDE_PROJECT_DIR: workdir } });
+    if (r.error) return none(`could not run (${r.error.message})`);
+    if (r.status === 2) return (r.stderr || r.stdout || "").trim() || `Blocked by ${h.command}`;
+    if (r.status !== 0) return none(`ended with ${r.status === null ? "a signal" : "exit " + r.status} (${(r.stderr || r.stdout || "").trim().slice(-300)})`);
+    for (const line of (r.stdout ?? "").split("\n")) {
+      let out: any;
+      try { out = JSON.parse(line); } catch { if (line.trimStart().startsWith("{")) return none("answered a JSON line that does not parse"); continue; }
+      const d = out?.hookSpecificOutput;
+      if (d?.permissionDecision === "deny") return String(d.permissionDecisionReason || `Blocked by ${h.command}`);
+      if (out?.decision === "block") return String(out.reason || `Blocked by ${h.command}`);
+    }
   }
   return null;
 }
@@ -684,7 +755,7 @@ export async function judge(toolName: string, input: any, cwd: string): Promise<
     return `Blocked: the ${LANE} read-only guard CRASHED while reading this executor's own worktree (${String(e?.message ?? e)}). It reached no verdict, so the call is refused.`;
   }
   const commandIn = (command: string, background = false): string | null => {
-    const g = globalHookVerdict(command);
+    const g = globalHookVerdict(command) ?? settingsHookVerdict(command, cwd);
     if (g) return g;
     const sp = sleepPollVerdict(command, background);
     if (sp) return sp;
@@ -868,7 +939,7 @@ async function reportQuotaBlocked(err: string): Promise<void> {
 const THINKING_LEVELS = new Set(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
 
 // ── 5. engram through the proxy ─────────────────────────────────────────────
-function engramProxyServer(): Record<string, unknown> | null {
+export function engramProxyServer(): Record<string, unknown> | null {
   const label = process.env.ENGRAM_PROJECT;
   const proxy = join(BRAIN, "bin", "engram-label-proxy");
   if (!label || !/^[A-Za-z0-9._-]+$/.test(label) || !existsSync(proxy)) return null;

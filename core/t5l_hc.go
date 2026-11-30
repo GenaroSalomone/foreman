@@ -25,12 +25,22 @@ func (l *lch) hcRoute() bool { return l.onHC() }
 // hcLayoutDoc stands where `layout.apply` answered: the launch asks it for the labelled agent and shell panes.
 const hcLayoutDoc = `{"layout":{"panes":[{"type":"pane","label":"agent","pane_id":"hc"},{"type":"pane","label":"shell","pane_id":"hc"}]}}`
 
-// hcRefusal is what the herdr-core route does not launch, "" when it launches the dispatch. It is ONE function, asked by
-// the dry run (before the manifest's ✓) and again by the launch (hcLaneGate), so the dry run prints every refusal the real
-// dispatch would make — a refusal only the launch knew was a ✓ that died (a brainer in the app, 2026-11-11).
+// hcRefusal is what this dispatch's route does not launch — on herdr-core --here, off it antigravity — "" when it launches
+// the dispatch. It is ONE function, asked by the dry run (before the manifest's ✓) and again by the launch (hcLaneGate), so
+// the dry run prints every refusal the real dispatch would make — a refusal only the launch knew was a ✓ that died (a
+// brainer in the app, 2026-11-11).
 func (d *dsp) hcRefusal() string {
+	if d.agent == agyVendor && !d.onHC() { // shortcut: the herdr TUI route is unmeasured for agy (no herdr server on the probe machine); measure it, then drop this
+		return agyTUIRefusal
+	}
+	if d.c.t.piKeyItem(d.agent) != "" && !d.onHC() {
+		return piFreeTUIRefusal
+	}
 	if !d.onHC() {
 		return ""
+	}
+	if d.c.t.piKeyItem(d.agent) != "" && piExe(d.env("PATH"), d.env("HOME")) == "" {
+		return piExeMissing
 	}
 	switch {
 	case d.here:
@@ -39,6 +49,14 @@ func (d *dsp) hcRefusal() string {
 	}
 	return ""
 }
+
+// agyTUIRefusal is hcRefusal's answer for antigravity off the herdr app: the dry run prints it, and the launch (every lane's
+// hcLaneGate, --here included) dies with it before anything is built.
+const agyTUIRefusal = "--agent antigravity runs on the herdr app (herdr-core, `hc`) only: its delivery, guard and turn end were measured there, never in a herdr TUI pane (and --here would start agy in a split pane with none of foreman's hooks). NOTHING was built; dispatch from the app, or use --agent claude."
+
+// piFreeTUIRefusal is hcRefusal's answer for pi on the free roster off the herdr app: a herdr TUI pane starts the vendor
+// itself, so there is no place to put `hw secret run` between hw and pi, and a pi with no key would answer 401.
+const piFreeTUIRefusal = "pi on the free roster (OpenRouter) needs OPENROUTER_API_KEY, which hw gives it by starting pi under `hw secret run`; a herdr TUI pane starts pi itself, so the key cannot reach it. Dispatch from the herdr app (herdr-core), or set pi_roster to go. NOTHING was built."
 
 // hcLaneGate is the launch's second ask of hcRefusal, BEFORE anything is built: a refusal at buildSpace would come after the
 // worktree and the database exist.
@@ -51,7 +69,7 @@ func (l *lch) hcLaneGate() {
 // hcSpace is buildSpace on herdr-core: there is no workspace, tab or layout to build. The run env file is
 // still written, because `hw status` is judged against it.
 func (l *lch) hcSpace() {
-	l.writeRunEnv(l.workdir(), "{}", l.invokerPane())
+	l.writeRunEnv(l.workdir(), l.invokerPane())
 	l.layoutOut = hcLayoutDoc
 	l.ok("herdr-core: no herdr space, tab or layout is built — the executor is one `hc run` terminal")
 }
@@ -154,22 +172,33 @@ func (l *lch) hcRunArgs(cwd string) []string {
 	}
 	args = append(args, l.hcEnvWords(cwd)...)
 	args = append(args, hcPathWord(l.binDir(), l.env("PATH")))
-	args = append(args, l.agent)
+	exe := vendorExe(l.agent)
+	if item := l.c.t.piKeyItem(l.agent); item != "" { // the wrapper looks pi up on the terminal's PATH: hand it the path hw found
+		args = append(args, piKeyWords(item)...)
+		exe = piExe(l.env("PATH"), l.env("HOME")) // hcRefusal refused an unresolved pi before this
+	}
+	args = append(args, exe)
 	if l.agent == "claude" && l.explorerArm { // an hc terminal has no shell to type a function into: the JSON is a word of the argv
 		if json := l.explorer().claudeJSON(); json != "" {
 			args = append(args, "--agents", json)
 		}
 	}
 	args = append(args, strings.Fields(l.agentArgs)...)
-	return append(args, hcBriefWords(l.briefText)...)
+	if l.agent == agyVendor {
+		args = append(args, agyTrustWords(cwd)...)
+	}
+	return append(args, hcBriefWords(l.agent, l.briefText)...)
 }
 
 // hcBriefWords is how a vendor takes its first message on the command line: the brief is the launch task, no keystrokes to
 // race. claude and pi read it as the positional after `--` (claude's --mcp-config is variadic and would otherwise read
 // the brief as one more config file).
-func hcBriefWords(brief string) []string {
+func hcBriefWords(vendor, brief string) []string {
 	if brief == "" {
 		return nil
+	}
+	if vendor == agyVendor { // agy takes no positional prompt: -i runs it as the first turn of an interactive session (MEASURED)
+		return []string{"-i", brief}
 	}
 	return []string{"--", brief}
 }
@@ -185,6 +214,9 @@ func (l *lch) hcAgentStep() {
 		l.hcSetAsideReuseRun()                                                // after the receipts: a later write would make the dir again
 		l.ok(l.proj + ":" + l.task + " is already live on herdr-core as " + addr + " — reused, nothing launched")
 		return
+	}
+	if l.agent == agyVendor && !l.agyPrepare(l.workdir()) {
+		l.die("the antigravity executor's plugin (hooks, rules, engram) could not be written (see the warning above), so agy would start without foreman's guards. NOTHING was launched; the worktree is intact.")
 	}
 	if l.agent == "pi" && (!l.piProjectSkillsPrepare() || !l.piPluginMirrorsPrepare()) { // as agentStart: the skills' links and the plugins' -e mirrors exist before pi starts
 		l.die("pi's project skills or plugin mirrors could not be prepared (see the warning above), so pi would start without them. NOTHING was launched; the worktree is intact.")
@@ -239,6 +271,9 @@ func (l *lch) hcAgentStep() {
 		}
 		l.receipt("agent_ready", "yes", "hc get "+addr+" --json: "+proof+" (the brief's turn)") // the terminal answered a turn: readiness is measured
 		l.receipt("brief_admitted", "yes — "+addr+" showed "+proof, "hc get "+addr+" --json")
+		if l.agent == agyVendor {
+			l.agyBriefReceipt(addr)
+		}
 		l.ok("brief IN THE CONVERSATION on " + addr + " (" + strconv.Itoa(len(l.briefText)) + " bytes, from " + l.brief + ") — the launch task, proved by hc get")
 	}
 	l.hcSession(addr)
@@ -263,6 +298,10 @@ func (l *lch) hcSession(addr string) {
 	}
 	// the vendor is a fact of the dispatch, not of finding the session: done-invoker picks its transcript reader by it
 	l.receipt("session_vendor", l.agent, "hc run: the vendor is "+l.agent)
+	if l.agent == agyVendor {
+		l.agyHcSession(addr)
+		return
+	}
 	// only claude writes sessions/<pid>.json: another vendor's is not read on this route
 	if l.agent != "claude" {
 		l.receipt("session_id", "none — "+l.agent+" publishes no session id the herdr-core route reads (only claude's sessions/<pid>.json)", "hc get "+addr+" --json")

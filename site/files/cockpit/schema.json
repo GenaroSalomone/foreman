@@ -1,0 +1,258 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "cockpit-contract-v1",
+  "title": "Cockpit contract v1",
+  "description": "Two documents share this file: `state` (written by `hw cockpit-state`, read-only for the mod) and `preflight` (printed by `hw preflight --json`). Timestamps are epoch milliseconds. A field that the schema allows to be null is always present. The writer emits exactly the fields this file names. A reader checks `schema` and reads the fields it uses; it ignores a field it does not know, and treats a file in which a field it uses is missing or of the wrong type as dead.",
+  "oneOf": [
+    { "$ref": "#/$defs/state" },
+    { "$ref": "#/$defs/preflight" }
+  ],
+  "$defs": {
+    "ms": { "type": "integer", "minimum": 0 },
+    "state": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "generated_at", "writer", "invoker_pane", "herdr", "totals", "rules", "rows"],
+      "properties": {
+        "schema": { "const": 1 },
+        "generated_at": { "$ref": "#/$defs/ms", "description": "Writer clock. The reader compares it with its own clock to classify freshness." },
+        "writer": {
+          "type": "object", "additionalProperties": false,
+          "required": ["pid", "hw_rev", "seq", "interval_s"],
+          "properties": {
+            "pid": { "type": "integer" },
+            "hw_rev": { "type": "string" },
+            "seq": { "type": "integer", "minimum": 0, "description": "Increases by one on every write." },
+            "interval_s": { "type": "integer", "minimum": 1, "description": "Heartbeat period. 5 under `bin/brain`." }
+          }
+        },
+        "invoker_pane": { "type": "string", "description": "The brainer pane whose executors these rows are." },
+        "lane": { "type": ["string", "null"], "description": "The lane the brainer was opened for (`brain <lane>`), the name of its section; null when the writer was not told (a kick keeps the one in the file). Optional: a writer older than the mod does not publish it and the mod then names the brainer by its rows' projects, else by invoker_pane. Added without a change of `schema`: it is a field a v1 reader ignores." },
+        "herdr": {
+          "type": "object", "additionalProperties": false,
+          "required": ["ok", "server_started_ms", "error"],
+          "properties": {
+            "ok": { "type": "boolean", "description": "false when the herdr RPC failed: rows is then empty and the totals are zero." },
+            "server_started_ms": { "oneOf": [{ "$ref": "#/$defs/ms" }, { "type": "null" }], "description": "Not provided in v1: always null. The one RPC the writer makes (`pane list`) does not carry it and a second call per beat is not worth a field nothing reads (the mod ignores it). A later schema may fill it without a change of shape." },
+            "error": { "type": ["string", "null"] }
+          }
+        },
+        "totals": {
+          "type": "object", "additionalProperties": false,
+          "required": ["executors", "omitted", "working", "idle", "asks", "reports", "blocked", "challenges", "rulings_pending"],
+          "properties": {
+            "executors": { "type": "integer", "minimum": 0, "description": "Equals rows.length." },
+            "omitted": { "type": "integer", "minimum": 0, "description": "Executors the writer left out because rows is capped at 64, always the lowest-ranked ones (so a challenge, ask, blocked or report is the last to go). The other counters count listed rows only." },
+            "working": { "type": "integer", "minimum": 0 },
+            "idle": { "type": "integer", "minimum": 0 },
+            "asks": { "type": "integer", "minimum": 0, "description": "Rows whose attention is `ask`." },
+            "reports": { "type": "integer", "minimum": 0, "description": "Rows whose attention is `report`." },
+            "blocked": { "type": "integer", "minimum": 0, "description": "Rows whose attention is `blocked`." },
+            "challenges": { "type": "integer", "minimum": 0, "description": "Rows whose attention is `challenge`." },
+            "rulings_pending": { "type": "integer", "minimum": 0, "description": "Sum of rows[].rulings_pending.count." }
+          }
+        },
+        "rules": {
+          "type": "object", "additionalProperties": false,
+          "required": ["cut", "no_progress_after_ms"],
+          "properties": {
+            "no_progress_after_ms": { "$ref": "#/$defs/ms", "description": "The one threshold of the 'no progress' mark: a card whose turn is `working` and whose last_progress_at is older than this is marked. 30 min (the writer's NO_PROGRESS_MS); published so the mod holds no copy of the constant." },
+            "cut": {
+              "type": "object", "additionalProperties": false,
+              "required": ["running", "since_ms", "holder"],
+              "properties": {
+                "running": { "type": "boolean" },
+                "since_ms": { "oneOf": [{ "$ref": "#/$defs/ms" }, { "type": "null" }] },
+                "holder": { "type": ["string", "null"], "description": "Task id holding the cut; null when none." }
+              }
+            }
+          }
+        },
+        "rows": {
+          "type": "array", "maxItems": 64,
+          "description": "Already in hw's order: the mod never sorts. Order is attention rank (challenge, ask, blocked, report, working, idle, gone), then attention_since ascending (null sorts first, as 0), then id. Beyond 64 the writer drops from the end and counts them in totals.omitted.",
+          "items": { "$ref": "#/$defs/row" }
+        }
+      },
+      "allOf": [
+        { "if": { "properties": { "herdr": { "properties": { "ok": { "const": false } } } } },
+          "then": { "properties": { "rows": { "maxItems": 0 } } } }
+      ]
+    },
+    "row": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "project", "task", "pane", "run", "task_n", "title", "commits", "gate", "vendor", "model", "effort", "agent_status", "turn_state", "turn_ended_at", "dispatched_at", "turn_started_at", "last_progress_at", "turns", "children_running", "ctx", "rulings_pending", "attention", "attention_since", "report", "ask", "actions"],
+      "properties": {
+        "id": { "type": "string", "description": "`<project>:<task>`. Unique in a file." },
+        "project": { "type": "string" },
+        "task": { "type": "string" },
+        "pane": { "type": "string", "description": "Executor pane id; the argument of the `ruling` verb." },
+        "run": { "type": "string" },
+        "task_n": { "type": "integer", "minimum": 1, "description": "1 for the first task of the session, +1 per `hw next`." },
+        "title": { "type": ["string", "null"], "maxLength": 120, "description": "The brief's title: the first `# ` line of the brief named on the run's dispatch manifest (`brief` line), read after the YAML frontmatter (whose `# ` lines are comments). null when the run has no brief file or the brief no title. The card's first line: `<task> · <title>`." },
+        "commits": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object", "additionalProperties": false,
+              "required": ["count", "last_at"],
+              "properties": {
+                "count": { "type": "integer", "minimum": 0, "description": "Commits of the worktree's branch over its base (`git log <base>..HEAD`), the base being the `review_base` merge-base hw recorded at dispatch, else the manifest's `base`." },
+                "last_at": { "oneOf": [{ "$ref": "#/$defs/ms" }, { "type": "null" }], "description": "The newest of those commits (committer time); null when count is 0." }
+              }
+            }
+          ],
+          "description": "null when the run's directory is no git worktree or its base does not resolve. Cached per worktree, recounted when its HEAD reflog moves (and every 30 s)."
+        },
+        "gate": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object", "additionalProperties": false,
+              "required": ["since", "what"],
+              "properties": {
+                "since": { "oneOf": [{ "$ref": "#/$defs/ms" }, { "type": "null" }] },
+                "what": { "type": "string", "maxLength": 120, "description": "The slot's `owner.cmd` (e.g. `setup/test-hw (fast)`), or `setup/test-hw` for a process found by its cwd." }
+              }
+            }
+          ],
+          "description": "The suite or gate running for this task: a live suite-gate slot (bin/suite-gate, pid and start time) whose owner.task is the task or whose owner.cmd is `hw done verification of <task>`; else a running `setup/test-hw` process whose cwd is inside the task's worktree (one `ps` and one `lsof`, cached 15 s). null when none."
+        },
+        "vendor": { "type": "string", "minLength": 1, "description": "The harness as hw recorded it (claude, pi, …): text as it is, not a closed list; `unknown` when the run recorded none." },
+        "model": { "type": ["string", "null"] },
+        "effort": { "type": ["string", "null"], "description": "The run's resolved effort, from the `effort=` line of its dispatch file; null when the run has none (or only the agent's own default). The card shows it beside the model, nothing when null." },
+        "agent_status": { "enum": ["idle", "working", "unknown"], "description": "herdr's own status for the pane." },
+        "turn_state": {
+          "enum": ["working", "ended_unreported", "ended_after_report", "ended_with_ruling", "ended_holding", "ended_human_boundary", "ended_awaiting_child", "ended_api_error", "handback_refused", null],
+          "description": "The `turn_state` token the executor's turn-end adapter published; null before its first turn ends or when the vendor publishes none."
+        },
+        "turn_ended_at": { "oneOf": [{ "$ref": "#/$defs/ms" }, { "type": "null" }] },
+        "dispatched_at": { "$ref": "#/$defs/ms", "description": "When the run began: the first line of its receipt, else its dispatch file, else its env file. The card says `working <now - dispatched_at>`." },
+        "turn_started_at": { "oneOf": [{ "$ref": "#/$defs/ms" }, { "type": "null" }], "description": "When the current turn began, for a `working` row; null otherwise. No adapter publishes a turn start, so it is derived from the tokens: the previous turn's `turn_ended_at`, or dispatched_at in the first turn. A turn that started after an idle gap (a ruling woke it) is therefore overstated by that gap." },
+        "last_progress_at": { "oneOf": [{ "$ref": "#/$defs/ms" }, { "type": "null" }], "description": "For a `working` row, the newest of: dispatched_at, the last commit of the executor's worktree (its HEAD reflog), the newest file mtime in that worktree (not `.git`, `.hw`, `node_modules` or other caches; cached 30-60 s), and the mtime of its transcript (claude only: a pi executor woken after an idle gap reads as stalled until its first commit or file write). null for a row that is not working." },
+        "turns": { "type": ["integer", "null"], "minimum": 0 },
+        "children_running": { "type": ["string", "null"], "description": "Free text from the adapter, e.g. `2 shell`; null when none." },
+        "subagents": {
+          "type": "array", "maxItems": 10,
+          "description": "The subagents of the executor's claude session of the last 24 h (claude only; [] for other vendors or none), running first then newest first. Optional: a writer older than the mod does not publish it and the mod reads it as []. state: `done` = the last line of its transcript is an assistant end_turn; `running` = not, and written within 10 min; `stale` = not, and silent for more than 10 min.",
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["type", "description", "model", "state", "started_ms", "last_ms"],
+            "properties": {
+              "type": { "type": "string" },
+              "description": { "type": "string", "description": "Cut to 120 characters." },
+              "model": { "type": ["string", "null"] },
+              "state": { "enum": ["running", "done", "stale"] },
+              "started_ms": { "$ref": "#/$defs/ms" },
+              "last_ms": { "$ref": "#/$defs/ms" }
+            }
+          }
+        },
+        "ctx": {
+          "type": "object", "additionalProperties": false,
+          "required": ["pct", "tokens", "source"],
+          "description": "Context use. tokens and source are null when nothing is known (the row then shows `ctx n/a`); never a guess. pct is null when the tokens are known and the window is not (the row then shows the tokens alone): no window is ever assumed.",
+          "properties": {
+            "pct": { "type": ["number", "null"], "minimum": 0, "maximum": 100 },
+            "tokens": { "type": ["integer", "null"], "minimum": 0 },
+            "source": { "enum": ["statusline", "turn-end", "live", null], "description": "`statusline`: the claude pane's own statusline (`Ctx: <tokens> | Ctx Used: <pct>%`), read by the writer, the source when it exists; `turn-end`: published by the executor's Stop hook; `live`: read by the writer from the transcript while the executor works (the turn-end value wins when it is newer). The last two know the tokens and, unless the model id names its window (`[1m]`), not the percent." }
+          }
+        },
+        "rulings_pending": {
+          "type": "object", "additionalProperties": false,
+          "required": ["count", "oldest_at"],
+          "properties": {
+            "count": { "type": "integer", "minimum": 0, "maximum": 5 },
+            "oldest_at": { "oneOf": [{ "$ref": "#/$defs/ms" }, { "type": "null" }] }
+          }
+        },
+        "attention": { "enum": ["challenge", "ask", "blocked", "report", "working", "idle", "gone"], "description": "`gone` is reserved and not emitted in v1: a row is built from a live herdr pane, so a pane that vanished leaves the list instead of becoming a row. It keeps its place in the order so a later writer can emit it without reshuffling." },
+        "attention_since": { "oneOf": [{ "$ref": "#/$defs/ms" }, { "type": "null" }] },
+        "report": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object", "additionalProperties": false,
+              "required": ["envelope_id", "status", "state", "at", "summary", "artifacts", "engram"],
+              "properties": {
+                "envelope_id": { "type": "string" },
+                "status": { "enum": ["done", "blocked"] },
+                "state": { "enum": ["delivered", "undelivered"] },
+                "at": { "$ref": "#/$defs/ms" },
+                "summary": { "type": "string", "maxLength": 640, "description": "The done-invoker summary, its token chunks rejoined by the writer. A pointer, not the report." },
+                "artifacts": { "type": "integer", "minimum": 0 },
+                "engram": { "type": ["string", "null"], "description": "The engram project label done-invoker publishes in its `engram` token. It is NOT a list of observation ids; the ids are inside the summary text." }
+              }
+            }
+          ]
+        },
+        "ask": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object", "additionalProperties": false,
+              "required": ["kind", "seq", "state", "at", "pending_reply"],
+              "properties": {
+                "kind": { "enum": ["ask", "challenge"] },
+                "seq": { "type": "string", "pattern": "^[0-9]+/[0-9]+$", "description": "`n/max`, as ask-invoker labels it." },
+                "state": { "enum": ["delivered", "undelivered"] },
+                "at": { "$ref": "#/$defs/ms" },
+                "pending_reply": { "type": ["string", "null"], "description": "Absolute path of the hold file the executor left for this ask (`pending-reply-<n>` in its task state dir): the argument of the `reply` and `challenge-reply` verbs. A string exactly when the ask is delivered and the hold is valid and addressed to this pane over the herdr or the hc route; null otherwise (the mod then draws no reply button). An idle executor holding an ask gets a reply button, not a ruling one." },
+                "route": { "enum": ["herdr", "hc", null], "description": "The route the hold was written for, the word the reply verbs hand channel-send (`herdr` in a herdr TUI, `hc` under the herdr app's core); null exactly when pending_reply is. Optional: a writer older than the mod does not publish it and the mod then says `herdr`. Added without a change of `schema`: a v1 reader ignores it." }
+              }
+            }
+          ]
+        },
+        "actions": {
+          "type": "object", "additionalProperties": false,
+          "required": ["verify", "ruling", "done", "receipt", "why_not"],
+          "description": "Which buttons are valid. Computed by hw with the predicates the verbs themselves refuse on; the mod renders, it never decides.",
+          "properties": {
+            "verify": { "type": "boolean", "description": "The mod may pre-fill the verification prompt for the person to send (prompt.fill). It starts no verb, so it is not in verbs.txt." },
+            "ruling": { "type": "boolean", "description": "True only where `hw ruling` would queue the correction: the executor is working or awaiting a child, or it reported --blocked and is kept waiting. An idle executor (including one holding on an ask or challenge) is false: hw refuses it and points at `channel-send --ruling`, which is not an allowlisted verb." },
+            "done": { "type": "boolean" },
+            "receipt": { "type": "boolean" },
+            "why_not": {
+              "type": "object", "additionalProperties": false,
+              "description": "One entry per action that is false, hw's own refusal text. An action that is true has no entry.",
+              "properties": {
+                "verify": { "type": "string" },
+                "ruling": { "type": "string" },
+                "done": { "type": "string" },
+                "receipt": { "type": "string" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "preflight": {
+      "type": "object", "additionalProperties": false,
+      "required": ["schema", "level", "rules"],
+      "description": "`hw preflight --json -- <dispatch argv>` takes the argv of the dispatch WITHOUT its leading `hw` (so `hw demo task-a --brief b.md` is checked as `-- demo task-a --brief b.md`) and prints exactly one of these and exits 0 whatever the level; a non-zero exit or unparsable output means preflight is unavailable (the mod fails open). It changes nothing a person keeps: its only write is the cache of tool versions under `$XDG_CACHE_HOME/hw/deps` (derived data, rebuilt on a miss). `level` is the highest `rules[].level`, `ok` when rules is empty. `block` says hw itself would refuse the dispatch, or (dep-floor) that a tool the dispatch needs is below its floor and the dispatch would fail half way; the mod only displays it (v2 stays warn-only).",
+      "properties": {
+        "schema": { "const": 1 },
+        "level": { "enum": ["ok", "warn", "block"] },
+        "rules": {
+          "type": "array",
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["id", "level", "msg"],
+            "properties": {
+              "id": { "enum": ["account-override", "cut-running", "dep-floor"], "description": "account-override: an explicit --account that differs from the lane default; `block` only where hw's own account resolution would refuse it, otherwise `warn`. cut-running: a suite cut holds the gate; warn, for any dispatch, never block. dep-floor: a tool this dispatch uses (herdr, engram, the lane's agent) is older than its floor in lib/hw/deps.conf (`block`; the message names the version, the floor and the command to update) or answered with no readable version (`warn`). A tool that is not installed raises nothing. There is one rule per tool, so the id can repeat." },
+              "level": { "enum": ["warn", "block"] },
+              "msg": { "type": "string", "maxLength": 240 }
+            }
+          }
+        }
+      }
+    }
+  },
+  "x-state-classes": {
+    "description": "How a reader classifies a state file, from generated_at and its own clock. Evaluate in this order; the first that matches wins. See fixtures/index.json for one example of each.",
+    "1-dead": "file missing, unparsable, size > 1 MiB, schema != 1, a field the reader uses missing or mistyped, generated_at in the future (age < 0, no tolerance), or age > 60 s: no rows, never the old ones",
+    "2-stale": "15 s < age <= 60 s: rows dimmed, banner, action buttons hidden (also when herdr.ok is false: there are no rows to dim)",
+    "3-herdr-down": "age <= 15 s and herdr.ok is false: no rows",
+    "4-fresh": "age <= 15 s and herdr.ok is true"
+  }
+}

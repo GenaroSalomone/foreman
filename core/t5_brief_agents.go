@@ -52,8 +52,10 @@ func (d *dsp) checkCapabilities(list string) {
 				bad += " " + want + "(needs claude; " + d.agent + " reaches a browser only through agent-browser, which is a CLI and not the same instrument)"
 			}
 		case "subagents":
-			if d.agent != "claude" && !(d.agent == "pi" && d.piSubagentsReady()) {
+			if d.agent == "pi" && !d.piSubagentsReady() {
 				bad += " " + want + "(pi needs pi-subagents installed under " + d.piSubagentsDir() + " with its required-child-extension API, and " + d.agent + " has no subagent tool hw can name)"
+			} else if d.agent != "claude" && d.agent != "pi" && d.agent != agyVendor { // agy has native subagents (invoke_subagent, the plugin's agents/)
+				bad += " " + want + "(" + d.agent + " has no subagent tool hw can name)"
 			}
 		case "repo":
 			if !d.wantWT { // # MUTATION-ANCHOR: 844-A125
@@ -295,17 +297,26 @@ func (d *dsp) checkRequiredAgents(list string) bool {
 			continue
 		}
 		switch d.agent {
-		case "claude":
+		case "claude", "pi": // pi registers the same .claude/agents definitions (worktree's, then the account's) with pi-subagents
+			if d.agent == "pi" && !d.piSubagentsReady() {
+				d.warn("brief requires agent '" + spec + "', but pi-subagents is not loaded in this pi executor, so no named agent can be called")
+				bad = true
+				continue
+			}
 			projectDir := ""
 			if d.brIsProductRepo() {
 				projectDir = d.c.checkout(d.proj)
 			}
 			_, found := d.claudeAgentSource(required, projectDir)
 			if !found { // # MUTATION-ANCHOR: 844-A145
-				d.warn("brief requires agent '" + spec + "', but claude cannot reach an agent named '" + required + "' (frontmatter name:, or the file name when name: is absent) in .claude/agents from the intended workdir")
+				d.warn("brief requires agent '" + spec + "', but " + d.agent + " cannot reach an agent named '" + required + "' (frontmatter name:, or the file name when name: is absent) in .claude/agents from the intended workdir")
 				bad = true
 			} else if role == "primary" { // # MUTATION-ANCHOR: 844-A146
-				d.warn("brief requires agent '" + required + "' as primary, but Claude .claude/agents/*.md definitions are Task-only subagents")
+				only := "Claude .claude/agents/*.md definitions are Task-only subagents"
+				if d.agent == "pi" {
+					only = "pi registers .claude/agents/*.md definitions as subagents only"
+				}
+				d.warn("brief requires agent '" + required + "' as primary, but " + only)
 				bad = true
 			}
 		default:

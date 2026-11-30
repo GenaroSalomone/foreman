@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="foreman-source" content="docs/TUTORIAL.md sha256:1a34135c82a1a21c897b910ec11dfdac80b57aab608bcb80a6d5d2dddee0df06">
+<title>Your first task — foreman</title>
+<link rel="canonical" href="https://foremanhq.genarosalomone.workers.dev/docs/tutorial.html">
+<link rel="icon" href="../favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../site.css">
+</head>
+<body>
+<header class="wrap mast">
+  <a href="../index.html">foreman</a>
+  <nav aria-label="Site">
+    <a class="out" href="../docs.html">Docs</a>
+    <a class="out" href="../faq.html">FAQ</a>
+    <a class="out" href="../changelog.html">Changelog</a>
+    <a class="out" href="https://github.com/GenaroSalomone/foreman">GitHub</a>
+  </nav>
+</header>
+<main id="top" class="wrap page doc">
+<header><h1>Your first task</h1><p class="src">From <code>docs/TUTORIAL.md</code> of this release.</p></header>
+<details class="toc"><summary>On this page</summary><ul><li class="h2"><a href="#before-you-start">Before you start</a></li><li class="h2"><a href="#1-install-foreman">1. Install foreman</a></li><li class="h2"><a href="#2-look-at-the-toy-repository">2. Look at the toy repository</a></li><li class="h2"><a href="#3-look-at-the-demo-lane">3. Look at the demo lane</a></li><li class="h2"><a href="#4-open-the-brainer">4. Open the brainer</a></li><li class="h2"><a href="#5-see-the-dispatch-first">5. See the dispatch first</a></li><li class="h2"><a href="#6-launch-it">6. Launch it</a></li><li class="h2"><a href="#7-watch-it-work">7. Watch it work</a></li><li class="h2"><a href="#8-read-the-report">8. Read the report</a></li><li class="h2"><a href="#9-the-review">9. The review</a></li><li class="h2"><a href="#10-close-it">10. Close it</a></li><li class="h2"><a href="#11-merge-and-clean-up">11. Merge and clean up</a></li><li class="h2"><a href="#what-you-did">What you did</a></li><li class="h2"><a href="#next">Next</a></li></ul></details>
+<article>
+<p>In about 15 minutes you will have installed foreman, sent one task to an executor, read its report, had the result reviewed and merged it, all on a toy repository. Nothing touches a real one. Every command below is the command you type, one path from start to finish, with no options to choose. Each section ends with what you should see.</p>
+<h2 id="before-you-start">Before you start</h2>
+<p>You need, in short: macOS (or Linux, see <a href="known-limitations.html#l1-macos-and-linux-only">L1</a>), <code>git</code> with <code>user.name</code> and <code>user.email</code> set, <a href="https://herdr.dev">herdr</a> running, plus one supported agent of your choice (Claude Code, pi or Antigravity). The brainer runs on Claude Code today, so this tutorial uses it: install its herdr integration and finish its first run. <a href="install.html#prerequisites">INSTALL.md</a> lists each with its install command, and <code>./install.sh --brain ~/brain --check</code> names whatever is missing.</p>
+<p>Start <code>herdr</code> once in a terminal, and leave it running.</p>
+<h2 id="1-install-foreman">1. Install foreman</h2>
+<pre><code class="language-sh">brew install GenaroSalomone/tap/foreman
+foreman-setup init</code></pre>
+<p><code>foreman-setup init</code> checks what you have, then builds your <a href="concepts.html#brain">brain</a> at <code>~/brain</code> with one <a href="concepts.html#lane">lane</a> named <code>demo</code>, and ends with a dry-run dispatch. It asks before it installs or configures anything, and it never answers Claude Code's welcome or login for you: it names each of those and leaves them to you.</p>
+<p>On Linux, or to read the installer first, run it from a clone instead: <a href="install.html#quick-start-foreman-setup-init">INSTALL.md</a>.</p>
+<p>You should see seven numbered stages, each line marked <code>ok</code>, <code>WARN</code> or <code>PENDING</code>, and a last line starting with <code>Next:</code>. Do what each <code>yours:</code> line says, then run <code>foreman-setup init</code> again; a second run changes nothing and says so. If <code>hw</code> is not found afterwards, <code>~/.local/bin</code> is not on your <code>PATH</code>: <a href="install.html#localbin-on-your-path">INSTALL.md</a>.</p>
+<h2 id="2-look-at-the-toy-repository">2. Look at the toy repository</h2>
+<p><code>init</code> made a throwaway repository at <code>~/code/toy</code>, with a one-line README and one commit. It is what the demo lane works on.</p>
+<pre><code class="language-sh">git -C ~/code/toy log --oneline
+cat ~/code/toy/README.md</code></pre>
+<p>You should see one commit, <code>init</code>, and the line <code>toy: a throwaway repository for trying foreman.</code></p>
+<h2 id="3-look-at-the-demo-lane">3. Look at the demo lane</h2>
+<p><code>init</code> also copied a sample <a href="concepts.html#brief">brief</a> into the lane. A brief is the only thing an <a href="concepts.html#executor">executor</a> is given.</p>
+<pre><code class="language-sh">cat ~/brain/demo/briefs/hello.md</code></pre>
+<p>You should see a brief with the headings Goal, Limits and Verification. It asks the executor to add a file <code>HELLO.md</code> to the repository, and its Verification is <code>test -s HELLO.md</code>: the file must exist and not be empty.</p>
+<h2 id="4-open-the-brainer">4. Open the brainer</h2>
+<pre><code class="language-sh">brain demo</code></pre>
+<p>This opens a herdr pane with the demo lane's <a href="concepts.html#brainer">brainer</a>: the planner of the lane, a Claude Code session that can read <code>~/code/toy</code> and cannot write to it. If <code>brain</code> refuses with <code>server_not_running</code>, start <code>herdr</code> once in a terminal and run it again.</p>
+<p>You should see Claude Code, with a cockpit panel above its prompt. The cockpit shows one card per executor, so with no task running it has none (<a href="reference.html#the-cockpit">REFERENCE.md</a>). The next commands are typed in this pane, with a <code>!</code> in front of each, or you can ask the brainer to run them.</p>
+<h2 id="5-see-the-dispatch-first">5. See the dispatch first</h2>
+<pre><code class="language-sh">hw demo hello --brief ~/brain/demo/briefs/hello.md --dry-run</code></pre>
+<p>A dry run prints the whole <a href="concepts.html#dispatch">dispatch</a> and creates nothing (<code>--dry-run=full</code> prints the whole manifest). You should see lines like these (the run id and your paths will differ):</p>
+<pre><code class="language-text">0/3  dispatch (dry run)
+  dispatch demo:hello  run=20261128-220741-73288
+    agent       claude  (lane default for demo)
+    model=sonnet  (default; kind build)
+    effort=&lt;agent default&gt;  (default; the vendor's own)
+    account     default  (lane default for demo)
+    worktree    ~/work/demo/hello  (new, own branch off main)
+    base        main  (lane default)
+    verify      test -s HELLO.md
+  · route FROZEN as fresh for the next 3600 s: a reusable pane appearing before you launch makes the launch refuse (--fresh binds it)
+  ✓ dry run — nothing created, no agent started (except the route forecast named above). --dry-run=full prints the whole manifest</code></pre>
+<p>Read three lines. <code>worktree</code> says the executor works in <code>~/work/demo/hello</code>, a <a href="concepts.html#worktree">worktree</a> of its own on a new branch, outside <code>~/code/toy</code>. <code>verify</code> is the command <code>hw done</code> will run for you. There is no <code>invoker</code> line because there is nothing to warn about: run from the brainer's pane, the report has an address (<code>--dry-run=full</code> prints it). From an ordinary terminal the dry run adds <code>invoker     UNRESOLVED — ask-invoker and done-invoker will refuse, so this executor could not report back</code>, and a launch would refuse. Warnings above the dispatch say the brief declares no <code>model:</code> or <code>effort:</code>: fine for a demo.</p>
+<h2 id="6-launch-it">6. Launch it</h2>
+<pre><code class="language-sh">hw demo hello --brief ~/brain/demo/briefs/hello.md</code></pre>
+<p>You should see a new herdr tab open for the executor, and <code>hw</code> print its four stages (<code>1/4 worktree</code> to <code>4/4 agent</code>) and return once the brief is in the executor's conversation: its line <code>✓ brief IN THE CONVERSATION</code> says so. The executor is now working on branch <code>task/hello</code>. The warnings under <code>4/4 agent</code> (engram not registered, readiness unestablished, the model alias not pinned) are expected on a fresh install.</p>
+<h2 id="7-watch-it-work">7. Watch it work</h2>
+<pre><code class="language-sh">hw status</code></pre>
+<p>You should see the task <code>demo:hello</code> listed under <code>tasks</code>, with its state (<code>working</code> while it builds, <code>reported-done</code> once it has reported) and its pane id, such as <code>claude working in w1:p6</code>. A task this small can finish before you type the command. The brainer's cockpit gains a row for it: <code>1 executor</code>, and a <code>report demo:hello: …</code> line once it reports. You do not wait on it: the report arrives on its own.</p>
+<h2 id="8-read-the-report">8. Read the report</h2>
+<p>When the executor finishes, its <a href="concepts.html#report">report</a> arrives in the brainer's session as a message, naming its commit. There is no polling. To see what the run measured next to what you dispatched:</p>
+<pre><code class="language-sh">hw receipt demo hello</code></pre>
+<p>You should see the model, the account and the review tier among other measured values. Check the work itself too: <code>git -C ~/code/toy log --oneline task/hello</code> shows its commit, and <code>git -C ~/code/toy show task/hello:HELLO.md</code> prints the file.</p>
+<h2 id="9-the-review">9. The review</h2>
+<p><code>hello.md</code> is a <code>kind: build</code> brief, so it owes an independent <a href="concepts.html#review">review</a>, and you do not have to start it: when the executor reports, <code>done-invoker</code> opens the reviewer by itself. The report says so in its last line (<code>review: done-invoker dispatches it right after this report (reviewer hello-review-&lt;sha&gt;)</code>). See what it started:</p>
+<pre><code class="language-sh">hw review demo hello --dry-run</code></pre>
+<p>You should see the build's head, <code>review tier  S</code> (<code>HELLO.md</code> is one line of code, not under <code>docs/</code>, so the <a href="concepts.html#review-tier">review tier</a> is <code>S</code>), <code>pieces       none</code> and a <code>plugins</code> line saying the optional review plugins are not installed and that this review tier reviews without them. The last line says <code>demo:hello-review-&lt;sha&gt; already owns the review of demo:hello</code>: this call dispatches nothing, and <code>hw review demo hello</code> without <code>--dry-run</code> says the same. That one is for when the report says no reviewer opened and <code>hw status</code> shows none after a few minutes.</p>
+<p>A fresh reviewer is working in a tab of its own on the build's head. Its report arrives in the brainer's session as the reviewer's own summary, in free words: it says <code>approve</code> or <code>changes-needed</code> and what it found, and its wording changes from run to run. The <a href="concepts.html#verdict">verdict</a> itself is the fixed first line of the reviewer's <code>review.md</code>: <code>verdict: approve  head: &lt;sha&gt;</code> or <code>verdict: changes-needed  head: &lt;sha&gt;</code>, which is what <code>hw done</code> reads. No review plugin is needed for this; <a href="install.html#review-plugins">INSTALL.md</a> says how to add them.</p>
+<h2 id="10-close-it">10. Close it</h2>
+<pre><code class="language-sh">hw done demo hello</code></pre>
+<p><code>hw done</code> runs the brief's Verification (<code>✓ VERIFIED  exit 0  test -s HELLO.md</code>), closes the executor's tab and, for an approved review at the branch head, prints <code>Merge it:</code> with the git commands (<code>cd</code>, <code>git checkout main</code>, <code>git merge --no-ff task/hello</code>), then <code>review: approved at &lt;sha&gt;</code>. Merging is yours, never foreman's.</p>
+<h2 id="11-merge-and-clean-up">11. Merge and clean up</h2>
+<pre><code class="language-sh">git -C ~/code/toy merge task/hello
+hw reap demo --apply</code></pre>
+<p>This is the plain <code>git merge</code>, not the <code>--no-ff</code> that <code>hw done</code> printed: <code>main</code> has not moved since the branch started, so it fast-forwards and git prints <code>Fast-forward</code> and <code>HELLO.md | 1 +</code> and makes no merge commit (with <code>--no-ff</code> git would open an editor for a merge commit message first). Then <a href="concepts.html#reap"><code>hw reap</code></a> removes what the task left: the worktree and the branch of the build and of its reviewer (and their database, on a lane that has one), keeping each one's <code>.artifacts</code> in an <code>archive/</code> folder beside the work folder, and only because the merge makes that provably safe. <code>hw reap demo</code> without <code>--apply</code> lists what it would remove first, and ends <code>2 safe to remove, 0 kept</code>.</p>
+<h2 id="what-you-did">What you did</h2>
+<p>You wrote nothing but one command per step, and you used the six words that the rest of the documentation builds on:</p>
+<ul><li>the <a href="concepts.html#brainer">brainer</a> planned, and could not write to the repository;</li><li>the <a href="concepts.html#executor">executor</a> built, from a <a href="concepts.html#brief">brief</a>;</li><li>in a <a href="concepts.html#worktree">worktree</a> of its own, so your checkout never changed until you chose;</li><li>an independent <a href="concepts.html#review">review</a> checked the build;</li><li>and the <a href="concepts.html#merge">merge</a> was yours.</li></ul>
+<h2 id="next">Next</h2>
+<ul><li>Write your own task: <a href="how-to.html#write-a-brief">HOW-TO.md</a>.</li><li>Point foreman at your own repository: <a href="how-to.html#add-a-lane">HOW-TO.md</a>.</li><li>Every command and flag: <a href="reference.html#commands">REFERENCE.md</a>.</li></ul>
+</article>
+</main>
+<footer class="wrap">
+  <span>foreman &middot; not related to Ruby&rsquo;s foreman</span>
+  <nav aria-label="Footer">
+    <a href="../index.html">Home</a> &middot; <a href="../faq.html">FAQ</a> &middot; <a href="../changelog.html">Changelog</a> &middot; <a href="https://github.com/GenaroSalomone/foreman">github.com/GenaroSalomone/foreman</a>
+  </nav>
+</footer>
+
+</body>
+</html>

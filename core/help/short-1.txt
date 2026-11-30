@@ -20,7 +20,6 @@ COMMANDS
     hw done <lane> <task>              close the task's tab once its report is
         hw done demo hello             accepted; removes no worktree, no branch
     hw review <lane> <task>            the independent review of a build's branch tip
-        hw review demo hello
     hw reap [<lane>] [--apply]         list merged worktrees and branches that are safe
         hw reap demo                   to remove; --apply removes them
     hw train add|push <lane> [<task>]  merge reported tasks into train-<lane>, run the
@@ -29,11 +28,12 @@ COMMANDS
 HELP TOPICS                            hw help <topic>
     dispatch     the launch form per lane, placement and isolation
     flags        every launch flag
-    commands     the other commands: reports, next, wait, preview, ruling, ...
+    commands     the other commands: reports, next, preview, ruling, ...
     exit-codes   what each exit status means
     recovery     revive, reap, sweep, worktrees
     advanced     what only some brains use: accounts, model floors, secrets, suites
     lanes        the fields of a lane in projects.json, and `brief_note`
+    internal     what hooks and tools call, not you: cockpit-state, output, stage, wait
     all          every topic, in one page
 
     -h, --help      this page            -V, --version   print the version

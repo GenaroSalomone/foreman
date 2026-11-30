@@ -21,7 +21,7 @@ type reviewDelta struct {
 	review     string // V's review.md, the reviewer's prior rows
 	kept       string // where a re-tasked reviewer finds it: the copy hw leaves beside the review.md its new review replaces
 	rtask      string // the task whose worktree holds V's reviewer ("" when only a prior_review names it)
-	t, tHow    string // the delta starts here: V, or the merge-tree of V and the base; how it was derived
+	tHow       string // how the delta start (V, or the merge-tree of V and the base) was derived
 }
 
 // reviewDeltaOf is T for a re-check of v..head: v itself when the head's merge-base with the base (mb) is already in v, else the tree
@@ -123,7 +123,7 @@ func (a *app) reviewDeltaPlan(p *reviewPlan, checkout, mm string) {
 		p.fullWhy = how
 		return
 	}
-	d.t, d.tHow = t, how
+	d.tHow = how
 	p.delta, p.from = &d, t
 }
 

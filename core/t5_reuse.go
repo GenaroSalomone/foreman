@@ -196,12 +196,6 @@ func (d *dsp) runEnvValue(rundir, key string) (string, bool) {
 	return v, ok
 }
 
-// runEnvValueQuiet is `_run_env_value … 2>/dev/null`.
-func (d *dsp) runEnvValueQuiet(rundir, key string) (string, bool) {
-	v, ok, _ := rtRunEnv(rundir, key)
-	return v, ok
-}
-
 // ── the chaining lease ──────────────────────────────────────────────────────
 
 // chainingLeaseField is `_chaining_lease_field`: sed -n "s/^<key>=//p" chaining-lease | tail -1.

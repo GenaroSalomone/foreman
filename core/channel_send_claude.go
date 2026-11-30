@@ -307,12 +307,6 @@ func (c *chanSend) routeClaude() {
 		c.setBudget(waitMS)
 	}
 	if rc := c.witnessWait(pane, waitMS, waitOK); rc != 0 {
-		switch rc {
-		case 6:
-			c.die(fmt.Sprintf("%s is WAITING FOR A PERSON: %s NOTHING was sent, so nothing was lost — and no sender-side move helps. A larger budget, --allow-turn-ended and a raw keystroke route all fail the same way: none of them answer a prompt. Answer it on that pane, then re-run this identical command.", desc, c.witnessDetail))
-		case 5:
-			c.die(fmt.Sprintf("%s is NOT going to become idle: %s NOTHING was sent, so nothing was lost — but do not retry with a larger budget, because the budget is not what is missing. Look at that pane and decide what it needs.%s", desc, c.witnessDetail, c.lastResort(pane)))
-		}
 		if rc != 2 {
 			c.die(fmt.Sprintf("could not wait on %s, the pane hosting claude session %s (herdr-rpc exit %d — see its message above). Nothing was sent.", pane, c.tgt, rc))
 		}
@@ -346,17 +340,25 @@ func (c *chanSend) routeClaude() {
 	cl.Stdout = &res
 	cl.Stderr = c.err
 	cl.Stdin = os.Stdin
-	if err := cl.Run(); err != nil {
-		c.die("Claude SendMessage sender failed")
+	// in flight before the sender exists (reset by csChildWait if it cannot start): only the receiver's transcript can say it did not land
+	clRC := c.csChildWait(cl, true)
+	c.mu.Lock()
+	started := c.sent == csInflight
+	c.mu.Unlock()
+	if !started {
+		c.die("the Claude SendMessage sender could not be started (exit " + strconv.Itoa(clRC) + "), so NOTHING was sent. Retry is free.")
 	}
 	result := bashSub(res.String())
-	// THE MODEL'S WORD IS NOT THE RECEIPT.
+	// THE MODEL'S WORD IS NOT THE RECEIPT, in either direction: only an explicit CHANNEL_FAILED is "nothing sent"; a failed run or
+	// any other output may still have sent it, so the transcript decides (exit 5 when it shows nothing).
 	switch result {
-	case "CHANNEL_SENT":
 	case "CHANNEL_FAILED":
+		c.setSent(csNotSent)
 		c.die(fmt.Sprintf("the Claude SendMessage sender reported the tool call FAILED (CHANNEL_FAILED) for claude session %s. Nothing was delivered.", c.tgt))
 	default:
-		c.die("Claude SendMessage was not acknowledged: " + result)
+		if clRC != 0 || result != "CHANNEL_SENT" {
+			c.printf("channel-send: the Claude SendMessage sender did not end cleanly (exit %d, output %q): the transcript below decides whether the message landed.\n", clRC, result)
+		}
 	}
 	landMS := c.env("HW_CLAUDE_LAND_MS", "20000")
 	land := exec.Command("python3", c.binDir+"/claude-delivery-receipt.py")
@@ -365,9 +367,10 @@ func (c *chanSend) routeClaude() {
 	land.Stdout = &lout
 	land.Stderr = c.err
 	if err := land.Run(); err != nil {
-		c.printf("channel-send: the Claude SendMessage sender printed CHANNEL_SENT, but the payload bytes did NOT appear in receiver session %s's own transcript within %sms.\n", c.tgt, landMS)
+		c.printf("channel-send: the Claude SendMessage sender's own report is not a receipt, and the payload bytes did NOT appear in receiver session %s's own transcript within %sms.\n", c.tgt, landMS)
 		c.printf("channel-send: that string is a language model reporting on itself; the transcript is the receiver reporting on itself, and only the second is a receipt. This is exit 5, NOT exit 1 — the message MAY be in the receiver. Do not blind-retry; read the receiving pane first. If the transcript is merely slower than the budget, raise it: HW_CLAUDE_LAND_MS=60000 channel-send ...\n")
 		c.exit(5)
 	}
+	c.setSent(csSent)
 	c.printf("channel-send: delivery PROVEN in receiver session %s's own transcript (%s)\n", c.tgt, bashSub(lout.String()))
 }

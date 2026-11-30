@@ -31,8 +31,8 @@ set -euo pipefail
 
 # ── the Go implementation: hw-core (core/wrappers_brain_archive.go)
 # 0.7.0 removed the bash body: this file keeps the name (the interface, setup/release-standard.md «Versioning») and execs
-# `hw-core brain-archive` with the same argv, stdin and environment. A HW_IMPL_BRAIN_ARCHIVE or `brain-archive=bash` word is retired: bin/impl-retired.sh says so
-# once and Go runs. hw-core is HW_CORE (a seam of the suite, never rebuilt), else beside this file, else core/dist/<os>-<arch>/
+# `hw-core brain-archive` with the same argv, stdin and environment.
+# hw-core is HW_CORE (a seam of the suite, never rebuilt), else beside this file, else core/dist/<os>-<arch>/
 # (setup/build-core builds it); one not built or older than core/'s sources is rebuilt by bin/core-rebuild when a toolchain is on PATH.
 set -euo pipefail
 _t_src="${BASH_SOURCE[0]}"
@@ -42,7 +42,6 @@ while [ -L "$_t_src" ]; do
   case "$_t_src" in /*) ;; *) _t_src="$_t_dir/$_t_src" ;; esac
 done
 _t_bin="$(cd -P "$(dirname "$_t_src")" 2>/dev/null && pwd)"
-[ ! -r "$_t_bin/impl-retired.sh" ] || { . "$_t_bin/impl-retired.sh"; impl_retired_warn brain-archive; }
 _t_core=""
 if [ -n "${HW_CORE:-}" ]; then
   [ ! -x "$HW_CORE" ] || _t_core="$HW_CORE"

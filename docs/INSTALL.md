@@ -1,8 +1,10 @@
 # Installing a brain of your own
 
-One command builds a brain for your own project: a brainer that plans and
+One command builds a brain for your own repositories: a brainer that plans and
 cannot write into your repository, and `hw`, which gives each task its own
 executor in its own worktree that reports back with `done-invoker`.
+
+This page is installation only. To run your first task, follow [TUTORIAL.md](TUTORIAL.md); to do something with foreman afterwards, [HOW-TO.md](HOW-TO.md).
 
 ## Prerequisites
 
@@ -16,18 +18,17 @@ lines for your shell profile: add them and open a new terminal.
 ```
 
 - macOS, or Linux (Debian/Ubuntu-class, bash 5; Linux works, not verified per release, see
-  `KNOWN-LIMITATIONS.md` L1). Windows was removed in 0.7.0 (see [Windows](#windows) below).
+  `KNOWN-LIMITATIONS.md` L1). Windows is not supported.
 - `git` with `user.name` and `user.email` set (a dispatch commits as you; an unset identity can fail it), `python3`, which on macOS comes with git's Command Line Tools (the pi executor's adapter runs its write guard with `/usr/bin/python3`, an absolute path so a `PATH` entry cannot stand in for it: without one there, every pi tool call is refused).
   On Linux, also Node 22.7 or newer (the pi executor's adapter, `setup/pi/hw-executor.ts`, and the guard's conformance drivers run on it; the guard's decision itself is Python).
-- [herdr](https://herdr.dev), running, with its Claude Code integration:
-  `herdr integration install claude`
-- [Claude Code](https://claude.com/claude-code), with its first run finished (below)
-- recommended: `engram` (memory, see [Memory](#memory-engram-is-recommended)); optional: `fzf` (the picker behind a bare `hw`)
-- `hw-core`, the Go binary that runs `hw`, `brain`, `channel-send` and the invokers (see [The Go core and the way back](#the-go-core-and-the-way-back)),
+- [herdr](https://herdr.dev), running.
+- one supported agent of your choice: [Claude Code](https://claude.com/claude-code), [pi](https://github.com/earendil-works/pi) or the Antigravity CLI (`agy`). foreman needs herdr and git, plus one supported agent of your choice (Claude Code, pi or Antigravity). The brainer runs on Claude Code today. With Claude Code, with it, herdr needs its integration (`herdr integration install claude`) and its first run finished (below). `--check` passes when at least one of the three is on PATH and says which it found.
+- recommended: `engram` (memory, see [Memory](#memory-engram)); optional: `fzf` (the picker behind a bare `hw`)
+- `hw-core`, the Go binary that runs `hw`, `brain`, `channel-send` and the invokers (see [What it installs](#what-it-installs)),
   comes prebuilt with a release (Homebrew, `curl | bash`, `upgrade`): no Go needed. [Go](https://go.dev/dl) 1.22 or newer
   only for a source checkout that carries no prebuilt for your system
 - optional: the Bitwarden CLI (`npm i -g @bitwarden/cli`), only for a brief that declares `secrets:`
-  (see [Secrets](#secrets-bitwarden))
+  (see [Bitwarden](#bitwarden))
 
 Every version floor above (herdr, Claude Code, Node and engram)
 is one row of `lib/hw/deps.conf`. `--check` prints each installed version against its floor and
@@ -40,6 +41,31 @@ writes nothing. It names anything missing with its install command, then lists
 the fixes in the order they must be done (tools, Claude Code's first run,
 herdr's integrations, engram, a lane) and ends with one line, `Next step: …`.
 Run it again after each fix.
+
+## Quick start: `foreman-setup init`
+
+One command takes a fresh install to a first dispatch:
+
+```sh
+foreman-setup init             # from a checkout: ./install.sh init
+foreman-setup init --dry-run   # prints the plan and changes nothing
+foreman-setup init --yes       # answers its questions yes
+```
+
+It checks `git`, `python3`, `herdr` and `claude`: a missing
+one is named with its install command. With Homebrew on PATH `init` then asks
+whether to install what Homebrew carries (`--with-recommended`, below; `--yes`
+answers yes) and checks again in the same run, so a machine without `claude` needs
+one `init`, not `init`, `--with-recommended`, `init`. Without that answer, or if
+something is still missing, it stops having written nothing and prints one line to
+copy: `foreman-setup --with-recommended && foreman-setup init`. It then offers herdr's
+Claude integration and `engram setup claude-code` (it asks first, and `--yes` answers
+for you), builds `~/brain` with a `demo` lane over a toy repository at `~/code/toy`
+(`--lane NAME --repo PATH` for your own), copies a sample brief to
+`~/brain/demo/briefs/hello.md` and ends with `hw demo hello … --dry-run`. Claude
+Code's first run and your PATH stay yours: `init` names them. A source checkout with no prebuilt `hw-core` and no Go toolchain
+(1.22 or newer) refuses before writing anything, naming https://go.dev/dl. A second run changes
+nothing and says so. `--brain DIR` and `--bin-dir DIR` move what it writes.
 
 ## Installing the dependencies: `--with-recommended`
 
@@ -124,72 +150,6 @@ fails. The installer warns and `--check` lists the fix: add
 `export PATH="$HOME/.local/bin:$PATH"` to your shell profile, open a new
 terminal and restart herdr, so its panes inherit it.
 
-## Memory (engram) is recommended
-
-engram is recommended, not required, and becomes mandatory only per task: when
-`hw` registered an engram session for an executor (receipt `engram_session` is
-an `hw-…` id), `done-invoker` refuses a completion that names no stored
-observation as `#<id>`. With no registered session, or with `--blocked`, it
-asks for none. Without engram the harness runs and each
-report still reaches the brainer's session, but nothing is saved to memory:
-later sessions start cold. For reports to reach memory, Claude Code needs an
-`engram` server (`brew install gentleman-programming/tap/engram`, or engram's
-[installation guide](https://github.com/Gentleman-Programming/engram/blob/main/docs/INSTALLATION.md)).
-The installer checks for one (a `mcpServers.engram` entry or an enabled engram
-plugin) and, when it is missing, prints:
-
-```sh
-engram setup claude-code
-```
-
-engram asks `Add to allowlist? (y/N)`: answer `y`. It lists only engram's own
-memory tools in Claude Code's permissions, so saving to memory never stops to ask.
-
-`brain` also needs `engram serve` running (`127.0.0.1:7437`) to register its memory session; without it
-it warns `engram session NOT registered`. Nothing in this release starts it after a reboot: on macOS a user
-LaunchAgent with `RunAtLoad` does it, and it should start `engram serve` only when
-`curl -fsS http://127.0.0.1:7437/health` does not answer (a second serve on the same store is what that check
-avoids), without `KeepAlive`, its output in `~/.cache/hw/engram-serve.log`. You write and load that one yourself
-(`launchctl bootstrap gui/$(id -u) <plist>`).
-
-It does not run that itself. That command writes your Claude Code config by
-engram's own rules, which falls outside what this installer says it writes,
-and it would add a second registration where the plugin already provides one.
-
-### Keeping the memory honest: `memory-retro`
-
-`hw status` audits the brainer's memory (read-only) and prints one line only when
-it has drifted: a memory with no `type:`, a `project` memory past its `expires:`
-date, a memory that repeats a ruling, or engram holding many pending conflicts or
-reports saved without a `topic_key`. The judgment that line asks for is a skill,
-`_skills/memory-retro/SKILL.md`: copy that directory into your brain's
-`.claude/skills/` and ask the brainer for a memory retro.
-
-## Quick start: `foreman-setup init`
-
-One command takes a fresh install to a first dispatch:
-
-```sh
-foreman-setup init             # from a checkout: ./install.sh init
-foreman-setup init --dry-run   # prints the plan and changes nothing
-foreman-setup init --yes       # answers its questions yes
-```
-
-It checks `git`, `python3`, `herdr` and `claude`: a missing
-one is named with its install command. With Homebrew on PATH `init` then asks
-whether to install what Homebrew carries (`--with-recommended`, above; `--yes`
-answers yes) and checks again in the same run, so a machine without `claude` needs
-one `init`, not `init`, `--with-recommended`, `init`. Without that answer, or if
-something is still missing, it stops having written nothing and prints one line to
-copy: `foreman-setup --with-recommended && foreman-setup init`. It then offers herdr's
-Claude integration and `engram setup claude-code` (it asks first, and `--yes` answers
-for you), builds `~/brain` with a `demo` lane over a toy repository at `~/code/toy`
-(`--lane NAME --repo PATH` for your own), copies a sample brief to
-`~/brain/demo/briefs/hello.md` and ends with `hw demo hello … --dry-run`. Claude
-Code's first run and your PATH stay yours: `init` names them. A source checkout with no prebuilt `hw-core` and no Go toolchain
-(1.22 or newer) refuses before writing anything, naming https://go.dev/dl. A second run changes
-nothing and says so. `--brain DIR` and `--bin-dir DIR` move what it writes.
-
 ## The command
 
 On macOS, the Homebrew formula is the shortest way. It installs foreman
@@ -201,29 +161,9 @@ brew install GenaroSalomone/tap/foreman
 foreman-setup --brain ~/brain --lane myapp --repo ~/code/myapp
 ```
 
-The brain keeps its own copy of the mechanism. To refresh it, run
-`foreman-setup upgrade --brain ~/brain`: it takes the newest release (`brew upgrade
-foreman`), reinstalls with the flags recorded in `~/brain/.foreman/install.json`,
-runs `--check` and prints the release's "In short". `--to VERSION` installs that
-one (the way back) and `--dry-run` changes nothing. Claude Code is a
-cask, so the formula cannot depend on it: `foreman-setup --with-recommended`
+Claude Code is a cask, so the formula cannot depend on it: `foreman-setup --with-recommended`
 installs it (above). Nothing is installed unless you ask for it with that flag, and
 `foreman-setup --with-recommended --check` prints the commands without running them.
-
-From `1.0.0-rc.1` the project, the repository and the formula are `foreman` (they were
-`foreman-sh`); the command is still `foreman-setup`, because homebrew-core has its own
-`foreman` formula and this one links no `foreman` executable. An install made by 0.9.x
-upgrades with `foreman-setup upgrade --brain ~/brain`, and the `FOREMAN_SH_*` variables
-are now `FOREMAN_*` (the three a 0.9.x installer hands to the new one are still read).
-The formula also links `foreman-sh`, only so that a 0.9.x install's own `foreman-sh upgrade`
-completes; it is deprecated, like the name.
-The [1.0 promise](REFERENCE.md#what-10-promises) covers this install.
-
-`upgrade` reads what a lane declares from `projects.json`, so your hand edits there
-win. `hw status` tells you when a newer release exists (once a day, silent offline).
-A brain installed before `upgrade` existed has no record of its flags: run your install
-command once more, and `upgrade` works from then on. Without Homebrew, pipe it:
-`curl -fsSL … | bash -s -- upgrade --brain ~/brain`.
 
 The installer never writes inside your repositories and never reads a credential.
 
@@ -241,25 +181,8 @@ Or from a checkout, as the README's Quickstart shows:
 ./install.sh --brain ~/brain --lane myapp --repo ~/code/myapp
 ```
 
-Run it again with another `--lane`/`--repo` to add a project. Running the same
+Run it again with another `--lane`/`--repo` to add a lane. Running the same
 command twice changes nothing.
-
-Then:
-
-```sh
-brain myapp                                   # open the brainer
-$EDITOR ~/brain/myapp/briefs/first-task.md    # write a brief
-hw myapp first-task --brief ~/brain/myapp/briefs/first-task.md --no-report --dry-run
-hw myapp first-task --brief ~/brain/myapp/briefs/first-task.md
-```
-
-`brain` needs herdr's server up: start `herdr` once in a terminal first (measured on a
-clean VM with the headless `herdr server`; without one, `brain` refuses with
-`server_not_running`, naming `herdr`).
-
-The dry run carries `--no-report` because, outside a herdr pane that `brain` opened, `hw`
-exits 1 with `HW_INVOKER_PANE UNRESOLVED` (an executor launched there could not report
-back). The launch line has none: run it from the brainer.
 
 ## What it asks
 
@@ -269,7 +192,7 @@ generic. Each shows its default, and Enter keeps it:
 | Option | Asked as | Where it lands | Default |
 |---|---|---|---|
 | `--operator NAME` | your name, as `hw`'s messages say it | `projects.json` `operator` | "the operator" |
-| `--min-model haiku\|sonnet\|opus\|none` | lowest Claude tier its executors may run without `--below-floor-why` | the lane's `model_floor` | none |
+| `--min-model haiku\|sonnet\|opus\|none` | lowest Claude model tier its executors may run without `--below-floor-why` | the lane's `model_floor` | none |
 | `--requested-by required\|warn\|none` | whether every brief must cite the request it answers (`requested_by:`) | the lane's `requested_by` | none |
 
 Give an option and it is not asked. Without a terminal (a script, CI, a pipe)
@@ -311,208 +234,45 @@ checked before anything is written. A file or directory of yours under one of
 those names, or a link that points elsewhere, stops the run naming the path,
 and so does a `--bin-dir` that cannot be a directory. Nothing is overwritten.
 
-## Reopening brainers
+## Optional pieces
 
-A brainer already open without the cockpit mod picks it up without losing its
-conversation: `brain relaunch --all` (or `brain relaunch <lane>…`, `--dry-run` to
-preview) relaunches each idle Claude Code brainer in its own pane, resuming its
-own session and its own account (`CLAUDE_CONFIG_DIR`); a working pane is skipped
-and named, and a pane whose agent was stopped but did not come back is reported
-`FAILED` with a non-zero exit. `brain <lane> --resume <id>` is the single-lane
-form (exit 75 when it did not start). After a reboot of a machine that runs the herdr app,
-`brain restore` resumes every lane's last conversation into its `brain-<lane>` terminal in one
-command (`--dry-run` to preview). Nobody has to type it: the cockpit mod runs `brain restore --on-start`
-every time the app starts (macOS relaunches the app at login after a reboot; after a quit the core and its
-programs keep running). `--on-start` detaches at once and restores once per core holder (`hc server status`:
-`holder.instance`), under a lock, only lanes whose `brain-<lane>` terminal the core kept, and writes what it
-did to `~/.cache/hw/brain-restore.log`; a second start with the same holder does nothing. A lane's last
-conversation is the newest transcript under its own project directory or under the old directories its
-`brain_aliases` name (a renamed lane keeps its transcripts under `-brain-<old name>`). The setup lane is
-restored last, and the terminal restore itself runs in, when it holds only a shell, is replaced last by a
-detached `brain <lane> --resume` (a child of the terminal it replaces would die with it). With the herdr server off, `brain <lane> --resume <id>`,
-`brain relaunch` and `hw status` use the app's core instead of refusing. A pane is matched to its lane by directory
-identity, under the lane's canonical name in `projects.json`: a pane standing in an
-alias path (a symlink to the lane directory) or in a symlink to the lane is that lane.
-Executors are not relaunched.
+None of these is needed to dispatch a task. Each is one install step.
 
-The cockpit mod needs Claude Code 2.1.289 or newer: below that, `brain` prints
-`cockpit needs claude >= 2.1.289` and opens without it. To open a brainer without
-it on purpose, set `FOREMAN_COCKPIT=0` or pass `brain <lane> --no-cockpit`. What
-it shows is in [REFERENCE.md](REFERENCE.md#the-cockpit).
+### Memory (engram)
 
-## Frameworks and `review:`
+engram is recommended, not required, and becomes mandatory only per task: when
+`hw` registered an engram session for an executor (receipt `engram_session` is
+an `hw-…` id), `done-invoker` refuses a completion that names no stored
+observation as `#<id>`. With no registered session, or with `--blocked`, it
+asks for none. Without engram foreman runs and each
+report still reaches the brainer's session, but nothing is saved to memory:
+later sessions start cold. For reports to reach memory, Claude Code needs an
+`engram` server (`brew install gentleman-programming/tap/engram`, or engram's
+[installation guide](https://github.com/Gentleman-Programming/engram/blob/main/docs/INSTALLATION.md)).
+The installer checks for one (a `mcpServers.engram` entry or an enabled engram
+plugin) and, when it is missing, prints:
 
-A dispatch runs outside any framework and needs nothing. `hw gentle-home` no longer exists; and the
-`sdd_modes` lane field is not a field any more, so a `projects.json` that still
-carries it fails to load (`unknown lane field(s)`): delete the key. A
-`review: rdd` brief warns and runs `judgment-day`. What a task closes with is the brief's
-`review:` (below); a build owes the independent review whatever it says, unless `review: none` carries a `review-skip:` line.
-
-## Dispatching: briefs, the ledger and `hw preflight`
-
-`hw <lane> <task>` reads the brief at `~/brain/<lane>/briefs/<task>.md`, or the
-one `--brief` names. With neither it stops, naming the path it looked for and
-the nearest brief names; `--no-brief` launches without a contract on purpose,
-and warns that the executor has no verification. For a brief under
-`~/brain/<lane>/briefs/`, `hw` commits it at dispatch when the brain is a git repository on `main` (the
-installer does not make it one) and the brief is untracked or changed; on another
-branch it warns and leaves it. Each real
-dispatch also appends a line to the ledger, which `hw ledger` reads (see the
-table below). A bare `hw` opens an `fzf` picker over every lane's briefs.
-
-`hw preflight --json -- <hw arguments>` prints what `hw` would warn or refuse
-about a dispatch you have not run, as `{"level":"ok|warn|block","rules":[…]}`.
-It is read-only and exits 0 whatever the level (a malformed call exits 1).
-
-### Plugins for one executor: `plugins:`
-
-A brief can ask for third-party code-quality plugins with `plugins: [thermo, ponytail, pstack]`
-in its frontmatter. `hw` loads them into **that executor only**: a Claude Code executor gets one
-`--plugin-dir` per plugin (that session; the plugins' hooks run natively in it), a pi executor one
-`-e <plugin dir>` per plugin (that run: skills and extension; a plugin whose skill an earlier one already ships is handed
-as a per-run mirror of itself with that skill left out, since pi keeps the first copy and warns about the second). Nothing is installed globally; what a hook writes goes to `$HW_ARTIFACTS/plugin-state`,
-never to `~/.claude` or `~/.pi`; the receipt of the run records the field.
-
-When a brief closes with these plugins' reviews (`review:`, below), each plugin has one focus and every piece runs once:
-`thermo` — maintainability (`thermo-nuclear-code-quality-review`); `ponytail` — senior review: correct, safe, load,
-tested, fast, lean (`ponytail-review`); `pstack` — the diff's security and correctness (`thermo-nuclear-review`), what
-breaks outside the diff, proved by running code (`blast-radius`), needless comments and workaround code (the
-`comment-sicko` agent) and maintainability (`thermo-nuclear-code-quality-review`). A piece two plugins carry runs once,
-from the first plugin declared: `[thermo, pstack]` runs thermo's code-quality review and pstack's other three.
-
-**Installing them is an optional step, off by default.** The plugins are pinned copies (the upstream sha, a sha256
-manifest and the license are in each, checked offline). Installing them only copies them, after checking
-every file against its manifest, into `<brain>/plugins/`, where a brief that declares `plugins:` can
-find them; nothing is written to `~/.claude` or `~/.pi` and nothing becomes active by itself. Without
-the step, a brief with `plugins:` is refused before anything is built, and the refusal names the
-command that installs them and lists what is installed.
-
-```bash
-./install.sh --brain ~/brain --with-review-plugins         # a new or existing brain (also: init --with-review-plugins)
-./install.sh --brain ~/brain --check                       # says whether they are installed ("Review plugins (optional)")
+```sh
+engram setup claude-code
 ```
 
-`upgrade` replays the flag once it was used. Their hooks are **not** vendored, so none runs. **The
-export does not ship the copies**, so there `--with-review-plugins` refuses; to use the field in your
-own brain, put a plugin at `<brain>/plugins/<name>/` with a `.claude-plugin/plugin.json` and its
-skills. A re-task with `hw next` cannot add plugins to a live executor.
+engram asks `Add to allowlist? (y/N)`: answer `y`. It lists only engram's own
+memory tools in Claude Code's permissions, so saving to memory never stops to ask.
 
-## What it installs
+`brain` also needs `engram serve` running (`127.0.0.1:7437`) to register its memory session; without it
+it warns `engram session NOT registered`. Nothing in this release starts it after a reboot: on macOS a user
+LaunchAgent with `RunAtLoad` does it, and it should start `engram serve` only when
+`curl -fsS http://127.0.0.1:7437/health` does not answer (a second serve on the same store is what that check
+avoids), without `KeepAlive`, its output in `~/.cache/hw/engram-serve.log`. You write and load that one yourself
+(`launchctl bootstrap gui/$(id -u) <plist>`).
 
-| Where | What |
-|---|---|
-| `~/brain/bin`, `lib/hw`, `layouts`, `lanes/git-worktree.sh`, `setup/guards`, `cockpit` | the mechanism, copied from this checkout; refreshed on every run. `bin/hw` loads its modules from `lib/hw` (`reap`, `status`, `done`, `next`, `ledger`) and stops naming one that is missing |
-| `~/brain/core/dist/<os>-<arch>/hw-core` | the Go binary that runs `hw`, `brain`, `channel-send` and the invokers, the release's prebuilt, or built from this checkout with Go 1.22 or newer (required: with neither the installer refuses; see [The Go core and the way back](#the-go-core-and-the-way-back)) |
-| `~/.config/hw/impl` | never written: Go needs no file (`$XDG_CONFIG_HOME` and `HW_IMPL_FILE` are honoured). An install that builds a core removes the byte-identical `default=bash` file an older `--no-core` install wrote; any other file is left as it is (a `bash` line in it is said once at run time, below) |
-| `~/brain/projects.json`, `guards.json` | your lanes and what the guards protect; created, then only added to |
-| `~/brain/<lane>/` | `CLAUDE.md`, `decisions.md`, `briefs/`, and `.claude/` with the read-only guard |
-| `~/work/<lane>/<task>` | each task's git worktree: beside the brain, never inside it (the brain guard would refuse every command an executor ran there), and outside your repo. Set by `"work"` in `projects.json` |
-| `~/.config/hw/permissions` | only with `--permissions` or an answer in a terminal: `ask` or `skip` (see Permissions above) |
-| `~/work/.hw-ledger/<lane>.jsonl` | the dispatch ledger `hw ledger` reads: one line per real dispatch (brief and its sha, run, account, model, effort, vendor, base, pane). Outside every worktree, so `hw reap` never removes it; `HW_LEDGER_DIR` moves it |
-| `~/brain/<lane>/briefs/archive/<yyyy-mm>/` | what `hw briefs archive --apply` moves a finished brief into, with a `MANIFEST.tsv` (path, blob, reason) that `hw briefs unarchive` reads. Inside the brain, committed; `hw <lane> <task>` refuses an archived task instead of launching it with no brief |
-| `~/archive/<lane>/<task>/` | what `hw reap --apply` and `hw done` keep of a merged task before removing its worktree: its `.artifacts`, `qa-report`, `test-results`, `playwright-report`, and a `pg_dump -Fc` of its database on a lane with `db.provisioned`. Beside `"work"`; `HW_ARCHIVE_ROOT` moves it |
-| `~/.local/bin` | links: `hw`, `brain`, `done-invoker`, `ask-invoker`, `channel-send` and `decisions` |
-| `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR`) | one Stop hook, merged; the previous file is kept as `settings.json.bak-brain-install` |
-| `~/.claude/skills/judgment-day/`, `~/.claude/agents/jd-*.md` | only with `--with-judgment-day` (see Judgment Day below) |
+It does not run that itself. That command writes your Claude Code config by
+engram's own rules, which falls outside what this installer says it writes,
+and it would add a second registration where the plugin already provides one.
 
-Nothing is written inside your repository. If something already exists and
-differs, like another brain's Stop hook, a lane with that name over a
-different repo, a foreign link in `~/.local/bin`, or a non-empty directory the
-installer did not make, it refuses and names it before writing anything.
+How to keep the memory honest: [HOW-TO.md](HOW-TO.md#keep-the-memory-honest).
 
-## The Go core and the way back
-
-`hw`, `brain`, `channel-send`, `ask-invoker` and `done-invoker` run in Go, with no
-switch: `hw-core` is a Go binary (built with `invokers`, its twin for the two
-invokers), and each of those commands hands its work to it. 0.5.0 made Go the default and
-kept bash one line away; 0.6.0 removed that bash. `hw-core` is required: a release carries it prebuilt, a source checkout
-without one builds it and refuses without Go, and a command with no `hw-core` stops, naming
-`setup/build-core --native`. `--agent pi` dispatches run in Go too. macOS and Linux only.
-
-- **Prebuilt.** Each release attaches `hw-core-<os>-<arch>.tar.gz` (hw-core, the invokers and their `SHA256SUMS`) for
-  darwin and linux, arm64 and amd64; the Homebrew formula has one resource per target and `curl | bash` and `upgrade` fetch
-  the one for this system, checking it against the release's `SHA256SUMS`. When `core/dist/<os>-<arch>/` holds a pair that
-  matches its `SHA256SUMS`, the installer installs it and needs no Go.
-- **What is built.** With no prebuilt, and a Go toolchain 1.22 or newer on PATH, the installer
-  builds `hw-core` with `setup/build-core --native` into
-  `~/brain/core/dist/<os>-<arch>/hw-core`, where the tools look for it. The build
-  is reproducible (the same bytes every run), so a second run writes nothing. No
-  switch file is written: Go is the default and needs none.
-- **The way back is 0.5.x.** There is no bash left to switch to for these five:
-  `foreman-setup upgrade --to 0.5.0 --brain <brain>` installs the release that has it.
-  A `HW_IMPL=bash` in a shell profile, or a `default=bash` or bare `bash` line in
-  `~/.config/hw/impl` (`$XDG_CONFIG_HOME` and `HW_IMPL_FILE` are honoured), is said once per
-  state ("bash was removed in 0.6.0; running Go — delete this line") and Go runs: it never
-  stops a command, because a hook calls `hw` every turn. A `hw-core` that is missing stops the
-  tool, naming `setup/build-core --native`. One older than the sources in `core/`
-  (a checkout you pulled) is rebuilt with `setup/build-core --native` the first time
-  a tool meets it, when Go is on PATH, and the fresh one runs; with no Go, or a
-  build that fails, the old one runs and one line says so, once per state of the
-  binary (a failed build is not tried again until the sources change).
-- **Without Go.** With no prebuilt for this system and no Go on PATH, or one older than 1.22, or a `go` that does not
-  answer `go version` (unreadable), the installer refuses, exit 1, **before writing
-  anything**, and names https://go.dev/dl; `--check` lists Go among the missing
-  prerequisites and writes nothing. `--no-core` is refused too (it was removed in
-  0.6.0; `FOREMAN_NO_CORE=1` remains only as the seam the test suite's own installs
-  use). A build that fails, or a Go that builds for another architecture than this
-  machine's, refuses as well and removes the `hw-core` an earlier install left, which
-  would run against this release's `bin/hw`. Install Go and run the installer again.
-- **Which one runs.** Go, with no switch. `hw shadow` (a 0.5.x diagnostic that ran both and
-  logged the differences) is gone: it says so and exits 64.
-- **The five small tools run Go, with no switch (0.7.0).** The Stop hook
-  (`bin/hw-stop-hook.sh`, still the registered script, which execs `hw-core stop-hook`),
-  `hw secret` and three wrappers — `browser-close`, `brain-archive` and `secret-unlock`
-  — are shims that exec
-  their `hw-core` verb. Their bash bodies are gone: a `HW_IMPL_<TOOL>=bash` or `<tool>=bash`
-  line is read only to say once that bash was removed, and Go runs. The way back for one of
-  them is `foreman-setup upgrade --to 0.6.3`.
-- **Lane hooks.** The export carries the builders of git-worktree lanes only; a lane
-  `build` hook of another name is refused before anything is created (`hw` has no bash left to source it
-  into); dispatch with `--worktree none` for a plain work directory.
-
-## Secrets (Bitwarden)
-
-A task that needs a credential names Bitwarden items in its brief
-(`secrets: [github-token, stripe-key.password]`, folder `agents`) instead of
-carrying a value. Before anything is built, `hw` checks that the vault is
-unlocked (a locked one gets one `secret-unlock --auto` try, which works only on
-macOS with the master password kept in the login Keychain) and that every item
-exists; a missing one refuses the dispatch by name. `--no-handle-check` skips
-the check and says so. The executor is told to reach a value only as
-
-```text
-hw secret run <item>[.<field>] --as VAR [--item <item> --as VAR …] -- <cmd…>
-```
-
-which puts it in `<cmd>`'s environment: never printed, never written to disk,
-never in `argv`. `hw secret check <item>…` says present or absent, and
-`hw secret status` says locked or unlocked.
-
-What you set up: the `bw` CLI, logged in once (`bw login`), and a vault folder
-named `agents` that holds only what an agent may use. Then, in a terminal and
-once a day, `secret-unlock` (the master password is asked by `bw`; the session
-token goes to `~/.cache/hw/bw-session`, mode 0600, for 12 hours by default, and
-`secret-unlock --lock` drops it). On macOS, `secret-unlock --setup` stores the
-master password in the login Keychain so a dispatch can unlock by itself;
-nothing else here reads it.
-
-What this release does **not** ship: the global guard that refuses an agent's
-own `bw get|unlock|export|list|serve`, and the job that runs `secret-unlock
---auto` on a schedule: you write that one yourself, and only on macOS, where
-`--auto` has a Keychain to read (launchd; elsewhere unlock with
-`secret-unlock` before the dispatch).
-Without the guard, `hw secret run` is the sanctioned path and nothing forces an
-agent onto it, and the session token opens the whole vault, not just the folder.
-The session token and the master password are readable by your own processes (`KNOWN-LIMITATIONS.md` L2).
-
-## Windows
-
-Removed in 0.7.0: the Windows code (the `_windows.go` build files, the Git Bash
-compatibility layer, and the Windows CI workflow) is gone.
-foreman runs on macOS and Linux only. WSL2 is a Linux, so the Linux path may
-work there, but it is not tested (see `KNOWN-LIMITATIONS.md`, L1).
-
-## Judgment Day (optional)
+### Judgment Day
 
 Nothing requires it, with one exception: a brief that declares `boundary:` is
 not accepted as done without an `APPROVED` design judgment, which needs this
@@ -542,39 +302,100 @@ written. `--check` says on one line whether Judgment Day is active, and with
 `--with-judgment-day` also reports any collision.
 
 Then ask a session for "judgment day" over a diff. The judges use engram to
-recall context when it is registered (see Memory above).
+recall context when it is registered (see [Memory](#memory-engram)).
 
-**Every build gets an independent review; the brief's `review:` says what that review adds**, in every lane and
-every lane. When a `kind: build` (or no kind) reports done, `hw review <lane> <task>` dispatches a fresh
-claude opus reviewer on the build's head, with the tier its size picks: no code-only line changed = none;
-1-400 lines = thermo and test-review; more = those plus `ponytail-review` and the two pstack principles
-(docs, decisions, briefs and changelog fragments do not count as code). Every `review:` value owes it (the key
-absent, `judgment-day`, `plugins`, a list, a bare `none`); the one opt-out is `review: none` with a
-`review-skip: <why>` line (a bare `none` still owes the review and warns for one release). `judgment-day`
-(or a list naming it) adds Judgment Day, run by the reviewer; a list's plugin items, or `plugins` (the
-brief's `plugins:` review pieces), join the reviewer's tier. The builder itself runs no Judgment Day: it closes
-with its own tests and, on claude, `/simplify`. `hw done` prints «Merge it» only for an approved review at the
-branch head, an opt-out, or a brainer's `--accept-review "<why>"`. A task of another kind (explore, audit,
-review, design) owes no review: with no `review:` key its close names none, and a declared `judgment-day` or
-`plugins` still orders that close. Any other value refuses the dispatch. The choice is printed in the dispatch
-manifest and recorded in the run's receipt.
+How a build's review works: [CONCEPTS.md](CONCEPTS.md#why-every-build-is-reviewed). How to ask for one: [HOW-TO.md](HOW-TO.md#review-a-build).
 
-## Limits, stated
+### Review plugins
 
-- **Claude Code executors.** pi is dispatched with `--agent pi`, not installed
-  by this script (`herdr integration install pi`).
-- **One brain per user.** The Stop hook in your Claude Code settings belongs to
-  one brain.
-- **A task's worktree is a plain `git worktree add`.** Ignored files like
-  `.env`, `.venv` or `node_modules` are not carried over. A repo that needs them
-  gets its own `lanes/<lane>.sh` that calls its own setup script.
-- **First-run screens are matched by their text.** The handling above was
-  tested against Claude Code 2.1.281's screens:
-  live for the welcome and for a brainer whose agent exited, and with a stub
-  for the Bypass warning and the fullscreen offer. To repeat it on a new user:
-  `./install.sh --check`, then `brain <lane>` *before* the command above (it
-  names the waiting screen), then the command, then `hw <lane> probe --brief
-  ~/brain/<lane>/briefs/probe.md --model haiku`.
-- **Your repo's own `.claude/settings.json` hooks must resolve.** hw refuses
-  to launch into a worktree whose versioned hooks name a missing binary.
-  `--allow-stale-hooks` overrides, and the override is recorded.
+A brief can load third-party code-quality plugins into one executor with `plugins:` (how: [HOW-TO.md](HOW-TO.md#use-review-plugins-on-one-executor)).
+
+**Installing them is an optional step, off by default.** The plugins are pinned copies (the upstream sha, a sha256
+manifest and the license are in each, checked offline). Installing them only copies them, after checking
+every file against its manifest, into `<brain>/plugins/`, where a brief that declares `plugins:` can
+find them; nothing is written to `~/.claude` or `~/.pi` and nothing becomes active by itself. Without
+the step, a brief with `plugins:` is refused before anything is built, and the refusal names the
+command that installs them and lists what is installed.
+
+```bash
+./install.sh --brain ~/brain --with-review-plugins         # a new or existing brain (also: init --with-review-plugins)
+./install.sh --brain ~/brain --check                       # says whether they are installed ("Review plugins (optional)")
+```
+
+`upgrade` replays the flag once it was used. Their hooks are **not** vendored, so none runs. **The
+export does not ship the copies**, so there `--with-review-plugins` refuses; to use the field in your
+own brain, put a plugin at `<brain>/plugins/<name>/` with a `.claude-plugin/plugin.json` and its
+skills. A re-task with `hw next` cannot add plugins to a live executor.
+
+### Bitwarden
+
+A brief that declares `secrets: [<item>]` names Bitwarden items (folder `agents`)
+instead of carrying a value; how a task uses one is in
+[HOW-TO.md](HOW-TO.md#use-a-secret-in-a-task). `hw` checks the vault before it
+builds anything. A locked one gets one automatic unlock try, which works only on
+macOS with the master password kept in the login Keychain.
+
+What you set up: the `bw` CLI, logged in once (`bw login`), and a vault folder
+named `agents` that holds only what an agent may use. Then, in a terminal and
+once a day, `secret-unlock` (the master password is asked by `bw`; the session
+token goes to `~/.cache/hw/bw-session`, mode 0600, for 12 hours by default, and
+`secret-unlock --lock` drops it). On macOS, `secret-unlock --setup` stores the
+master password in the login Keychain so a dispatch can unlock by itself;
+nothing else here reads it.
+
+What this release does **not** ship: the global guard that refuses an agent's
+own `bw get|unlock|export|list|serve`, and the job that runs `secret-unlock
+--auto` on a schedule: you write that one yourself, and only on macOS, where
+`--auto` has a Keychain to read (launchd; elsewhere unlock with
+`secret-unlock` before the dispatch).
+Without the guard, `hw secret run` is the sanctioned path and nothing forces an
+agent onto it, and the session token opens the whole vault, not just the folder.
+The session token and the master password are readable by your own processes ([L2](KNOWN-LIMITATIONS.md#l2-the-guards-are-a-tripwire-not-a-boundary)).
+
+## What it installs
+
+| Where | What |
+|---|---|
+| `~/brain/bin`, `lib/hw`, `layouts`, `lanes/git-worktree.sh`, `setup/guards`, `cockpit` | the mechanism, copied from this checkout; refreshed on every run. `bin/hw` loads its modules from `lib/hw` (`reap`, `status`, `done`, `next`, `ledger`) and stops naming one that is missing |
+| `~/brain/core/dist/<os>-<arch>/hw-core` | the Go binary that runs `hw`, `brain`, `channel-send` and the invokers, the release's prebuilt, or built from this checkout with Go 1.22 or newer (required: with neither the installer refuses) |
+| `~/.config/hw/impl` | never written: Go needs no file (`$XDG_CONFIG_HOME` and `HW_IMPL_FILE` are honoured). An install that builds a core removes the byte-identical `default=bash` file an older `--no-core` install wrote; any other file is left as it is (a `bash` line in it is not read) |
+| `~/brain/projects.json`, `guards.json` | your lanes and what the guards protect; created, then only added to |
+| `~/brain/<lane>/` | `CLAUDE.md`, `decisions.md`, `briefs/`, and `.claude/` with the read-only guard |
+| `~/work/<lane>/<task>` | each task's git worktree: beside the brain, never inside it (the brain guard would refuse every command an executor ran there), and outside your repo. Set by `"work"` in `projects.json` |
+| `~/.config/hw/permissions` | only with `--permissions` or an answer in a terminal: `ask` or `skip` (see Permissions above) |
+| `~/work/.hw-ledger/<lane>.jsonl` | the dispatch ledger `hw ledger` reads: one line per real dispatch (brief and its sha, run, account, model, effort, agent, base, pane). Outside every worktree, so `hw reap` never removes it; `HW_LEDGER_DIR` moves it |
+| `~/brain/<lane>/briefs/archive/<yyyy-mm>/` | what `hw briefs archive --apply` moves a finished brief into, with a `MANIFEST.tsv` (path, blob, reason) that `hw briefs unarchive` reads. Inside the brain, committed; `hw <lane> <task>` refuses an archived task instead of launching it with no brief |
+| `~/archive/<lane>/<task>/` | what `hw reap --apply` and `hw done` keep of a merged task before removing its worktree: its `.artifacts`, `qa-report`, `test-results`, `playwright-report`, and a `pg_dump -Fc` of its database on a lane with `db.provisioned`. Beside `"work"`; `HW_ARCHIVE_ROOT` moves it |
+| `~/.local/bin` | links: `hw`, `brain`, `done-invoker`, `ask-invoker`, `channel-send` and `decisions` |
+| `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR`) | one Stop hook, merged; the previous file is kept as `settings.json.bak-brain-install` |
+| `~/.claude/skills/judgment-day/`, `~/.claude/agents/jd-*.md` | only with `--with-judgment-day` (see Judgment Day above) |
+
+Nothing is written inside your repository. If something already exists and
+differs, like another brain's Stop hook, a lane with that name over a
+different repo, a foreign link in `~/.local/bin`, or a non-empty directory the
+installer did not make, it refuses and names it before writing anything.
+
+The export carries the builders of git-worktree lanes only: a lane `build` hook of another name is refused before anything is created, so dispatch with `--worktree none` for a plain work directory.
+
+## Upgrading
+
+The brain keeps its own copy of the mechanism. To refresh it, run
+`foreman-setup upgrade --brain ~/brain`: it takes the newest release (`brew upgrade
+foreman`), reinstalls with the flags recorded in `~/brain/.foreman/install.json`,
+runs `--check` and prints the release's "Highlights". `--to VERSION` installs that
+one (the way back) and `--dry-run` changes nothing.
+
+From `1.0.0-rc.1` the repository and the formula are `foreman` (they were
+`foreman-sh`); the command is still `foreman-setup`, because homebrew-core has its own
+`foreman` formula and this one links no `foreman` executable. An install made by 0.9.x
+upgrades with `foreman-setup upgrade --brain ~/brain`, and the `FOREMAN_SH_*` variables
+are now `FOREMAN_*` (the three a 0.9.x installer hands to the new one are still read).
+The formula also links `foreman-sh`, only so that a 0.9.x install's own `foreman-sh upgrade`
+completes; it is deprecated, like the name.
+The [1.0 promise](REFERENCE.md#what-10-promises) covers this install.
+
+`upgrade` reads what a lane declares from `projects.json`, so your hand edits there
+win. `hw status` tells you when a newer release exists (once a day, silent offline).
+A brain installed before `upgrade` existed has no record of its flags: run your install
+command once more, and `upgrade` works from then on. Without Homebrew, pipe it:
+`curl -fsSL … | bash -s -- upgrade --brain ~/brain`.

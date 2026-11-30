@@ -42,6 +42,9 @@ func reviewDocOnly(path string) bool {
 	if strings.HasPrefix(path, "docs/") || strings.HasPrefix(path, "setup/export/overlay/changes/") {
 		return true
 	}
+	if filepath.Ext(path) != ".md" { // a directory name makes a file prose only when it is prose: app/decisions/engine.go is code
+		return false
+	}
 	parts := strings.Split(path, "/")
 	for i := 0; i < len(parts)-1 && i < 2; i++ { // a directory at the root or one lane below it: setup/decisions/, <lane>/briefs/
 		switch parts[i] {
@@ -96,9 +99,6 @@ func reviewTierOf(code int) string {
 	}
 	return "L"
 }
-
-// reviewTierList is the `review:` list of the reviewer's brief: the plugins its tier loads, then judgment-day when the build declared it.
-func reviewTierList(tier string, jd bool) []string { return reviewTierListWith(tier, jd, nil) }
 
 // reviewTierListWith adds the plugin items the build's `review:` named (S4: reviewExtraPlugins), once each, before judgment-day.
 func reviewTierListWith(tier string, jd bool, extra []string) []string {
@@ -351,6 +351,9 @@ func (a *app) cmdReview() int {
 		case "--no-report": // dispatch's own flag, carried: a rehearsal from a shell that is no brainer's pane has nowhere to report
 			noReport = true
 		default:
+			if x == "--agent" || strings.HasPrefix(x, "--agent=") { // no antigravity review tier until a reader proves its skills ran (setup/decisions.md, the antigravity ruling)
+				a.die("hw review: --agent is not an option: the independent review runs on claude, whatever agent built the task (an --agent antigravity build is reviewed by a claude reviewer). agy has no transcript reader that proves a review skill ran, so an antigravity reviewer could not close (docs/antigravity-vendor.md). Drop --agent. Nothing was built.")
+			}
 			if strings.HasPrefix(x, "-") {
 				a.die("hw review: unknown option " + x + " (usage: " + reviewUsage + ")")
 			}
@@ -378,7 +381,9 @@ func (a *app) cmdReview() int {
 			a.info("dry run: would record review_head=" + p.head + " and review_tier=0 in the build's receipt; no reviewer.")
 			return 0
 		}
-		a.reviewRecord(p, false)
+		if !a.reviewRecord(p, false) {
+			return 1
+		}
 		a.ok("no code changed: review_head=" + p.head + " recorded, no reviewer dispatched.")
 		return 0
 	}
@@ -427,8 +432,11 @@ func (a *app) cmdReview() int {
 	if p.retask != "" {
 		if a.reviewRetask(p, path, dry) {
 			if !dry {
-				a.reviewRecord(p, true)
+				recorded := a.reviewRecord(p, true)
 				a.reviewWriteFunctions(p)
+				if !recorded {
+					return 1
+				}
 			}
 			return 0
 		}
@@ -487,10 +495,11 @@ func (a *app) cmdReview() int {
 	if dry {
 		return 0
 	}
-	if !p.at {
-		a.reviewRecord(p, true)
-	}
+	recorded := p.at || a.reviewRecord(p, true)
 	a.reviewWriteFunctions(p)
+	if !recorded {
+		return 1
+	}
 	return 0
 }
 
@@ -579,17 +588,25 @@ func (a *app) reviewPlan(laneArg, task, at string) *reviewPlan {
 	prefix := a.c.t.get(lane, "base_ref_prefix")
 	p.rbase = p.head
 	if prefix != "" && !p.at { // C3: the reviewer is cut from the PR branch, so the PR branch must BE the head being stamped
-		ref := prefix + "task/" + task
-		r, ok := gitRun(checkout, nil, "rev-parse", "--verify", "--quiet", ref+"^{commit}")
-		remote := strings.TrimSpace(string(r))
-		if !ok || remote != p.head {
-			shown := "missing"
-			if ok {
-				shown = remote
+		// a fix round pushes to the PR branch of the task it fixes, not to a branch of its own: any branch of its round chain may be it
+		shown := ""
+		for i, t := range a.reviewChainOf(lane, task) {
+			r, ok := gitRun(checkout, nil, "rev-parse", "--verify", "--quiet", prefix+"task/"+t+"^{commit}")
+			remote := strings.TrimSpace(string(r))
+			if ok && remote == p.head {
+				p.rbase = "task/" + t
+				break
 			}
-			a.die("hw review: " + ref + " is " + shown + " but the local head of " + p.branch + " is " + p.head + ". The reviewer is cut from " + ref + " (the PR branch), so push the branch, or fetch it, until they agree: a review stamped with a SHA the reviewer's tree is not at is not a review of that SHA.")
+			if i == 0 {
+				shown = "missing"
+				if ok {
+					shown = remote
+				}
+			}
 		}
-		p.rbase = "task/" + task
+		if p.rbase == p.head {
+			a.die("hw review: " + prefix + "task/" + task + " is " + shown + " but the local head of " + p.branch + " is " + p.head + ". The reviewer is cut from " + prefix + "task/" + task + " (the PR branch), so push the branch, or fetch it, until they agree: a review stamped with a SHA the reviewer's tree is not at is not a review of that SHA.")
+		}
 	}
 	p.buildBrief = a.reviewBuildBrief(lane, task)
 	if nextFmValue("review_of", p.buildBrief) != "" {
@@ -620,7 +637,10 @@ func (a *app) reviewPlan(laneArg, task, at string) *reviewPlan {
 		a.reviewFromWithoutLane(p, checkout, mm)
 	}
 
-	num, _ := gitRun(checkout, nil, "diff", "--no-renames", "--numstat", "-z", p.from, p.head)
+	num, ok := gitRun(checkout, nil, "diff", "--no-renames", "--numstat", "-z", p.from, p.head)
+	if !ok { // an empty answer reads as "no code changed": tier 0, no reviewer
+		a.die("hw review: cannot measure " + p.branch + " against " + p.from + ": git diff --numstat failed in " + checkout)
+	}
 	p.code, p.codeFiles, p.docLines = reviewMeasure(string(num))
 	p.tier = reviewTierOf(p.code)
 	if p.delta != nil && p.tier != "L" && p.jd { // a fix round's check is not the high-risk read the whole build got: Judgment Day only when the delta is itself L
@@ -776,7 +796,7 @@ func (a *app) reviewPrint(p *reviewPlan, dry bool) {
 		a.printf("  delta        none, a full re-check: %s\n", p.fullWhy)
 	}
 	a.printf("  diff         %d code-only line(s) in %d file(s); %d doc-only line(s) not counted\n", p.code, len(p.codeFiles), p.docLines)
-	a.printf("  tier         %s  (0: none · S: 1-%d · L: more)%s\n", reviewTierLabel(p.tier, p.jd), reviewSmallMax, func() string {
+	a.printf("  review tier  %s  (0: none · S: 1-%d · L: more)%s\n", reviewTierLabel(p.tier, p.jd), reviewSmallMax, func() string {
 		if p.jd && p.tier == "0" {
 			return " — the brief lists judgment-day, but no code changed, so there is nothing to judge"
 		}
@@ -787,19 +807,19 @@ func (a *app) reviewPrint(p *reviewPlan, dry bool) {
 	}
 	a.printf("  pieces       %s\n", orDefaultStr(strings.Join(p.pieces, ", "), "none"))
 	if len(p.tierMissing) > 0 {
-		a.printf("  - plugins    %s not installed here: this tier reviews without them (optional: install.sh --brain %s --with-review-plugins)\n", strings.Join(p.tierMissing, ", "), a.c.brain)
+		a.printf("  - plugins    %s not installed here: this review tier reviews without them (optional: install.sh --brain %s --with-review-plugins)\n", strings.Join(p.tierMissing, ", "), a.c.brain)
 	}
 	if p.jdDropped {
-		a.printf("  - JD         the build brief's review: names judgment-day, which a delta runs only at tier L\n")
+		a.printf("  - JD         the build brief's review: names judgment-day, which a delta runs only at review tier L\n")
 	}
 	if p.jd {
 		a.printf("  + JD         the build brief's review: names judgment-day: the reviewer orchestrates the two judges\n")
 	}
 	if len(p.extraBrief) > 0 {
-		a.printf("  + plugins    the build's review: adds %s to the reviewer's tier\n", strings.Join(p.extraBrief, ", "))
+		a.printf("  + plugins    the build's review: adds %s to the review tier\n", strings.Join(p.extraBrief, ", "))
 	}
 	if len(p.extraLane) > 0 {
-		a.printf("  + lane       %s's review_default adds %s to the reviewer's tier\n", p.lane, strings.Join(p.extraLane, ", "))
+		a.printf("  + lane       %s's review_default adds %s to the review tier\n", p.lane, strings.Join(p.extraLane, ", "))
 	}
 	if p.uiFiles != nil {
 		a.printf("  + qa         added by the UI default: the diff touches UI (%s, by %s's ui_paths) and the lane has qa-tester and a dev server: the reviewer looks at the screen\n", p.uiFiles[0], p.lane)
@@ -822,18 +842,18 @@ func (a *app) reviewPrintRoute(p *reviewPlan) {
 	switch {
 	case p.delta == nil:
 	case p.retask != "":
-		a.printf("  re-task      pane %s, the reviewer of %s: its worktree fast-forwards to %s, then hw next --brief; it keeps the model and effort it was launched with (a live session's cannot change), so the tier's effort and --model/--effort apply only to a fresh reviewer\n", p.retask, p.rwtTask, reviewShort(p.head))
+		a.printf("  re-task      pane %s, the reviewer of %s: its worktree fast-forwards to %s, then hw next --brief; it keeps the model and effort it was launched with (a live session's cannot change), so the review tier's effort and --model/--effort apply only to a fresh reviewer\n", p.retask, p.rwtTask, reviewShort(p.head))
 	default:
 		a.printf("  re-task      none, a fresh reviewer takes the delta: %s\n", p.retaskWhy)
 	}
 }
 
-// reviewRecord appends the build's receipt lines. review_owed=1 is the build dispatch's own and is left alone.
-func (a *app) reviewRecord(p *reviewPlan, dispatched bool) {
+// reviewRecord appends the build's receipt lines and reports whether it could. review_owed=1 is the build dispatch's own and is left alone.
+func (a *app) reviewRecord(p *reviewPlan, dispatched bool) bool {
 	dir := p.buildRunDir
 	if dir == "" {
 		a.warn("no run directory with a receipt under " + p.wt + "/.hw: review_head / review_tier were NOT recorded")
-		return
+		return false
 	}
 	src := "hw review " + p.lane + " " + p.task + " — the branch tip " + p.branch + " measured against " + p.base
 	if dispatched {
@@ -845,6 +865,7 @@ func (a *app) reviewRecord(p *reviewPlan, dispatched bool) {
 	}
 	a.receiptInto(dir, "review_head", p.head, src)
 	a.receiptInto(dir, "review_tier", reviewTierLabel(p.tier, p.jd), src+" — "+strconv.Itoa(p.code)+" code-only line(s)")
+	return true
 }
 
 var reviewArtifactsRe = regexp.MustCompile(`(?m)^HW_ARTIFACTS='(.*)'$`)
@@ -1070,7 +1091,7 @@ const reviewAgentsPrompt = `The pieces above that name an agent (` + "`pstack:co
 // is the whole text it posts, so it names no skill, plugin or agent (2026-11-19: reviews live only in the PR description).
 const reviewPostPrompt = `## The one thing you write outside ` + "`$HW_ARTIFACTS`" + `
 
-{{post_why}}: it overrides the opening line's "post nothing to GitHub" for this one edit. After ` + "`review.md`" + ` is written, put your findings in the build's pull request **body**, in ONE section titled ` + "`## Review`" + `, replacing that section if the body has it and appending it if not. Never a comment, never a submitted review, never an approval, and no other part of the body changes.
+{{post_why}}: it overrides the opening line's "post nothing to GitHub" for this one edit. After ` + "`review.md`" + ` is written, put your findings in the build's pull request **body**, in ONE section titled ` + "`## Review`" + `, replacing that section if the body has it (and dropping any later ` + "`## Review`" + ` section) and appending it if not. Never a comment, never a submitted review, never an approval, and no other part of the body changes.
 
 Write the section as the person who opened the PR would: findings and what was done about them, plain sentences, ` + "`file:line`" + ` for each. It names no skill, plugin, agent or tool, carries no AI attribution and no memory ids. Write it to ` + "`$HW_ARTIFACTS/review-section.md`" + `:
 
@@ -1087,8 +1108,8 @@ gh pr view {{branch}} --json body -q .body > "$HW_ARTIFACTS/pr-body-old.md" || e
 awk -v sec="$HW_ARTIFACTS/review-section.md" '
   { sub(/\r$/, "") }
   function put(  l) { while ((getline l < sec) > 0) print l; close(sec); done = 1 }
-  /^## Review[ \t]*$/ { put(); skip = 1; next }
-  skip && /^## / { skip = 0; print "" }
+  /^## Review[ \t]*$/ { if (!done) { put(); gap = 1 } skip = 1; next }
+  skip && /^## / { skip = 0; if (gap) print ""; gap = 0 }
   !skip { print }
   END { if (!done) { print ""; put() } }' "$HW_ARTIFACTS/pr-body-old.md" > "$HW_ARTIFACTS/pr-body.md" || exit 1
 gh pr edit {{branch}} --body-file "$HW_ARTIFACTS/pr-body.md"

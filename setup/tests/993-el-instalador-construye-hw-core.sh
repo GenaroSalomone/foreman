@@ -13,7 +13,7 @@
 #   - a build that FAILS refuses (exit 1, the builder's last lines), and so does a Go that builds for another architecture than
 #     the one bin/hw looks in: both remove the hw-core an earlier install left, which would run against this release's bin/hw;
 #   - with a core and no switch file, a ported verb runs in Go (the default), and HW_IMPL=bash or HW_IMPL_<VERB>=bash no longer goes back:
-#     it says once that bash was removed in 0.6.0 and Go still runs (go-060 S3);
+#     they are not read: Go still runs, quietly (go-060 S3);
 #   - an install that builds a core removes the `default=bash` file an old `--no-core` install wrote, byte for byte, and no
 #     other: a switch file the user wrote is never touched;
 #   - a second identical run changes no file;
@@ -65,11 +65,11 @@ g="$(HW_IMPL_FILE="$IMPL" HW_CORE="$TMP/stubcore" "$HOME/b/bin/hw" handle zzz-99
 case "$g" in *"GO-RAN handle zzz-993"*) ;; *) fail "993: with no switch file a ported verb did not run in hw-core: $g" ;; esac
 b="$(HW_IMPL=bash HW_IMPL_FILE="$IMPL" HW_CORE="$TMP/stubcore" "$HOME/b/bin/hw" handle zzz-993 2>&1 || true)"
 case "$b" in *"GO-RAN handle zzz-993"*) ;; *) fail "993: HW_IMPL=bash (retired) did not leave hw-core running: $b" ;; esac
-case "$b" in *"bash was removed; running Go"*) ;; *) fail "993: HW_IMPL=bash (retired) was not said to be removed: $b" ;; esac
+case "$b" in *"bash was removed"*) fail "993: HW_IMPL=bash (retired) said something although nothing reads it: $b" ;; esac
 b="$(HW_IMPL_HANDLE=bash HW_IMPL_FILE="$IMPL" HW_CORE="$TMP/stubcore" "$HOME/b/bin/hw" handle zzz-993 2>&1 || true)"
 case "$b" in *"GO-RAN handle zzz-993"*) ;; *) fail "993: HW_IMPL_HANDLE=bash (retired) did not leave hw-core running: $b" ;; esac
-case "$b" in *"bash was removed; running Go"*) ;; *) fail "993: HW_IMPL_HANDLE=bash (retired) was not said to be removed: $b" ;; esac
-pass "993: with no switch file a ported verb runs in Go; HW_IMPL=bash and HW_IMPL_<VERB>=bash say once that bash was removed and Go still runs"
+case "$b" in *"bash was removed"*) fail "993: HW_IMPL_HANDLE=bash (retired) said something although nothing reads it: $b" ;; esac
+pass "993: with no switch file a ported verb runs in Go; HW_IMPL=bash and HW_IMPL_<VERB>=bash are not read and Go still runs"
 
 # ── 3. a second run changes nothing; a switch file of the user's stays ───────────────────────────────────────────────
 out="$(inst "$ROOT" "$HOME/b")" || fail "993: the second install failed: $out"
@@ -89,7 +89,7 @@ case "$out" in *"--no-core was removed in 0.6.0"*"https://go.dev/dl"*) ;; *) fai
 [ "$(cat "$IMPL")" = bash ] || fail "993: a refused --no-core rewrote a switch file the user had: $(cat "$IMPL")"
 pass "993: --no-core is refused (removed in 0.6.0), names https://go.dev/dl, and touches nothing"
 
-# an old `--no-core` install wrote `default=bash`, which kept every tool on bash until 0.6.0 (now it only says once that bash was removed and
+# an old `--no-core` install wrote `default=bash`, which kept every tool on bash until 0.6.0 (now nothing reads it and
 # Go runs); an install that builds a core removes exactly that file
 # (it would keep every tool on bash for a user who has since installed Go), never another
 OLDTEXT='# written by install.sh --no-core: every tool runs its bash implementation. Delete this file to run Go (the default)
@@ -97,7 +97,7 @@ default=bash'
 printf '%s\n' "$OLDTEXT" > "$IMPL"
 g="$(HW_CORE="$TMP/stubcore" "$HOME/b/bin/hw" handle zzz-993 2>&1 || true)"
 case "$g" in *"GO-RAN handle zzz-993"*) ;; *) fail "993: the default=bash file of an old --no-core install stopped hw-core from running (it is retired: Go runs): $g" ;; esac
-case "$g" in *"bash was removed; running Go"*) ;; *) fail "993: the default=bash file of an old --no-core install was not said to be retired: $g" ;; esac
+case "$g" in *"bash was removed"*) fail "993: the default=bash file of an old --no-core install said something although nothing reads it: $g" ;; esac
 out="$(inst "$ROOT" "$HOME/b")" || fail "993: the install with Go over an old --no-core file failed: $out"
 [ -x "$BIN" ] && [ ! -e "$IMPL" ] || fail "993: an install that builds a core left the default=bash file an old --no-core install wrote (core: $([ -x "$BIN" ] && echo built || echo none), file: $([ -e "$IMPL" ] && echo there || echo gone))"
 case "$out" in *"the one --no-core wrote is removed"*) ;; *) fail "993: the removal of the old --no-core file was not said: $out" ;; esac

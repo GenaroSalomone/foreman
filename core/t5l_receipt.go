@@ -9,6 +9,7 @@ package main
 // shadow's first leg records it instead of doing it.
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"sort"
@@ -106,6 +107,11 @@ func (l *lch) receiptWorktree(wt string) {
 	br, _ := l.git(false, wt, "rev-parse", "--abbrev-ref", "HEAD")
 	if br = bashSub(br); br != "" {
 		l.receipt("branch", br, "git -C "+wt+" rev-parse --abbrev-ref HEAD")
+		// A --base other than the lane's is written where the status line reads it with one git call (bin/statusline-seg),
+		// since no lane lookup can know it; without --base the lane's own base is the answer and nothing is recorded.
+		if l.baseOverride != "" {
+			l.sh(cmdSpec{name: "git", args: []string{"-C", wt, "config", "branch." + br + ".hw-base", l.laneBaseRefPrefix() + l.taskBase()}, mut: true, quiet: true})
+		}
 	}
 	// LOCKED WHILE THE EXECUTOR LIVES: a live executor has no process with its cwd in the worktree, so lsof
 	// cannot see one; a lock is git's own "somebody owns this" and `git worktree remove` refuses it without -f -f.
@@ -189,6 +195,8 @@ func (l *lch) receiptResume(sid, vendor string) {
 		resume = "cd " + l.wt + " && claude --resume " + sid
 	case "pi":
 		resume = "cd " + l.wt + " && pi --session " + sid
+	case agyVendor:
+		resume = "cd " + l.wt + " && " + agyExe + " --conversation " + sid
 	default:
 		resume = "unknown vendor '" + vendor + "' — no resume command is claimed for it"
 	}
@@ -222,6 +230,41 @@ func lrcClaudeModel(data []byte) string {
 	return bashSub(lastLine(outs))
 }
 
+// agyTranscriptPath is where agy 1.5.19 keeps a conversation's step log (MEASURED; the PreInvocation payload's
+// transcriptPath names the same file).
+func agyTranscriptPath(home, conversation string) string {
+	return filepath.Join(home, ".gemini", "antigravity-cli", "brain", conversation, ".system_generated", "logs", "transcript_full.jsonl")
+}
+
+// agyTranscriptModel is the model of the last step that names one: agy writes one JSON record per step, and a model's
+// own steps (PLANNER_RESPONSE, MEASURED) carry "model".
+func agyTranscriptModel(data []byte) string {
+	model := ""
+	for _, ln := range strings.Split(string(data), "\n") {
+		var step struct {
+			Model string `json:"model"`
+		}
+		if strings.Contains(ln, `"model"`) && json.Unmarshal([]byte(ln), &step) == nil && step.Model != "" { // a tool output line is not parsed
+			model = step.Model
+		}
+	}
+	return model
+}
+
+// agyRuntimeRead is the model the conversation's step log names last, and where it was read (antigravity's piRuntimeRead):
+// the path agy reported (agy-session.json transcriptPath) when this run recorded it, else its measured layout.
+func (l *lch) agyRuntimeRead(sid string) (running, src string) {
+	f := agyTranscriptPath(l.env("HOME"), sid)
+	if id, tp := agySession(l.agyHwRun()); id == sid && tp != "" {
+		f = tp
+	}
+	data, err := os.ReadFile(f)
+	if err != nil {
+		return "", "no " + f
+	}
+	return agyTranscriptModel(data), "the last step's model in " + f
+}
+
 // receiptModel is _receipt_model: the model the session's own record says answered, against the one handed to the
 // vendor. Always 0. Follows receiptSession (the first assistant turn exists only after the brief).
 func (l *lch) receiptModel(pane string, drc int) int {
@@ -240,7 +283,7 @@ func (l *lch) receiptModel(pane string, drc int) int {
 	}
 	sid := l.receiptGet("session_id")
 	// A vendor with no reader is not a fault: nothing was measured and nothing is claimed.
-	if l.agent != "claude" && l.agent != "pi" {
+	if l.agent != "claude" && l.agent != "pi" && l.agent != agyVendor {
 		ag := lrcOr(l.agent, "unknown")
 		l.receipt("model_running", "n/a — hw has no model reader for vendor "+ag, "_receipt_model: no reader for this vendor")
 		l.receipt("model_verdict", "n/a — nothing measured for vendor "+ag+"; asked: "+lrcOr(asked, "<agent default>"), "_receipt_model: no reader for this vendor")
@@ -256,6 +299,8 @@ func (l *lch) receiptModel(pane string, drc int) int {
 		for {
 			if l.agent == "pi" {
 				running, piThinking, src = l.piRuntimeRead() // # MUTATION-ANCHOR: 986-G05
+			} else if l.agent == agyVendor {
+				running, src = l.agyRuntimeRead(sid)
 			} else {
 				cfg := l.accountConfigDir
 				if cfg == "" {

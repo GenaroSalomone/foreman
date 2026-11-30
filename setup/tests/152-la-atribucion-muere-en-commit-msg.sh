@@ -640,8 +640,13 @@ fix: the gate for gh pr create
 
 $FOOTER
 MSG" "a commit message is the commit gates' job, not this one's"
+refused "gh pr merge 3 --body \"x
+$FOOTER\"" "gh pr merge: its body becomes the merge commit message"
+refused "gh pr merge 3 -b \"x
+$TRAILER\"" "gh pr merge -b"
+allowed "gh pr merge 3 --squash --body \"Fix the bug\"" "a clean merge body"
 allowed "gh issue create --body \"x
-$FOOTER\"" "only gh pr create|edit"
+$FOOTER\"" "only gh pr create|edit|merge"
 allowed "ls" "no gh at all"
 
 # ── ONE PATTERN: the copy in the guard is the one the commit gates hold ────
@@ -695,3 +700,6 @@ SAW P05 "gh pr create --body-file body.md" 0 "a body file is not read"
 MUT="$TMP/prg/mutant-M06.py"; cp "$GUARD" "$MUT"; mutate_anchor 152-P06 "$MUT" 'if len(args) < 2 or args[0][0] != "pr" or args[1][0] not in ("create",):'
 SAW P06 "gh pr edit 3 --body \"x
 $FOOTER\"" 0 "gh pr edit is not judged"
+MUT="$TMP/prg/mutant-M07.py"; cp "$GUARD" "$MUT"; mutate_anchor 152-P07 "$MUT" 'BODY_VERBS = ("create", "edit")'
+SAW P07 "gh pr merge 3 --body \"x
+$FOOTER\"" 0 "gh pr merge is not judged"

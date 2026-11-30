@@ -40,7 +40,7 @@ func t3WitnessRunDir(cwd, run string) string {
 			if run != "" && isDir(hw+"/"+run) {
 				return hw + "/" + run
 			}
-			if ids := RunIDs(hw); len(ids) > 0 {
+			if ids := RunIDs(hw); run == "" && len(ids) > 0 { // a named run that is not here is not another run's
 				return hw + "/" + ids[0]
 			}
 		}
@@ -145,7 +145,7 @@ func (t *t3) executorState(pane string) execState {
 		verdict = "working"
 	}
 	return execState{verdict: verdict, status: status, rundir: rundir, seq: seq, cwd: cwd,
-		vendor:   jqRawOr(info, "", "result", "agent", "agent"),
+		vendor:   canonVendor(jqRawOr(info, "", "result", "agent", "agent")),
 		children: children, endedAt: jqRawOr(info, "", "result", "agent", "tokens", "turn_ended_at")}
 }
 
@@ -294,7 +294,6 @@ func (t *t3) cockpitKick(args ...string) {
 // beside the queue, then linked to the first free number (`ln` never clobbers), so
 // a reader never sees a half-written ruling.
 func (t *t3) queueAdd(d, text string) (path string, pos int, code int) {
-	t.fs.watch(d)
 	n := t3QueueNextSeq(d)
 	if t.fs.readonly {
 		t.fs.rec(fsOp{Op: "write", Path: d + "/pending-ruling." + strconv.FormatInt(n, 10), Data: t3B64([]byte(text + "\n")), Mode: 0o666})
@@ -359,7 +358,6 @@ func (t *t3) queueClaimAll(d, via string) (string, bool) { return t.queueClaimOn
 // a ruling queued after its read is not in the sent text and must stay pending for the turn end, not be recorded as
 // delivered (Judgment Day, both judges: it was lost).
 func (t *t3) queueClaimOnly(d, via string, only map[string]bool) (string, bool) {
-	t.fs.watch(d)
 	at := t3IsoNow()
 	count := 0
 	first, body := "", ""
@@ -403,6 +401,7 @@ func (t *t3) queueClaimOnly(d, via string, only map[string]bool) (string, bool) 
 		return "", false
 	}
 	t.cockpitKick("--rundir", d)
+	t.fs.remove(d + "/handback-refused") // a delivered ruling is a legal fact: the refusal count restarts, so a released run is judged again
 	t.fs.write(d+"/ruling-delivered", t3Lines(
 		"at="+at,                     // # MUTATION-ANCHOR: 841-D03
 		"via="+via,                   // # MUTATION-ANCHOR: 841-D04
@@ -505,10 +504,14 @@ loop:
 			pane, st.seq, rundir)
 		return 0
 	}
+	when := "at its next turn end"
+	if st.vendor == agyVendor { // agy_hook.py invocation hands the queue over before every model call (agy's PreInvocation, MEASURED)
+		when = "before its next model call (antigravity's PreInvocation), at its next turn end at the latest"
+	}
 	if dry {
 		waiting := len(t3QueuePending(rundir))
-		t.printf("  would queue a ruling for %s (%s, task %s) in %s, behind %d undelivered (cap %d)\n  delivered at its next turn end, or by its done-invoker if it reports first; nothing is queued by this dry run\n",
-			pane, st.verdict, st.seq, rundir, waiting, t3RulingQueueCap)
+		t.printf("  would queue a ruling for %s (%s, task %s) in %s, behind %d undelivered (cap %d)\n  delivered %s, or by its done-invoker if it reports first; nothing is queued by this dry run\n",
+			pane, st.verdict, st.seq, rundir, waiting, t3RulingQueueCap, when)
 		return 0
 	}
 	entry, pos, code := t.queueAdd(rundir, text)
@@ -537,7 +540,7 @@ loop:
 		if t.steerPi(pane, rundir, st.seq, num, st.vendor) {
 			return 0
 		}
-	} else if st.vendor != "claude" {
+	} else if st.vendor != "claude" && st.vendor != agyVendor {
 		// A pi pane that was NOT steered left no trace in the run dir (retro herdr-app-viewer: 4 rulings queued 40 min). claude
 		// keeps the queue by design and is not logged; an unreadable vendor is, because it may be the pi pane.
 		why := "verdict=" + st.verdict + " is not working"
@@ -548,7 +551,7 @@ loop:
 		}
 		t.transcriptAppend(rundir, "RULING-STEER-SKIPPED", "ruling:"+num+" task="+st.seq+" vendor="+st.vendor+" exit=-", why)
 	}
-	t.ok("ruling queued for " + pane + " (" + st.verdict + ", task " + st.seq + "), number " + itoa(pos) + " in its queue — delivered at its next turn end, or by its done-invoker if it reports first; either way before the task can close, and after every ruling queued ahead of it. It is NOT delivered yet; " + rundir + "/ruling-delivered." + num + " records it once it lands.")
+	t.ok("ruling queued for " + pane + " (" + st.verdict + ", task " + st.seq + "), number " + itoa(pos) + " in its queue — delivered " + when + ", or by its done-invoker if it reports first; either way before the task can close, and after every ruling queued ahead of it. It is NOT delivered yet; " + rundir + "/ruling-delivered." + num + " records it once it lands.")
 	return 0
 }
 
@@ -647,20 +650,11 @@ func (t *t3) resumeBlocked(pane, rundir, seq, text string, dry bool) int {
 	cmd := exec.Command(t.binDir()+"/channel-send", route, target, ep, msg)
 	cmd.Stderr = t.err
 	sendRC := exitStatus(cmd.Run()) // stdout to /dev/null, as bash sends it
-	// 5 anywhere, and 4 on the hc route (the receiver took the message and its turn ended in error), mean the message
-	// is, or may be, in the receiver: putting `done` back would refuse the report it is about to make. On herdr 4 means
-	// it did not land.
-	switch sendRC {
-	case 4:
-		if route == "herdr" {
-			sendRC = 1
-		}
-	case 5:
+	delivered, uncertain := mux.DeliveredRC(route, sendRC)
+	if uncertain {
 		t.warn("delivery to " + pane + " is UNCERTAIN (channel-send exit 5): the ruling may already be in its session, so the task is treated as resumed. Read the pane before sending anything again: herdr agent read " + pane + " --source recent-unwrapped")
 	}
-	switch sendRC {
-	case 0, 4, 5:
-	default:
+	if !delivered && !uncertain {
 		t.fs.rename(doneClaim, taskdir+"/done")
 		t.fs.rename(claim, marker)
 		t.die("delivery to " + pane + " failed via " + route + " (exit " + itoa(sendRC) + "). Nothing changed: task " + seq + " is still blocked-waiting and its pane is untouched. Fix the transport and retry.")

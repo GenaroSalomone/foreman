@@ -46,6 +46,8 @@ func (a *app) cmdHelp() {
 		a.usageAdvanced()
 	case "lanes":
 		a.usageLanes()
+	case "internal":
+		a.usageInternal()
 	case "all":
 		a.usageLaunch()
 		a.usagePlacement()
@@ -57,8 +59,9 @@ func (a *app) cmdHelp() {
 		a.usageEnvironment()
 		a.usageAdvanced()
 		a.usageLanes()
+		a.usageInternal()
 	default:
-		a.die("no help topic '" + topic + "' — hw help lists them: dispatch, flags, commands, exit-codes, recovery, advanced, lanes, all") // # MUTATION-ANCHOR: 816-G13
+		a.die("no help topic '" + topic + "' — hw help lists them: dispatch, flags, commands, exit-codes, recovery, advanced, lanes, internal, all") // # MUTATION-ANCHOR: 816-G13
 	}
 }
 
@@ -70,6 +73,7 @@ func (a *app) usageRecovery()    { a.text("recovery-1") }
 func (a *app) usageExits()       { a.text("exits-1") }
 func (a *app) usageEnvironment() { a.text("environment-1") }
 func (a *app) usageLanes()       { a.text("lanes-1") }
+func (a *app) usageInternal()    { a.text("internal-1") }
 
 func (a *app) usageLaunch() {
 	a.text("launch-1")

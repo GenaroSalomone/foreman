@@ -4,7 +4,7 @@
 # setup/briefs/pi-vendor-v1.md, piece 1. OLD (main before this branch) dies
 # with an unknown-agent refusal; NEW reaches the manifest.
 . "$(dirname "${BASH_SOURCE[0]}")/_common.sh"
-table_mutant "$TMP/pi-go-roster.json" 't["pi_roster"] = "go"' && export HW_PROJECTS_JSON="$TMP/pi-go-roster.json" # these subjects assert the go (paid) roster; projects.json now selects free
+pin_pi_go_roster  # these subjects assert the go (paid) roster; projects.json selects free
 
 SOURCE="${HW_SOURCE:-$ROOT/bin/hw}"
 launch() {  # <task> <extra args...>
@@ -13,7 +13,7 @@ launch() {  # <task> <extra args...>
 }
 brief() {  # <kind> -> path of a brief declaring it
   local f="$TMP/pi-$1.md"
-  printf -- '---\nkind: %s\nbase: main\nrequested_by: test\nasked: build\n---\n\n# pi %s\n\nbody\n' "$1" "$1" > "$f"
+  printf -- '---\nkind: %s\nbase: main\nrequested_by: test\nsimplest: as ordered\nasked: build\n---\n\n# pi %s\n\nbody\n' "$1" "$1" > "$f"
   printf '%s' "$f"
 }
 
@@ -60,11 +60,20 @@ case "$out" in *"pi --effort must be one of: off minimal"*) pass "an effort pi d
 
 # ── the free roster (projects.json pi_roster = free): the free pair, the roster named, and the testing-only warning ──
 table_mutant "$TMP/pi-free-roster.json" 't["pi_roster"] = "free"'
-fout="$(HW_PROJECTS_JSON="$TMP/pi-free-roster.json" launch pi-freecheck --brief "$(brief build)")"
-case "$fout" in *"model=opencode-go/crouton-alpha-free "*) pass "free roster: a build defaults to crouton-alpha-free" ;; *) fail "free roster build model: $fout" ;; esac
+# the free roster's pi needs OPENROUTER_API_KEY from `hw secret run`, which only the herdr-core route can put in front of it
+tout="$(HW_PROJECTS_JSON="$TMP/pi-free-roster.json" launch pi-freetui --brief "$(brief build)")"
+case "$tout" in *"a herdr TUI pane starts pi itself, so the key cannot reach it"*) pass "free roster: a herdr TUI pane is refused, the key cannot reach it" ;; *) fail "free roster not refused off the app: $tout" ;; esac
+# hw names pi by absolute path under the wrapper (the terminal's PATH may lack npm's directory): a pi on PATH is that path, none is refused
+mkdir -p "$TMP/pibin"; printf '#!/bin/sh\n' > "$TMP/pibin/pi"; chmod +x "$TMP/pibin/pi"
+nout="$(HC_TERMINAL_ID=t7 HOME="$TMP/nohome" PATH="/usr/bin:/bin:/usr/local/bin:$(dirname "$SOURCE"):$(dirname "$(command -v herdr)")" HW_PROJECTS_JSON="$TMP/pi-free-roster.json" launch pi-freenopi --brief "$(brief build)")"
+case "$nout" in *"neither on the PATH hw runs with nor at ~/.npm-global/bin/pi"*) pass "free roster: a pi hw cannot find is refused, naming pi" ;; *) fail "free roster with no pi not refused: $nout" ;; esac
+fout="$(HC_TERMINAL_ID=t7 PATH="$TMP/pibin:$PATH" HW_PROJECTS_JSON="$TMP/pi-free-roster.json" launch pi-freecheck --brief "$(brief build)")"
+case "$fout" in *"model=openrouter/nvidia/nemotron-3-ultra-550b-a55b:free "*) pass "free roster: a build defaults to nemotron-3-ultra" ;; *) fail "free roster build model: $fout" ;; esac
+case "$fout" in *"pi key       openrouter-api-key"*"hw secret run openrouter-api-key --as OPENROUTER_API_KEY -- $TMP/pibin/pi"*) pass "free roster: the dry run shows the key's resolver and pi's absolute path (the item, never a value)" ;; *) fail "no pi key line under free: $fout" ;; esac
 case "$fout" in *"pi roster    free"*) pass "free roster: the dry run names the active roster" ;; *) fail "free roster not named: $fout" ;; esac
-case "$fout" in *"pi runs on opencode's free models for testing only"*) pass "free roster: a real dispatch is warned that pi is for testing only" ;; *) fail "no testing-only warning under free: $fout" ;; esac
+case "$fout" in *"pi runs on OpenRouter's free models for testing only"*) pass "free roster: a real dispatch is warned that pi is for testing only" ;; *) fail "no testing-only warning under free: $fout" ;; esac
 gout="$(HW_PROJECTS_JSON="$TMP/pi-go-roster.json" launch pi-gocheck --brief "$(brief build)")"
+case "$gout" in *"pi key  "*) fail "go roster printed a pi key line" ;; *) pass "go roster: no pi key line" ;; esac
 case "$gout" in *"for testing only"*) fail "go roster printed the testing-only warning: $gout" ;; *) pass "go roster: no testing-only warning" ;; esac
 
 # ── the shell reader of projects.json accepts pi_roster (go|free) and refuses any other word ──

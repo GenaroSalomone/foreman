@@ -121,7 +121,7 @@ func swRun(w *wenv, args []string) int {
 		if !swPaneAlive(w) {
 			return 0
 		}
-		// the marker is the claim: O_EXCL makes exactly one of several watchers of one stall win it. A marker of another turn is
+		// the marker is the claim (swClaim): exactly one of several watchers of one stall wins it. A marker of another turn is
 		// stale, and so is one that cannot be read: it goes and the claim below is made again (one duplicate alert at worst,
 		// never a stall left unsaid).
 		marker := state + "/stalled"
@@ -131,12 +131,9 @@ func swRun(w *wenv, args []string) int {
 				os.Remove(marker)
 			}
 		}
-		f, err := os.OpenFile(marker, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644) // MUTATION-ANCHOR: s6-sw-claim
-		if err != nil {
+		if !swClaim(marker, strconv.FormatInt(start.Unix(), 10)+" "+turns+"\n") { // MUTATION-ANCHOR: s6-sw-claim
 			return 0 // this stall was alerted
 		}
-		f.WriteString(strconv.FormatInt(start.Unix(), 10) + " " + turns + "\n")
-		f.Close()
 		mins := (now.Unix() - start.Unix()) / 60
 		pane := w.getenv("HERDR_PANE_ID")
 		if pane == "" {
@@ -171,6 +168,23 @@ func swRun(w *wenv, args []string) int {
 		}
 		return 0
 	}
+}
+
+// swClaim creates marker holding content, or reports that one exists. The content is written BEFORE the marker appears (a temp file
+// linked into place: link(2) fails on an existing name): an O_EXCL create then write left the marker empty for a moment, and a second
+// watcher reading it in that gap took it for an unreadable one, removed it and claimed again: two alerts for one stall (1141 S1, 2/60 under load).
+func swClaim(marker, content string) bool {
+	f, err := os.CreateTemp(filepath.Dir(marker), filepath.Base(marker)+".*") // unique per call: two claims never share an inode
+	if err != nil {
+		return false
+	}
+	defer os.Remove(f.Name()) // on every path, so no write or link failure leaves litter
+	_, werr := f.WriteString(content)
+	cerr := f.Chmod(0o644)
+	if err := f.Close(); werr != nil || cerr != nil || err != nil {
+		return false
+	}
+	return os.Link(f.Name(), marker) == nil
 }
 
 func swAppend(path, line string) {

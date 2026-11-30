@@ -11,7 +11,7 @@ import "strings"
 // is printed whole by the short form, whatever its place.
 var manifestAlertWords = []string{
 	"UNRESOLVED", "REFUSED", "NOT APPLIED", "NOT LAUNCHABLE", "NOT LOADED", "MISSING", "WILL TIME OUT", "UNESTABLISHED", "NO — shares",
-	"WAITS on", "(REUSED", "BELOW", "NOT READY", "! ",
+	"WAITS on", "(REUSED", "BELOW", "NOT READY", "OVERRIDDEN", "! ",
 }
 
 func manifestAlert(s string) bool {
@@ -55,7 +55,7 @@ func (d *dsp) shortManifest(runLabel, routeLine, modelLine, effortLine, agentLin
 		"  verify      "+manifestShortField(verify))
 	// the rows the short form does not carry, when one of them is a problem
 	for _, r := range []struct{ key, text string }{
-		{"floor", d.modelFloorLine}, {"after", d.afterLine}, {"permissions", permissionsLine}, {"database", dbLine},
+		{"floor", d.modelFloorLine}, {"after", d.afterLine}, {"load", d.loadLine}, {"permissions", permissionsLine}, {"database", dbLine},
 		{"dependencies", d.depsLine}, {"invoker", invokerLine},
 	} {
 		if manifestAlert(r.text) {

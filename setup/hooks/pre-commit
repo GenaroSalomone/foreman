@@ -138,17 +138,21 @@ $(printf '%s\n' "$merge_markers" | sed 's/^/      /')"
 fi
 
 tooling="$(printf '%s\n' "$staged" | grep -E '^(bin/|lib/|shell/|layouts/|setup/plans/|setup/hooks/|CLAUDE\.shared\.md|CLAUDE\.md$|README\.md|docs/BRIEF-TEMPLATE\.md)' || true)"
-# THE LANES ARE A LIST IN setup/hooks/sweep-lanes, one per line, not a literal
-# here: which lanes a brain has is configuration, and this hook is mechanism.
-# `setup/` is NOT a lane for this purpose: setup/decisions.md is this repo's own
-# engineering log and a tooling change lands with its entry — that is the normal
-# pattern, not a sweep. An EMPTY or ABSENT list is a brain with no such lane,
-# and the lane checks then match nothing: a fixture repo that carries only the
-# hooks it exercises has no list, and must commit the way it always has.
-sweep_lanes_file="$(git rev-parse --show-toplevel)/setup/hooks/sweep-lanes"
-sweep_lanes="$(grep -vE '^[[:space:]]*(#|$)' "$sweep_lanes_file" 2>/dev/null || true)"
+# THE LANES ARE THE LANES OF projects.json, `setup` aside: every one is one agent's work. `setup/` is NOT a lane for this
+# purpose: setup/decisions.md is this repo's own engineering log and a tooling change lands with its entry — that is the
+# normal pattern, not a sweep. A brain with NO projects.json (a fixture repo that carries only the hooks it exercises)
+# has no such lane, and the lane checks then match nothing: it must commit the way it always has. One that EXISTS and
+# cannot be read refuses, because a list that failed to load must not read as "no lanes".
+sweep_json="$(git rev-parse --show-toplevel)/projects.json"
+sweep_lanes=""
+if [ -f "$sweep_json" ]; then
+  sweep_lanes="$(python3 -I -c 'import json,sys; print(*(k for k in json.load(open(sys.argv[1]))["lanes"] if k != "setup"), sep="\n")' "$sweep_json")" || {
+    echo "pre-commit: cannot read the lanes of $sweep_json — refusing." >&2
+    exit 1
+  }
+fi
 if grep -vqE '^([a-z][a-z0-9-]*)?$' <<<"$sweep_lanes"; then
-  echo "pre-commit: $sweep_lanes_file holds a line that is not a lane name (a lowercase word) — refusing." >&2
+  echo "pre-commit: $sweep_json names a lane that is not a lowercase word — refusing." >&2
   exit 1
 fi
 sweep_re="^($(printf '%s\n' "$sweep_lanes" | grep . | paste -sd'|' - || true))/"
@@ -180,6 +184,26 @@ if [ "$hook_merge" != 1 ] && [ "$lane_count" -gt 1 ]; then  # MUTATION-ANCHOR: 1
     echo "    git reset && git add <the files this commit is actually about>"
     echo
     echo "If the change genuinely spans lanes: git commit --no-verify"
+  } >&2
+  exit 1
+fi
+
+# SHARED TOOLING IN A LANE'S COMMIT IS REFUSED BEFORE THE GATE, in seconds: a sweep is refused for what it is, not after a
+# fast gate that can take minutes (and a gate that passes must not be what lets it through).
+if [ "$hook_merge" != 1 ] && [ -n "$tooling" ] && [ -n "$lane" ]; then
+  {
+    echo "pre-commit: this commit mixes shared tooling with a project lane."
+    echo
+    echo "  tooling:"; printf '%s\n' "$tooling" | sed 's/^/    /'
+    echo "  lane:";    printf '%s\n' "$lane"    | sed 's/^/    /'
+    echo
+    echo "That is the signature of \`git add -A\` in a repo several agents write to."
+    echo "It has twice buried one agent's work inside another's commit message."
+    echo
+    echo "Stage paths instead:"
+    echo "    git reset && git add <the files this commit is actually about>"
+    echo
+    echo "If the change genuinely spans both: git commit --no-verify"
   } >&2
   exit 1
 fi
@@ -518,22 +542,3 @@ if [ "$hook_docs" = 1 ] || grep -qE "$SUITE_TRIGGER_PATTERN" <<<"$staged"; then
     fi
   fi
 fi
-
-[ "$hook_merge" != 1 ] || exit 0
-[ -n "$tooling" ] && [ -n "$lane" ] || exit 0
-
-{
-  echo "pre-commit: this commit mixes shared tooling with a project lane."
-  echo
-  echo "  tooling:"; printf '%s\n' "$tooling" | sed 's/^/    /'
-  echo "  lane:";    printf '%s\n' "$lane"    | sed 's/^/    /'
-  echo
-  echo "That is the signature of \`git add -A\` in a repo several agents write to."
-  echo "It has twice buried one agent's work inside another's commit message."
-  echo
-  echo "Stage paths instead:"
-  echo "    git reset && git add <the files this commit is actually about>"
-  echo
-  echo "If the change genuinely spans both: git commit --no-verify"
-} >&2
-exit 1

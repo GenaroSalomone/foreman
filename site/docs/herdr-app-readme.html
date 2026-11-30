@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="foreman-source" content="herdr-app/README.md sha256:826c2abcf60c73e05d2bb35ab3e3e36af1049b636bd2aeaf7303617a2460f157">
+<title>herdr-app: the foreman cockpit in the Herdr app — foreman</title>
+<link rel="canonical" href="https://foremanhq.genarosalomone.workers.dev/docs/herdr-app-readme.html">
+<link rel="icon" href="../favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../site.css">
+</head>
+<body>
+<header class="wrap mast">
+  <a href="../index.html">foreman</a>
+  <nav aria-label="Site">
+    <a class="out" href="../docs.html">Docs</a>
+    <a class="out" href="../faq.html">FAQ</a>
+    <a class="out" href="../changelog.html">Changelog</a>
+    <a class="out" href="https://github.com/GenaroSalomone/foreman">GitHub</a>
+  </nav>
+</header>
+<main id="top" class="wrap page doc">
+<header><h1>herdr-app: the foreman cockpit in the Herdr app</h1><p class="src">From <code>herdr-app/README.md</code> of this release.</p></header>
+<details class="toc"><summary>On this page</summary><ul><li class="h2"><a href="#what-it-gives">What it gives</a></li><li class="h2"><a href="#install">Install</a></li><li class="h2"><a href="#update">Update</a></li><li class="h2"><a href="#remove">Remove</a></li></ul></details>
+<article>
+<p>This export carries one mod for <a href="https://herdr.dev">the Herdr app</a>: <strong>Cockpit</strong>, <code>mods/foreman-cockpit/</code>. It draws the
+same state file the Claude Code cockpit reads (<code>bin/cockpit-state</code>, contract in <a href="../files/cockpit/schema.json"><code>cockpit/schema.json</code></a>).
+It reads that file and changes nothing in it. It ships no layout, theme or other panel.</p>
+<h2 id="what-it-gives">What it gives</h2>
+<ul><li>One section per live brainer, named by its lane, with a card per executor: task, status and how long it has held it,
+vendor, model and effort, context percentage, commits, and what waits on the brainer (an ask, a challenge, a blocked
+report, a queued ruling, no progress).</li><li>A queue above the sections of everything that waits on you, oldest first, and a filter (all, needs you, working, done).</li><li>Buttons on a queue row, run through <a href="../files/cockpit/verbs.txt"><code>cockpit/verbs.txt</code></a>: <strong>Reply</strong> to an ask, <strong>Rule</strong> on a
+challenge or a blocked report, <strong>Done</strong> on a report (it asks to confirm first).</li><li>A state file older than 15 s is marked <code>stale</code>; older than 60 s, unreadable or of another schema, it shows <code>NO STATE</code>.</li></ul>
+<h2 id="install">Install</h2>
+<p><code>install.sh</code> does not install it. From your brain (the folder you gave <code>--brain</code>; <code>~/brain</code> below):</p>
+<pre><code class="language-sh">mkdir -p ~/.config/herdr-app/mods
+ln -sfn ~/brain/herdr-app/mods/foreman-cockpit ~/.config/herdr-app/mods/foreman-cockpit
+herdr-app check ~/.config/herdr-app/mods/foreman-cockpit   # must pass</code></pre>
+<p>The mod has <code>&quot;place&quot;: &quot;none&quot;</code>: it appears only where a layout puts it. Copy a layout from <code>~/.config/herdr-app/layouts/</code>
+and add this block where you want the cockpit:</p>
+<pre><code class="language-json">{ "mod": "foreman-cockpit", "props": { "dir": "~/work/.cockpit", "verbs": "~/brain/cockpit/verbs.txt" } }</code></pre>
+<p><code>dir</code> is the <code>.cockpit</code> folder of your work root (<code>bin/cockpit-state --print-path</code> prints one writer's file inside it);
+without <code>verbs</code> the rows have no buttons. Then <code>herdr-app do layout.switch &#x27;{&quot;name&quot;:&quot;&lt;your layout&gt;&quot;}&#x27;</code>, or
+<code>cmd-shift-l</code> to cycle. If a layout breaks the window, <code>ctrl-alt-shift-escape</code> restores <code>main</code>.</p>
+<h2 id="update">Update</h2>
+<p><code>foreman-setup upgrade --brain ~/brain</code> refreshes the brain; the symlink points into it, so the app shows the new mod
+on its own (the app reloads mods live).</p>
+<h2 id="remove">Remove</h2>
+<pre><code class="language-sh">rm ~/.config/herdr-app/mods/foreman-cockpit</code></pre>
+<p>and delete the block from your layout. Nothing else was written outside the brain.</p>
+</article>
+</main>
+<footer class="wrap">
+  <span>foreman &middot; not related to Ruby&rsquo;s foreman</span>
+  <nav aria-label="Footer">
+    <a href="../index.html">Home</a> &middot; <a href="../faq.html">FAQ</a> &middot; <a href="../changelog.html">Changelog</a> &middot; <a href="https://github.com/GenaroSalomone/foreman">github.com/GenaroSalomone/foreman</a>
+  </nav>
+</footer>
+
+</body>
+</html>

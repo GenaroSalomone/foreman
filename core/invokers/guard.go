@@ -1,7 +1,5 @@
 package invokers
 
-import "strings"
-
 // exitMeaning is _inv_exit_meaning of each invoker.
 func (c *Ctx) exitMeaning(rc int) string {
 	if c.Prog == "ask-invoker" {
@@ -56,5 +54,3 @@ func guardNoun(prog string) string {
 	}
 	return "delivery"
 }
-
-var _ = strings.TrimSpace

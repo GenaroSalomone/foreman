@@ -10,8 +10,8 @@ package main
 //	                       choosing none needs no review-skip: line. 2026-11-05, the operator: «some executor tasks don't
 //	                       require it … not needed in the brief»)
 //
-// One reader, so the launch, the manifest, the receipt and `hw next` read ONE answer. `rdd` is the retired
-// spelling of the gentle-ai review: it warns and falls back to judgment-day. The pure halves are here; the
+// One reader, so the launch, the manifest, the receipt and `hw next` read ONE answer. `rdd`, the retired
+// spelling of the gentle-ai review, is refused ("use judgment-day"). The pure halves are here; the
 // dispatch (dsp, lch) and `hw next` (t4_next_*.go) each hand them the brief's declarations.
 
 import (
@@ -49,7 +49,7 @@ func reviewListOf(raw string) ([]string, bool) {
 func reviewListMode(items []string) (string, bool) {
 	jd := false
 	for _, it := range items {
-		if it == "judgment-day" || it == "rdd" { // rdd is the retired spelling: it adds the same Judgment Day (design 8 S4)
+		if it == "judgment-day" {
 			jd = true
 		} else if _, only := reviewerOnlyItems[it]; reviewSkillsOfPlugin(it) == nil && !only {
 			return it, false
@@ -86,12 +86,12 @@ var reviewerOnlyItems = map[string]struct{ plugin, piece string }{
 // a risk call the brainer makes per brief, so a lane cannot default to it.
 var reviewDefaultItems = []string{"thermo", "tests", "ponytail", "pstack", reviewerOnlyItem}
 
-// reviewItemsOfList is the items of a `review:` list but judgment-day and rdd, as written.
+// reviewItemsOfList is the items of a `review:` list but judgment-day, as written.
 func reviewItemsOfList(raw string) []string {
 	items, _ := reviewListOf(raw)
 	var out []string
 	for _, it := range items {
-		if it != "judgment-day" && it != "rdd" {
+		if it != "judgment-day" {
 			out = append(out, it)
 		}
 	}
@@ -133,7 +133,7 @@ func reviewModeOf(raw string) (string, bool) {
 		return raw, false
 	}
 	switch raw {
-	case "rdd", "judgment-day":
+	case "judgment-day":
 		return "judgment-day", true // # MUTATION-ANCHOR: 1020-G01
 	case "plugins":
 		return "plugins", true // # MUTATION-ANCHOR: 1020-G02
@@ -222,19 +222,19 @@ func reviewAgentsClause(plugins []string) string {
 }
 
 // reviewGateOf is _review_gate over what the brief says: it dies (die is the caller's) on a value that is not
-// one of the three, warns on the retired `rdd`, and refuses `plugins` with no plugin to name. The mode returned
+// one of the three (the retired `rdd` among them: it names judgment-day), and refuses `plugins` with no plugin to name. The mode returned
 // is the one the brief chose.
-func reviewGateOf(raw string, plugins []string, die, warn func(string)) string {
+func reviewGateOf(raw string, plugins []string, die func(string)) string {
 	mode, ok := reviewModeOf(raw)
 	if !ok {
-		if _, isList := reviewListOf(raw); isList {
+		items, isList := reviewListOf(raw)
+		if raw == "rdd" || has(items, "rdd") {
+			die("the brief declares review: rdd, which was removed — use judgment-day. NOTHING was built.")
+		} else if isList {
 			die("the brief declares review: " + mode + " — a list takes judgment-day and plugins with a review skill (thermo, ponytail, pstack, tests). NOTHING was built.")
 		} else {
 			die("the brief declares review: " + mode + " — it takes judgment-day, plugins or none. NOTHING was built.")
 		}
-	}
-	if raw == "rdd" {
-		warn("brief declares review: rdd, which is retired (gentle-ai left hw): running review: judgment-day instead")
 	}
 	if mode == "plugins" && raw == "plugins" && len(reviewSkillsOf(plugins)) == 0 { // a list's items are checked above; [qa] alone loads no plugin
 		die("the brief declares review: plugins, but its plugins: names no plugin with a review skill (thermo, ponytail, pstack, tests). NOTHING was built.")
@@ -254,24 +254,6 @@ func reviewEffectOf(mode string, plugins []string) string {
 		return "the Judgment Day closing, preceded by the review skills of the brief's plugins (" + strings.Join(sk, ", ") + ")"
 	}
 	return "the Judgment Day closing"
-}
-
-// pluginReviewSkillsNamed is what the closing of a build names as plugin review skills: the plugins' skills for
-// `review: plugins`, and for `review: judgment-day` the same ones beside the Judgment Day note (which a base ref
-// gates). It is the receipt's value and what done-invoker holds the report to, so both read ONE answer.
-func pluginReviewSkillsNamed(mode string, baseRef string, build bool, plugins []string) []string {
-	if !build {
-		return nil
-	}
-	switch mode {
-	case "plugins":
-		return reviewSkillsOf(plugins) // # MUTATION-ANCHOR: 1150-G01
-	case "judgment-day":
-		if baseRef != "" { // # MUTATION-ANCHOR: 1150-G02
-			return reviewSkillsOf(plugins)
-		}
-	}
-	return nil
 }
 
 // reviewDiffFileClause hands every review child the diff as a file: some have no shell (pi-subagents' reviewer declares
@@ -301,23 +283,6 @@ accepted only for a piece no vendored plugin ships.`)
 // reviewReceiptSource is the receipt's third column.
 func reviewReceiptSource(brief, mode string, plugins []string) string {
 	return "brief frontmatter review: in " + orDefaultStr(brief, "<no brief>") + " — " + reviewEffectOf(mode, plugins)
-}
-
-// reviewPluginsNote is _plugins_review_note: the closing of a build that chose `review: plugins`.
-func reviewPluginsNote(plugins []string) string {
-	return bashSub(`Closing this code task: the review this brief chose, then done-invoker, in this order:
-
-1. Commit per work unit as you go, on this branch, with Conventional Commit
-   messages — not one commit at the end. The review target is what you
-   committed; uncommitted work is not reviewed and is not delivered.
-2. Before done-invoker, run these review skills over your committed diff, the
-   ones of the plugins this brief declares, each with the Skill tool under its full name: ` + reviewSkillsToInvoke(plugins) + `.` + reviewAgentsClause(plugins) + reviewDiffFileClause + ` A skill that is not among your
-   available skills means this pane was launched without its plugin: close with
-   done-invoker --blocked naming it; a vendored plugin is never skipped.
-   Do NOT run the judgment-day skill: this brief chose its review, and two
-   verdicts on one candidate is the cost it removes.
-3. The done-invoker report names each review skill you ran and what it left
-   open.`)
 }
 
 // reviewDesignEnd is the `_dz_end` of _design_judgment_note: what the end of the task is called, by the review chosen.
@@ -350,7 +315,7 @@ func (d *dsp) reviewMode() string {
 
 // reviewGate is _review_gate: raised where the contract is checked, before anything is built.
 func (d *dsp) reviewGate() {
-	mode := reviewGateOf(d.reviewRaw(), d.pluginsDeclared(), d.die, d.warn)
+	mode := reviewGateOf(d.reviewRaw(), d.pluginsDeclared(), d.die)
 	k := d.briefKindForClose()
 	if reviewBareNone(k == "" || k == "build", d.reviewDeclared(), mode, nextFmValue("review-skip", d.brief)) {
 		d.warn(reviewBareNoneWarning)
@@ -400,7 +365,7 @@ func reviewIndependentEffect(raw, mode string, declaredPlugins, laneDefault []st
 		e += "; the reviewer runs Judgment Day (high risk, declared)"
 	}
 	if extra := reviewExtraPlugins(raw, declaredPlugins); len(extra) > 0 {
-		e += "; the reviewer's tier adds " + strings.Join(extra, ", ")
+		e += "; the review tier adds " + strings.Join(extra, ", ")
 	}
 	if len(laneDefault) > 0 {
 		e += "; the lane's review_default adds " + strings.Join(laneDefault, ", ") + " to the reviewer"
@@ -450,7 +415,7 @@ func (l *lch) reviewReceipt(dir, key string) {
 // ── the independent review: what a build owes (design §3.1, §8 C1, S4) ──────
 
 // reviewOwedBy is the one answer to «does this build owe the independent review»: every `review:` value owes it — absent, a
-// list, judgment-day, rdd, plugins and a BARE none — except `review: none` WITH a `review-skip:` reason, the one recorded
+// list, judgment-day, plugins and a BARE none — except `review: none` WITH a `review-skip:` reason, the one recorded
 // opt-out (S4). A brief of any other kind never asks (the callers pass build).
 func reviewOwedBy(build, declared bool, mode, skip string) bool {
 	if !build {
@@ -468,7 +433,7 @@ func reviewBareNone(build, declared bool, mode, skip string) bool {
 const reviewBareNoneWarning = "the brief declares review: none with no review-skip: line. On a build that no longer opts out: the independent review is still owed. Add  review-skip: <why>  to the frontmatter to opt out (a bare none is refused from the release after this one)."
 
 // reviewExtraPlugins is what a build's `review:` adds to the reviewer's tier (S4): a list's items (plugins, and comment-sicko), `plugins` (scalar) = the
-// brief's `plugins:` that carry a review piece. judgment-day and rdd add Judgment Day, not a plugin (the plan reads the mode).
+// brief's `plugins:` that carry a review piece. judgment-day adds Judgment Day, not a plugin (the plan reads the mode).
 func reviewExtraPlugins(raw string, declared []string) []string {
 	if raw == "plugins" {
 		var out []string

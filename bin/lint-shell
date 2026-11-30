@@ -408,9 +408,9 @@ while i < len(lines):
     #
     # WHAT IS DELIBERATELY NOT FLAGGED, and why the rule is worth having:
     # measured over `bin/` on 2026-09-07, the naive version of this produced
-    # 111 findings and a variable-flow version produced 142. Both prototypes
-    # ship at `setup/guards/unmeasured-rule-prototypes.py` so those two numbers
-    # can be re-derived rather than believed — they were unverifiable prose
+    # 111 findings and a variable-flow version produced 142. Both
+    # were measured by throwaway prototypes (deleted 2026-11-26, rr-b8; see engram
+    # setup/repo-review/verdict) — they were unverifiable prose
     # until a judge said so. Almost all were
     # reads that are legitimately optional, and a rule at that volume is one
     # people learn to scroll past. Three exclusions take it to 4, and all four

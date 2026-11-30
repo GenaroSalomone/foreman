@@ -88,8 +88,8 @@ fi
 
 # ── the Go implementation: hw-core stop-hook (core/stop_hook.go) ───────────
 # 0.7.0 removed the bash body: this file stays the registered hook (install.sh, ~/.claude/settings.json) and
-# execs `hw-core stop-hook` with this hook's stdin untouched. HW_IMPL_STOP_HOOK or a `stop-hook=bash` line is retired: bin/impl-retired.sh
-# says so once and Go runs. hw-core is HW_CORE (a seam of the suite, never rebuilt), else beside this file, else
+# execs `hw-core stop-hook` with this hook's stdin untouched.
+# hw-core is HW_CORE (a seam of the suite, never rebuilt), else beside this file, else
 # core/dist/<os>-<arch>/ (setup/build-core builds it); one not built or older than core/'s sources is rebuilt by bin/core-rebuild
 # when a Go toolchain is on PATH. A hook that cannot run Go says so and exits 0: it must never break a session.
 _t_src="${BASH_SOURCE[0]}"
@@ -99,7 +99,6 @@ while [ -L "$_t_src" ]; do
   case "$_t_src" in /*) ;; *) _t_src="$_t_dir/$_t_src" ;; esac
 done
 _t_bin="$(cd -P "$(dirname "$_t_src")" 2>/dev/null && pwd)"
-[ ! -r "$_t_bin/impl-retired.sh" ] || { . "$_t_bin/impl-retired.sh"; impl_retired_warn stop-hook; }
 _t_core=""
 if [ -n "${HW_CORE:-}" ]; then
   [ ! -x "$HW_CORE" ] || _t_core="$HW_CORE"

@@ -42,6 +42,15 @@ FLAGS
                fail or unresolved; a fail row refuses a done, it closes --blocked), a brief's declared design boundary, and the plugin review proof.
                Same flags and summary as the real call: run it first, because a refusal found there costs nothing.
   --help, -h   this text, wherever it stands among the flags
+
+EXIT CODES, because callers branch on them:
+  0   reported (done, or blocked with the pane kept); with --check, every gate accepts
+  1   NOT reported: a gate refused. Nothing was sent and no marker written; the message says what clears it.
+  4   reported and SAFE, but the task's tab could not be closed. Do NOT re-run; close it with hw done.
+  5   delivery UNCERTAIN: the report MAY already be with the brainer. Do NOT re-run; read its pane first.
+  6   HELD FOR A RULING: the brainer queued one with hw ruling. Nothing was reported; act on it, then run again.
+  64  no argument at all: the usage is printed
+  130 killed by SIGINT, 143 by SIGTERM
 `
 
 // Done is bin/done-invoker.
@@ -143,6 +152,7 @@ loop:
 
 	// --check validates and delivers nothing: it takes no run lock, and it does not need a brainer address.
 	var reportingMarker string
+	retaskKept := false  // set once the report is queued or admitted: only then the --retask counter stays moved
 	brainerGone := false // the hc brainer this report is for is closed: it is queued, not failed
 	if checkOnly {
 		c.adoptEnvFile()
@@ -365,6 +375,40 @@ loop:
 		checksNote += "\nherdr: WARNING — " + w
 	}
 
+	// -- the refusals that write nothing run before the rehearsal returns: --check must not accept a call the real one refuses
+	stateDir := c.stateDir()
+	next, seq := "", c.taskSeq()
+	if retask {
+		if !isRegular(stateDir + "/done") {
+			return die("--retask claims the NEXT task number, and task %s has not reported yet — so there is nothing to move past. Drop the flag: plain done-invoker is what reports this task.", seq)
+		}
+		next = itoa(atoi10(seq) + 1)
+		stateDir = c.runDir() + "/t" + next
+	}
+	if isRegular(stateDir+"/done") && !isRegular(stateDir+"/reopened") {
+		if isRegular(stateDir + "/blocked-waiting") {
+			if !checkOnly && !brainerGone && status != "blocked" { // a repeated --blocked is still stuck; --check delivers nothing
+				c.tellBrainerHeld(stateDir, project, task, herdrPane)
+			}
+			return die("your last report was `--blocked` and no ruling has resumed this task: this pane is waiting. Wait here for `hw ruling` from your brainer (it resumes this same task, and you report again with done-invoker). Never `--retask`: that would file the blocked task as a new one.")
+		}
+		return die("already notified the brainer for this task. If your brainer re-tasked you AFTER that report and this is the new task's completion, the task counter never moved — only `hw next` advances it, and your brainer used something else. Claim it yourself and report: done-invoker --retask \"<same paragraph>\". Otherwise this is a second completion for one task: that is a message for %s, not a report.", c.operator())
+	}
+	// -- the close precondition, checked before anything is reported
+	chainingLease, legacyKeep, closeOwed := false, false, false
+	switch {
+	case c.or("HW_CHAINING_ENABLED", "0") == "1" && c.get("HW_CHAINING_LEASE_SECONDS") != "":
+		chainingLease = true
+	case c.or("HW_CHAINING_ENABLED", "0") == "1" || c.or("HW_DONE_KEEP_PANE", "0") == "1":
+		legacyKeep = true
+	default:
+		closeOwed = true
+	}
+	hwBin := c.BinDir + "/hw"
+	if st, err := os.Stat(hwBin); (closeOwed || chainingLease) && (err != nil || st.IsDir() || st.Mode()&0o111 == 0) {
+		return die("REFUSING BEFORE REPORTING — nothing was sent, nothing was marked, this pane still holds the only copy of your report. A delivered report must either close its owned task tab/workspace or establish its bounded chaining lease, and there is no executable `hw` beside this invoker (%s). Fix the install so brain/bin is complete, then re-run this exact command.", hwBin)
+	}
+
 	// --check IS THE REHEARSAL: every gate above ran, and nothing below runs at all.
 	if checkOnly {
 		c.printf(c.Stdout, "check ok — every close gate this task would run accepts the call:\n")
@@ -378,17 +422,24 @@ loop:
 	retaskNote := ""
 	if retask {
 		runDir := c.runDir()
-		seq := c.taskSeq()
-		if !isRegular(c.stateDir() + "/done") {
-			return die("--retask claims the NEXT task number, and task %s has not reported yet — so there is nothing to move past. Drop the flag: plain done-invoker is what reports this task. (If you already ran --retask and only the delivery failed, the counter moved then; re-run WITHOUT it.)", seq)
-		}
-		next := itoa(atoi10(seq) + 1)
+		old, oldErr := os.ReadFile(runDir + "/task")
 		if err := os.MkdirAll(runDir+"/t"+next, 0o777); err != nil {
 			return die("cannot create %s/t%s, so --retask cannot claim task %s", runDir, next, next)
 		}
 		if err := os.WriteFile(runDir+"/task", []byte(next+"\n"), 0o666); err != nil {
 			return die("cannot write %s/task, so --retask cannot claim task %s", runDir, next)
 		}
+		// The counter moves with the report, not before it: every refusal or failed delivery below puts it back.
+		c.cleanups = append(c.cleanups, func() {
+			if retaskKept {
+				return
+			}
+			if oldErr != nil {
+				os.Remove(runDir + "/task")
+			} else {
+				os.WriteFile(runDir+"/task", old, 0o666)
+			}
+		})
 		retaskNote = "NOTE — this executor claimed task " + next + " itself with `done-invoker --retask`,\n" +
 			"because task " + seq + " had already reported and the counter had not moved. That means\n" +
 			"the re-task did not go through `hw next`. If you did re-task it, this report is\n" +
@@ -397,15 +448,8 @@ loop:
 			"`hw next <pane> \"…\"` and the counter moves on its own.\n\n"
 	}
 
-	stateDir := c.stateDir()
 	if err := os.MkdirAll(stateDir, 0o777); err != nil {
 		return &Die{Code: 1}
-	}
-	if isRegular(stateDir+"/done") && !isRegular(stateDir+"/reopened") {
-		if isRegular(stateDir + "/blocked-waiting") {
-			return die("your last report was `--blocked` and no ruling has resumed this task: this pane is waiting. Wait here for `hw ruling` from your brainer (it resumes this same task, and you report again with done-invoker). Never `--retask`: that would file the blocked task as a new one.")
-		}
-		return die("already notified the brainer for this task. If your brainer re-tasked you AFTER that report and this is the new task's completion, the task counter never moved — only `hw next` advances it, and your brainer used something else. Claim it yourself and report: done-invoker --retask \"<same paragraph>\". Otherwise this is a second completion for one task: that is a message for %s, not a report.", c.operator())
 	}
 
 	// -- a queued ruling is delivered before the task can close
@@ -427,21 +471,6 @@ loop:
 		c.errf("done-invoker: %s\n", msg)
 		c.exitTail = ptr // stderr ends with the exit-code guard, and a `2>&1 | tail -1` must still end on the pointer
 		return &Die{Code: exitHeldForRuling}
-	}
-
-	// -- the close precondition, checked before anything is reported
-	chainingLease, legacyKeep, closeOwed := false, false, false
-	switch {
-	case c.or("HW_CHAINING_ENABLED", "0") == "1" && c.get("HW_CHAINING_LEASE_SECONDS") != "":
-		chainingLease = true
-	case c.or("HW_CHAINING_ENABLED", "0") == "1" || c.or("HW_DONE_KEEP_PANE", "0") == "1":
-		legacyKeep = true
-	default:
-		closeOwed = true
-	}
-	hwBin := c.BinDir + "/hw"
-	if st, err := os.Stat(hwBin); (closeOwed || chainingLease) && (err != nil || st.IsDir() || st.Mode()&0o111 == 0) {
-		return die("REFUSING BEFORE REPORTING — nothing was sent, nothing was marked, this pane still holds the only copy of your report. A delivered report must either close its owned task tab/workspace or establish its bounded chaining lease, and there is no executable `hw` beside this invoker (%s). Fix the install so brain/bin is complete, then re-run this exact command.", hwBin)
 	}
 
 	files := countFiles(artifacts, c.get("HW_ARTIFACTS") != "")
@@ -541,6 +570,7 @@ loop:
 		if err := os.WriteFile(stateDir+"/queued", []byte("envelope="+envelope+"\nstatus="+status+"\nat="+c.stamp()+"\n"), 0o666); err != nil {
 			return die("the brainer %s is closed and the report could not be marked queued (%v). Nothing was reported; retry.", pane, err)
 		}
+		retaskKept = true
 		if status == "blocked" {
 			c.printf(c.Stdout, "QUEUED, not delivered: the brainer at %s is closed. Your blocked report is held in %s and `brain %s` delivers it when the brainer reopens; then `hw ruling` resumes this task. Do NOT re-run done-invoker. Wait in this pane.\n", pane, c.outboxDir(), project)
 			return nil
@@ -548,14 +578,20 @@ loop:
 		c.printf(c.Stdout, "QUEUED, not delivered: the brainer at %s is closed. Your %s report is held in %s and `brain %s` delivers it when the brainer reopens. Do NOT re-run done-invoker and do NOT send --blocked: the report is a %s. This pane is kept; the brainer closes it with `hw done %s %s`.\n", pane, status, c.outboxDir(), project, status, project, task)
 		return nil
 	}
-	rc := c.deliver(msg, stateDir)
-	if rc == 4 && route != "herdr" {
-		c.errf("done-invoker: the brainer RECEIVED this (it is in its session) but the turn it started did not complete — see the message above. Counting it as delivered, because it was.\n")
-		rc = 0
+	blockedWaiting := func() string {
+		return "since=" + itoa(int(c.Now().Unix())) + "\n" +
+			"pane=" + herdrPane + "\nproject=" + project + "\ntask=" + task + "\nenvelope=" + envelope + "\n"
 	}
-	if rc == 5 {
+	rc := c.deliver(msg, stateDir)
+	if rc == 5 { // deliver already counted a received-but-failed-turn send (exit 4) as 0
+		retaskKept = true // it may be in the brainer's session: the counter it claimed stays
 		c.deliveryUncertain(envelope, route)
-		return &Die{Code: exitDeliveryUncertain, Msg: "delivery UNCERTAIN via " + route + " (channel-send exit 5): envelope " + envelope + " was admitted but its landing is unconfirmed, so it MAY already be in the brainer's session. Do NOT re-run done-invoker — a retry may be a second report for one task. Read the brainer's pane " + pane + " first; if the envelope is there, run `hw done " + project + " " + task + " --force`. The done marker was not written and the outbox copy is held back from automatic redelivery (recorded in " + stateDir + "/delivery-uncertain). " + pubNote}
+		// the report may have landed, so the run HAS reported: `hw done` and status read this marker, and a second report is refused
+		os.WriteFile(stateDir+"/done", []byte("state=uncertain\nenvelope="+envelope+"\nroute="+route+"\nat="+c.stamp()+"\n"), 0o666)
+		if status == "blocked" { // `hw ruling` resumes only from blocked-waiting; without it the report is "already reported" and stuck
+			os.WriteFile(stateDir+"/blocked-waiting", []byte(blockedWaiting()), 0o666)
+		}
+		return &Die{Code: exitDeliveryUncertain, Msg: "delivery UNCERTAIN via " + route + " (channel-send exit 5): envelope " + envelope + " was admitted but its landing is unconfirmed, so it MAY already be in the brainer's session. Do NOT re-run done-invoker — a retry may be a second report for one task. Read the brainer's pane " + pane + " first; if the envelope is there, run `hw done " + project + " " + task + "`. The done marker is written with state=uncertain and the outbox copy is held back from automatic redelivery (recorded in " + stateDir + "/delivery-uncertain). " + pubNote}
 	}
 	if rc != 0 && route != "herdr" {
 		return die("%s delivery proof failed (exit %d). %s The done marker was not written.", route, rc, pubNote)
@@ -581,7 +617,10 @@ loop:
 	}
 
 	// -- account only after the receiver admitted it
-	os.WriteFile(stateDir+"/done", nil, 0o666)
+	retaskKept = true // the report landed: whatever fails from here on, the counter it claimed stays
+	if err := os.WriteFile(stateDir+"/done", nil, 0o666); err != nil {
+		return die("the brainer was told, but %s/done could not be written, so a second report would not be refused. Do NOT re-run done-invoker; tell %s in this pane.", stateDir, c.operator())
+	}
 	c.outboxSettle(envelope)
 	os.Remove(stateDir + "/delivery-uncertain")
 	os.Remove(stateDir + "/reopened")
@@ -618,9 +657,7 @@ loop:
 	// executor prompt promises it, and the lease only decides how long the pane lives. Written once, before the keep/close
 	// branches: a lease that cannot start falls back to `hw done --blocked`, which retires the marker as it closes.
 	if status == "blocked" {
-		waiting := "since=" + itoa(int(c.Now().Unix())) + "\n" +
-			"pane=" + herdrPane + "\nproject=" + project + "\ntask=" + task + "\nenvelope=" + envelope + "\n"
-		if err := os.WriteFile(stateDir+"/blocked-waiting", []byte(waiting), 0o666); err != nil {
+		if err := os.WriteFile(stateDir+"/blocked-waiting", []byte(blockedWaiting()), 0o666); err != nil {
 			return notClosed("THE REPORT IS DELIVERED AND SAFE — %s — but %s/blocked-waiting could not be written, so `hw ruling` cannot resume this task. The pane is still open at %s. Do NOT re-run done-invoker.", receiptNote, stateDir, herdrPane)
 		}
 		c.cockpitKick()
@@ -693,4 +730,18 @@ func BareUsage(prog string) string {
 		return doneUsage
 	}
 	return ""
+}
+
+// tellBrainerHeld is the one line a finished executor held by its own `--blocked` sends the brainer: the harness continued the session
+// after a usage limit, the executor finished, and nothing but `hw ruling` resumes it (rr-b4, rr-b5, forbidden-source-challenge,
+// guard-holes-repo-writes: 19 h of brainer idle). Once per held task: the marker is written only after a delivery, so a failed send retries.
+func (c *Ctx) tellBrainerHeld(stateDir, project, task, herdrPane string) {
+	marker := stateDir + "/blocked-held-told"
+	if isRegular(marker) {
+		return
+	}
+	if c.deliver(sprintf("%s:%s finished but is held by its own --blocked: hw ruling %s \"<go on>\"", project, task, herdrPane), "") != 0 {
+		return
+	}
+	os.WriteFile(marker, nil, 0o666)
 }

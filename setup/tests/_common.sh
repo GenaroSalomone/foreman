@@ -463,6 +463,9 @@ export HW_ENGRAM_HEALTH_TIMEOUT=0.5
 # a SessionStart driven here would run `hw status` and detach a real
 # `hw reap --apply`. 640 turns it back on, against its own fixture.
 export HW_HOUSEKEEPING=0
+# NO SUBJECT'S DISPATCH IS REFUSED BY THE MACHINE'S LOAD (core/t5_loadgate.go): the gate runs at load1 40+ and a
+# fresh launch reads the real load otherwise. The subject that tests the gate pins its own HW_LOAD1.
+export HW_LOAD1=0
 # NO SUBJECT RUNS bin/agent-tools-check FROM hw status/dispatch: it launches `claude --agent`
 # against the real lanes. 193 turns it back on, against its own fixture and a stub claude.
 export HW_AGENT_TOOLS=off
@@ -561,6 +564,10 @@ PY
 # lane_account <lane> [<table.json>] — the account a lane declares ("default" when it declares none), read from the table the
 # subject runs against; other_account <acct> — the one account that is not it. A fixture that names `personal` or `default`
 # for a lane as a literal goes red the day projects.json moves the lane (setup, 2026-11-17: 800, 806, 810).
+# pin_pi_go_roster — HW_PROJECTS_JSON becomes a copy of the lane table with pi_roster=go (the paid roster, $TMP/pi-go-roster.json): a subject
+# that dispatches --agent pi asserts that roster, and the real projects.json may select another (free) one.
+pin_pi_go_roster() { table_mutant "$TMP/pi-go-roster.json" 't["pi_roster"] = "go"' && export HW_PROJECTS_JSON="$TMP/pi-go-roster.json"; }
+
 lane_account() { jq -r --arg l "$1" '.lanes[$l].account // "default"' "${2:-$HW_PROJECTS_JSON}"; }
 other_account() { if [ "$1" = personal ]; then echo default; else echo personal; fi; }
 # go_anchor_held <id> <core/file.go> <what it holds> — a claim whose body was bash and is Go now is HELD by a Go mutant, which
@@ -569,7 +576,7 @@ other_account() { if [ "$1" = personal ]; then echo default; else echo personal;
 # (setup/tests/contract-hw/mutants-t5l-*) mutates it. A removed anchor, or a mutant dropped from the list, fails here.
 go_anchor_held() {
   local id="$1" file="$2" what="$3" n
-  n="$(grep -c "MUTATION-ANCHOR: $id\([^A-Za-z0-9_-]\|\$\)" "$ROOT/$file")"
+  n="$(grep -c "MUTATION-ANCHOR: $id\([^A-Za-z0-9_-]\|\$\)" "$ROOT/$file" || true)"
   [ "$n" = 1 ] || fail "$id: expected one MUTATION-ANCHOR line in $file, found $n ($what)"
   grep -qxF "$(printf '%s\t%s' "$id" "$file")" "$ROOT/setup/mutation/mutation-anchors.tsv" \
     || fail "$id: setup/mutation/mutation-anchors.tsv does not name $file for it ($what)"
@@ -582,7 +589,7 @@ go_anchor_held() {
 # one MUTATION-ANCHOR line in the file, the file named in the table, and a row of contract-hw/mutants-bpr that mutates it.
 go_anchor_killed() {
   local id="$1" file="$2" what="$3" n
-  n="$(grep -c "MUTATION-ANCHOR: $id\([^A-Za-z0-9_-]\|\$\)" "$ROOT/$file")"
+  n="$(grep -c "MUTATION-ANCHOR: $id\([^A-Za-z0-9_-]\|\$\)" "$ROOT/$file" || true)"
   [ "$n" = 1 ] || fail "$id: expected one MUTATION-ANCHOR line in $file, found $n ($what)"
   grep -qxF "$(printf '%s\t%s' "$id" "$file")" "$ROOT/setup/mutation/mutation-anchors.tsv" \
     || fail "$id: setup/mutation/mutation-anchors.tsv does not name $file for it ($what)"
@@ -1025,13 +1032,13 @@ load_scale() {
 # seed_full_recorded <repo> — the FULL-suite verdict the release cut now requires for its candidate's tree (setup/release/cut, gate_full_recorded; the brainer's
 # per-batch run writes it in real life): a macOS one (no platform=linux, so the cut never reads it AS the suite — 1120d), for the repo's HEAD tree, unless a file
 # for that tree is there already. A fixture that exercises the cut's other gates calls it before every cut; 1120 and 1396 hold the refusal itself.
-seed_full_recorded() { # <repo> [<impl>]
-  local R="$1" t common impl="${2:-}"
+seed_full_recorded() { # <repo>
+  local R="$1" t common
   t="$(env -u GIT_DIR -u GIT_INDEX_FILE -u GIT_WORK_TREE git -C "$R" rev-parse 'HEAD^{tree}')" || return 1
   common="$(env -u GIT_DIR -u GIT_INDEX_FILE -u GIT_WORK_TREE git -C "$R" rev-parse --git-common-dir)" || return 1
   case "$common" in /*) ;; *) common="$R/$common" ;; esac
   mkdir -p "$common/hw-push-verified"
-  [ -e "$common/hw-push-verified/$t" ] || printf 'commit=seeded\ntree=%s\ngate=full\nhost=a-mac.local\nheadline=1 tests passed  (TRACKED only — a fixture)\n%s' "$t" "${impl:+impl=$impl$'\n'}" > "$common/hw-push-verified/$t"
+  [ -e "$common/hw-push-verified/$t" ] || printf 'commit=seeded\ntree=%s\ngate=full\nhost=a-mac.local\nheadline=1 tests passed  (TRACKED only — a fixture)\n' "$t" > "$common/hw-push-verified/$t"
 }
 
 # load_scale_live [<cap>] — load_scale of the machine as it is: the injected readings are ignored (setup/tests/733).

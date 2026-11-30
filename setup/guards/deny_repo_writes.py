@@ -134,6 +134,18 @@ def _canon_text(text):
     return _TEXT_DRIVE.sub(lambda m: "/" + m.group(1) + "/", text.replace("\\", "/")).lower()
 
 
+def _naming_word(root, *texts):
+    """` in the word `<word>``: the shell word of the command that carries `root`, or "" when none is found.
+    A refusal that names only the root sends the reader to hunt for it in a command that may merely cite it (a scratch
+    path in a message, an argument) — the word is the thing to change."""
+    for text in texts:
+        m = re.search(r"[^\s\"';|&<>()]*%s[^\s\"';|&<>()]*" % re.escape(root), text or "")
+        if m:
+            w = m.group(0)
+            return " in the word `%s`" % (w if len(w) <= 100 else w[:97] + "...")
+    return ""
+
+
 def _is_abs(p):
     if not isinstance(p, str):
         return False
@@ -485,8 +497,24 @@ FIND_WRITES = re.compile(
     r"|(?<![\w-])(?:fd|fdfind)(?![\w-])[^|;&\n]*?\s(?:-[A-Za-z]*[xX]|--exec|"
     r"--exec-batch)(?![\w-])"
 )
-# sed/perl/awk only mutate with an in-place flag.
-INPLACE = re.compile(r"(?<![\w-])(sed|perl|gawk|awk)\b[^|;&]*\s-i\b")
+# sed/perl/awk/yq only mutate with an in-place flag (`-i`, `-Ei`, `-ni`, `--in-place`); `sort` writes with `-o`/`--output`.
+INPLACE = re.compile(
+    r"(?<![\w-])(?:(?:sed|perl|gawk|awk|yq)\b[^|;&]*\s-(?:[nEerszuplawy0-9]*i|-in-place\b)"
+    r"|sort\b[^|;&]*\s-(?:[A-Za-z]*o\b|-output\b))")
+# awk writes with a redirect INSIDE its quoted program (`awk '{print > "f"}'`), which the masking blanks; read on the shell words.
+# CONSERVATIVE ON PURPOSE (review fix 4): the program can arrive through `$( )`, backticks or `<( )`, in a segment of its own, so
+# the line is read as a whole: an awk word in any segment of `_shell_segments` and a `print ... >` in any word of any segment.
+# A harmless line that happens to hold both (`awk 1 f; echo 'print > y'`) is refused; a false allow is the one not accepted.
+_AWK_PRINT_REDIRECT = re.compile(r"\bprintf?\b[^};]*>")
+_AWK_WORD = re.compile(r"(?<![\w-])g?awk\b")
+
+
+def _awk_redirect(segs):
+    """The `print ... >` match in some word of the line when a word of it is awk, or None."""
+    words = [value for seg in segs for value, _ in seg["words"]]
+    if any(map(_AWK_WORD.search, words)):
+        return next(filter(None, map(_AWK_PRINT_REDIRECT.search, words)), None)
+    return None
 # Any redirect that creates or appends to a file (not 2>&1, not a heredoc).
 REDIRECT = re.compile(r"(?<![0-9&])>{1,2}(?!&)")
 
@@ -505,9 +533,14 @@ REDIRECT = re.compile(r"(?<![0-9&])>{1,2}(?!&)")
 # `exec`/`xargs` wrappers, and/or a leading path (`/usr/bin/python3`) — and not
 # when it is an operand of some OTHER command (`ls`, `cat`, `test -x`, `wc`).
 _CMD_BOUNDARY = re.compile(r"[;&|(`\"'\n]|\$\(")
+# ONE wrapper: a word after which the next word is still the command run. Keyword wrappers take no option; the
+# runners (`timeout 5`, `nice -n 5`) take options and a numeric operand; an option whose value is a word (`sudo -u root`)
+# is not read. Shared by every reader below.
+_WRAPPER = (r"(?:env|command|exec|builtin|\{|!|if|then|else|elif|do|while|until)\s+"
+            r"|(?:nohup|sudo|time|timeout|nice)(?:\s+(?:-[^\s;&|()<>]+|\d[^\s;&|()<>]*))*\s+")  # a token is an option or a number, and stops at a separator
 _CMD_PREFIX_ALLOWED = re.compile(
     r"^\s*(?:\w+=\S*\s+)*"
-    r"(?:(?:env|command|exec|xargs(?:\s+-\S+)*)\s+)*"
+    r"(?:" + _WRAPPER + r"|xargs(?:\s+-\S+)*\s+)*"
     r"(?:[\w./-]*/)?$"
 )
 
@@ -549,16 +582,18 @@ def _is_command_position(text, pos):
 _GIT_MUTATOR_WORDS = (
     r"commit|add|rm|mv|checkout|switch|restore|reset|revert|merge|rebase|"
     r"cherry-pick|apply|am|stash|push|clean|gc|prune|tag|config|update-ref|"
-    r"symbolic-ref"
+    r"symbolic-ref|pull|fetch|clone|init|filter-branch|update-index|repack|"
+    # sub-verbs of a COMPOUND subcommand: `submodule update`, `reflog expire`
+    r"update|expire"
 )
 _GIT_HEAD = re.compile(r"(?<![\w-])git\b")
 _GIT_SEGMENT_END = re.compile(r"[|;&\n]")
+_GIT_WORKTREE_MUTATOR = re.compile(r"(?:add|remove|prune|move|lock|unlock|repair)(?![\w-])")
+_GIT_BRANCH_MUTATOR = re.compile(r"-[dDmMfcC](?![\w-])")
 _GIT_MUTATOR_ANYWHERE = re.compile(
-    r"(?<![\w-])(?:" + _GIT_MUTATOR_WORDS + r"|worktree\s+(?:add|remove|prune)"
-    r"|branch\s+-[dDmM])(?![\w-])")
+    r"(?<![\w-])(?:" + _GIT_MUTATOR_WORDS + r"|worktree\s+" + _GIT_WORKTREE_MUTATOR.pattern
+    + r"|branch\s+" + _GIT_BRANCH_MUTATOR.pattern + r")(?![\w-])")
 _GIT_SIMPLE_MUTATOR = re.compile(r"(?:" + _GIT_MUTATOR_WORDS + r")(?![\w-])")
-_GIT_WORKTREE_MUTATOR = re.compile(r"(?:add|remove|prune)(?![\w-])")
-_GIT_BRANCH_MUTATOR = re.compile(r"-[dDmM](?![\w-])")
 # Global options that take their value as the NEXT token.
 _GIT_OPT_WITH_VALUE = frozenset((
     "-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix",
@@ -627,7 +662,7 @@ def _git_segment_mutates(seg):
     if name == "worktree":
         return bool(_GIT_WORKTREE_MUTATOR.match(nxt))
     if name == "branch":
-        return bool(_GIT_BRANCH_MUTATOR.match(nxt))
+        return any(_GIT_BRANCH_MUTATOR.match(t) for t in toks[i + 1:])  # `branch -q -D x` too
     if name in _GIT_COMPOUND:
         verb = next((t for t in toks[i + 1:] if not t.startswith("-")), "")
         return bool(_GIT_SIMPLE_MUTATOR.match(verb))
@@ -960,9 +995,9 @@ def _under_a_worktree_root(cfg, path):
 # GATED ON `worktree_roots` BEING NON-EMPTY. Three of the four lanes never had
 # this exemption and do not get it here.
 _ALLOWED_TEARDOWN = re.compile(
-    r"""^\s*git\s+(-C\s+(?P<c>[^\s;|&]+)\s+)?(
-          worktree\s+remove\s+(?P<wt>[^\s;|&]+)\s*
-        | branch\s+-d\s+(?P<br>[^;|&]+?)\s*
+    r"""^\s*git\s+(-C\s+(?P<c>[\w@%+=:,./~"'-]+)\s+)?(
+          worktree\s+remove\s+(?P<wt>[\w@%+=:,./~"'-]+)\s*
+        | branch\s+-d\s+(?P<br>[\w@%+=:,./~-]+(?:\s+[\w@%+=:,./~-]+)*)\s*
         )$""",
     re.VERBOSE,
 )
@@ -1033,14 +1068,19 @@ _HEREDOC_START = re.compile(r"<<(-)?\s*(['\"]?)(\w+)\2")
 # `bash -c "..."`, `sh -c '...'`, and `bash <<EOF` are the shape of that; `env`
 # and `command` are the common wrappers that still leave the shell reachable.
 _SHELL_INTERPRETERS = r"(?:bash|sh|zsh|dash|ksh|ash)"
-_SHELL_WRAPPERS = r"(?:(?:env|command|exec)\s+)*"
+_SHELL_WRAPPERS = r"(?:" + _WRAPPER + r")*"
+_C_FLAG = r"(?:-[A-Za-z]*c|<<<)"  # `-c`, a cluster ending in it (`-lc`), or a here-string: the next word is the script
 
 # True when the text immediately before a quote's opening character is a
 # shell interpreter invoked with `-c` — i.e. the quote IS the script.
 _SHELL_DASH_C = re.compile(
     r"(?:^|[|;&(])\s*" + _SHELL_WRAPPERS +
     r"(?:[\w./-]*/)?" + _SHELL_INTERPRETERS + r"\b"
-    r"(?:\s+-[\w-]+)*\s+-c\s*$"
+    r"(?:\s+-[\w-]+)*\s+" + _C_FLAG + r"\s*$"
+)
+# The same shell reading a quoted word from the PIPE before it: `echo 'rm x' | bash`.
+_PIPED_TO_SHELL = re.compile(
+    r"[^|;&\n]*\|\s*" + _SHELL_WRAPPERS + r"(?:[\w./-]*/)?" + _SHELL_INTERPRETERS + r"\b"
 )
 # `eval` runs its words as one script, and every quoted word is part of it:
 # `eval "rm -rf <repo>/x"` and `eval "true;" "rm ..."` (Judgment Day of
@@ -1050,7 +1090,6 @@ _SHELL_DASH_C = re.compile(
 _SHELL_WORD_PART = r"""(?:[^\s|;&()<>'"\\]|\\[\s\S]|"(?:[^"\\]|\\[\s\S])*"|'[^']*')"""
 _EVAL_ARGS = re.compile(
     r"(?:^|[|;&(`\n])\s*" + _SHELL_WRAPPERS +
-    r"(?:(?:\{|!|if|then|else|elif|do|while|until|time|builtin)\s+)*"
     r"(?:[\w./-]*/)?eval(?:\s+" + _SHELL_WORD_PART + r"+)*\s+" +
     _SHELL_WORD_PART + r"*$"
 )
@@ -1228,6 +1267,7 @@ def _mask_quotes(text):
     out = []
     balanced = True
     has_eval = "eval" in text  # the per-quote eval scan costs nothing without one
+    has_pipe = "|" in text  # likewise the pipe-into-a-shell scan
     i, n = 0, len(text)
     while i < n:
         c = text[i]
@@ -1249,7 +1289,7 @@ def _mask_quotes(text):
                     continue
                 i += 1
             interior = text[start:i]
-            if (_SHELL_DASH_C.search(text[:quote_start])
+            if (_SHELL_DASH_C.search(text[:quote_start]) or (has_pipe and _PIPED_TO_SHELL.match(text, i + 1))
                     or (has_eval and _EVAL_ARGS.search(text[:quote_start]))):
                 out.append(interior)  # code the shell runs — keep it visible
             else:
@@ -1744,6 +1784,9 @@ class _Segments:
         if self.depth < _MAX_NESTING:
             _Segments(text, self.at, self.home, self.local, self.segs,
                       self.depth + 1, self.origin).run()
+        else:  # too deep to read: its text stays on the line as one word, never dropped
+            self.segs.append({"words": [(text, text)], "redirects": [],
+                              "cwd": self.at, "start": self.origin})
 
     def begin(self, i):
         if not self.have:
@@ -2150,13 +2193,14 @@ def _spend(budget, cost):
 
 
 def _dash_c_before(text, a):
-    """Cheap precheck for `_SHELL_DASH_C` at `a`: text[:a] ends in `-c\\s*`."""
+    """Cheap precheck for `_SHELL_DASH_C` at `a`: text[:a] ends in `-c`, `-lc` or `<<<`, then `\\s*`."""
     j = a
     while j > 0 and text[j - 1].isspace():
         j -= 1
-    return j >= 2 and text[j - 2:j] == "-c"
+    return bool(_DASH_C_TAIL.search(text, max(0, j - 32), j))  # a longer cluster only skips this precheck
 
 
+_DASH_C_TAIL = re.compile(_C_FLAG + "$")
 _EVAL_WORD = re.compile(r"(?<![\w.-])eval\s")
 
 
@@ -2508,7 +2552,8 @@ def _decide(cfg, command, cwd, unwrap, memo):
             "`cd` is still in effect. Leave it with a `cd` run as its own "
             "call: `cd %s`" % (cwd, home))
     if names_protected:
-        triggers.append("the command names a protected root (%s)" % named_root)
+        triggers.append("the command names a protected root (%s)%s"
+                        % (named_root, _naming_word(named_root, no_heredoc, unescaped)))
     if resolved_token:
         triggers.append(
             "a path in the command RESOLVES inside it (%s -> %s) even though the "
@@ -2577,7 +2622,8 @@ def _decide(cfg, command, cwd, unwrap, memo):
         return ("git",
                 "Blocked: this git subcommand mutates %s (%s). %s"
                 % (where, trigger_reason, cfg["git_tail"]))
-    if INPLACE.search(masked):
+    inplace = INPLACE.search(masked) or _awk_redirect(segs)
+    if inplace:
         if content_only:
             return ("inplace",
                     "Blocked: an in-place edit's command text contains the "
@@ -2586,8 +2632,8 @@ def _decide(cfg, command, cwd, unwrap, memo):
                     "whether this is the edited file or a citation, and "
                     "refuse rather than guess." % (where, trigger_reason))
         return ("inplace",
-                "Blocked: in-place edit targeting %s (%s). The brainer is "
-                "read-only there." % (where, trigger_reason))
+                "Blocked: in-place edit `%s` targeting %s (%s). The brainer is "
+                "read-only there." % (inplace.group(0)[-40:], where, trigger_reason))
     # A redirect inside `sh -c '...'` is masked away with its quotes; the shell
     # reading found it (Judgment Day, 2026-09-29), so it opens this too.
     if REDIRECT.search(masked) or any(seg["redirects"] for seg in segs):

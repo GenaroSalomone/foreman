@@ -6,25 +6,16 @@ package main
 // contract (setup/contracts/hw.md §1): a marker that differs by a byte is a
 // hook that reads something else.
 //
-// Every write goes through fsx, never through os directly, for one reason:
-// SHADOW. `HW_IMPL=shadow` for a writer runs this binary FIRST with
-// HW_CORE_READONLY=1 and HW_CORE_PLAN=<file>, then bash for real. In that mode
-// fsx performs nothing and records what it would have done; bin/hw then asks
-// `hw-core shadow-verify <plan>` whether the files bash left are the files this
-// plan describes (shadowVerify). Go computes and diffs; bash writes. The run
-// directory is never written twice.
+// Every write goes through fsx, never through os directly: with HW_CORE_READONLY=1
+// and HW_CORE_PLAN=<file> it performs nothing and records what it would have done
+// (the tests read that plan).
 
 import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
-	"fmt"
-	"hash/crc32"
-	"io"
 	"os"
 	"path/filepath"
-	"regexp"
-	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -39,7 +30,6 @@ var t3Verbs = map[string]bool{
 	"ruling": false, "human-boundary": true, "executor-turn-end": true,
 	"chaining-lease-start": true, "chaining-lease-expire": true,
 	"outbox-flush": false, "output": true, "stage": true,
-	"shadow-verify": true, // not a verb of hw: the shim's question after a shadow run
 }
 
 func isT3Verb(v string) bool { _, ok := t3Verbs[v]; return ok }
@@ -47,7 +37,7 @@ func isT3Verb(v string) bool { _, ok := t3Verbs[v]; return ok }
 // ── the file system, with a plan ─────────────────────────────────────────────
 
 type fsOp struct {
-	Op   string `json:"op"` // write | append | remove | rename | mkdir | symlink | scope (a directory as it was when Go finished: Data is its listing)
+	Op   string `json:"op"` // write | append | remove | rename | mkdir | symlink | exec
 	Path string `json:"path"`
 	To   string `json:"to,omitempty"`
 	Data string `json:"data,omitempty"` // base64
@@ -58,7 +48,6 @@ type fsx struct {
 	readonly bool
 	planPath string
 	ops      []fsOp
-	watched  []string // directories whose listing goes into the plan beside those the ops name
 }
 
 func newFsx(getenv func(string) string) *fsx {
@@ -71,62 +60,14 @@ func (f *fsx) rec(op fsOp) {
 	}
 }
 
-// watch names a directory the verb writes into even when this run planned nothing there: what bash leaves in it
-// that the plan does not account for is a write Go would have missed.
-func (f *fsx) watch(d string) {
-	if f.readonly && f.planPath != "" {
-		f.watched = append(f.watched, d)
-	}
-}
-
-// t3Listing is the regular files of a directory, one `name size mtime_ns crc` line each, sorted by name. The CRC of
-// the bytes (of a file up to 1 MiB; 0 above) is there because size and mtime alone miss a same-size rewrite: Linux
-// stamps a file from a coarse clock (a few ms), so `turns` going from `1` to `2` inside one tick kept both.
-func t3Listing(d string) string {
-	ents, _ := os.ReadDir(d)
-	var b strings.Builder
-	for _, e := range ents {
-		fi, err := e.Info()
-		if err != nil || !fi.Mode().IsRegular() {
-			continue
-		}
-		var sum uint32
-		if fi.Size() <= 1<<20 {
-			if data, err := os.ReadFile(filepath.Join(d, e.Name())); err == nil {
-				sum = crc32.ChecksumIEEE(data)
-			}
-		}
-		fmt.Fprintf(&b, "%s %d %d %08x\n", e.Name(), fi.Size(), fi.ModTime().UnixNano(), sum)
-	}
-	return b.String()
-}
-
-// flush writes the plan, once, when the verb is over: the ops, then the listing of every directory they (or watch)
-// name, taken now, before bash writes anything.
+// flush writes the plan, once, when the verb is over.
 func (f *fsx) flush() {
 	if !f.readonly || f.planPath == "" {
 		return
 	}
-	dirs := map[string]bool{}
-	for _, d := range f.watched {
-		dirs[d] = true
-	}
-	for _, op := range f.ops {
-		dirs[filepath.Dir(op.Path)] = true
-	}
-	names := make([]string, 0, len(dirs))
-	for d := range dirs {
-		names = append(names, d)
-	}
-	sort.Strings(names)
 	var b bytes.Buffer
 	for _, op := range f.ops {
 		j, _ := json.Marshal(op)
-		b.Write(j)
-		b.WriteByte('\n')
-	}
-	for _, d := range names {
-		j, _ := json.Marshal(fsOp{Op: "scope", Path: d, Data: t3B64([]byte(t3Listing(d)))})
 		b.Write(j)
 		b.WriteByte('\n')
 	}
@@ -150,6 +91,39 @@ func (f *fsx) write(p string, data []byte, mode os.FileMode) error {
 		return nil
 	}
 	return os.WriteFile(p, data, mode)
+}
+
+// writeAtomic is write through a temp file and a rename: like write, an existing file keeps its mode; a new one gets exactly `mode`
+// (chmod, no umask). A plan records the fixed name `.hw-tmp`.
+func (f *fsx) writeAtomic(p string, data []byte, mode os.FileMode) error {
+	if f.readonly {
+		tmp := p + ".hw-tmp"
+		if err := f.write(tmp, data, mode); err != nil {
+			return err
+		}
+		return f.rename(tmp, p)
+	}
+	t, err := os.CreateTemp(filepath.Dir(p), filepath.Base(p)+".tmp-")
+	if err != nil {
+		return err
+	}
+	_, err = t.Write(data)
+	if cerr := t.Close(); err == nil {
+		err = cerr
+	}
+	if old, serr := os.Stat(p); serr == nil {
+		mode = old.Mode().Perm()
+	}
+	if err == nil {
+		err = os.Chmod(t.Name(), mode)
+	}
+	if err == nil {
+		err = os.Rename(t.Name(), p)
+	}
+	if err != nil {
+		os.Remove(t.Name())
+	}
+	return err
 }
 
 // appendTo is `printf … >> file`.
@@ -225,12 +199,6 @@ func (a *app) cmdT3(verb string) int {
 	t := &t3{app: a, fs: newFsx(a.getenv)}
 	defer t.fs.flush()
 	switch verb {
-	case "human-boundary", "executor-turn-end", "chaining-lease-start", "output":
-		if d, ok := t.executorStateDir(); ok {
-			t.fs.watch(d)
-		}
-	}
-	switch verb {
 	case "human-boundary":
 		return t.humanBoundary()
 	case "output":
@@ -247,8 +215,6 @@ func (a *app) cmdT3(verb string) int {
 		return t.leaseExpire()
 	case "outbox-flush":
 		return t.outboxFlush()
-	case "shadow-verify":
-		return t.shadowVerify()
 	}
 	return 64
 }
@@ -334,229 +300,6 @@ func mkReadSub(p string) string {
 
 func t3IsoNow() string { return t3NowUTC().Format("2006-01-02T15:04:05Z") }
 
-// tick is the fixed point of the writer's volatile fields in the golden: set by
-// the world, never by a user.
-func t3ShadowNorm(b []byte) []byte {
-	b = t3ReISO.ReplaceAll(b, []byte("@AT@"))
-	b = t3ReEpoch.ReplaceAll(b, []byte("@EPOCH@"))
-	b = t3ReHexTok.ReplaceAll(b, []byte("@TOKEN@"))
-	b = t3RePid.ReplaceAll(b, []byte("scheduler_pid=@PID@")) // the plan cannot know the pid bash's scheduler gets
-	return b
-}
-
-var (
-	t3ReISO    = regexp.MustCompile(`[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(Z|[+-][0-9]{4})`)
-	t3ReEpoch  = regexp.MustCompile(`\b1[0-9]{9}\b`)
-	t3ReHexTok = regexp.MustCompile(`\b[0-9a-f]{32}\b`)
-	t3RePid    = regexp.MustCompile(`scheduler_pid=[0-9]+`)
-)
-
-// shadowVerify is the shim's question after a shadow run of a writer:
-// `hw-core shadow-verify <plan>`. It replays the plan per path and compares
-// the result with what bash left (volatile fields — timestamps, epochs, pids,
-// the lease token — normalised, and only those). One line per difference; 1
-// when there is any.
-func (t *t3) shadowVerify() int {
-	args, launch := t.args, false
-	if len(args) == 2 && args[0] == "--launch" { // the plan of a dispatch's launch (t5l_shadow.go)
-		args, launch = args[1:], true
-	}
-	if len(args) != 1 {
-		fmt.Fprintln(t.err, "usage: hw-core shadow-verify [--launch] <plan>")
-		return 64
-	}
-	norm := t3ShadowNorm
-	if launch {
-		norm = t5lShadowNorm
-	}
-	syms := map[string]string{}
-	data, err := os.ReadFile(args[0])
-	if err != nil {
-		return 0 // no plan: the Go half had nothing to say (it died before writing one)
-	}
-	type state struct {
-		known   bool // the first op fixed the whole content (write/remove), not a tail
-		absent  bool
-		content []byte
-	}
-	order := []string{}
-	st := map[string]*state{}
-	owned := map[string]bool{} // paths the plan itself creates: their run id / stamp is Go's own, so bash's file is found by what it is once normalised
-	scopes := map[string]string{}
-	scopeOrder := []string{}
-	get := func(p string) *state {
-		s, ok := st[p]
-		if !ok {
-			s = &state{}
-			st[p] = s
-			order = append(order, p)
-		}
-		return s
-	}
-	dec := json.NewDecoder(bytes.NewReader(data))
-	for {
-		var op fsOp
-		if err := dec.Decode(&op); err != nil {
-			if err != io.EOF {
-				fmt.Fprintln(t.out, "plan: unreadable: "+err.Error())
-				return 1
-			}
-			break
-		}
-		raw, _ := base64.StdEncoding.DecodeString(op.Data)
-		switch op.Op {
-		case "scope":
-			scopes[op.Path] = string(raw)
-			scopeOrder = append(scopeOrder, op.Path)
-		case "write":
-			s := get(op.Path)
-			owned[op.Path] = true
-			s.known, s.absent, s.content = true, false, raw
-		case "append":
-			s := get(op.Path)
-			owned[op.Path] = true
-			s.content = append(s.content, raw...)
-			if !s.known && s.content == nil {
-				s.content = []byte{}
-			}
-		case "remove":
-			s := get(op.Path)
-			s.known, s.absent, s.content = true, true, nil
-		case "rename":
-			// a claim: the source is gone. Its destination is a temp name that bash
-			// removes too, so only the source's absence is checked.
-			s := get(op.Path)
-			s.known, s.absent, s.content = true, true, nil
-		case "mkdir":
-			s := get(op.Path)
-			owned[op.Path] = true
-			s.known, s.absent, s.content = true, false, nil
-			s.content = nil
-		case "symlink":
-			owned[op.Path] = true
-			syms[op.Path] = op.To
-		case "exec": // a call: bash's are not observable in production, so they are not compared (t5l_shadow.go)
-		}
-	}
-	bad := 0
-	// A read-only Go leg goes on where bash stopped (it cannot see a mutating call fail): what bash never got to write is not a difference.
-	bashStopped := launch && t.getenv("HW_SHADOW_BASH_RC") != "" && t.getenv("HW_SHADOW_BASH_RC") != "0"
-	// what bash left in a directory Go was working in, that Go's plan does not account for
-	for _, d := range scopeOrder {
-		if launch { // children (runenv, cockpit-state, git) write beside the launch's own files: only what was planned is checked
-			break
-		}
-		was := map[string]string{}
-		for _, l := range strings.Split(scopes[d], "\n") {
-			if i := strings.IndexByte(l, ' '); i > 0 {
-				was[l[:i]] = l[i+1:]
-			}
-		}
-		now := map[string]string{}
-		for _, l := range strings.Split(t3Listing(d), "\n") {
-			if i := strings.IndexByte(l, ' '); i > 0 {
-				now[l[:i]] = l[i+1:]
-			}
-		}
-		var all []string
-		for n := range was {
-			all = append(all, n)
-		}
-		for n := range now {
-			if _, ok := was[n]; !ok {
-				all = append(all, n)
-			}
-		}
-		sort.Strings(all)
-		for _, n := range all {
-			if _, planned := st[d+"/"+n]; planned {
-				continue
-			}
-			a, hadBefore := was[n]
-			b, existsNow := now[n]
-			switch {
-			case !hadBefore:
-				fmt.Fprintf(t.out, "%s/%s: bash wrote it, Go did not plan it\n", d, n)
-				bad++
-			case !existsNow:
-				fmt.Fprintf(t.out, "%s/%s: bash removed it, Go did not plan it\n", d, n)
-				bad++
-			case a != b:
-				fmt.Fprintf(t.out, "%s/%s: bash changed it, Go did not plan it\n", d, n)
-				bad++
-			}
-		}
-	}
-	for _, p := range order {
-		s := st[p]
-		if launch {
-			if t5lVolatileFile(p) {
-				if _, e := os.Stat(t5lResolve(p, norm)); e != nil && !s.absent {
-					fmt.Fprintf(t.out, "%s: Go wrote it, bash did not\n", p)
-					bad++
-				}
-				continue
-			}
-			// A path the plan did not create is a name that already existed (a backup Go prunes, a file it removes): it is
-			// looked up AS IS. Resolving it by its normalised name would find the newest sibling instead, and report a
-			// file bash correctly removed as one it "left" (measured 2026-10-12: `.claude.json.bak-<stamp>`).
-			if t5lGoOwns(owned, p) {
-				p = t5lResolve(p, norm)
-			}
-		}
-		got, err := os.ReadFile(p)
-		exists := err == nil
-		if fi, e := os.Stat(p); e == nil && fi.IsDir() && !s.absent {
-			continue // a mkdir: it exists
-		}
-		switch {
-		case s.absent && exists:
-			fmt.Fprintf(t.out, "%s: Go removed it, bash left it\n", p)
-			bad++
-		case s.absent:
-		case !exists:
-			if bashStopped {
-				continue
-			}
-			fmt.Fprintf(t.out, "%s: Go wrote it, bash did not\n", p)
-			bad++
-		case s.known && launch && t5lLiveCopy(p): // exists (checked above); its bytes are a live file's, read at two moments
-		case s.known:
-			if launch && strings.Contains(p, "/.hw/") && strings.HasSuffix(p, "/env") { // values carry ports, panes and paths of two processes: the names are the contract
-				if !t5lEnvKeysEqual(got, s.content) {
-					fmt.Fprintf(t.out, "%s: the variables differ\n  go:   %v\n  bash: %v\n", p, t5lEnvKeys(s.content), t5lEnvKeys(got))
-					bad++
-				}
-				continue
-			}
-			if !bytes.Equal(norm(got), norm(s.content)) {
-				fmt.Fprintf(t.out, "%s: contents differ\n  go:   %q\n  bash: %q\n", p, norm(s.content), norm(got))
-				bad++
-			}
-		default: // an append to what was there: the tail must be ours
-			if launch && bashStopped && (strings.HasSuffix(p, "/receipt.jsonl") || strings.HasSuffix(p, "/env")) {
-				continue
-			}
-			if launch && strings.HasSuffix(p, "/receipt.jsonl") { // the values come from live herdr/engram answers a read-only leg only guesses: the keys, in order, are the contract
-				if !t5lKeysSuffix(got, s.content) {
-					fmt.Fprintf(t.out, "%s: the appended keys differ\n  go:   %v\n  bash: %v\n", p, t5lKeys(s.content), t5lKeys(got))
-					bad++
-				}
-				continue
-			}
-			if !bytes.HasSuffix(norm(got), norm(s.content)) {
-				fmt.Fprintf(t.out, "%s: the appended tail differs\n  go:   %q\n  bash: %q\n", p, norm(s.content), norm(got))
-				bad++
-			}
-		}
-	}
-	bad += t5lVerifySymlinks(t.out, syms, norm)
-	if bad > 0 {
-		return 1
-	}
-	return 0
-}
-
 // t3Lines is the text of a marker, one field to a line: each argument and its newline, in order.
 func t3Lines(fields ...string) []byte {
 	var b strings.Builder
@@ -565,14 +308,4 @@ func t3Lines(fields ...string) []byte {
 		b.WriteByte('\n')
 	}
 	return []byte(b.String())
-}
-
-// t5lGoOwns: the plan itself creates p, or a directory above it.
-func t5lGoOwns(owned map[string]bool, p string) bool {
-	for q := p; q != "/" && q != "." && q != ""; q = filepath.Dir(q) {
-		if owned[q] {
-			return true
-		}
-	}
-	return false
 }

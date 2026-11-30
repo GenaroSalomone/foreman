@@ -40,9 +40,9 @@ func (d *dsp) needVal(rest []string) {
 
 // supportedVendor is the one predicate of what `--agent` (and a lane's vendor) may be; unsupportedVendorWords is what
 // both the dispatch refusal and `hw help launch` say about anything else.
-func supportedVendor(v string) bool { return v == "claude" || v == "pi" }
+func supportedVendor(v string) bool { return v == "claude" || v == "pi" || v == agyVendor }
 
-const unsupportedVendorWords = "Codex and OpenCode are no longer supported; foreman runs Claude Code and pi only."
+const unsupportedVendorWords = "Codex and OpenCode are no longer supported; foreman runs Claude Code, pi and Antigravity CLI only."
 
 func (d *dsp) run(argv []string) {
 	defer func() {
@@ -158,7 +158,7 @@ func (d *dsp) run(argv []string) {
 		d.tab = false
 	}
 	if !supportedVendor(d.agent) {
-		d.die("--agent must be claude or pi (got: " + d.agent + "). " + unsupportedVendorWords)
+		d.die("--agent must be claude, pi or antigravity (got: " + d.agent + "). " + unsupportedVendorWords)
 	}
 	d.checkReusableExecutor(d.proj)
 	d.routeNow = "fresh"
@@ -190,6 +190,7 @@ func (d *dsp) run(argv []string) {
 		d.die(msg)
 	}
 	d.checkModelFloor()
+	d.effortFromBrief()
 	d.checkBriefMeasuredEvidence()
 	if !d.permissionsResolve(d.permissionsFlag) {
 		d.die(d.permissionsErr)
@@ -231,6 +232,7 @@ func (d *dsp) run(argv []string) {
 	if msg := d.hcRefusal(); msg != "" { // the launch asks again (hcLaneGate): what it would refuse, the dry run prints
 		d.die(msg)
 	}
+	d.loadGate()
 	d.credentialPreflight()
 	d.hwRun = time.Now().Format("20060102-150405") + "-" + fmt.Sprint(os.Getpid())
 	d.dispatchManifest(d.intendedWorkdir())
@@ -297,6 +299,10 @@ func (d *dsp) parseFlags(rest []string) {
 		case "--ignore-after":
 			d.ignoreAfter = true
 			rest = rest[1:]
+		case "--ignore-load":
+			d.needVal(rest)
+			d.ignoreLoad = rest[1]
+			rest = rest[2:]
 		case "--top-tier-why":
 			d.needVal(rest)
 			d.topTierWhy = rest[1]
@@ -326,6 +332,9 @@ func (d *dsp) parseFlags(rest []string) {
 			rest = rest[1:]
 		case "--report-to":
 			d.needVal(rest)
+			if d.callerIsAgent() {
+				d.die("--report-to is a human's override: an agent session (an executor, HW_RUN, or a brainer pane, BRAIN_ENGRAM_SESSION) never routes reports to a pane of its choosing. Launch from the lane's own brainer so hw resolves the invoker itself, or ask your brainer. NOTHING was built.")
+			}
 			d.setEnv("HW_INVOKER_PANE", rest[1])
 			d.reportToChosen = true
 			rest = rest[2:]
@@ -392,9 +401,6 @@ func (d *dsp) parseFlags(rest []string) {
 			rest = rest[1:]
 		case "--fresh":
 			d.checkReuse, d.freshSource = false, "--fresh" // # MUTATION-ANCHOR: 844-71-M02
-			rest = rest[1:]
-		case "--no-reuse-check":
-			d.checkReuse, d.freshSource = false, "--no-reuse-check (legacy alias for --fresh)"
 			rest = rest[1:]
 		default:
 			d.die("unknown option: " + rest[0])

@@ -316,7 +316,7 @@ m_drop_flags()  { replace_in "$1/install.sh" 'if r.get("bin_dir"): g += ["--bin-
                   replace_in "$1/install.sh" 'if r.get("permissions"): g += ["--permissions", r["permissions"]]' 'pass'; }
 m_skip_check()  { replace_in "$1/install.sh" 'env -u FOREMAN_UPGRADE_TARGET bash "$SRC/install.sh" --brain "$BR" --check || rc=$?' ':'; }
 m_no_in_short() { replace_in "$1/install.sh" 'if not m or not m.group(1).strip(): raise SystemExit(1)' 'raise SystemExit(1)'; }
-m_no_record()   { replace_in "$1/install.sh" 'os.replace(path + ".tmp", path)' 'os.remove(path + ".tmp")'; }
+m_no_record()   { replace_in "$1/install.sh" $'os.replace(path + ".tmp", path)\nprint("written")' $'os.remove(path + ".tmp")\nprint("written")'; }  # the agy mcp_config writer has the same os.replace line
 m_drop_lane()   { replace_in "$1/install.sh" 'a += ["--lane", l["lane"], "--repo", l["repo"]]' 'pass'; }
 
 run_stale_mutant() {  # <name> <mutation fn> — the 4b scenario over a broken copy

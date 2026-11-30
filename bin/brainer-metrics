@@ -540,8 +540,8 @@ def scan():
 
         elif kind == "brainer":
             units, all_typed = build_brainer_units(dir_path, proj, excluded_test)
-            for u in units:
-                arms["brainer"].add_unit(u)
+            # the pool holds every typed record once; add_unit would count each unit's again
+            arms["brainer"].units.extend(units)
             arms["brainer"].add_typed_pool(all_typed)
             # Also collect agent turns/answers for the whole brainer dir,
             # pooled (per-launch attribution of assistant turns is not
@@ -621,7 +621,7 @@ def print_report(arms, excluded_test, native_wt):
           "%shw combined %s%s, direct %s" % (
         C_DIM, C_0, fmt(hw_norm), fmt(br.msgs_per_100_turns()),
         C_B, fmt(hw_all), C_0, fmt(direct_norm)))
-    if hw_all is not None and direct_norm:
+    if hw_all is not None and direct_norm == direct_norm and direct_norm:  # NaN is truthy
         if hw_all > direct_norm:
             print("  %shw costs %.0f%% MORE human messages per unit of agent work than doing it directly%s" % (
                 C_WARN, 100 * (hw_all / direct_norm - 1), C_0))

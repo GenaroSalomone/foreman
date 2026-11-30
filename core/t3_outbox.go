@@ -154,8 +154,6 @@ func (t *t3) outboxFlush() int {
 	closeBy := time.Now().Add(time.Duration(t3AtoiOr(t.getenv("HW_FLUSH_CLOSE_WAIT_MS"), 5000)) * time.Millisecond)
 	for _, m := range t.mkOutboxMetas(proj) {
 		key := strings.TrimSuffix(m, ".meta")
-		t.fs.watch(filepath.Dir(m))
-		t.fs.watch(filepath.Dir(filepath.Dir(key)))
 		if !isFile(key + ".msg") {
 			continue
 		}
@@ -183,8 +181,9 @@ func (t *t3) outboxFlush() int {
 		}
 		cmd := exec.Command(t.binDir()+"/channel-send", "--report", vendor, to, "-", msg)
 		rc := exitStatus(cmd.Run())
-		switch rc {
-		case 0:
+		delivered, uncertain := mux.DeliveredRC(vendor, rc)
+		switch {
+		case delivered:
 			t.fs.remove(key + ".msg") // # MUTATION-ANCHOR: 841-O05
 			t.fs.remove(m)            // # MUTATION-ANCHOR: 841-O06
 			// THE REPORT REACHED THE BRAINER: say so where `hw done` and a re-run of done-invoker look.
@@ -210,8 +209,8 @@ func (t *t3) outboxFlush() int {
 			}
 			t.printf("  redelivered %s:%s to %s\n", p, task, to)
 			t.outboxClose(state, status, p, task, closeBy)
-		case 5:
-			t.fs.write(m, t3Lines(
+		case uncertain:
+			t.fs.writeAtomic(m, t3Lines(
 				"envelope="+t3OutboxField(m, "envelope"), // # MUTATION-ANCHOR: 841-O10
 				"project="+p,                         // # MUTATION-ANCHOR: 841-O11
 				"task="+task,                         // # MUTATION-ANCHOR: 841-O12

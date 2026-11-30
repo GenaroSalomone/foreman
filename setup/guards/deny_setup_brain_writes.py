@@ -73,7 +73,7 @@ def brain_config(workdir):
     return cfg
 
 
-_CD_KW = re.compile(r"(?:^|[;&|(`\n])\s*(?:builtin\s+)?(?:cd|pushd)\s+(?:--\s+)?")
+_CD_KW = re.compile(r"(?:^|[;&|(`\n])\s*(?:(?:builtin|command)\s+)?(?:cd|pushd)\s+(?:-[PLe@]+\s+)*(?:--\s+)?")
 _CD_WORD = re.compile(r"""\s*("[^"]*"|'[^']*'|[^\s;&|)`]+)""")
 
 

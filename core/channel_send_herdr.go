@@ -23,10 +23,6 @@ func csMS(s string) (int64, bool) {
 	return n, err == nil
 }
 
-func (c *chanSend) lastResort(pane string) string {
-	return fmt.Sprintf(" THE ONE ROUTE LEFT, and it is not a retry: raw keystrokes — `herdr pane send-text %s \"<your text>\"` then `herdr pane send-keys %s enter`. It BYPASSES this gate: no ordering, no receipt, and no proof the receiver acted, so read the pane afterwards instead of assuming. Use it only for a message someone is already waiting on; never to hand over a task, which is `hw next`. MEASURED 2026-08-27: it opens a turn on an IDLE claude pane; whether it opens one from the state you just hit is NOT established.", pane, pane)
-}
-
 // waitBudgetFor is _wait_budget_for: the budget in ms as the text bash would print (HW_INVOKER_WAIT_MS verbatim).
 func (c *chanSend) waitBudgetFor(t string) string {
 	if v := c.getenv("HW_INVOKER_WAIT_MS"); v != "" {
@@ -181,7 +177,7 @@ func (c *chanSend) rulingGate(pane, desc string) {
 
 // ── the witness wait (witness_wait of the bash state witness) ────────────────────
 
-// witnessWait: 0 idle,done; 2 budget spent; 6 a person is waited on; 3/4 herdr-rpc's.
+// witnessWait: 0 idle,done; 2 budget spent; otherwise herdr-rpc's own status.
 // c.witnessDetail carries what the cross-check read.
 func (c *chanSend) witnessWait(pane string, totalMS int64, valid bool) int {
 	c.witnessDetail = ""
@@ -406,10 +402,6 @@ func (c *chanSend) routeHerdr() {
 	}
 	if waitRC != 0 {
 		c.releaseLock()
-		switch waitRC {
-		case 6:
-			c.die(fmt.Sprintf("%s is WAITING FOR A PERSON: %s NOTHING was sent, so nothing was lost — and there is no sender-side move here. Do not retry with a larger HW_INVOKER_WAIT_MS, do not reach for --allow-turn-ended, and do not fall back to raw keystrokes: none of them answer a prompt. Answer it on that pane (or have %s answer it), then re-run this identical command.", c.tgt, c.witnessDetail, c.operator()))
-		}
 		if waitRC != 2 {
 			c.die(fmt.Sprintf("could not wait on %s (herdr-rpc exit %d — see its message above). Nothing was sent.", c.tgt, waitRC))
 		}

@@ -397,27 +397,28 @@ func (l *lch) piShadowRefusal(what string) string {
 		"`, then close it with `hw done " + l.proj + " " + l.task + "` and dispatch again."
 }
 
-// piShadowExport prepares this launch's private agent directory once and returns it: "" when the launch has none, or
-// when it could not be made, and then the second value says why (the caller names the directory pi gets instead).
-func (l *lch) piShadowExport(cwd string) (dir, failure string) {
-	dir = l.piShadowDir(cwd)
+// piShadowExport prepares this launch's private agent directory once and returns it: "" when the launch has none. A
+// launch with plugins whose directory cannot be made is refused, like the child guard beside it: running on the real
+// directory would let a plugin's children discover its packages (a pstack agent then dies on ask_user_question).
+func (l *lch) piShadowExport(cwd string) string {
+	dir := l.piShadowDir(cwd)
 	if dir == "" {
-		return "", ""
+		return ""
 	}
 	why, usable := l.piShadowPrepare(dir)
 	if !usable {
-		return "", why
+		l.die(l.piShadowRefusal("the private pi agent directory cannot be made — " + why + "; a plugin dispatch is not launched without it."))
 	}
 	if why != "" {
 		l.warn("pi agent dir: " + why)
 	}
-	return dir, ""
+	return dir
 }
 
 // piRunDirs is the one answer both emitters (piExportEnv and piHwEnvFlags) use: `run` is the PI_CODING_AGENT_DIR this
 // launch's pi must get ("" = leave the environment's as it is) and `real` is pi's real agent directory. A launch with
 // plugins gets its private directory; one whose inherited directory is a shadowed parent's gets the real one, never the
-// parent's (its `hw done` deletes it under this child); a failed private directory falls back to that same rule.
+// parent's (its `hw done` deletes it under this child).
 func (l *lch) piRunDirs(cwd string) (string, string) {
 	if !l.piRunDone {
 		l.piRun, l.piReal = l.piRunDirsOnce(cwd)
@@ -428,19 +429,11 @@ func (l *lch) piRunDirs(cwd string) (string, string) {
 
 func (l *lch) piRunDirsOnce(cwd string) (run, real string) {
 	real = l.piAgentDir()
-	dir, failure := l.piShadowExport(cwd)
-	if dir != "" {
+	if dir := l.piShadowExport(cwd); dir != "" {
 		return dir, real
 	}
 	if l.piIsShadowDir(l.env("PI_CODING_AGENT_DIR")) {
 		run = real
-	}
-	if failure != "" {
-		gets := run
-		if gets == "" {
-			gets = orDefaultStr(l.env("PI_CODING_AGENT_DIR"), real)
-		}
-		l.warn("pi agent dir: " + failure + " — pi gets " + gets + ", and a plugin's children will discover its packages (a pstack agent then dies on ask_user_question)")
 	}
 	return run, real
 }

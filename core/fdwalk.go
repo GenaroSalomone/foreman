@@ -12,7 +12,7 @@ import (
 
 // fdFind lists a tree for the callers that used to run `fd`, with no outside tool: -H (hidden), -I (do not honour ignore rules;
 // without it what git ignores in a repository under the root is left out, as fd did), -t f|d|l, -e ext, -d depth, -E name, -g (the pattern is a glob), --changed-within <n>h|d, then pattern and root.
-// A directory prints with a trailing slash, the output is in fdSortedOrder, and a root that cannot be read is status 1.
+// A directory prints with a trailing slash, the output is in fdSortedOrder, and a root, or any directory under it, that cannot be read is status 1 (what was listed is still printed).
 func fdFind(args ...string) (string, int) {
 	var hidden, glob, noIgnore bool
 	var types, exts, excl, pos []string
@@ -87,10 +87,12 @@ func fdFind(args ...string) (string, int) {
 	if !noIgnore {
 		top = fdRepoOf(root)
 	}
+	unreadable := false
 	var walk func(dir string, level int, repo *fdRepo)
 	walk = func(dir string, level int, repo *fdRepo) {
 		ents, err := os.ReadDir(dir)
 		if err != nil {
+			unreadable = true
 			return
 		}
 		if !noIgnore && (repo == nil || repo.top != phys(dir)) {
@@ -134,10 +136,14 @@ func fdFind(args ...string) (string, int) {
 		}
 	}
 	walk(walkRoot, 1, top)
-	if len(found) == 0 {
-		return "", 0
+	rc := 0
+	if unreadable {
+		rc = 1
 	}
-	return strings.Join(fdSortedOrder(found), "\n") + "\n", 0
+	if len(found) == 0 {
+		return "", rc
+	}
+	return strings.Join(fdSortedOrder(found), "\n") + "\n", rc
 }
 
 func fdExcluded(globs []string, name string) bool {

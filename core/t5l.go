@@ -70,10 +70,7 @@ func (d *dsp) launch() {
 	l := &lch{dsp: d}
 	l.fs = d.sharedFs()
 	l.label = d.proj + ":" + d.task
-	l.branch = d.c.lanePath(d.proj, "branch", d.task)
-	if !d.c.t.known(d.proj) {
-		l.branch = "task/" + d.task
-	}
+	l.branch = d.taskBranch()
 	l.setEnv("HW_RUN", d.hwRun) // bash: `export HW_RUN` right after the manifest
 	l.run()
 }

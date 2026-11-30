@@ -138,7 +138,7 @@ func (s *sweepApplyRun) run() int {
 	a := s.a
 	apply := len(a.args) > 0 && a.args[0] == "--apply" // `[ "${1:-}" = --apply ] && apply=1`
 	found, closed, failed := 0, 0, 0
-	r := &reapApplyRun{a: a} // the markers and the blocked wait are reap's, spelled once
+	r := &reapApplyRun{wtEngine: wtEngine{a: a}} // the markers and the blocked wait are reap's, spelled once
 	for _, rundir := range s.runDirs() {
 		if rundir == "" {
 			continue

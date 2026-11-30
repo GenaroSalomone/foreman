@@ -42,12 +42,6 @@ const briefsStaleDays = 21
 
 func briefsISO(ts int64) string { return time.Unix(ts, 0).UTC().Format("2006-01-02T15:04:05Z") }
 
-// briefsGit runs git -C dir args, stdout only, and reports failure (python's check=True).
-func briefsGit(dir string, args ...string) (string, bool) {
-	r := extRun(extCall{Name: "git", Args: append([]string{"-C", dir}, args...)})
-	return r.Out, r.RC == 0
-}
-
 // briefsRealpath is `cd <dir> && pwd -P`.
 func briefsRealpath(p string) (string, bool) {
 	abs, err := filepath.Abs(p)
@@ -109,13 +103,13 @@ func briefsMerges(brain, gbranch, gbase string) map[string]briefsMerge {
 	if gbranch == "" || gbase == "" {
 		return merges
 	}
-	if _, ok := briefsGit(brain, "rev-parse", "--verify", "-q", gbase+"^{commit}"); !ok {
+	if _, ok := gitOut(brain, "rev-parse", "--verify", "-q", gbase+"^{commit}"); !ok {
 		return merges
 	}
 	pre, post, _ := strings.Cut(gbranch, "{task}")
 	rx := regexp.MustCompile(`^` + regexp.QuoteMeta(pre) + `([A-Za-z0-9][A-Za-z0-9._-]*)` + regexp.QuoteMeta(post))
 	into := regexp.MustCompile(`^Merge (?:remote-tracking )?branch '([^']+)'`)
-	out, _ := briefsGit(brain, "log", gbase, "--merges", "--format=%H%x09%cI%x09%s")
+	out, _ := gitOut(brain, "log", gbase, "--merges", "--format=%H%x09%cI%x09%s")
 	for _, ln := range strings.Split(out, "\n") {
 		sha, rest, _ := strings.Cut(ln, "\t")
 		when, subj, _ := strings.Cut(rest, "\t")
@@ -175,7 +169,7 @@ func (a *app) briefsPlan(lane string) []briefsPlanRow {
 	}
 	// git evidence exists only where the lane's checkout IS the brain repo
 	var gbranch, gbase string
-	gtop, _ := briefsGit(brain, "rev-parse", "--show-toplevel")
+	gtop, _ := gitOut(brain, "rev-parse", "--show-toplevel")
 	gtop = strings.TrimRight(gtop, "\n")
 	gco := a.c.checkout(lane)
 	if gtop != "" && gco != "" && isDir(gco) {
@@ -191,13 +185,13 @@ func (a *app) briefsPlan(lane string) []briefsPlanRow {
 		}
 	}
 	fail := func() { a.die("briefs: the plan could not be computed") }
-	prefix, ok1 := briefsGit(brain, "rev-parse", "--show-prefix")
+	prefix, ok1 := gitOut(brain, "rev-parse", "--show-prefix")
 	if !ok1 {
 		fail()
 	}
 	prefix = strings.TrimSpace(prefix)
 	tracked := map[string]bool{}
-	lsf, ok2 := briefsGit(brain, "ls-files", "-z", "--", lane+"/briefs")
+	lsf, ok2 := gitOut(brain, "ls-files", "-z", "--", lane+"/briefs")
 	if !ok2 {
 		fail()
 	}
@@ -207,7 +201,7 @@ func (a *app) briefsPlan(lane string) []briefsPlanRow {
 		}
 	}
 	dirty := map[string]bool{}
-	st, ok3 := briefsGit(brain, "status", "--porcelain", "-z", "--untracked-files=no", "--no-renames", "--", lane+"/briefs")
+	st, ok3 := gitOut(brain, "status", "--porcelain", "-z", "--untracked-files=no", "--no-renames", "--", lane+"/briefs")
 	if !ok3 {
 		fail()
 	}
@@ -226,7 +220,7 @@ func (a *app) briefsPlan(lane string) []briefsPlanRow {
 		if json.Unmarshal([]byte(ln), &r) != nil || r == nil {
 			continue
 		}
-		if briefsTruthy(r["archived"]) {
+		if stopTruthy(r["archived"]) {
 			continue
 		}
 		rows[briefsStr(r["task"])] = briefsLedgerRow{briefsStr(r["state"]), briefsStr(r["evidence"]), briefsStr(r["done_at"]), briefsStr(r["ts"])}
@@ -234,7 +228,7 @@ func (a *app) briefsPlan(lane string) []briefsPlanRow {
 	gmerges := briefsMerges(brain, gbranch, gbase)
 
 	lastc := map[string]int64{} // the newest commit touching each brief, one pass
-	lg, ok4 := briefsGit(brain, "log", "--no-renames", "--relative", "--name-only", "--format=%x01%ct", "--", lane+"/briefs")
+	lg, ok4 := gitOut(brain, "log", "--no-renames", "--relative", "--name-only", "--format=%x01%ct", "--", lane+"/briefs")
 	if !ok4 {
 		fail()
 	}
@@ -357,25 +351,6 @@ func (a *app) briefsPlan(lane string) []briefsPlanRow {
 		}
 	}
 	return plan
-}
-
-// briefsTruthy is python's truthiness of a decoded JSON value.
-func briefsTruthy(v any) bool {
-	switch x := v.(type) {
-	case nil:
-		return false
-	case bool:
-		return x
-	case float64:
-		return x != 0
-	case string:
-		return x != ""
-	case []any:
-		return len(x) > 0
-	case map[string]any:
-		return len(x) > 0
-	}
-	return true
 }
 
 func briefsShort(sha string) string {

@@ -19,8 +19,6 @@ import (
 type lane struct {
 	name string
 	f    map[string]string // the _LC_<lane>__<field> values
-	hwAl []string
-	brAl []string
 }
 
 type table struct {
@@ -133,9 +131,6 @@ func strList(v *jval) []string {
 func loadTable(file, home string) (*table, []string) {
 	data, err := os.ReadFile(file)
 	if err != nil {
-		if _, serr := os.Stat(file); serr != nil || !readable(file) {
-			return nil, []string{fmt.Sprintf("lane table: cannot read %s", file)}
-		}
 		return nil, []string{fmt.Sprintf("lane table: cannot read %s", file)}
 	}
 	bad := func(msg string) (*table, []string) {
@@ -627,6 +622,14 @@ func (t *table) get(name, fieldName string) string {
 		return ""
 	}
 	return t.lanes[name].f[fieldName]
+}
+
+// baseOrMain is the lane's base branch: `base` when the table names one, else main.
+func (t *table) baseOrMain(name string) string {
+	if b := t.get(name, "base"); b != "" {
+		return b
+	}
+	return "main"
 }
 
 // canonProject is _canon_project: an hw alias names its lane.

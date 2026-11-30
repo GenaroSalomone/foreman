@@ -189,10 +189,7 @@ func (d *doneRun) cleanHead(wd string) (string, bool) {
 // (8-12 min, past the 900 s ceiling: receipt exit 124, 2026-11-18). Only ancestry counts — an unmerged branch is still verified.
 // The ref is the lane's canonical one, base_ref_prefix + base (a lane with no prefix: local `main`; one with `origin/`: `origin/develop`), never a stale sibling.
 func (d *doneRun) verifyMerged(rundir, wd, proj, head string) bool {
-	base := d.c.t.get(proj, "base")
-	if base == "" {
-		base = "main"
-	}
+	base := d.c.t.baseOrMain(proj)
 	ref := d.c.t.get(proj, "base_ref_prefix") + base
 	if _, rc := doneGit(wd, "merge-base", "--is-ancestor", head, ref); rc != 0 {
 		return false

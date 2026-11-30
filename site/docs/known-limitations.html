@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="foreman-source" content="docs/KNOWN-LIMITATIONS.md sha256:1f34969812d6c72087d272be67d90ee933623f07ae750fb24039bd7d3ef7e552">
+<title>Known limitations — foreman</title>
+<link rel="canonical" href="https://foremanhq.genarosalomone.workers.dev/docs/known-limitations.html">
+<link rel="icon" href="../favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../site.css">
+</head>
+<body>
+<header class="wrap mast">
+  <a href="../index.html">foreman</a>
+  <nav aria-label="Site">
+    <a class="out" href="../docs.html">Docs</a>
+    <a class="out" href="../faq.html">FAQ</a>
+    <a class="out" href="../changelog.html">Changelog</a>
+    <a class="out" href="https://github.com/GenaroSalomone/foreman">GitHub</a>
+  </nav>
+</header>
+<main id="top" class="wrap page doc">
+<header><h1>Known limitations</h1><p class="src">From <code>docs/KNOWN-LIMITATIONS.md</code> of this release.</p></header>
+<details class="toc"><summary>On this page</summary><ul><li class="h3"><a href="#l1-macos-and-linux-only">L1. macOS and Linux only</a></li><li class="h3"><a href="#l2-the-guards-are-a-tripwire-not-a-boundary">L2. The guards are a tripwire, not a boundary</a></li><li class="h3"><a href="#l3-foreman-needs-herdr-and-claude-code-and-inherits-their-behaviour">L3. foreman needs herdr and Claude Code, and inherits their behaviour</a></li><li class="h3"><a href="#l4-an-antigravity-cli-executor-is-not-at-full-parity">L4. An Antigravity CLI executor is not at full parity</a></li><li class="h3"><a href="#l5-one-brain-per-user">L5. One brain per user</a></li><li class="h3"><a href="#l6-a-worktree-carries-no-ignored-files">L6. A worktree carries no ignored files</a></li><li class="h3"><a href="#l7-first-run-screens-are-matched-by-their-text">L7. First-run screens are matched by their text</a></li><li class="h3"><a href="#l8-your-repositorys-own-hooks-must-resolve">L8. Your repository's own hooks must resolve</a></li></ul></details>
+<article>
+<p>What a user of foreman can hit, each as: the limit, why, what to do about it. A limitation is not a promise to fix it.
+How the guards are meant to hold, and where they stop, is in <a href="threat-model.html"><code>THREAT-MODEL.md</code></a>.</p>
+<h3 id="l1-macos-and-linux-only">L1. macOS and Linux only</h3>
+<ul><li><strong>Limit:</strong> foreman runs on macOS and Linux. Windows (native, Git Bash) is not supported; WSL2 is a Linux and may work, untested.</li><li><strong>Why:</strong> macOS is where it is developed and tested. Linux is checked in a Debian container (the suite, green) but not
+with a live herdr and a live agent, and it has no keychain backend: <code>hw handle</code> exits 2 and <code>secret-unlock --setup|--auto</code> is macOS only.</li><li><strong>Workaround:</strong> on Linux, unlock the Bitwarden vault by hand before a dispatch; elsewhere use a macOS or Linux machine.</li></ul>
+<h3 id="l2-the-guards-are-a-tripwire-not-a-boundary">L2. The guards are a tripwire, not a boundary</h3>
+<ul><li><strong>Limit:</strong> every agent runs as your user, so nothing enforces a boundary between agents. The write guards (a brainer into its
+repository, an executor into the brain or another product repository) read the tool call they are shown and refuse the
+careless one. They do not contain a process that is trying to get around them: a path
+computed at run time, a script, or a secret already in a child's environment gets past them.<ul><li>foreman ships no Bitwarden guard, and no Claude Code guard on Keychain reads: nothing refuses a Claude Code agent that
+runs <code>bw</code> or <code>security</code> itself. The pi extension refuses a pi tool call that names <code>~/Library/Keychains</code>.</li><li>The brain guard judges a command that names the brain only when it is plain (simple commands, quotes, literal variables,
+data heredocs) and refuses the rest, naming the construct and the spelling that passes. It can refuse a harmless command.</li><li>The Bitwarden session token (<code>~/.cache/hw/bw-session</code>) opens the whole vault, not only the folder <code>agents</code>, and the master
+password sits in your login Keychain: any process of yours can read them.</li></ul></li><li><strong>Why:</strong> a guard that runs as the account it watches cannot be stronger than that account.</li><li><strong>Workaround:</strong> keep in the folder <code>agents</code> only what an agent may be trusted with and lock the vault when done
+(<code>secret-unlock --lock</code>); for a hard boundary keep protected repositories on an account or mount the agent user cannot write.</li></ul>
+<h3 id="l3-foreman-needs-herdr-and-claude-code-and-inherits-their-behaviour">L3. foreman needs herdr and Claude Code, and inherits their behaviour</h3>
+<ul><li><strong>Limit:</strong> every brainer and executor is an herdr pane (or herdr-app terminal) running Claude Code; pi is optional. Without
+herdr running and its Claude integration installed, <code>hw</code> dispatches nothing. What those tools do (their first-run screens,
+their prompts, their updates) is theirs: foreman does not answer or mask it.</li><li><strong>Why:</strong> <code>hw</code> reads an agent's state, and delivers reports, through herdr; the agents are the vendors' own CLIs.</li><li><strong>Workaround:</strong> run Claude Code once and accept its screens before the first dispatch, then <code>herdr integration install claude</code>
+(setup steps and versions: <a href="install.html"><code>INSTALL.md</code></a>, <a href="reference.html"><code>REFERENCE.md</code></a>).</li></ul>
+<h3 id="l4-an-antigravity-cli-executor-is-not-at-full-parity">L4. An Antigravity CLI executor is not at full parity</h3>
+<ul><li><strong>Limit:</strong> <code>--agent antigravity</code> launches on the herdr app (<code>hc</code>) only; the herdr TUI route is refused. It refuses
+<code>kind: review</code> briefs and a brief's own <code>plugins:</code>; no specialist or cheap explorer is delegable; every agy tool the
+guard translator does not translate or know to be inert is denied, which today includes <code>run_workflow</code>, <code>swarm</code>, a
+subagent sent to another workspace and every MCP server but engram (whose tools are allowed by exact name); hw has no reader for
+its transcript (retro, usage) and cannot see its quota; a review of its build runs on claude (<code>hw review</code> takes no
+<code>--agent</code>); a model agy bills that is not Gemini is refused unless asked for; the stall watcher (claude's background
+shells) is not applied, and the context percent is not shown (agy reports no window size); its per-conversation state under <code>~/.gemini/antigravity-cli/</code> stays after <code>hw done</code>; the deny of agy's own doors off the machine (<code>remote-control</code>, <code>--remote-agent</code>, <code>mic-serve</code>) reads the command line, so a command built at run time (a variable, <code>eval</code>, a decoded string) is not seen. Its engram is the label proxy that
+<code>install.sh</code> registers in <code>~/.gemini/config/mcp_config.json</code>, shared with every agy session on the machine (outside the
+org root the proxy only relays).</li><li><strong>Why:</strong> each of these was measured on agy 1.5.19 to need a mechanism foreman has not built or proved: agy loads a
+plugin's MCP servers only after its login is read, it takes no <code>--agents</code> JSON, and nothing proves a skill ran in its
+transcript (measured on agy 1.5.19; the source tree keeps the measurements).</li><li><strong>Workaround:</strong> dispatch reviews, plugin work and specialist-heavy tasks with <code>--agent claude</code>.</li></ul>
+<h3 id="l5-one-brain-per-user">L5. One brain per user</h3>
+<ul><li><strong>Limit:</strong> the Stop hook in your Claude Code settings belongs to one brain. A second brain's install refuses and names it.</li><li><strong>Why:</strong> Claude Code reads one set of settings per account, and the hook that delivers reports is in them.</li><li><strong>Workaround:</strong> use one brain, with one lane per line of work.</li></ul>
+<h3 id="l6-a-worktree-carries-no-ignored-files">L6. A worktree carries no ignored files</h3>
+<ul><li><strong>Limit:</strong> a task's worktree is a plain <code>git worktree add</code>. Ignored files such as <code>.env</code>, <code>.venv</code> or <code>node_modules</code> are not carried over.</li><li><strong>Why:</strong> git does not track them, so a new worktree has none.</li><li><strong>Workaround:</strong> a repository that needs them gets its own <code>lanes/&lt;lane&gt;.sh</code> that calls its own setup script.</li></ul>
+<h3 id="l7-first-run-screens-are-matched-by-their-text">L7. First-run screens are matched by their text</h3>
+<ul><li><strong>Limit:</strong> <code>brain</code> and <code>hw</code> recognise Claude Code's first-run screens by what they say. The handling was tested against Claude Code 2.1.281's screens: live for the welcome and for a brainer whose agent exited, and with a stub for the Bypass Permissions warning and the fullscreen-renderer offer.</li><li><strong>Why:</strong> the screens are text in a terminal, so a Claude Code release that rewords one is not recognised until the match is updated.</li><li><strong>Workaround:</strong> to repeat the check on a new user, run <code>./install.sh --check</code>, then <code>brain &lt;lane&gt;</code> before the first-run command in <a href="install.html#claude-codes-first-run-is-yours">INSTALL.md</a> (it names the waiting screen), then that command, then <code>hw &lt;lane&gt; probe --brief ~/brain/&lt;lane&gt;/briefs/probe.md --model haiku</code>.</li></ul>
+<h3 id="l8-your-repositorys-own-hooks-must-resolve">L8. Your repository's own hooks must resolve</h3>
+<ul><li><strong>Limit:</strong> <code>hw</code> refuses to launch into a worktree whose versioned <code>.claude/settings.json</code> hooks name a missing binary.</li><li><strong>Why:</strong> a hook that cannot run would fail inside an executor that runs unattended.</li><li><strong>Workaround:</strong> install the binary, or pass <code>--allow-stale-hooks</code>; the override is recorded in the run's receipt.</li></ul>
+</article>
+</main>
+<footer class="wrap">
+  <span>foreman &middot; not related to Ruby&rsquo;s foreman</span>
+  <nav aria-label="Footer">
+    <a href="../index.html">Home</a> &middot; <a href="../faq.html">FAQ</a> &middot; <a href="../changelog.html">Changelog</a> &middot; <a href="https://github.com/GenaroSalomone/foreman">github.com/GenaroSalomone/foreman</a>
+  </nav>
+</footer>
+
+</body>
+</html>

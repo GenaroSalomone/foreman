@@ -79,11 +79,6 @@ func escapeGlob(s string) string {
 }
 
 func (a *app) cmdSweep() int {
-	apply := len(a.args) > 0 && a.args[0] == "--apply"
-	if apply {
-		a.errf("hw-core: sweep --apply closes herdr tabs and workspaces, which writes; the bash implementation answers it\n")
-		return 64
-	}
 	found := 0
 	for _, rundir := range a.hwRunDirs(false) {
 		kind, id := "", ""

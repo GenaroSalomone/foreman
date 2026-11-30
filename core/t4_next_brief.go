@@ -14,7 +14,7 @@ import (
 var nextKnownKeys = map[string]bool{"agent": true, "model": true, "effort": true, "sdd": true, "placement": true, "worktree": true,
 	"database": true, "invoker": true, "requires": true, "requires-agents": true, "kind": true, "base": true,
 	"decision": true, "delivery": true, "boundary": true, "deployed_check": true, "sandbox": true, "review": true, "review-skip": true, "review_of": true, "round_of": true, "plugins": true,
-	"requested_by": true, "asked": true, "authorizes": true, "secrets": true, "skills": true}
+	"requested_by": true, "asked": true, "simplest": true, "authorizes": true, "secrets": true, "skills": true}
 
 // nextBriefDeclares is _brief_declares: "key\tvalue" per declared key, "__malformed__\t…" and
 // "__unknown__\t<key>" for what it cannot take, nothing for a brief with no frontmatter.
@@ -284,7 +284,7 @@ func nextReviewMode(brief string) string {
 }
 
 // nextJudgmentDayRequired is the launch's `reviewDeclared() && reviewMode() == "judgment-day"` for a re-task: a
-// brief that DECLARES judgment-day, rdd or a list naming it is held to the REQUIRED close, never the optional one.
+// brief that DECLARES judgment-day or a list naming it is held to the REQUIRED close, never the optional one.
 func nextJudgmentDayRequired(brief string) bool {
 	return nextFmValue("review", brief) != "" && nextReviewMode(brief) == "judgment-day"
 }
@@ -297,7 +297,7 @@ func nextPluginsDeclared(brief string) []string {
 // nextReviewGate is `( BRIEF=<brief>; _review_gate )`: a bad value, or `plugins` with nothing to name, refuses the
 // re-task before anything is sent.
 func (a *app) nextReviewGate(brief string) {
-	mode := reviewGateOf(reviewRawOf(nextFmValue("review", brief)), nextPluginsDeclared(brief), a.die, a.warn)
+	mode := reviewGateOf(reviewRawOf(nextFmValue("review", brief)), nextPluginsDeclared(brief), a.die)
 	if reviewBareNone(nextIsBuild(brief), nextFmValue("review", brief) != "", mode, nextFmValue("review-skip", brief)) {
 		a.warn(reviewBareNoneWarning)
 	}

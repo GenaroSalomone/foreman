@@ -164,6 +164,12 @@ def last_progress():
     t = w.executor(task="transcript", **kw)
     worktree(t, file_age=2 * H, commit_age=2 * H)
     claude_session(w, t, "22222222-aaaa-bbbb-cccc-000000000001", 60)
+    a = w.executor(task="agy", vendor="antigravity", **kw)                         # an antigravity run: its step log moved
+    worktree(a, file_age=2 * H, commit_age=2 * H)
+    alog = os.path.join(w.tmp, "agy-transcript_full.jsonl")
+    open(alog, "w").write("{}\n")
+    os.utime(alog, (now - 90, now - 90))
+    json.dump({"conversationId": "c-1", "transcriptPath": alog}, open(os.path.join(a["rundir"], "agy-session.json"), "w"))
     q = w.executor(task="quiet", **kw)                                             # nothing moved for two hours...
     wd = worktree(q, file_age=2 * H, commit_age=2 * H)
     os.makedirs(os.path.join(wd, "node_modules", "x"))
@@ -175,6 +181,7 @@ def last_progress():
     near(row(s, "commitonly")["last_progress_at"], now - 300, "a commit on the branch is progress though no file moved")
     near(row(s, "fileonly")["last_progress_at"], now - 200, "the newest file in the worktree is progress")
     near(row(s, "transcript")["last_progress_at"], now - 60, "the transcript's last write is progress")
+    near(row(s, "agy")["last_progress_at"], now - 90, "an antigravity run's step log (agy-session.json transcriptPath) is progress")
     near(row(s, "quiet")["last_progress_at"], now - 2 * H, ".git, .hw and node_modules are not progress")
     nr = row(s, "nothing")
     assert nr["last_progress_at"] == nr["dispatched_at"], "with no sign of work, progress is the dispatch: %s" % nr["last_progress_at"]

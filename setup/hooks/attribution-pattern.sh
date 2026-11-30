@@ -118,3 +118,28 @@ attribution_offending_lines() {
     printf '%sline %s, column 1: %s\n' "$indent" "${hit%%:*}" "${hit#*:}"
   done || true
 }
+
+# attribution_offenders_in — reads commit SHAs on stdin (one per line) and prints, for each commit whose message carries AI attribution as a
+# trailer, its sha and subject followed by the offending lines (attribution_offending_lines, indented); nothing when all are clean.
+#
+# ONE FUNCTION FOR EVERY GATE THAT ASKS "DO THESE COMMITS CARRY ATTRIBUTION": setup/hooks/pre-push (what a push would publish) and
+# setup/merge-task (what a merge would bring into main). A second copy of this loop would drift the way two copies of the pattern would.
+# `%B` is the message EXACTLY as stored, with no indentation of its own: with the pattern anchored at column 0 that decides the verdict.
+attribution_offenders_in() {
+  local c lines
+  while read -r c; do
+    [ -n "$c" ] || continue
+    lines="$(git log -1 --format='%B' "$c" 2>/dev/null | attribution_offending_lines '        ')"
+    [ -z "$lines" ] || printf '    %s  %s\n%s\n' "$c" "$(git log -1 --format='%s' "$c" 2>/dev/null)" "$lines"
+  done
+}
+
+# attribution_rebuild_recipe — prints the recipe that rebuilds a refused commit without its attribution lines, keeping its tree (so a cached verdict still applies).
+#
+# ONE TEXT FOR EVERY GATE THAT REFUSES: setup/hooks/pre-push and setup/merge-task both print it. Two copies drifted once (pre-push kept a case-sensitive
+# «^Co-Authored-By:» filter after merge-task had moved to the check's own pattern, so `Co-authored-by: Claude` survived the recipe and was refused again).
+# The filter is ATTRIBUTION_PATTERN itself, case-insensitive like the check; the second line says the descendants of a rebuilt commit are new commits too.
+attribution_rebuild_recipe() {
+  printf '  git log --format=%%B -1 <sha> | LC_ALL=C grep -ivE '"'%s'"' | git commit-tree <sha>^{tree} -p <parent>\n' "$ATTRIBUTION_PATTERN"
+  printf 'A rebuilt commit has a new sha, so every later commit of the branch must be rebuilt too, each with -p <the new sha of its parent>, and the branch moved to the last one.\n'
+}

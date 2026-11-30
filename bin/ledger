@@ -48,6 +48,9 @@ CAP = 4096
 SECTIONS = {"order": "Orders in force", "owed": "Owed", "fact": "Handed over"}
 ORDER_TAIL = re.compile(r"\((\d{4}-\d{2}-\d{2}); expires: (standing|\d{4}-\d{2}-\d{2})\)$")
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}$")
+SUFFIX = r"\(\d{4}-\d{2}-\d{2}; expires: [^()]+\)"  # an order's own tail, whatever its expiry says
+SUFFIX_TAIL = re.compile(r"\s*\((\d{4}-\d{2}-\d{2}); expires: ([^()]+)\)$")
+DOUBLED_TAIL = re.compile(r"(%s)(?:\s+%s)+$" % (SUFFIX, SUFFIX))
 LOOSE = "loose"  # lines of the file that belong to no known section (a person's edit); kept, never dropped
 AUTO = re.compile(r"^- (\S+) running in \S+ \(auto since \d{4}-\d{2}-\d{2}\)(?: — (?:(done|closed) \d{4}-\d{2}-\d{2}|(blocked)))?$")
 REPORTS = ("done", "blocked", "closed")
@@ -179,7 +182,8 @@ def reclaim(sections):
 
 
 def write(path, lane, sections, now):
-    sections["order"] = visible("order", sections["order"], now)
+    # an order that carries its tail twice (add used to append a second one to text that already had it) keeps the FIRST
+    sections["order"] = [DOUBLED_TAIL.sub(r"\1", l) if l.startswith("- ") else l for l in visible("order", sections["order"], now)]
     text = render(sections, lane)
     while len(text.encode("utf-8")) > CAP and reclaim(sections):
         text = render(sections, lane)
@@ -228,10 +232,17 @@ def hook():
         pass
 
 
+def usage_lines():
+    return "\n".join(l for l in __doc__.splitlines() if l.startswith("    ledger"))
+
+
 def main(argv):
     lane = ""
     if argv[:1] == ["--lane"] and len(argv) > 1:
         lane, argv = argv[1], argv[2:]
+    if argv and argv[0] in ("--help", "-h"):  # needs no lane, so it cannot be "no lane"
+        print(usage_lines() + "\n\n" + next(l for l in __doc__.splitlines() if l.startswith("Exit codes:")))
+        return
     if argv[:1] == ["hook"]:
         return hook()
     brain = root()
@@ -249,9 +260,13 @@ def main(argv):
             sys.exit(usage)
         if opts and not (len(opts) == 2 and opts[0] == "--expires" and DATE.match(opts[1])):
             sys.exit(usage)
-        if not text or "\n" in text:
-            sys.exit("ledger: the text is one non-empty line")
-        line = {"order": "- %s (%s; expires: %s)" % (text, now, opts[1] if opts else "standing"),
+        if len(text.splitlines()) != 1:  # `parse` splits on \r, \x0b, \x0c, \x85 too, not only \n
+            print("ledger: the text is one non-empty line", file=sys.stderr)
+            sys.exit(64)
+        expiry = opts[1] if opts else "standing"
+        if kind == "order" and (had := SUFFIX_TAIL.search(text)):  # text pasted from `show` already ends in its tail: one tail, its expiry kept
+            text, expiry = text[:had.start()], opts[1] if opts else had.group(2)
+        line = {"order": "- %s (%s; expires: %s)" % (text, now, expiry),
                 "owed": "- %s (since %s)" % (text, now),
                 "fact": "- %s (%s)" % (text, now)}[kind]
         with locked(path):
@@ -293,7 +308,7 @@ def main(argv):
             write(path, lane, sections, now)
         print("ledger: done: " + line[2:])
     else:
-        sys.stderr.write("\n".join(l for l in __doc__.splitlines() if l.startswith("    ledger")) + "\n")
+        sys.stderr.write(usage_lines() + "\n")
         sys.exit(64)
 
 

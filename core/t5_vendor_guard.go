@@ -162,6 +162,8 @@ func (d *dsp) engramProxyArgs() {
 		d.engramProxyLine = "--mcp-config " + file // # MUTATION-ANCHOR: 844-B78
 	case "pi":
 		d.engramProxyLine = piEngramProxyLine // t6_pi.go: the extension registers hw_engram, nothing rides the launch line
+	case agyVendor:
+		d.agyEngramCheck(proxy, label) // t6_agy.go
 	}
 }
 

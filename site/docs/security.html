@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="foreman-source" content="SECURITY.md sha256:183d546c4af0add8a9887b57edab361e2b65b2c83b005ff6b1a33639716fef0a">
+<title>Security policy — foreman</title>
+<link rel="canonical" href="https://foremanhq.genarosalomone.workers.dev/docs/security.html">
+<link rel="icon" href="../favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../site.css">
+</head>
+<body>
+<header class="wrap mast">
+  <a href="../index.html">foreman</a>
+  <nav aria-label="Site">
+    <a class="out" href="../docs.html">Docs</a>
+    <a class="out" href="../faq.html">FAQ</a>
+    <a class="out" href="../changelog.html">Changelog</a>
+    <a class="out" href="https://github.com/GenaroSalomone/foreman">GitHub</a>
+  </nav>
+</header>
+<main id="top" class="wrap page doc">
+<header><h1>Security policy</h1><p class="src">From <code>SECURITY.md</code> of this release.</p></header>
+<details class="toc"><summary>On this page</summary><ul><li class="h2"><a href="#what-the-guards-are">What the guards are</a></li><li class="h2"><a href="#reporting-a-vulnerability">Reporting a vulnerability</a></li><li class="h2"><a href="#supported-versions">Supported versions</a></li></ul></details>
+<article>
+<h2 id="what-the-guards-are">What the guards are</h2>
+<p>The guards under <code>setup/guards/</code> are a <strong>tripwire, not a sandbox</strong>. They stop a
+brainer from writing into your repositories by accident or by an agent's honest
+mistake, and they say so loudly when it tries. They do not contain an agent, or
+a person, who is set on getting around them on a machine they already control.
+A bypass of that kind is a vector to close (open a "Guard vector" issue), not a
+vulnerability.</p>
+<h2 id="reporting-a-vulnerability">Reporting a vulnerability</h2>
+<p>If you find something that harms a user who did nothing wrong — a command that
+leaks a secret, writes outside the places it declares, or runs attacker-chosen
+code from a repository, brief or message the user only read — report it
+privately: on this repository's <strong>Security</strong> tab, choose <strong>Report a
+vulnerability</strong>. Please do not open a public issue for it.</p>
+<p>Include the command or input, the platform, the output of
+<code>./install.sh --version</code>, and what you expected. This is a small project run
+by one maintainer: expect an acknowledgement within a week, not an SLA.</p>
+<h2 id="supported-versions">Supported versions</h2>
+<p>The latest stable release, and <code>main</code>. There are no backports: a fix lands in <code>main</code> and ships in the next release.</p>
+</article>
+</main>
+<footer class="wrap">
+  <span>foreman &middot; not related to Ruby&rsquo;s foreman</span>
+  <nav aria-label="Footer">
+    <a href="../index.html">Home</a> &middot; <a href="../faq.html">FAQ</a> &middot; <a href="../changelog.html">Changelog</a> &middot; <a href="https://github.com/GenaroSalomone/foreman">github.com/GenaroSalomone/foreman</a>
+  </nav>
+</footer>
+
+</body>
+</html>

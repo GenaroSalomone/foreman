@@ -521,7 +521,7 @@ func (d *dsp) checkTaskKind(kind, how string) {
 var brKnownDecl = map[string]bool{"agent": true, "model": true, "effort": true, "sdd": true, "placement": true, "worktree": true, "database": true,
 	"invoker": true, "requires": true, "requires-agents": true, "kind": true, "base": true, "decision": true, "delivery": true,
 	"boundary": true, "deployed_check": true, "sandbox": true, "review": true, "review-skip": true, "review_of": true, "round_of": true, "plugins": true, "requested_by": true, "asked": true, "authorizes": true, "secrets": true, "skills": true,
-	"top_tier_why": true, "after": true,
+	"top_tier_why": true, "after": true, "simplest": true,
 	"release": true, "env-from": true, "env-to": true, "env-diff": true, "screens": true, "qa": true, "rehearsal-of": true}
 
 // brNearestKnown is the `dist`/`near`/`listed` of _brief_declares' python: the known key nearest to <key> (edit
@@ -1130,7 +1130,7 @@ func (d *dsp) checkBriefContract() {
 			d.brAppendDeclared("sandbox") // # MUTATION-ANCHOR: 844-A48
 			continue
 		}
-		if key == "requested_by" || key == "asked" || key == "review-skip" || key == "review_of" || key == "round_of" || key == "authorizes" || key == "secrets" || key == "release" || key == "env-from" || key == "env-to" || key == "env-diff" || key == "screens" || key == "qa" || key == "rehearsal-of" { // the release standard: t5_release.go // # MUTATION-ANCHOR: 844-A49
+		if key == "requested_by" || key == "asked" || key == "simplest" || key == "review-skip" || key == "review_of" || key == "round_of" || key == "authorizes" || key == "secrets" || key == "release" || key == "env-from" || key == "env-to" || key == "env-diff" || key == "screens" || key == "qa" || key == "rehearsal-of" { // the release standard: t5_release.go // # MUTATION-ANCHOR: 844-A49
 			continue
 		}
 		if key == "delivery" { // was the gentle gate's; with gentle gone it fixes nothing and is ignored
@@ -1206,14 +1206,22 @@ func (d *dsp) checkBriefContract() {
 
 // ── what the operator asked for ─────────────────────────────────────────────
 
+// simplestRe is a `simplest:` value hw accepts: `as ordered`, or a change and at least one `rejected: <alternative> (<why>)`.
+var simplestRe = regexp.MustCompile(`^(as ordered$|[^\s—-].*\brejected:\s+[^()]*\S\s*\([^()]*\S[^()]*\))`)
+
+// simplestPlaceholder is a `<…>` left in a `simplest:` value: the template line copied and never filled in.
+var simplestPlaceholder = regexp.MustCompile(`<[^<>]+>`)
+
 // checkRequested is _check_requested.
 func (d *dsp) checkRequested() {
 	mode := d.brLaneGet(d.proj, "requested_by")
 	decls := d.loadBriefDecls()
-	kindDeclared := ""
+	kindDeclared, simplest := "", ""
 	for _, line := range strings.Split(decls, "\n") {
 		key, val := brReadKV(line)
 		switch key {
+		case "simplest":
+			simplest = val
 		case "requested_by":
 			if d.requestedBy == "" { // # MUTATION-ANCHOR: 844-A58
 				d.requestedBy, d.requestedBySrc = val, "brief"
@@ -1235,6 +1243,14 @@ func (d *dsp) checkRequested() {
 		}
 	default: // # MUTATION-ANCHOR: 844-A62
 		d.die("the brief declares asked=" + d.brAsked + "; hw knows investigate and build. NOTHING was built — a gate field hw cannot read is not one it can hold.")
+	}
+	if kindDeclared == "build" && d.roundOf() == "" {
+		switch {
+		case !simplestRe.MatchString(simplest):
+			d.die("a `kind: build` brief says what simpler option it rejected, and this one does not (simplest: " + orDefaultStr(simplest, "absent") + "). NOTHING was built. Write one of: `simplest: as ordered` (the request itself names the solution), or `simplest: <the change> — rejected: <a simpler alternative> (<why>)`, a further `, <alternative> (<why>)` for each more. A request that names a problem is decided on this line, not on the first idea (brain/CLAUDE.md, \"Decide, then act\"). A fix round (round_of:, or base: task/<parent>) carries its parent's.")
+		case simplestPlaceholder.MatchString(simplest):
+			d.die("the brief's simplest: still holds a <…> placeholder (simplest: " + simplest + "), as if copied from docs/BRIEF-TEMPLATE.md. NOTHING was built. Fill it in: the change, the simpler option it rejected and why, or `as ordered` when the request names the solution.")
+		}
 	}
 	if d.requestedBy == "" { // # MUTATION-ANCHOR: 844-A59
 		switch mode {
@@ -1475,16 +1491,23 @@ func (d *dsp) checkSecrets() {
 		}
 		items = append(items, got...)
 	}
-	if len(items) == 0 {
+	vault := items // what the vault must hold: the brief's items, and the key the free roster's pi starts with (checked, never granted)
+	if k := d.c.t.piKeyItem(d.agent); k != "" && !has(vault, k) {
+		vault = append(append([]string{}, vault...), k)
+	}
+	if len(vault) == 0 {
 		return
 	}
-	d.brSecrets = strings.Join(items, ", ")
-	if d.briefDeclared == "none" {
-		d.briefDeclared = ""
+	if len(items) > 0 {
+		d.brSecrets = strings.Join(items, ", ")
+		if d.briefDeclared == "none" {
+			d.briefDeclared = ""
+		}
+		d.brAppendDeclared("secrets")
 	}
-	d.brAppendDeclared("secrets")
+	names := strings.Join(vault, ", ")
 	if !d.checkHandles {
-		d.warn("the brief's secrets: (" + d.brSecrets + ") were NOT checked (--no-handle-check): the executor may find the vault locked or an item missing")
+		d.warn("the brief's secrets: (" + names + ") were NOT checked (--no-handle-check): the executor may find the vault locked or an item missing")
 		return
 	}
 	hwSecret := d.env("HW_CORE_BIN_DIR") + "/hw-secret"
@@ -1500,7 +1523,7 @@ func (d *dsp) checkSecrets() {
 	if d.dispatchDry {
 		var sink bytes.Buffer
 		if run(&sink, "status") != 0 {
-			d.warn("the Bitwarden vault is LOCKED: a real dispatch tries `secret-unlock --auto` once. The items (" + d.brSecrets + ") are NOT checked in this dry run.")
+			d.warn("the Bitwarden vault is LOCKED: a real dispatch tries `secret-unlock --auto` once. The items (" + names + ") are NOT checked in this dry run.")
 			return
 		}
 	} else {
@@ -1508,12 +1531,12 @@ func (d *dsp) checkSecrets() {
 		rc := run(&buf, "ensure")
 		d.err.Write(buf.Bytes())
 		if rc != 0 {
-			d.die("the brief's secrets: (" + d.brSecrets + ") need the Bitwarden vault unlocked and it is not. NOTHING was built. A person, once: secret-unlock --setup (a scheduled `secret-unlock --auto` then keeps it unlocked). Or pass --no-handle-check.")
+			d.die("the brief's secrets: (" + names + ") need the Bitwarden vault unlocked and it is not. NOTHING was built. A person, once: secret-unlock --setup (a scheduled `secret-unlock --auto` then keeps it unlocked). Or pass --no-handle-check.")
 		}
 	}
 	// out="$(hw-secret check items 2>&1)"
 	var buf bytes.Buffer
-	if run(&buf, append([]string{"check"}, items...)...) != 0 {
+	if run(&buf, append([]string{"check"}, vault...)...) != 0 {
 		d.die("the brief's secrets: names Bitwarden items that do not resolve in the folder agents — NOTHING was built.\n" + brSub(buf.String()) + "\nStore each in the folder agents (the item's name is the handle), or pass --no-handle-check.")
 	}
 }

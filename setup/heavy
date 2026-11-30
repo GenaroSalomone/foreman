@@ -467,9 +467,11 @@ if [ "$SHORT" = 1 ]; then
   MAX="${MAX:-$SHORT_CAP}"
   case "$MAX" in ''|*[!0-9]*|0) echo "setup/heavy: --max must be a positive number of seconds, not '$MAX'" >&2; exit 2 ;; esac
   if [ "$MAX" -gt "$SHORT_CAP" ]; then echo "setup/heavy: --max $MAX is over the short lane's cap: using $SHORT_CAP s (a longer job takes a slot)" >&2; MAX="$SHORT_CAP"; fi
-  # a bare `go test` of a package overran the cap (exit 124, ~5 min lost, retro-fixes-1109-pm): say so before it starts
+  # a bare `go test` or a `go build` of a package overran the cap (exit 124, ~5 min lost, retro-fixes-1109-pm; rr-b3 9 times, rr-b5 4,
+  # 1128c 4, docker-orphans 3, mega-retro 2026-11-28): the executor repeated the kill, so it is refused, not warned
   case " $* " in
-    *" go test "*) case " $* " in *" -run "*|*" -run="*|*" -list"*) ;; *) echo "setup/heavy: warning: --short runs \`go test\` with no -run: a whole package can pass the ${MAX}s cap (exit 124). Cut it with -run, or use \`setup/go-test-core.sh --affected <file-of-changed-paths> --run\`" >&2 ;; esac ;;
+    *" go test "*) case " $* " in *" -run "*|*" -run="*|*" -list"*) ;; *) echo "setup/heavy: refused (exit 2): --short runs \`go test\` with no -run, and a whole package can pass the ${MAX}s cap (exit 124). Drop --short (it takes a slot), or cut it with -run" >&2; exit 2 ;; esac ;;
+    *" go build "*) echo "setup/heavy: refused (exit 2): --short runs \`go build\`, and a package build can pass the ${MAX}s cap (exit 124). Drop --short (it takes a slot); hw-core is setup/build-core" >&2; exit 2 ;;
   esac
   MYQ="$SQ"
 else
@@ -638,7 +640,7 @@ keep_output() {  # the command is over (or killed): let the tees drain, keep the
 }
 on_signal() {  # <exit code>
   local n
-  trap '' INT TERM
+  trap '' INT TERM HUP
   [ -z "$WD" ] || kill -KILL -- "-$WD" 2>/dev/null
   stop_idle_watch; resume_now
   if [ -n "$CPID" ]; then
@@ -656,6 +658,7 @@ on_signal() {  # <exit code>
 OUTLOG=""; RAW=""; TEE_O=""; TEE_E=""  # MUTATION-ANCHOR: 1352-M04 (on_signal reads them under `set -u`, and a signal can land while the job still queues)
 trap 'on_signal 130' INT
 trap 'on_signal 143' TERM
+trap 'on_signal 129' HUP
 trap release EXIT
 set -m   # the command gets its own process group, so a signal reaches everything it started
 
@@ -824,6 +827,11 @@ alert_frozen() {  # <since-epoch> <now-epoch>
   rc=0; "$cs" --report herdr "$HW_INVOKER_PANE" - "$msg" >/dev/null 2>&1 || rc=$?
   [ "$rc" = 0 ] || printf '%s heavy: the alert above did not reach pane %s (channel-send exit %s)\n' "$(date +%Y-%m-%dT%H:%M:%S)" "$HW_INVOKER_PANE" "$rc" >> "$ALERTS"
 }
+bank_frozen() {  # <lock dir> <since> : add one frozen stretch to the run's total (frozen.sum, written only by the watchdog)
+  local sum=0
+  [ ! -s "$1/frozen.sum" ] || read -r sum < "$1/frozen.sum"
+  printf '%s\n' $((sum + $(wnow) - $2)) > "$1/frozen.sum"
+}
 watch_frozen() {  # <command pid> <lock dir>
   local since="" alerted=0 t
   while kill -0 "$1" 2>/dev/null; do
@@ -841,7 +849,7 @@ watch_frozen() {  # <command pid> <lock dir>
         alerted=1; alert_frozen "$since" "$t" "$(free_pct)"
       fi
     elif [ -n "$since" ]; then
-      since=""; alerted=0; rm -f "$2/frozen"
+      bank_frozen "$2" "$since"; since=""; alerted=0; rm -f "$2/frozen"
     fi
   done
 }
@@ -932,10 +940,13 @@ if [ -n "$WD" ]; then
 fi
 CPID=""
 stop_watch
+# a run that ends while frozen: stop_watch TERMs the watchdog mid-sleep, so its open stretch (the frozen marker holds its start) is banked here
+[ ! -s "$HOLD/frozen" ] || { read -r _fz < "$HOLD/frozen"; bank_frozen "$HOLD" "$_fz"; }
 keep_output
 end="$(now)"; end_iso="$(date +%Y-%m-%dT%H:%M:%S)"
+FROZEN_SEC=0; [ ! -s "$HOLD/frozen.sum" ] || read -r FROZEN_SEC < "$HOLD/frozen.sum"
 LOGTAG="$TAG"; [ "$SHORT" = 0 ] || LOGTAG="short:$TAG"
-printf '%s %s %s %s load1=%s/%s %s %s%s\n' "$start_iso" "$end_iso" $((end - start)) "$rc" "$LOAD0" "$(load1_reading)" "$LOGTAG" "$*" "${OUTLOG:+ out=$OUTLOG}" >> "$LOG"  # MUTATION-ANCHOR: 1040-H08
+printf '%s %s %s %s load1=%s/%s %s %s%s frozen=%s\n' "$start_iso" "$end_iso" $((end - start)) "$rc" "$LOAD0" "$(load1_reading)" "$LOGTAG" "$*" "${OUTLOG:+ out=$OUTLOG}" "$FROZEN_SEC" >> "$LOG"  # MUTATION-ANCHOR: 1040-H08
 [ "$rc" != 0 ] || record_verdict "$TREE0" "$*"
 release
 exit "$rc"  # MUTATION-ANCHOR: 1040-H04

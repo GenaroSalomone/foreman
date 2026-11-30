@@ -16,7 +16,7 @@ round. Judge the bytes at `{{head}}`; change nothing and post nothing to GitHub.
 ## What you review
 
 - Branch head: `{{head}}` (check `git rev-parse HEAD` in your worktree: it must print exactly that, or close `--blocked`).
-- Delta: `git diff {{delta_from}} {{head}}` — {{code_lines}} code-only line(s), tier **{{tier}}**: {{delta_how}}. Review this
+- Delta: `git diff {{delta_from}} {{head}}` — {{code_lines}} code-only line(s), review tier **{{tier}}**: {{delta_how}}. Review this
   diff, not the whole build; `hw review-range` prints an empty range here, because this worktree is cut at the reviewed SHA.
 - The prior review: `{{prior_review}}`. Read it before the diff. For **each of its rows** write one line in `review.md`, under a
   `## Prior rows` heading, **with no `|` in it** (review.md's finding rows are the only lines that carry one):

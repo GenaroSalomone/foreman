@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="foreman-source" content="CONTRIBUTING.md sha256:f3d9defb7ad61c0d9ad138d9aef202041e2b07c29f2ec5cce1c564500a1279e2">
+<title>Contributing to foreman — foreman</title>
+<link rel="canonical" href="https://foremanhq.genarosalomone.workers.dev/docs/contributing.html">
+<link rel="icon" href="../favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../site.css">
+</head>
+<body>
+<header class="wrap mast">
+  <a href="../index.html">foreman</a>
+  <nav aria-label="Site">
+    <a class="out" href="../docs.html">Docs</a>
+    <a class="out" href="../faq.html">FAQ</a>
+    <a class="out" href="../changelog.html">Changelog</a>
+    <a class="out" href="https://github.com/GenaroSalomone/foreman">GitHub</a>
+  </nav>
+</header>
+<main id="top" class="wrap page doc">
+<header><h1>Contributing to foreman</h1><p class="src">From <code>CONTRIBUTING.md</code> of this release.</p></header>
+<details class="toc"><summary>On this page</summary><ul><li class="h2"><a href="#reporting">Reporting</a></li><li class="h2"><a href="#changing-something">Changing something</a></li><li class="h2"><a href="#how-the-gate-measures-time">How the gate measures time</a></li><li class="h2"><a href="#the-git-hooks">The git hooks</a></li></ul></details>
+<article>
+<h2 id="reporting">Reporting</h2>
+<p>The most useful reports are the smallest ones: a failing
+<code>install.sh --check</code>, a <code>hw --dry-run</code> that names the wrong thing, a guard
+that refuses something harmless or lets something through. Open an issue with
+the command, its full output, your platform and the versions of herdr and
+your agent. The issue templates ask for exactly that.</p>
+<p>A vulnerability is not an issue: see <a href="security.html"><code>SECURITY.md</code></a>.</p>
+<h2 id="changing-something">Changing something</h2>
+<ol><li>Clone the repository (the <a href="readme.html#quickstart">README</a> has the command)
+and run the fast gate once in it, to see it green before you start:<pre><code class="language-sh">HW_TEST_GATE=fast bash setup/test-hw</code></pre></li><li>Open a pull request with the test that fails without your change. A
+behaviour fix ships its test; a refactor changes no expectation.</li><li>Run the fast gate again before you send it. CI runs the same gate on Linux
+and macOS.</li><li>A change to what a guard allows or refuses comes with a vector in
+<code>setup/guards/</code> for the new case.</li><li>Commit messages follow <a href="https://www.conventionalcommits.org/">Conventional Commits</a>
+and carry no AI attribution.</li></ol>
+<h2 id="how-the-gate-measures-time">How the gate measures time</h2>
+<p>On a CI host (<code>CI=true</code> or <code>GITHUB_ACTIONS=true</code>) every per-subject time budget
+of the fast gate is multiplied by 3, and the runner prints that it is: a shared
+runner cannot judge wall-clock time. <code>HW_TEST_BUDGET_FACTOR=&lt;n&gt;</code> sets the factor
+yourself; the budgets themselves are in <code>setup/suite-data/test-budgets.json</code>.</p>
+<p>A subject that hangs is cut at its budget times <code>HW_TEST_TIMEOUT_FACTOR</code>
+(default 5, floor <code>HW_TEST_TIMEOUT_FLOOR</code> seconds, default 60; 0 turns it
+off): only its process group is killed and the run names it as red. The
+ceiling is spent in loaded seconds: on a machine with more load than cpus a
+second of wall counts less, up to <code>HW_TEST_TIMEOUT_LOAD_MAX</code> (default 4)
+times less, so a healthy subject on a busy machine is not cut.</p>
+<h2 id="the-git-hooks">The git hooks</h2>
+<p>Do not install the git hooks in <code>setup/hooks/</code> in a clone of this repository
+unless you want them: they are the maintainer's workflow (<code>pre-push</code> refuses AI
+attribution in new commits and wants a cached suite verdict), though it does
+not restrict which remote you push to.</p>
+</article>
+</main>
+<footer class="wrap">
+  <span>foreman &middot; not related to Ruby&rsquo;s foreman</span>
+  <nav aria-label="Footer">
+    <a href="../index.html">Home</a> &middot; <a href="../faq.html">FAQ</a> &middot; <a href="../changelog.html">Changelog</a> &middot; <a href="https://github.com/GenaroSalomone/foreman">github.com/GenaroSalomone/foreman</a>
+  </nav>
+</footer>
+
+</body>
+</html>

@@ -45,14 +45,17 @@ func retroPendingName(proj, task string) string {
 	return r.Replace(proj + "__" + task)
 }
 
+// retroReported: the run's current task reported done. done-invoker writes the done marker for a BLOCKED report too;
+// that run owes no retro.
+func retroReported(rundir string) bool {
+	return rundir != "" && isFile(doneMarker(rundir)) &&
+		!isFile(doneTaskDir(rundir)+"/blocked-closed") && !isFile(doneTaskDir(rundir)+"/blocked-waiting")
+}
+
 // markRetroPending is the write `hw done` makes: only setup, only a run whose
 // current task carries a done marker (reported done, not blocked).
 func (a *app) markRetroPending(proj, task, rundir string) {
-	if proj != retroLane || rundir == "" || !isFile(doneMarker(rundir)) {
-		return
-	}
-	// done-invoker writes the done marker for a BLOCKED report too; that run owes no retro.
-	if isFile(doneTaskDir(rundir)+"/blocked-closed") || isFile(doneTaskDir(rundir)+"/blocked-waiting") {
+	if proj != retroLane || !retroReported(rundir) || a.owesNoRetro(proj, task) {
 		return
 	}
 	dir := a.retroPendingDir()
@@ -64,6 +67,19 @@ func (a *app) markRetroPending(proj, task, rundir string) {
 	}
 	body := "project=" + proj + "\ntask=" + task + "\nrun=" + doneBasename(rundir) + "\nat=" + strconv.FormatInt(doneNow(), 10) + "\n"
 	_ = os.WriteFile(filepath.Join(dir, retroPendingName(proj, task)), []byte(body), 0o666)
+}
+
+// owesNoRetro: a review rides with the build it reviews, and a retro batch is the retro itself. A review run is the one whose
+// brief says `kind: review` (what `hw review` writes; its task name is only a convention).
+func (a *app) owesNoRetro(proj, task string) bool {
+	if isRetroBatch(task) {
+		return true
+	}
+	if a.c == nil {
+		return false
+	}
+	b := a.reviewBuildBrief(proj, task)
+	return b != "" && nextKindForClose(b) == "review"
 }
 
 func parseRetroRecord(path string) (retroRecord, bool) {
@@ -185,16 +201,14 @@ func (a *app) cmdRetroDone() int {
 	return 0
 }
 
-// retroQuiet is the `hw status` section. One engram check clears the records whose
-// observation exists; an unreachable engram leaves every record listed (said once)
-// and never fails the status.
-func (a *app) retroQuiet() {
+// retroOpen: the records still owed. One engram check clears the ones whose observation exists; an unreachable engram
+// leaves every record (checked false) and never fails the caller.
+func (a *app) retroOpen() (open []retroRecord, checked bool) {
 	recs := a.retroPending()
 	if len(recs) == 0 {
-		return
+		return nil, true
 	}
 	keys, checked := a.engramRetroKeys()
-	var open []retroRecord
 	for _, r := range recs {
 		if checked && retroObservationExists(keys, r.task) {
 			a.clearRetroPending(r.task)
@@ -202,6 +216,12 @@ func (a *app) retroQuiet() {
 		}
 		open = append(open, r)
 	}
+	return open, checked
+}
+
+// retroQuiet is the `hw status` section.
+func (a *app) retroQuiet() {
+	open, checked := a.retroOpen()
 	if len(open) == 0 {
 		return
 	}

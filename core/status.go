@@ -24,29 +24,25 @@ type taskRow struct {
 	project, task, workdir string
 }
 
-type agentRec = jmap
-
 type statusData struct {
 	herdrOK    bool
 	workspaces []jmap
 	panes      []jmap
 	agents     []jmap
 
-	projects      map[string]bool
-	wsLabelOrder  []string
-	wsByLabel     map[string]any
-	deadByWs      map[string][]string
-	sessionStart  float64
-	hasSession    bool
-	tasks         map[string]*taskRow
-	taskOrder     []string
-	agentsByTask  map[string][]jmap
-	panesByTask   map[string][]jmap
-	agentByPane   map[string]jmap
-	taskByName    map[string]string
-	engramByLane  map[string]string
-	allLivePanes  map[string]bool
-	livePaneOrder []string
+	projects     map[string]bool
+	wsLabelOrder []string
+	wsByLabel    map[string]any
+	deadByWs     map[string][]string
+	sessionStart float64
+	hasSession   bool
+	tasks        map[string]*taskRow
+	taskOrder    []string
+	agentsByTask map[string][]jmap
+	panesByTask  map[string][]jmap
+	agentByPane  map[string]jmap
+	taskByName   map[string]string
+	engramByLane map[string]string
 }
 
 type statusRun struct {
@@ -176,6 +172,9 @@ func (a *app) statusTable(project string, all bool) (int, []orphanLine) {
 
 // orphanLines is the (key, why) of each orphan, in the order writeOrphansJSON writes them.
 func (s *statusRun) orphanLines(orphans []*orphanRec) []orphanLine {
+	if !s.d.herdrOK { // no herdr: every pane reads as gone, so none of these is evidence (the table's caveat says so)
+		return nil
+	}
 	live := map[string]bool{}
 	for _, p := range s.d.panes {
 		if pyTruthy(p["pane_id"]) {
@@ -1264,6 +1263,9 @@ func atKey(o *orphanRec) float64 {
 // writeOrphansJSON is the machine-readable copy of that queue, for the brainer's
 // SessionStart (setup/guards/lane_housekeeping.py).
 func (s *statusRun) writeOrphansJSON(path string, orphans []*orphanRec) {
+	if !s.d.herdrOK { // same reason as orphanLines
+		orphans = nil
+	}
 	live := map[string]bool{}
 	for _, p := range s.d.panes {
 		if pyTruthy(p["pane_id"]) {

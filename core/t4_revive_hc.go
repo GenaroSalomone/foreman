@@ -6,7 +6,7 @@ package main
 // `tab create`), so on the app it refused ("herdr agent list did not answer") or, with a TUI herdr running, looked at the wrong
 // agents. The same recorded facts (cwd, env, session resume) are repeated in a new `hc run` terminal instead of a tab.
 //
-// shortcut: claude only (the other vendors' resume flags are unmeasured on hc).
+// claude, and antigravity (`agy --conversation <id>`, MEASURED 2026-11-28 on agy 1.5.19); pi's resume is unmeasured on hc.
 
 import (
 	"context"
@@ -38,9 +38,9 @@ func (a *app) reviveReopen(rundir, marker string) {
 // reviveOnHC is reviveCmd's tail for an app run: nothing is created before the refusals, as on herdr.
 func (a *app) reviveOnHC(st *reviveRunState, sid, vendor, cmdArgs string, envShown []string, marker string) {
 	proj, task, rundir, cwd := st.proj, st.task, st.rundir, st.cwd
-	if vendor != "claude" {
-		// every vendor is LAUNCHED on the app since hc-dispatch-every-vendor; what is claude-only is the resume, and this says why
-		a.reviveDie("this run lives in the herdr app, and hw revive resumes only claude there: the resumed session is proved by reading claude's <config>/sessions/<pid>.json for the new terminal, and " + vendor + " has no such read-back (pi records no session id on the app). session_vendor is " + vendor + ". Start it again with `hw " + proj + " " + task + "`: the worktree is intact")
+	if vendor != "claude" && vendor != agyVendor {
+		// every vendor is LAUNCHED on the app since hc-dispatch-every-vendor; what is resumable is claude and antigravity, and this says why
+		a.reviveDie("this run lives in the herdr app, and hw revive resumes only claude and antigravity there: the resumed session is proved by claude's <config>/sessions/<pid>.json, or by agy's own --conversation id, and " + vendor + " has no such read-back (pi records no session id on the app). session_vendor is " + vendor + ". Start it again with `hw " + proj + " " + task + "`: the worktree is intact")
 	}
 	// One task, one terminal. AN UNREAD LIST IS NOT AN EMPTY ONE.
 	raw, ok := hcOut(20*time.Second, "ls", "--json", "--label", "hw_project="+proj, "--label", "hw_task="+task)
@@ -93,14 +93,31 @@ func (a *app) reviveOnHC(st *reviveRunState, sid, vendor, cmdArgs string, envSho
 	st.agentArgs = cmdArgs
 	a.reviveResolvePermissions(st)
 	a.reviveFrameworkArgs(st, vendor, cmdArgs, rundir)
+	// antigravity's guard is the run's plugin on disk, named by the worktree's .agents/plugins.json: neither is in the resume,
+	// and either may be gone (a reaped .hw, a switched checkout). Dispatch's own prepare writes both again, and refuses as
+	// dispatch does when it cannot, so agy never resumes under --dangerously-skip-permissions without foreman's hooks.
+	if vendor == agyVendor && !a.reviveAgyPrepare(proj, cwd, rundir, envShown) {
+		a.reviveDie("the antigravity executor's plugin (hooks, rules) could not be written again (see the warning above), so agy would resume without foreman's guards. Nothing was started; the worktree is intact.")
+	}
 
 	args := []string{"run", "--bg", "--json", "--no-parent", "--no-notify", "--name", task, "--cwd", cwd,
 		"--label", "hw_project=" + proj, "--label", "hw_task=" + task, "--label", "hw_run=" + filepath.Base(rundir),
 		"--label", "herdr.space=" + a.c.t.get(proj, "space"),
 		"--", "env", "-u", "HERDR_ENV", "-u", "HERDR_PANE_ID", "-u", "HERDR_SOCKET_PATH", "-u", "HERDR_TAB_ID", "-u", "HERDR_WORKSPACE_ID",
-		"-u", "HW_INVOKER_PANE", "-u", "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_FORCE_SESSION_PERSISTENCE=1", "CLAUDE_CODE_BASH_EDIT_DIFF=0"}
+		"-u", "HW_INVOKER_PANE", "-u", "CLAUDE_CODE_CHILD_SESSION"}
+	if vendor == "claude" {
+		args = append(args, "CLAUDE_CODE_FORCE_SESSION_PERSISTENCE=1", "CLAUDE_CODE_BASH_EDIT_DIFF=0")
+	}
 	args = append(args, envShown...)
-	args = append(args, hcPathWord(a.reviveBinDir(), a.getenv("PATH")), "claude")
+	args = append(args, hcPathWord(a.reviveBinDir(), a.getenv("PATH")))
+	exe := vendorExe(vendor)
+	if item := a.c.t.piKeyItem(vendor); item != "" { // the wrapper looks pi up on the terminal's PATH: hand it the path hw found
+		if exe = piExe(a.getenv("PATH"), a.getenv("HOME")); exe == "" {
+			a.reviveDie(piExeMissing)
+		}
+		args = append(args, piKeyWords(item)...)
+	}
+	args = append(args, exe)
 	if st.explorerArm { // an hc terminal has no shell to type the launch function into: the JSON is a word of the argv
 		if json := a.explorerFor(proj).claudeJSON(); json != "" {
 			args = append(args, "--agents", json)
@@ -146,6 +163,9 @@ func (a *app) reviveOnHC(st *reviveRunState, sid, vendor, cmdArgs string, envSho
 		info, read := hcOut(20*time.Second, "get", addr, "--json")
 		if m, isMap := func() (jmap, bool) { x, p := bjParse(brTrimNL(info)); mm, k := x.(jmap); return mm, p && k }(); read && isMap && hcStr(m, "state") == "live" {
 			live = true
+			if vendor == agyVendor { // agy writes no per-pid session file: --conversation names it, and the run's next PreInvocation records it
+				break
+			}
 			got = claudeSessionOf(bjRaw(m["pid"]), hcStr(m, "cwd"), a.reviveConfigDir(envShown), a.getenv("CLAUDE_CONFIG_DIR"), a.getenv("HOME")+"/.claude")
 			if got != "" {
 				break
@@ -161,6 +181,9 @@ func (a *app) reviveOnHC(st *reviveRunState, sid, vendor, cmdArgs string, envSho
 		a.reviveDie(addr + " exists with the recorded environment, but `hc get " + addr + "` does not show it live: read it with `hc read " + addr + "`. It is not closed.")
 	}
 	a.receiptInto(rundir, "revived_agent", "yes", "hc get "+addr+" --json: state=live")
+	if vendor == agyVendor {
+		a.receiptInto(rundir, "revived_session", sid+" — asked with agy --conversation (agy writes no per-pid session file to read back)", "the recorded session_resume")
+	}
 	switch {
 	case sid != "" && got != "" && got != sid:
 		a.warn("the agent came up with session " + got + ", not the recorded " + sid + " — reattachment is NOT claimed; read the terminal")
@@ -171,6 +194,19 @@ func (a *app) reviveOnHC(st *reviveRunState, sid, vendor, cmdArgs string, envSho
 	a.reviveReopen(rundir, marker)
 	a.ok("revived " + proj + ":" + task + " in " + addr + " (herdr-core) — " + vendor + " " + st.agentArgs + " in " + cwd)
 	a.info("nothing was rebuilt: worktree, ports and database are whatever the directory still holds")
+}
+
+// reviveAgyPrepare is agyPrepare (t6_agy.go), dispatch's writer of the run's plugin and of the worktree's pointer to it, run
+// for the recorded run: its workdir, its run id and its account's rules.
+func (a *app) reviveAgyPrepare(proj, cwd, rundir string, envShown []string) bool {
+	// the recorded account, even "" (the default): never the reviver's own CLAUDE_CONFIG_DIR
+	over := map[string]string{"HW_WORKDIR": cwd, "HW_RUN": filepath.Base(rundir), "HW_EXECUTOR_VENDOR": agyVendor, "CLAUDE_CONFIG_DIR": a.reviveConfigDir(envShown)}
+	l := &lch{dsp: &dsp{app: a, proj: proj, agent: agyVendor, envOver: over}}
+	l.wt, l.hwRun = cwd, filepath.Base(rundir) // receipt() writes the agy_plugin row only with both
+	l.fs = l.sharedFs()
+	ok := l.agyPrepare(cwd)
+	l.fs.flush()
+	return ok
 }
 
 // reviveConfigDir is the CLAUDE_CONFIG_DIR the recorded env carries ("" for the default account).
@@ -185,7 +221,7 @@ func (a *app) reviveConfigDir(envShown []string) string {
 
 // sessionPrograms are the agents a session runs as; shellPrograms what the core puts in a terminal it kept after a loss.
 var (
-	sessionPrograms = map[string]bool{"claude": true}
+	sessionPrograms = map[string]bool{"claude": true, agyExe: true}
 	shellPrograms   = map[string]bool{"zsh": true, "bash": true, "sh": true, "fish": true, "nu": true, "dash": true, "ksh": true, "tcsh": true}
 )
 

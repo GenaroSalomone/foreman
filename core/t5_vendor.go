@@ -241,14 +241,24 @@ func (d *dsp) vdBriefKind() string {
 	return ""
 }
 
-// applyModelDefault is _apply_model_default: sonnet for a claude executor with no model, opus for kind design, fable for
-// the consultant (kind design + asked investigate).
+// applyModelDefault is _apply_model_default: for a claude executor with no model, the brief's own `model:` first, else
+// sonnet, opus for kind design (the consultant, kind design + asked investigate, included). hw never picks fable: it runs
+// only when --model fable is typed or the brief declares it.
 func (d *dsp) applyModelDefault() {
 	if d.model == "" && d.agent == "pi" && d.reusePane == "" { // t6_pi.go: pi's roster decides, by kind
 		d.piApplyModelDefault()
 		return
 	}
 	if !(d.model == "" && d.agent == "claude" && d.reusePane == "") {
+		return
+	}
+	// the brief's declared model is the one launched (the floor still checks it, checkModelFloor); a level written inside
+	// the id is left for the brief door to refuse, in its own words
+	if m := briefFmValue("model", d.brief); m != "" && modelEffortSuffixRefusal(m, "") == "" {
+		d.model, d.modelSrc = m, "brief"
+		if d.briefIsConsultant() {
+			d.consultantEffort()
+		}
 		return
 	}
 	if d.projectModelFloor(d.proj) != "" { // # MUTATION-ANCHOR: 844-B20
@@ -260,8 +270,8 @@ func (d *dsp) applyModelDefault() {
 	kind := d.vdBriefKind()
 	switch kind {
 	case "design":
-		if d.briefIsConsultant() { // the consultant: the 2026-11-18 ruling replaces «kind design runs opus» for this pair only
-			d.model, d.modelSrc = "fable", "default; consultant (kind design, asked investigate)"
+		if d.briefIsConsultant() { // the consultant: opus like any design, at effort low
+			d.model, d.modelSrc = "opus", "default; consultant (kind design, asked investigate)"
 			d.consultantEffort()
 			return
 		}
@@ -313,6 +323,19 @@ func (d *dsp) checkModelFloor() {
 	}
 	d.modelFloorLine = floor + " — UNESTABLISHED: " + d.model + " is not on the Claude ladder and " + d.proj + "'s floor does not list it"
 	d.warn("model floor: " + d.proj + " requires at least " + floor + ", and whether " + d.model + " meets it is UNESTABLISHED — it is not a Claude tier and projects.json does not accept it") // # MUTATION-ANCHOR: 844-B31
+}
+
+// effortFromBrief takes the brief's `effort:` as the level when --effort was not given (brief eff-dispatch-quick-fixes, 2026-11-29): a
+// brief that declares a level and a dispatch that asks for none used to be refused, a contradiction the brainer cleared by
+// retyping the brief's own word. A --effort that differs still reaches checkBriefContract's refusal, and a level the vendor
+// cannot take is left for that same door. A reused pane keeps the level of ITS launch, so nothing is taken there.
+func (d *dsp) effortFromBrief() {
+	if d.effort != "" || d.reusePane != "" {
+		return
+	}
+	if lvl := briefFmValue("effort", d.brief); lvl != "" && effortRefusal(d.agent, lvl) == "" {
+		d.effort, d.effortSrc = lvl, "brief"
+	}
 }
 
 // consultantEffort is the consultant's reasoning level: low unless --effort or the brief's `effort:` raises it. A level the

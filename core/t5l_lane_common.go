@@ -8,11 +8,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
-	"time"
 )
 
 // d2Must is `set -e` on one simple command: a failing status ends the launch with that status.
@@ -82,89 +80,10 @@ func d2TailLines(s string, n int) string {
 	return strings.Join(lines, "\n") + "\n"
 }
 
-// d2GrepMatch is `printf '%s' "$text" | grep -q[i] "$pattern"` for a database name used as a basic regular
-// expression: the characters BRE takes literally are escaped for Go's syntax.
-func d2GrepMatch(text, pattern string, fold bool) bool {
-	var b strings.Builder
-	b.WriteString("(?m)")
-	if fold {
-		b.WriteString("(?i)")
-	}
-	for _, r := range pattern {
-		if strings.ContainsRune(`+?|(){}`, r) {
-			b.WriteByte('\\')
-		}
-		b.WriteRune(r)
-	}
-	re, err := regexp.Compile(b.String())
-	if err != nil {
-		return false
-	}
-	return re.MatchString(text)
-}
-
 // ── ports ────────────────────────────────────────────────────────────────
-
-// d2Which finds an executable on the dispatch's PATH, as `command -v`.
-func (l *lch) d2Which(name string) bool {
-	for _, dir := range strings.Split(l.env("PATH"), ":") {
-		if dir == "" {
-			dir = "."
-		}
-		if st, err := os.Stat(filepath.Join(dir, name)); err == nil && !st.IsDir() && st.Mode()&0o111 != 0 {
-			return true
-		}
-	}
-	return false
-}
-
-// d2PortFree is `_port_free`.
-func (l *lch) d2PortFree(p int) bool {
-	ps := strconv.Itoa(p)
-	switch {
-	case l.d2Which("lsof"):
-		_, rc := l.sh(cmdSpec{name: "lsof", args: []string{"-nP", "-iTCP:" + ps, "-sTCP:LISTEN"}, quiet: true})
-		return rc != 0
-	case l.d2Which("ss"):
-		out, rc := l.sh(cmdSpec{name: "ss", args: []string{"-Hltn", "sport = :" + ps}})
-		if rc != 0 { // ss failed: no answer, not "busy"
-			return true
-		}
-		return strings.TrimRight(out, "\n") == ""
-	}
-	return true
-}
 
 // d2PickPort is `_pick_port "$1"`: lane D1's pickPort, as a string.
 func (l *lch) d2PickPort(first int) string { return strconv.Itoa(l.pickPort(first)) }
-
-// d2Mkdir is `mkdir "$d" 2>/dev/null`: fails when it exists (the claim); read-only it is recorded and succeeds.
-func (l *lch) d2Mkdir(d string) bool {
-	if l.fs.readonly {
-		l.fs.rec(fsOp{Op: "mkdir", Path: d})
-		return true
-	}
-	return os.Mkdir(d, 0o777) == nil
-}
-
-// d2FreshWithin is `find "$d" -mmin -N` printing something; ok=false when find itself would fail.
-func d2FreshWithin(d string, age time.Duration) (fresh, ok bool) {
-	now := time.Now()
-	ok = true
-	filepath.WalkDir(d, func(p string, e os.DirEntry, err error) error {
-		if err != nil {
-			if p == d {
-				ok = false
-			}
-			return nil
-		}
-		if info, ierr := e.Info(); ierr == nil && now.Sub(info.ModTime()) < age {
-			fresh = true
-		}
-		return nil
-	})
-	return fresh, ok
-}
 
 // d2PortOf is `$(( $(lane_get "$PROJ" port_X) + OFF ))`.
 func (l *lch) d2PortOf(field string) int {

@@ -8,15 +8,16 @@
 #
 # Run through the front (`install.sh init`, which the Homebrew formula links as
 # `foreman-setup`), never on its own initiative. In order:
-#   1. prerequisites     git, python3, herdr, claude (and a shell
-#                        it was measured with). A missing one is NAMED with its install
-#                        command. With Homebrew present init ASKS (--yes answers) to run
-#                        `--with-recommended` right there and checks again; without the
+#   1. prerequisites     git, python3, herdr and one supported agent (Claude Code, pi or
+#                        Antigravity: your choice), and a shell it was measured with. A missing
+#                        one is NAMED with its install command. With Homebrew present init
+#                        ASKS (--yes answers) to run `--with-recommended` right there and checks again; without the
 #                        answer, or if something is still missing, the run stops with one
 #                        copyable line (`foreman-setup --with-recommended && foreman-setup init`)
 #   2. Claude account    the welcome, login and Bypass Permissions warning: yours, named
-#   3. herdr + engram    herdr's Claude integration (needed to install) and `engram setup
-#                        claude-code` (recommended) — each ASKED, or done under --yes;
+#                        (only with Claude Code installed: the brainer needs it, the other agents do not)
+#   3. herdr + engram    herdr's Claude integration (needed to install, with Claude Code) and
+#                        `engram setup claude-code` (recommended) — each ASKED, or done under --yes;
 #                        engram's server is checked, never started
 #   4. brain + lane      install.sh does the work; a toy repository is made for the
 #                        default lane. What changed is MEASURED (a fingerprint before and
@@ -125,14 +126,14 @@ OS="$(uname -s)"
 if [ "$OS" = Linux ]; then
   ROWS="git|worktrees and branches|apt install git
 python3|the guards and the JSON merges|apt install python3
-herdr|every brainer and executor is a herdr pane|https://herdr.dev
-claude|the agent runtime|https://claude.com/claude-code"
+herdr|every brainer and executor is a herdr pane|https://herdr.dev"
+  AGENT_HOW="https://claude.com/claude-code (or pi, agy)"
 else
   [ "$OS" = Darwin ] || warn "$OS is not supported — macOS and Linux only"
   ROWS="git|worktrees and branches|xcode-select --install
 python3|the guards and the JSON merges|xcode-select --install
-herdr|every brainer and executor is a herdr pane|brew install herdr
-claude|the agent runtime|brew install --cask claude-code@latest"
+herdr|every brainer and executor is a herdr pane|brew install herdr"
+  AGENT_HOW="brew install --cask claude-code@latest (or pi, agy)"
 fi
 check_tools() {
   MISSING=0 CLT_MISSING=0   # CLT_MISSING: the missing ones Homebrew does not carry (Command Line Tools do)
@@ -147,6 +148,13 @@ check_tools() {
   done <<EOF2
 $ROWS
 EOF2
+  # The agent is a choice among the supported ones, not a dependency: MISSING only when none runs here (install.sh --check's rule).
+  local a found=0
+  for a in claude pi agy; do if tool_runs "$a"; then ok "$a"; found=1; fi; done
+  if [ "$found" = 0 ]; then
+    printf '  MISSING a supported agent — executors run on Claude Code (claude), pi or the Antigravity CLI (agy); install at least one. Install: %s\n' "$AGENT_HOW"
+    MISSING=$((MISSING + 1))
+  fi
 }
 check_tools
 # What Homebrew carries is OFFERED in this same run (asked first; --yes answers it): the person is
@@ -187,6 +195,9 @@ fi
 
 # ── 2. the Claude account ───────────────────────────────────────────────────
 stage 2/7 "the Claude account (the welcome, login and warning are yours: init names them, never answers them)"
+HAVE_CLAUDE=0; ! type -P claude >/dev/null 2>&1 || HAVE_CLAUDE=1   # only Claude Code has an account, a herdr integration and an engram wiring to finish here
+if [ "$HAVE_CLAUDE" = 0 ]; then say "NOTE  Claude Code is not installed: nothing to finish here (it is only needed for the brainer)"
+else
 FIRST_RUN="$(claude_first_run_pending "${CLAUDE_CONFIG_DIR:-}")"
 login_state="$(claude auth status --json 2>/dev/null | python3 -c 'import json,sys
 try: v = json.load(sys.stdin).get("loggedIn")
@@ -198,12 +209,15 @@ case "$FIRST_RUN" in *onboarding*) say "PENDING the welcome (theme, then login) 
 case "$FIRST_RUN" in *login*) say "PENDING not logged in" ;; *) [ "$login_state" != yes ] || ok "logged in" ;; esac
 case "$FIRST_RUN" in *bypass*) say "PENDING the Bypass Permissions warning was never accepted" ;; *) ok "Bypass Permissions warning accepted" ;; esac
 [ -z "$FIRST_RUN" ] || yours "Claude Code's first run, in a terminal: $(claude_first_run_command "${CLAUDE_CONFIG_DIR:-}")   (finish the welcome and login, accept the warning, /exit)"
+fi
 
 # ── 3. herdr's integration, and engram ──────────────────────────────────────
 stage 3/7 "herdr's Claude integration (needed) and engram (recommended)"
 BLOCKED=""
 herdr_int="$(herdr integration status 2>/dev/null || true)"
-if grep -q '^claude: current' <<<"$herdr_int"; then
+if [ "$HAVE_CLAUDE" = 0 ]; then
+  say "NOTE  Claude Code is not installed: herdr's claude integration is not needed"
+elif grep -q '^claude: current' <<<"$herdr_int"; then
   ok "herdr's claude integration"
 elif [ "$DRY" = 1 ]; then
   would "run: herdr integration install claude   (asks first; --yes answers it; creates $CLAUDE_CFG if Claude Code has not yet)"
@@ -230,7 +244,8 @@ servers = g.get("mcpServers") if isinstance(g.get("mcpServers"), dict) else {}
 plugins = s.get("enabledPlugins") if isinstance(s.get("enabledPlugins"), dict) else {}
 print("yes" if "engram" in servers or any(k.split("@")[0] == "engram" and v is True for k, v in plugins.items()) else "no")
 ' 2>/dev/null || echo no)"
-  if [ "$wired" = yes ]; then ok "engram is wired into Claude Code"
+  if [ "$HAVE_CLAUDE" = 0 ]; then say "NOTE  Claude Code is not installed: engram is not wired into it"
+  elif [ "$wired" = yes ]; then ok "engram is wired into Claude Code"
   elif [ "$DRY" = 1 ]; then would "run: engram setup claude-code   (asks first; answers its allowlist question y)"
   elif confirm "wire engram into Claude Code (engram setup claude-code; its allowlist question is answered y)?"; then
     if printf 'y\n' | engram setup claude-code >/dev/null 2>&1; then chg "engram setup claude-code"

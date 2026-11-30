@@ -59,8 +59,8 @@ func reapApplyIsBackup(p string) bool { // _artifact_is_backup
 // retentionExpired is _retention_expired: is EVERY artifact past its own window? Keep (false) on anything unmeasured.
 func (r *reapApplyRun) retentionExpired(files string) bool {
 	r.retAge, r.retWin, r.retKind = "", "", ""
-	art := r.windowDays("HW_ARTIFACT_RETENTION_DAYS", r.ex.retArt, "14")
-	bak := r.windowDays("HW_BACKUP_RETENTION_DAYS", r.ex.retBak, "60")
+	art := r.windowDays("HW_ARTIFACT_RETENTION_DAYS", r.a.c.t.retArtifact, "14")
+	bak := r.windowDays("HW_BACKUP_RETENTION_DAYS", r.a.c.t.retBackup, "60")
 	now := reapApplyNow()
 	best := int64(-1)
 	for _, f := range reapApplyLines(files) {
@@ -117,6 +117,10 @@ func (r *reapApplyRun) workdirDisposition(proj, dir string) {
 		r.wdSet("undetermined", "git rev-parse --show-toplevel exited "+itoa(rc)+" in "+dir+", so whether git owns this directory was never established — 128 is the only exit that means 'not a repository'")
 		return
 	}
+	if reapApplyExists(dir + "/.git") { // 128 with a .git present: a worktree whose admin dir was pruned, not a non-repo
+		r.wdSet("undetermined", dir+"/.git exists but git cannot read it (the worktree's admin dir is gone), so what the tree holds was never measured")
+		return
+	}
 
 	// THE SAME THREE-VALUED OCCUPANCY GATE AS A WORKTREE'S
 	occ := r.occ.of(dir)
@@ -137,7 +141,7 @@ func (r *reapApplyRun) workdirDisposition(proj, dir string) {
 	adir := r.artifactsDirFor(proj, dir) // # MUTATION-ANCHOR: 865-G32
 	if isDir(adir) {
 		files, frc := reapApplyFd("-H", "-t", "f", ".", adir)
-		if frc != 0 && frc != 1 {
+		if frc != 0 {
 			r.wdSet("undetermined", "could not read the artifact store "+adir+" — fd exited "+itoa(frc)+". An unreadable directory is not an empty one, and this is the gate that decides whether anything is being destroyed")
 			return
 		}
@@ -177,7 +181,7 @@ func (r *reapApplyRun) workdirDisposition(proj, dir string) {
 	}
 	// AND THE TREE, not just the root
 	recent, rrc := reapApplyFd("-H", "--changed-within", "24h", ".", dir)
-	if rrc != 0 && rrc != 1 {
+	if rrc != 0 {
 		r.wdSet("undetermined", "could not read the directory's contents to date them — fd exited "+itoa(rrc))
 		return
 	}

@@ -1,16 +1,17 @@
 ---
 kind: build
+simplest: as ordered
 requires: repo
 ---
 
 # hello
 
-## Objective
+## Goal
 
 Add a file `HELLO.md` at the root of the repository with one line: what this
 repository is, in your own words, after reading its README.
 
-## What is not done
+## Limits
 
 - Nothing else in the repository changes.
 

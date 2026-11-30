@@ -91,8 +91,6 @@ were owed only because nobody had looked at the corpus, which already carried th
 | 770 | a dirty tree skips a cached verdict | `core/t4_done_verify.go:182-184` | no read test; needs a done case with a dirty worktree + a green verdict |
 | 770 | a fast verdict never covers a full pin | `core/t4_done_verify.go:47-51,72-74` | no read test for the candidate selection or the isFast/gate mismatch |
 | 770 | the docs-only drift cover | `core/t4_done_verify.go:129` (`doneDocsCoverScript`) | `done-z-vcached` may cover the hit; its code-drift negatives are unread |
-| 785 | a revived run is judged by its spent lease in the dry run | `core/t4_next.go:165` | N02 runs through the shim; no T4 case golden moves on the dry run alone |
-| 785 | the live-lease clause (not the whole refusal) | `core/t4_next.go:165` | 862-G05 anchors the line but kills the whole refusal; N06 runs through the shim |
 | 798 | `hw ruling` kicks the cockpit (`cockpitKick`) | `core/t3_ruling.go:323` | the only arm needs a real herdr, and it is a live assertion, not a golden |
 | 900 | the preflight checks every manifest row | `core/deps.go:34` (`depsRows`) | D03/D04 notice it through the real preflight; no corpus case holds a preflight golden |
 | 991 | the pi start prepares the project skills (`piProjectSkillsPrepare`) | `core/t5l_agent.go:332` | no test of the wiring; `TestPiProjectSkillsPrepare` holds the prepare only |

@@ -175,3 +175,41 @@ case "$r" in
   exit=1*) fail "C05 mutant: the mutated hook refused anyway — mutation setup did not reproduce the double-read bug (fixture is broken, not the fix)" ;;
   *) fail "C05 mutant: unexpected result: $r" ;;
 esac
+
+# ── C06: A rev-list THAT FAILS IS NOT "NOTHING NEW". With a parent object missing, `git rev-list <local> --not --remotes=<r>` exits 128 and lists
+# nothing; the old `|| true` read that as "no new commits", so the attribution check was skipped and the push went on. It refuses now.
+d="$(mk_repo)"; stub_suite "$d" 0
+commit_msg "$d" "a.txt" "one" "feat: parent"
+parent="$(cd "$d" && git rev-parse HEAD)"
+commit_msg "$d" "b.txt" "two" "$(printf 'feat: child\n\nCo-Authored-By: Claude <noreply@anthropic.com>')"
+sha="$(cd "$d" && git rev-parse HEAD)"
+obj="$d/.git/objects/${parent:0:2}/${parent:2}"
+[ -f "$obj" ] || fail "C06 fixture: the parent is not a loose object ($obj)"
+mv "$obj" "$obj.gone"
+r="$(run_push "$d" backup "$sha")"
+case "$r" in
+  exit=1*"could not list the commits"*) pass "C06: a rev-list that fails (a missing parent object) refuses the push instead of skipping the attribution check" ;;
+  exit=0*) fail "C06: a push whose rev-list failed was let through, its attribution unchecked: $r" ;;
+  *) fail "C06: unexpected result: $r" ;;
+esac
+
+# ── C07: THE RECIPE THE REFUSAL PRINTS IS RUN AS PRINTED. It used to filter with a case-sensitive «^Co-Authored-By:» while the check is not, so a commit with
+# `Co-authored-by: Claude` came out of the recipe unchanged and was refused again. The recipe is one function (attribution_rebuild_recipe, shared with merge-task).
+d="$(mk_repo)"; stub_suite "$d" 0
+commit_msg "$d" "a.txt" "one" "feat: parent"
+par="$(cd "$d" && git rev-parse HEAD)"
+commit_msg "$d" "b.txt" "two" "$(printf 'feat: child\n\nCo-authored-by: Claude <noreply@anthropic.com>')"
+sha="$(cd "$d" && git rev-parse HEAD)"
+out="$(cd "$d" && printf 'refs/heads/main %s refs/heads/main %s\n' "$sha" "$ZERO" | env -u GIT_DIR -u GIT_INDEX_FILE -u GIT_WORK_TREE bash ./setup/hooks/pre-push backup 2>&1)" || true
+recipe="$(printf '%s\n' "$out" | grep 'git log --format=%B' | head -n 1)"
+[ -n "$recipe" ] || fail "C07: the refusal prints no rebuild recipe: $out"
+case "$out" in *"every later commit of the branch must be rebuilt too"*) ;; *) fail "C07: the recipe does not say that the descendants of a rebuilt commit must be rebuilt: $out" ;; esac
+recipe="${recipe//<sha>/$sha}"; recipe="${recipe//<parent>/$par}"
+new="$(cd "$d" && env -u GIT_DIR -u GIT_INDEX_FILE -u GIT_WORK_TREE bash -c "$recipe")" || fail "C07: the printed recipe failed: $recipe"
+run_verify "$d"
+r="$(run_push "$d" backup "$new")"
+case "$r" in
+  *"AI attribution"*) fail "C07: the commit rebuilt with the PRINTED recipe was refused again: $r" ;;
+  exit=0*) pass "C07: the recipe pre-push prints rebuilds a lowercase-trailer commit into one pre-push accepts" ;;
+  *) fail "C07: unexpected result for the rebuilt commit: $r" ;;
+esac

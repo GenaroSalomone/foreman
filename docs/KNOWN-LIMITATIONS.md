@@ -31,3 +31,38 @@ How the guards are meant to hold, and where they stop, is in [`THREAT-MODEL.md`]
 - **Why:** `hw` reads an agent's state, and delivers reports, through herdr; the agents are the vendors' own CLIs.
 - **Workaround:** run Claude Code once and accept its screens before the first dispatch, then `herdr integration install claude`
   (setup steps and versions: [`INSTALL.md`](INSTALL.md), [`REFERENCE.md`](REFERENCE.md)).
+
+### L4. An Antigravity CLI executor is not at full parity
+- **Limit:** `--agent antigravity` launches on the herdr app (`hc`) only; the herdr TUI route is refused. It refuses
+  `kind: review` briefs and a brief's own `plugins:`; no specialist or cheap explorer is delegable; every agy tool the
+  guard translator does not translate or know to be inert is denied, which today includes `run_workflow`, `swarm`, a
+  subagent sent to another workspace and every MCP server but engram (whose tools are allowed by exact name); hw has no reader for
+  its transcript (retro, usage) and cannot see its quota; a review of its build runs on claude (`hw review` takes no
+  `--agent`); a model agy bills that is not Gemini is refused unless asked for; the stall watcher (claude's background
+  shells) is not applied, and the context percent is not shown (agy reports no window size); its per-conversation state under `~/.gemini/antigravity-cli/` stays after `hw done`; the deny of agy's own doors off the machine (`remote-control`, `--remote-agent`, `mic-serve`) reads the command line, so a command built at run time (a variable, `eval`, a decoded string) is not seen. Its engram is the label proxy that
+  `install.sh` registers in `~/.gemini/config/mcp_config.json`, shared with every agy session on the machine (outside the
+  org root the proxy only relays).
+- **Why:** each of these was measured on agy 1.5.19 to need a mechanism foreman has not built or proved: agy loads a
+  plugin's MCP servers only after its login is read, it takes no `--agents` JSON, and nothing proves a skill ran in its
+  transcript (measured on agy 1.5.19; the source tree keeps the measurements).
+- **Workaround:** dispatch reviews, plugin work and specialist-heavy tasks with `--agent claude`.
+
+### L5. One brain per user
+- **Limit:** the Stop hook in your Claude Code settings belongs to one brain. A second brain's install refuses and names it.
+- **Why:** Claude Code reads one set of settings per account, and the hook that delivers reports is in them.
+- **Workaround:** use one brain, with one lane per line of work.
+
+### L6. A worktree carries no ignored files
+- **Limit:** a task's worktree is a plain `git worktree add`. Ignored files such as `.env`, `.venv` or `node_modules` are not carried over.
+- **Why:** git does not track them, so a new worktree has none.
+- **Workaround:** a repository that needs them gets its own `lanes/<lane>.sh` that calls its own setup script.
+
+### L7. First-run screens are matched by their text
+- **Limit:** `brain` and `hw` recognise Claude Code's first-run screens by what they say. The handling was tested against Claude Code 2.1.281's screens: live for the welcome and for a brainer whose agent exited, and with a stub for the Bypass Permissions warning and the fullscreen-renderer offer.
+- **Why:** the screens are text in a terminal, so a Claude Code release that rewords one is not recognised until the match is updated.
+- **Workaround:** to repeat the check on a new user, run `./install.sh --check`, then `brain <lane>` before the first-run command in [INSTALL.md](INSTALL.md#claude-codes-first-run-is-yours) (it names the waiting screen), then that command, then `hw <lane> probe --brief ~/brain/<lane>/briefs/probe.md --model haiku`.
+
+### L8. Your repository's own hooks must resolve
+- **Limit:** `hw` refuses to launch into a worktree whose versioned `.claude/settings.json` hooks name a missing binary.
+- **Why:** a hook that cannot run would fail inside an executor that runs unattended.
+- **Workaround:** install the binary, or pass `--allow-stale-hooks`; the override is recorded in the run's receipt.

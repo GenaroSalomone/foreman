@@ -1,8 +1,8 @@
 package main
 
 // `hw-core stop-hook stop`: bin/hw-stop-hook.sh in Go. The Stop hook every wired Claude Code session runs at
-// each turn end, with its stdin the Stop payload. bin/hw-stop-hook.sh execs this; since 0.7.0 there is no bash body, and a
-// HW_IMPL_STOP_HOOK=bash (or `stop-hook=bash`) is only said once (bin/impl-retired.sh). The exit status is this one's.
+// each turn end, with its stdin the Stop payload. bin/hw-stop-hook.sh execs this; since 0.7.0 there is no bash body.
+// The exit status is this one's.
 //
 // What it does, in the order of the bash it ported:
 //
@@ -448,7 +448,9 @@ func operatorTexts(path string) (texts []string, ok bool) {
 		if !isDict || stopTruthy(e["isMeta"]) {
 			continue
 		}
-		if e["type"] != "user" {
+		// Claude's transcript says {"type":"user"}; a pi brainer's session file says {"type":"message"} with role "user"
+		// (setup/pi/hw-brainer.ts hands it as transcript_path), so the operator's words are read from either
+		if m, _ := e["message"].(map[string]any); e["type"] != "user" && (e["type"] != "message" || m["role"] != "user") {
 			continue
 		}
 		var content any

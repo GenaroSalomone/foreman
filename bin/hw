@@ -12,7 +12,6 @@
 #   · the three variables hw-core reads (HW_BRAIN_ROOT, HW_CORE_BIN_DIR, HW_CORE_ROOT), and the verb the argv names:
 #     the routes below only spell the user's words the way hw-core names them (`status` is its `status-full`, `outbox flush`
 #     its `outbox-flush`, anything that is not a verb a dispatch, `hw` alone on a terminal the picker).
-# HW_IMPL, HW_IMPL_<VERB> and the switch file name a bash twin that 0.6.0 removed: bin/impl-retired.sh says so once and Go runs.
 # `hw shadow` is gone too. An executor (HW_TASK or HW_RUN set) meets hw-core's executor-gate first, with the argv as typed.
 set -euo pipefail
 
@@ -39,9 +38,6 @@ case "$_src" in
   *)  _brain_root="$(cd "$(dirname "$_src")/.." && pwd)" ;;
 esac
 BRAIN="${HW_BRAIN_ROOT:-$_brain_root}"
-
-[ "${1:-}" != shadow ] || { printf 'hw: shadow was removed in 0.6.0 — hw-core is the only implementation, so there is nothing to compare; delete a `shadow` line from %s\n' "${HW_IMPL_FILE:-~/.config/hw/impl}" >&2; exit 64; }  # MUTATION-ANCHOR: 1127-M03
-[ ! -r "$HW_BIN_DIR/impl-retired.sh" ] || { . "$HW_BIN_DIR/impl-retired.sh"; impl_retired_warn hw; }
 
 _core=""
 if [ -n "${HW_CORE:-}" ]; then

@@ -1,7 +1,7 @@
 package main
 
 // What `--apply` does once the verdict is in: the removal of a worktree (and the archive, the branch, the database
-// that go with it), the shed of a kept one, the retention log, the databases whose worktree is gone, and the closing of an
+// that go with it), the retention log, the databases whose worktree is gone, and the closing of an
 // executor that reported BLOCKED and was never answered. lib/hw/reap.sh, function by function.
 
 import (
@@ -53,7 +53,7 @@ func (r *reapApplyRun) archiveClosed(wt, dest string) bool {
 			entries = append(entries, f)
 		}
 	}
-	for _, rel := range reapApplyLines(r.irreplaceable(wt)) {
+	for _, rel := range r.irreplaceable(wt) {
 		if strings.Contains(rel, " (") { // an entry that could not be read is never archived, so the tree is never removed
 			return false
 		}
@@ -207,19 +207,24 @@ func (r *reapApplyRun) reapWorktree(proj, main, wt, branch, base string) bool {
 			r.archiveDir = dest
 			a.ok("archived the uncommitted work of " + reapApplyBasename(wt) + " → " + dest)
 		}
+		r.disposition(main, wt, branch, base) // re-verdict: the removal below is --force
+		if r.verdict != "closed" {
+			a.warn("kept " + reapApplyBasename(wt) + " — after its work was archived it reads " + r.verdict + ": " + r.why)
+			return false
+		}
 	}
 	if r.verdict == "archivable" {
 		entries := r.archive
 		dest = r.archiveDest(proj, wt)
-		if !r.archiveEntries(wt, dest, reapApplyLines(entries)) {
+		if !r.archiveEntries(wt, dest, entries) {
 			// The partial copy goes: the originals are untouched
 			r.rmWorkdir(dest)
 			a.warn("kept " + reapApplyBasename(wt) + " — the copy into " + dest + " could not be verified, so nothing was removed")
 			return false
 		}
 		r.archiveDir = dest
-		a.ok("archived " + strings.ReplaceAll(entries, "\n", " ") + "→ " + dest)
-		for _, rel := range reapApplyLines(entries) {
+		a.ok("archived " + strings.Join(entries, " ") + "→ " + dest)
+		for _, rel := range entries {
 			r.rmWorkdir(wt + "/" + rel)
 		}
 		r.disposition(main, wt, branch, base)
@@ -233,6 +238,7 @@ func (r *reapApplyRun) reapWorktree(proj, main, wt, branch, base string) bool {
 		reapApplyGitRC(wt, "checkout", "--", "AGENTS.md")
 	}
 	a.reapBrowsersOfDir(wt) // a browser of a run in this worktree dies with it, whatever profile its launcher picked
+	a.dockerReapTask(wt, true) // and so do its Docker containers and their volumes
 	transcriptDir := dest // beside the archived outputs, or where they would go
 	if transcriptDir == "" {
 		transcriptDir = r.archiveRoot() + "/" + proj + "/" + reapApplyBasename(wt)
@@ -263,7 +269,7 @@ func (r *reapApplyRun) reapWorktree(proj, main, wt, branch, base string) bool {
 }
 
 // deleteBranch is _reap_delete_branch: `-d` first, `-D` only on the squash/PR evidence asked again right here.
-func (r *reapApplyRun) deleteBranch(main, branch, base string) bool {
+func (r *wtEngine) deleteBranch(main, branch, base string) bool {
 	if reapApplyGitRC(main, "branch", "-d", branch) == 0 {
 		return true
 	}
@@ -321,10 +327,10 @@ func reapApplyUser() string { // id -un
 	return bashSub(o)
 }
 
-// dbExists is `psql … "select 1 from pg_database where datname = '<db>'" | grep -q 1`.
+// dbExists is true when psql fails: a database that cannot be looked up is not a dropped one, and "gone" deletes its ledger row.
 func (r *reapApplyRun) dbExists(db string) bool {
-	o, _ := reapApplyOut("psql", "-U", reapApplyUser(), "-d", "postgres", "-Atc", "select 1 from pg_database where datname = '"+db+"'")
-	return strings.Contains(o, "1")
+	o, rc := reapApplyOut("psql", "-U", reapApplyUser(), "-d", "postgres", "-Atc", "select 1 from pg_database where datname = '"+db+"'")
+	return rc != 0 || strings.Contains(o, "1")
 }
 
 var reapApplyPgMajor1 = regexp.MustCompile(`^.* ([0-9]+)[. ].*$`)
@@ -451,15 +457,7 @@ func (r *reapApplyRun) reapDB(proj, main, wt, dest string) {
 	a.warn("kept database " + db + " — its pg_dump into " + dest + " could not be verified, so it was not dropped" + tail)
 }
 
-// ── shed and build output ──────────────────────────────────────────────────────
-
-func (r *reapApplyRun) sheddable() bool { // _wt_sheddable: the verdicts about git
-	switch r.verdict {
-	case "dirty", "unmerged", "irreplaceable":
-		return true
-	}
-	return false
-}
+// ── build output ──────────────────────────────────────────────────────
 
 func (r *reapApplyRun) duKB(path string) int64 { // du -sk path | awk '{print $1 + 0}'
 	o, _ := reapApplyOut("du", "-sk", path)
@@ -470,7 +468,7 @@ func (r *reapApplyRun) duKB(path string) int64 { // du -sk path | awk '{print $1
 	return reapApplyLeadingInt(f[0])
 }
 
-// processInside is the awk of _wt_shed and _wt_build_idle: a cwd that is the directory or under it.
+// processInside is the awk of _wt_build_idle: a cwd that is the directory or under it.
 func processInside(cwds, real string) bool {
 	d := "n" + real
 	for _, l := range strings.Split(cwds, "\n") {
@@ -479,65 +477,6 @@ func processInside(cwds, real string) bool {
 		}
 	}
 	return false
-}
-
-// shed is _wt_shed: what a KEPT worktree loses is only what its install or build rebuilds, never under a live process.
-func (r *reapApplyRun) shed(proj, wt string) (string, bool) {
-	real, ok := reapApplyPwdP(wt)
-	if !ok {
-		return "", false
-	}
-	root, ok := r.canonicalRoot(proj)
-	if !ok {
-		return "", false
-	}
-	if root, ok = reapApplyPwdP(root); !ok {
-		return "", false
-	}
-	if !strings.HasPrefix(real, root+"/") {
-		return "", false
-	}
-	cwds, rc := reapApplyOut("lsof", "-a", "-d", "cwd", "-Fn")
-	cwds = bashSub(cwds)
-	if rc != 0 && cwds == "" {
-		return "", false
-	}
-	if processInside(cwds, real) { // # MUTATION-ANCHOR: 865-G24
-		return "", false
-	}
-	ignored, _, rc := reapApplyGit(wt, "status", "--porcelain", "--ignored")
-	if rc != 0 {
-		return "", false
-	}
-	shedNames := " .next .turbo " + r.a.getenv("HW_WT_SHED") + " "
-	var kb int64
-	gone := ""
-	for _, l := range strings.Split(ignored, "\n") {
-		if !strings.HasPrefix(l, "!! ") {
-			continue
-		}
-		rel := strings.TrimSuffix(l[3:], "/")
-		leaf := rel
-		if i := strings.LastIndexByte(rel, '/'); i >= 0 {
-			leaf = rel[i+1:]
-		}
-		if !strings.Contains(shedNames, " "+leaf+" ") {
-			continue
-		}
-		if !isDir(wt+"/"+rel) || reapApplyIsLink(wt+"/"+rel) {
-			continue
-		}
-		k := r.duKB(wt + "/" + rel)
-		if reapApplyRC("rm", "-rf", wt+"/"+rel) != 0 {
-			continue
-		}
-		kb += k
-		gone += " " + rel
-	}
-	if gone == "" {
-		return "", false
-	}
-	return strings.TrimPrefix(gone, " ") + " (" + itoa(int(kb/1024)) + " MB)", true
 }
 
 // buildIdle is _wt_build_idle: the build output of a kept worktree idle past its window (sets buildDirs, buildKB, buildAge).
@@ -714,7 +653,7 @@ func (r *reapApplyRun) blockedSecondsLeft(marker string) int64 {
 	// the clock is HW_ST_NOW when it is a whole number of seconds (bash: `now="${HW_ST_NOW:-}"`, else `date +%s`): the
 	// shadow gives its two runs one reading, and a run that reads it does not call `date`
 	now := int64(0)
-	if v := r.a.getenv("HW_ST_NOW"); reapApplyAllDigits(v) {
+	if v := r.a.getenv("HW_ST_NOW"); reapApplyAllDigits(v) { // # MUTATION-ANCHOR: 960-G01
 		now = reapApplyAtoi(v)
 	} else {
 		now = reapApplyNow()

@@ -72,11 +72,17 @@ func vdEffortAnyVendor(e string) bool {
 
 // effortDeclaredDefault is the ONE rule that supplies a level nobody asked for, for every vendor: the level and the
 // source to name, ok=false when hw declares none and the vendor's own default is what runs. pi is the only vendor hw
-// declares one for — the roster's, by the brief's kind (pinned in setup/decisions.md, 2026-11-01) — and a lane that ever
+// declares one for — the roster's, by the brief's kind (pinned in setup/decisions.md, 2026-11-01) — besides antigravity's — and a lane that ever
 // declares its own belongs here, beside it, not in another arm. Both the level and the words travel: piBuildArgs
 // (t6_pi.go) takes the level, effortShownAndMark (t5_manifest.go) prints the source, so what runs and what the dry run
 // says are one decision.
 func (d *dsp) effortDeclaredDefault() (level, src string, ok bool) {
+	if d.agent == agyVendor { // antigravity: the --model slug's own level, else high (setup/decisions.md 2026-11-28)
+		if l := agySlugLevel(d.model); l != "" {
+			return l, "the --model slug's own level", true
+		}
+		return agyDefaultEffort, "antigravity's default (setup/decisions.md 2026-11-28)", true
+	}
 	if d.agent != "pi" {
 		return "", "", false
 	}
@@ -168,6 +174,8 @@ func (d *dsp) buildAgentArgs() {
 		}
 	case "pi":
 		d.piBuildArgs(perm) // t6_pi.go
+	case agyVendor:
+		d.agyBuildArgs(perm) // t6_agy.go
 	}
 	d.agentArgs = strings.TrimPrefix(d.agentArgs, " ") // # MUTATION-ANCHOR: 844-B67
 	if d.agentArgs != "" {

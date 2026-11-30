@@ -142,38 +142,6 @@ func (t *t3) leaseStart() int {
 
 // ── expire ───────────────────────────────────────────────────────────────────
 
-// t3LeaseLockPath is _chaining_lock_path: basename's newline goes through `tr -c` too.
-func t3LeaseLockPath(rundir string, getenv func(string) string) string {
-	base := rundir[strings.LastIndexByte(strings.TrimRight(rundir, "/"), '/')+1:]
-	var sb strings.Builder
-	for _, r := range base + "\n" {
-		switch {
-		case r >= 'A' && r <= 'Z', r >= 'a' && r <= 'z', r >= '0' && r <= '9', r == '_', r == '.', r == '-':
-			sb.WriteRune(r)
-		default:
-			sb.WriteByte('_')
-		}
-	}
-	tmp := sharedLockDir(getenv)
-	return tmp + "/hw-invoker-" + sb.String() + ".lock"
-}
-
-func (t *t3) leaseLockTake(rundir string) (string, bool) {
-	lock := t3LeaseLockPath(rundir, t.getenv)
-	deadline := time.Now().Add(120 * time.Second)
-	for os.Mkdir(lock, 0o777) != nil {
-		if st, err := os.Stat(lock); err == nil && time.Since(st.ModTime()) > 5*time.Minute {
-			os.Remove(lock)
-			continue
-		}
-		if !time.Now().Before(deadline) {
-			return "", false
-		}
-		time.Sleep(time.Second)
-	}
-	return lock, true
-}
-
 // endBlockedWait ends a task's wait for a ruling when its pane is closed: `blocked-waiting` becomes `blocked-closed`, so
 // `hw status` and the cockpit stop offering a ruling to a pane that is gone. hw done and a lease's expiry both close through it.
 func endBlockedWait(taskdir string) bool {
@@ -190,11 +158,11 @@ func (t *t3) leaseExpire() int {
 	}
 	rundir, token, seq := t.args[0], t.args[1], t.args[2]
 	lease := rundir + "/chaining-lease"
-	lock, ok := t.leaseLockTake(rundir)
+	lock, ok := t.nextLockTake(rundir)
 	if !ok {
 		t.die("could not acquire the run lock to expire " + lease)
 	}
-	release := func() { os.Remove(lock) }
+	release := func() { nextLockRelease(lock) }
 	// # MUTATION-ANCHOR: 841-L04
 	if t3LeaseField(rundir, "token") != token || t3LeaseField(rundir, "task") != seq ||
 		mkTaskSeq(rundir) != seq || !isFile(t3LeaseTaskMarker(rundir, seq)) {

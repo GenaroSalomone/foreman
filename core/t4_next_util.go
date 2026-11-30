@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -20,6 +21,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"hwcore/internal/runlock"
 )
 
 // nextBinDir is $HW_BIN_DIR: the shim hands it down as HW_CORE_BIN_DIR.
@@ -259,37 +262,25 @@ func nextLeaseIneligible(state, seq, rundir string) string {
 	return "task " + seq + " chaining authority does not match its current task-bound lease. NOTHING was sent or touched; the task counter did NOT move."
 }
 
-// nextLockPath is _chaining_lock_path: $TMPDIR/hw-invoker-<run, every byte outside [A-Za-z0-9_.-] as _>.lock
-// (basename's newline goes through `tr -c` too).
-func (a *app) nextLockPath(rundir string) string {
-	var sb strings.Builder
-	for _, c := range []byte(filepath.Base(rundir) + "\n") {
-		switch {
-		case c >= 'A' && c <= 'Z', c >= 'a' && c <= 'z', c >= '0' && c <= '9', c == '_', c == '.', c == '-':
-			sb.WriteByte(c)
-		default:
-			sb.WriteByte('_')
-		}
-	}
-	return sharedLockDir(a.getenv) + "/hw-invoker-" + sb.String() + ".lock"
+// nextLockWait is how long `hw next` and the lease expiry wait for the run's lock (a var so a test can shorten it).
+var nextLockWait = 120 * time.Second
+
+// runLockPath is the lock of one run under the shared lock dir: the invokers' lock, by the same path function.
+func runLockPath(rundir string, getenv func(string) string) string {
+	return runlock.Path(sharedLockDir(getenv), filepath.Base(rundir))
 }
 
-// nextLockTake is _chaining_lock_take: mkdir the lock, a stale one (5 min) broken, 120 s at most.
+// nextLockTake takes the run's lock through the one protocol the invokers use (owner identity, pid-identity reap): it fails only when
+// a live holder kept it for the whole wait. nextLockRelease gives it back, by identity.
 func (a *app) nextLockTake(rundir string) (string, bool) {
-	lock := a.nextLockPath(rundir)
-	deadline := nextEpoch() + 120
-	for os.Mkdir(lock, 0o777) != nil {
-		if st, err := os.Stat(lock); err == nil && time.Since(st.ModTime()) > 5*time.Minute {
-			os.Remove(lock)
-			continue
-		}
-		if nextEpoch() >= deadline {
-			return "", false
-		}
-		time.Sleep(time.Second)
-	}
-	return lock, true
+	lock := runLockPath(rundir, a.getenv)
+	pid := strconv.Itoa(os.Getpid())
+	err := runlock.Env{Prog: "hw", Pid: pid, Now: time.Now, Sleep: time.Sleep, Wait: nextLockWait, ProcStart: runlock.PsStart,
+		Say: func(f string, v ...any) { fmt.Fprintf(a.err, f, v...) }}.Acquire(lock)
+	return lock, err == nil
 }
+
+func nextLockRelease(lock string) { runlock.Release(lock, strconv.Itoa(os.Getpid())) }
 
 // nextArith is `$((n))` of a digit string: a leading 0 makes it octal.
 func nextArith(s string) (int64, bool) {

@@ -7,9 +7,12 @@ kind: build
 # asked: build | investigate
 asked: build
 requested_by: "<who, date: «the request, quoted»>"
+# simplest: a kind: build is refused without it. `as ordered` (the request names the solution), or
+# `<the change> — rejected: <a simpler option> (<why>)[, <another> (<why>)]`
+simplest: <the change> — rejected: <a simpler option> (<why>)
 # base: any task whose result is measured
 base: main
-# model: a check against the dispatch, never a source
+# model: the model hw launches when --model is not typed (a lane floor or --model still decides)
 model: <alias>
 effort: <level>
 # Only when they apply:
@@ -50,6 +53,7 @@ exactly accepted, declined or deferred; the re-check reviewer reads it from this
 ```
 <the command hw pins at dispatch and runs itself in `hw done`>
 ```
+<The fence is hw's, run at close, and a setup build needs one. The executor does not run it: for a change that reaches the whole fast gate it exits 75 and nothing runs. The executor runs the touched subjects (`bash setup/tests/<n>.sh`) plus a focused `go test -run` for the Go it touched.>
 <A rule that only breaks on real data: a check that runs on that data. A deployed build: a
 string only the new build carries. A target that may be unreachable: report the measurement and stop.>
 

@@ -50,7 +50,6 @@ type promptFacts struct {
 	jdSkillPath                   string // where a pi executor reads it from when it is not among its skills
 	fastGate                      bool   // the work directory carries setup/test-hw
 	plugins                       []string
-	pluginsOnly                   bool // `review: plugins` closes this build
 	independent                   bool // this build owes the independent review: it closes with /simplify, no Judgment Day, no review skill
 
 	briefText string
@@ -89,7 +88,6 @@ func hasAuthorization(f *promptFacts) bool  { return len(f.authorizes) > 0 } // 
 func hasGrants(f *promptFacts) bool         { return hasSecrets(f) || hasAuthorization(f) }
 func hasSpecialists(f *promptFacts) bool    { return f.piNote == "" && f.specialists != "" }
 func hasLaneQAOverride(f *promptFacts) bool { return f.laneNote != "" && f.laneQA != "" }
-func closesWithPlugins(f *promptFacts) bool { return !f.jd && f.pluginsOnly }
 func closesIndependent(f *promptFacts) bool { return f.build && f.independent }
 
 // pi loads no ~/.claude/CLAUDE.md, so for pi this line is the only carrier of the rule that a delegate inherits no remote access.
@@ -149,7 +147,6 @@ var promptBlocks = []promptBlock{
 	{"consultant", grpClose, isConsultant, func(*promptFacts) string { return consultantNote }},
 	{"design-gate", grpClose, hasDesignGate, designJudgmentText},
 	{"close-judgment-day", grpClose, closesWithJD, closeJudgmentDayText},
-	{"close-plugins", grpClose, closesWithPlugins, func(f *promptFacts) string { return reviewPluginsNote(f.plugins) }},
 	{"close-independent", grpClose, closesIndependent, closeIndependentText},
 	{"smallest-change", grpClose, isBuild, func(*promptFacts) string { return smallestChangeNote }},
 	{"brief", grpBrief, pAlways, func(f *promptFacts) string { return f.briefText }},
@@ -179,11 +176,6 @@ func renderBlocks(f *promptFacts, only func(promptBlock) bool) string {
 // renderPrompt is the whole message the executor receives.
 func renderPrompt(f *promptFacts) string { return renderBlocks(f, nil) }
 
-// renderPreamble is what hw says about the work itself, without the grants and the brief: the contract and the close.
-func renderPreamble(f *promptFacts) string {
-	return renderBlocks(f, func(b promptBlock) bool { return b.grp == grpContract || b.grp == grpClose })
-}
-
 func retaskOpenText(f *promptFacts) string {
 	return "NEXT TASK (task " + f.retaskSeq + " of this session — the previous one is closed and reported).\nYour ask budget and your done-invoker are reset for it: report this one with\ndone-invoker when it is finished, exactly as you did the last.\n\n---"
 }
@@ -191,9 +183,10 @@ func retaskOpenText(f *promptFacts) string {
 // askNote stays whole on every vendor: the measured gap is a pi executor that ignored a prohibition the brief itself wrote
 // (deepseek), and the challenge is the brainer's only instrument for a wrong one.
 const askNote = `ASK OR CHALLENGE, NEVER GUESS. Only your brainer decides what the brief does
-not; ask once. A brief that forbids what you measured is
-a --challenge — evidence, not opinion; it spends no ask — and you hold until
-the ruling arrives, then act on it in this same task. A workaround hides the gap from whoever could close it.`
+not. A brief that forbids what you measured or a source it needs is a
+--challenge: it spends no ask. Hold until the ruling arrives, then act on it in
+this same task. A workaround hides the gap. If the ban stands, report
+"unanswered: the brief forbids <X>", never "absent".`
 
 const epistemicNote = `BRIEF EPISTEMIC SAFEGUARD.
 
@@ -248,7 +241,7 @@ done-invoker and ask-invoker are shell commands in ` + f.binDir + `, not tools:
 
     ` + f.binDir + `/done-invoker "<what you established; the engram #ids; 900 chars max>"   # rehearse: done-invoker --check
     ` + f.binDir + `/done-invoker --blocked "<what stopped you; what would unblock it>"   # you stay; a ruling resumes this task — never --retask it
-    ` + f.binDir + `/ask-invoker "<one question, 600 chars max>"   # 3 per task; then END YOUR TURN: the reply arrives as your next prompt (never sleep or poll)
+    ` + f.binDir + `/ask-invoker "<one question, 600 chars max>"   # 3 per task; then END YOUR TURN: the reply arrives as your next prompt
     ` + f.binDir + `/ask-invoker --challenge "<what the brief forbids> :: <your evidence against it>"   # own budget
 
 No question tool reaches a person. A missing tool, capability or credential is a
@@ -296,6 +289,9 @@ func memoryText(f *promptFacts) string {
 }
 
 func specialistsText(f *promptFacts) string {
+	if f.vendor == agyVendor { // agy reads no .claude/agents: hw writes them as agents/ of the run's plugin (agyPrepare), which `agy agent` lists
+		return "Specialists: " + strings.Join(strings.Fields(f.specialists), ", ") + " are antigravity agents of this run's foreman plugin (`agy agent` lists them). When the job is theirs, delegate it to the subagent of that name: they carry the access and its conventions."
+	}
 	return "Specialists: " + strings.Join(strings.Fields(f.specialists), ", ") + ". When the job is theirs, delegate it: they carry the access and its conventions."
 }
 
@@ -470,7 +466,7 @@ changes no expectation, and one that does has broken something.`
 
 Verify touched subjects only, in the background (a foreground call is cut at 600 s):
 git diff --name-only "$(git merge-base HEAD main)" > "$HW_ARTIFACTS/changed"; HW_TEST_CHANGED="$HW_ARTIFACTS/changed" HW_TEST_GATE=fast bash setup/test-hw --keep-going
-The full fast gate is the brainer's: do not run it.`
+The full fast gate is the brainer's: do not run it. If that line exits 75 the change reaches the whole gate and nothing ran: run the subjects it lists, each as bash setup/tests/<n>.sh, and a focused go test -run.`
 	}
 	return s
 }

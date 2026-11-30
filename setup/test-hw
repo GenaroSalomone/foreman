@@ -340,11 +340,11 @@ PY
   IFS=',' read -r -a _fast_arr <<< "$_fast_names"
   for f in "${FILES[@]}"; do
     bn="$(basename "$f")"
-    for want in "${_fast_arr[@]}"; do
+    for want in ${_fast_arr[@]+"${_fast_arr[@]}"}; do
       if [ "$bn" = "$want" ]; then _narrowed+=("$f"); break; fi
     done
   done
-  FILES=("${_narrowed[@]}")
+  FILES=(${_narrowed[@]+"${_narrowed[@]}"})
   [ "${#FILES[@]}" -gt 0 ] || { printf 'not ok - runner: the fast gate classified zero files as fast — check fast_gate_threshold_seconds in %s\n' "$BUDGETS" >&2; exit 1; }
 fi
 FAST_TOTAL="${#FILES[@]}"
@@ -601,8 +601,8 @@ fi
 # nothing the brainer's did not. pre-push now accepts, for `refs/heads/task/*`
 # ONLY, a fast-gate verdict of the exact tree; main still needed a full one.
 # 2026-10-30: main takes it too, and so does the release cut (the Linux full suite took 78-112 min and the only users are on macOS), so
-# the verdict names the implementation it measured (`impl=go|bash`, from HW_IMPL, go by default: shadow and anything else is the Go default
-# too) exactly as a full one does, and no reader opens it for the other.
+# the verdict names the implementation it measured (`impl=go`: the bash rollback is gone)
+# exactly as a full one does, and no reader opens it for the other.
 #
 # SAME CACHE, OTHER NAME: `<tree>.fast`, never `<tree>`. Every full-verdict
 # reader in pre-push reads `<tree>` or skips any name that is not 40 hex, so a
@@ -681,7 +681,7 @@ _fast_verdict_write() { # <headline>
        printf 'tree=%s\n' "$FAST_VERDICT_TREE"
        printf 'source=%s\n' "$FAST_VERDICT_SOURCE"
        printf 'gate=fast\n'
-       if [ "${HW_IMPL:-go}" = bash ]; then printf 'impl=bash\n'; else printf 'impl=go\n'; fi
+       printf 'impl=go\n'
        printf 'verified_at=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
        printf 'headline=%s\n' "$1"
        printf 'host=%s\n' "$(hostname)"

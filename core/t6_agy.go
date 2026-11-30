@@ -1,0 +1,410 @@
+package main
+
+// The Antigravity CLI (`agy`) as an executor vendor, beside claude and pi (the operator's order of 2026-11-28; setup/decisions.md).
+//
+// Everything foreman hands an agy executor rides ONE per-run agy plugin, <workdir>/.hw/<run>/agy/foreman:
+//   - hooks.json      setup/guards/agy_hook.py on PreToolUse (every Claude PreToolUse hook that applies, the brain guard
+//                     through --plugin when a claude executor would get --plugin-dir), PreInvocation (the session, the
+//                     inputs' sha256 — the processed proof — and a queued ruling) and Stop (the turn end);
+//   - rules/          the executor rules a claude executor loads by traversal, generated from those files at launch.
+// engram is not in it: agy loads a plugin's MCP servers only after its login is read (agyEngramCheck).
+// The worktree gets one file, .agents/plugins.json, naming that directory, and the checkout's info/exclude names it.
+// MEASURED on agy 1.5.19 (docs/antigravity-vendor.md): the plugin a workspace plugins.json names must sit INSIDE the
+// workspace (one outside is logged "escapes workspace root" and runs no hook), which is why it lives under <workdir>/.hw;
+// a hook's deny holds under --dangerously-skip-permissions; agy fails closed on a hook's non-zero exit, bad JSON and timeout.
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+)
+
+const (
+	agyVendor = "antigravity" // the --agent word and the lane's vendor
+	agyExe    = "agy"         // the executable, herdr's kind and hc's agent name
+)
+
+// agyModels is `agy models` on agy 1.5.19 (2026-11-28): the roster an antigravity --model is checked against.
+var agyModels = []string{
+	"gemini-4-hydrogen-low", "gemini-4-hydrogen-medium", "gemini-4-hydrogen-high", "gemini-4-hydrogen-xhigh",
+	"gemini-3.8-flash-low", "gemini-3.8-flash-medium", "gemini-3.8-flash-high",
+	"claude-sonnet-4-6", "claude-opus-4-6-thinking", "gpt-oss-120b-medium",
+}
+
+// THE DEFAULT is the cheapest agy model (setup/decisions.md 2026-11-29: test agy on the cheapest model): agy's own default, gemini-4-hydrogen-high (MEASURED 2026-11-28, a headless `agy -p` with no --model, transcript
+// step 1), spent the account's Gemini quota on a probe (429, ~138 h). The slug carries its level (low), so no --effort is added;
+// agyDefaultEffort is the level of a slug that names none. The non-Gemini slugs agy bills (Claude, GPT-OSS) run only when the
+// operator asks, and so does any dearer Gemini slug: an explicit --model always wins.
+const (
+	agyDefaultModel  = "gemini-3.8-flash-low"
+	agyDefaultEffort = "high"
+)
+
+// canonVendor is hw's vendor word for the agent name herdr and hc publish: `agy` is antigravity (vendorExe's inverse).
+func canonVendor(v string) string {
+	if v == agyExe {
+		return agyVendor
+	}
+	return v
+}
+
+// agySlugLevel is the reasoning level an agy slug carries in its name ("gemini-3.8-flash-low" → "low"), "" when none.
+func agySlugLevel(slug string) string {
+	for _, l := range []string{"xhigh", "high", "medium", "low"} {
+		if strings.HasSuffix(slug, "-"+l) {
+			return l
+		}
+	}
+	return ""
+}
+
+// agyAccountNote: agy has one Google login per machine and no profile flag (`agy --help`, 1.5.19), so --account maps to nothing.
+func agyAccountNote(v string) string {
+	if v != agyVendor {
+		return ""
+	}
+	return " (agy's own Google login: it has no profile flag, so no --account maps onto it)"
+}
+
+// aOrAn is the article before a vendor word in a sentence.
+func aOrAn(w string) string {
+	if w != "" && strings.ContainsRune("aeiou", rune(w[0])) {
+		return "an " + w
+	}
+	return "a " + w
+}
+
+// vendorExe is the program a vendor runs as: the vendor word itself, except antigravity's `agy`.
+func vendorExe(v string) string {
+	if v == agyVendor {
+		return agyExe
+	}
+	return v
+}
+
+// agyBuildArgs is the antigravity arm of buildAgentArgs.
+func (d *dsp) agyBuildArgs(perm string) {
+	// Refused until proven (brainer's ruling, 2026-11-28): hw has no reader that proves a skill ran in an agy transcript, so
+	// a review, or a brief's own plugins:, would close on gates that cannot read it. A build's review: list stays: the
+	// builder runs no review skill, and the independent review that list is for runs on claude (hw review).
+	if d.vdBriefKind() == "review" {
+		d.die("--agent antigravity cannot run a kind: review brief: no reader proves from an agy transcript that a review skill ran, so its gates could not close. Dispatch it with --agent claude. NOTHING was built.")
+	}
+	if p := pluginsOfValue(d.briefDecl("plugins")); len(p) > 0 {
+		d.die("--agent antigravity cannot load the brief's plugins: (" + strings.Join(p, ", ") + "): agy has no per-session plugin flag hw has proved, and no reader proves their skills ran. Drop plugins: or use --agent claude. NOTHING was built.")
+	}
+	if perm == "skip" {
+		d.agentArgs = "--dangerously-skip-permissions"
+	}
+	if d.model == "" {
+		d.model, d.modelSrc = agyDefaultModel, "default; the cheapest agy model (setup/decisions.md 2026-11-29)"
+	}
+	if !has(agyModels, d.model) {
+		d.die("antigravity --model must be one of `agy models`: " + strings.Join(agyModels, " ") + " (got: " + d.model + "). A Claude alias (opus, sonnet) or a provider/id is another vendor's form. Nothing was built or sent.")
+	}
+	if !strings.HasPrefix(d.model, "gemini-") {
+		d.die("antigravity --model " + d.model + " is a model agy bills that is not Gemini: foreman runs it only when the operator asks for it (setup/decisions.md 2026-11-28). Dispatch a gemini-* slug of `agy models`, or --agent claude. Nothing was built or sent.")
+	}
+	d.agentArgs += " --model " + d.model
+	if msg := effortRefusal(d.agent, d.effort); msg != "" {
+		d.die(msg)
+	}
+	// a slug that names its level already carries it: a different --effort is refused, and no --effort is added
+	lvl := agySlugLevel(d.model)
+	if lvl != "" && d.effort != "" && d.effort != lvl {
+		d.die("antigravity --model " + d.model + " carries the level " + lvl + " in its name, and --effort asks " + d.effort + ": which one agy applies was not measured. Pick the slug of the level you want (`agy models`), or drop --effort. Nothing was built or sent.")
+	}
+	if d.effort == "" {
+		d.effort, d.effortSrc, _ = d.effortDeclaredDefault()
+	}
+	if lvl == "" {
+		d.agentArgs += " --effort " + d.effort
+	}
+}
+
+// agyHwRun is the run dir the receipts use, where agy_hook.py writes agy-session.json and agy-inputs.jsonl.
+func (l *lch) agyHwRun() string { return l.workdir() + "/.hw/" + l.runID() }
+
+// agyRunDir is the directory plugins.json names: the run's agy plugin lives in it.
+func (l *lch) agyRunDir() string { return l.agyHwRun() + "/agy" }
+
+// agyTrustWords is the session-only setting that keeps agy's "Do you trust this folder?" screen (MEASURED: a fresh folder
+// opens on it, blocked) off a launch, without writing the operator's settings.json.
+func agyTrustWords(cwd string) []string {
+	b, _ := json.Marshal(map[string][]string{"trustedWorkspaces": {cwd}})
+	return []string{"--settings", string(b)}
+}
+
+// agyHookCommand is one hooks.json command: the translator in the dispatching checkout, with its mode and plugins.
+func (l *lch) agyHookCommand(mode string) string {
+	cmd := "python3 -I " + l.vdRoot() + "/setup/guards/agy_hook.py " + mode
+	if mode == "pre" && l.brainGuardOn() {
+		cmd += " --plugin " + l.brainGuardClaudePlugin()
+	}
+	return cmd
+}
+
+// agyRuleSources are the files a claude executor in cwd loads as its rules, in Claude Code's order: the user's
+// CLAUDE.md, then CLAUDE.md and .claude/CLAUDE.md of every directory from / down to cwd, then the lane's executor rules
+// when cwd has no .claude/CLAUDE.md of its own (laneRules links it there for claude).
+func (l *lch) agyRuleSources(cwd string) []string {
+	cfg := orDefaultStr(l.env("CLAUDE_CONFIG_DIR"), l.env("HOME")+"/.claude")
+	out := []string{}
+	add := func(p string) {
+		if isFile(p) && !has(out, p) {
+			out = append(out, p)
+		}
+	}
+	add(cfg + "/CLAUDE.md")
+	var dirs []string
+	for d := filepath.Clean(cwd); ; d = filepath.Dir(d) {
+		dirs = append([]string{d}, dirs...)
+		if d == filepath.Dir(d) {
+			break
+		}
+	}
+	for _, d := range dirs {
+		add(filepath.Join(d, "CLAUDE.md"))
+		add(filepath.Join(d, ".claude", "CLAUDE.md"))
+	}
+	if lane := laneRulesFile(l.c.brain, l.proj); lane != "" && !isFile(filepath.Join(cwd, ".claude", "CLAUDE.md")) {
+		add(lane)
+	}
+	return out
+}
+
+// agyRuleMax is a rule file's body under agy's 24,000-byte cap per file (its rules doc: a bigger file is demoted to a
+// path pointer), with room for the generated header; a source is split at line boundaries into as many files as it needs.
+const agyRuleMax = 22800
+
+// agyRuleChunks splits text at line boundaries into pieces of at most max bytes (a single longer line is cut).
+func agyRuleChunks(text string, max int) []string {
+	var out []string
+	var b strings.Builder
+	for _, ln := range strings.SplitAfter(text, "\n") {
+		for len(ln) > max {
+			if b.Len() > 0 {
+				out = append(out, b.String())
+				b.Reset()
+			}
+			out = append(out, ln[:max])
+			ln = ln[max:]
+		}
+		if b.Len()+len(ln) > max {
+			out = append(out, b.String())
+			b.Reset()
+		}
+		b.WriteString(ln)
+	}
+	if b.Len() > 0 {
+		out = append(out, b.String())
+	}
+	return out
+}
+
+// agyPrepare writes the run's agy plugin and the worktree's .agents/plugins.json, and names the latter in the checkout's
+// info/exclude. false (with a warning) when a file could not be written: agy would start with no guard.
+func (l *lch) agyPrepare(cwd string) bool {
+	plug := l.agyRunDir() + "/foreman"
+	put := func(p string, data []byte) bool {
+		if l.fs.mkdirAll(filepath.Dir(p)) != nil || l.fs.write(p, data, 0o644) != nil {
+			l.warn("could not write " + p + ": the antigravity executor would start without foreman's hooks or rules")
+			return false
+		}
+		return true
+	}
+	putJSON := func(p string, v any) bool {
+		b, _ := json.MarshalIndent(v, "", "  ")
+		return put(p, append(b, '\n'))
+	}
+	hooks := map[string]any{"foreman": map[string]any{
+		"PreToolUse":    []any{map[string]any{"matcher": agyHookMatcher, "hooks": []any{map[string]any{"type": "command", "command": l.agyHookCommand("pre"), "timeout": 180}}}},
+		"PreInvocation": []any{map[string]any{"type": "command", "command": l.agyHookCommand("invocation"), "timeout": 60}},
+		"Stop":          []any{map[string]any{"type": "command", "command": l.agyHookCommand("stop"), "timeout": 60}},
+	}}
+	if !putJSON(plug+"/plugin.json", map[string]string{"name": "foreman"}) || !putJSON(plug+"/hooks.json", hooks) {
+		return false
+	}
+	n := 0
+	for _, src := range l.agyRuleSources(cwd) {
+		data, err := os.ReadFile(src)
+		if err != nil {
+			continue
+		}
+		for i, chunk := range agyRuleChunks(string(data), agyRuleMax) {
+			n++
+			head := "---\ntrigger: always_on\n---\n<!-- generated by hw at launch from " + src + " (part " + strconv.Itoa(i+1) + "); edit the source, never this copy -->\n"
+			if !put(plug+"/rules/"+strconv.Itoa(100+n)+".md", []byte(head+chunk)) {
+				return false
+			}
+		}
+	}
+	// THE LANE'S SPECIALISTS, as agy's own agents: the worktree's .claude/agents (a repo-less lane has the brain's linked there at
+	// launch) become the plugin's agents/. agy reads no .claude/agents (MEASURED 1.5.20: `agy agent` lists a plugin's agents/ and
+	// nothing of .claude/agents), and its loader skips a file whose `tools:` is not a list, so only name and description travel.
+	nAgents := 0
+	files, _ := filepath.Glob(filepath.Join(cwd, ".claude", "agents", "*.md")) // sorted by Glob
+	for _, src := range files {
+		data, err := os.ReadFile(src)
+		if err != nil {
+			continue
+		}
+		nAgents++
+		if !put(plug+"/agents/"+filepath.Base(src), []byte(agyAgentFile(strings.TrimSuffix(filepath.Base(src), ".md"), string(data)))) {
+			return false
+		}
+	}
+	// the pointer last: a worktree never names a plugin that is not whole
+	if !putJSON(cwd+"/.agents/plugins.json", map[string]any{"entries": []any{map[string]string{"path": l.agyRunDir()}}}) {
+		return false
+	}
+	l.receipt("agy_plugin", plug, "hooks.json, rules/ ("+strconv.Itoa(n)+" files from the CLAUDE.md chain), agents/ ("+strconv.Itoa(nAgents)+" specialists of .claude/agents) — loaded through "+cwd+"/.agents/plugins.json")
+	l.agyExclude(cwd)
+	return true
+}
+
+var agyFmKey = regexp.MustCompile(`^([A-Za-z_-]+):`)
+
+// agyAgentFile is a Claude agent definition as an agy one: the frontmatter keeps `name` and `description` with their
+// continuation lines (agy's `tools:` is a list and `model:` flash|pro|inherit, Claude's are neither, so they are dropped and agy
+// defaults them), the body is the agent's prompt. A definition with no name takes its file's, with no description its name.
+func agyAgentFile(stem, text string) string {
+	lines := strings.SplitAfter(text, "\n")
+	var fm []string
+	body, keep, haveName, haveDesc := text, false, false, false
+	if strings.TrimSpace(lines[0]) == "---" {
+		i := 1
+		for ; i < len(lines) && strings.TrimSpace(lines[i]) != "---"; i++ {
+			if m := agyFmKey.FindStringSubmatch(lines[i]); m != nil {
+				keep = m[1] == "name" || m[1] == "description"
+				haveName, haveDesc = haveName || m[1] == "name", haveDesc || m[1] == "description"
+			}
+			if keep {
+				fm = append(fm, strings.TrimSuffix(lines[i], "\n")+"\n")
+			}
+		}
+		body = strings.Join(lines[min(i+1, len(lines)):], "")
+	}
+	if !haveName {
+		fm = append([]string{"name: " + stem + "\n"}, fm...)
+	}
+	if !haveDesc {
+		fm = append(fm, "description: "+stem+"\n")
+	}
+	return "---\n" + strings.Join(fm, "") + "---\n" + body
+}
+
+// agyHookMatcher sends EVERY agy tool call to agy_hook.py (agy reads "*" as all, MEASURED): the translator decides, and a
+// tool it does not know is denied there, never allowed by not being asked.
+const agyHookMatcher = "*"
+
+// agyExclude names .agents/plugins.json in the checkout's info/exclude (every worktree of it shares the file), once,
+// unless git tracks it — then git status shows hw's copy, and the warning says so.
+func (l *lch) agyExclude(cwd string) {
+	if o, rc := l.git(false, cwd, "ls-files", "--", ".agents/plugins.json"); rc == 0 && strings.TrimSpace(o) != "" {
+		l.warn(cwd + " tracks its own .agents/plugins.json: hw's copy replaced it for this run and git status will show it")
+		return
+	}
+	out, rc := l.git(false, cwd, "rev-parse", "--path-format=absolute", "--git-path", "info/exclude")
+	ex := trimNL(out)
+	if rc != 0 || ex == "" {
+		return // not a checkout: nothing to exclude from
+	}
+	l.fs.mkdirAll(filepath.Dir(ex))
+	if !l.excludeHas(ex, "/.agents/plugins.json") {
+		l.fs.appendTo(ex, []byte("/.agents/plugins.json\n"), 0o644)
+	}
+}
+
+// agyEngramCheck is engramProxyArgs for antigravity: agy loads no MCP server from a per-run plugin in an interactive
+// start (MEASURED: "Not reloading plugin MCP servers: … not logged into Antigravity"), so engram is the global
+// mcp_config.json entry install.sh registers, the label proxy with no --label (it reads ENGRAM_PROJECT, which hw sets on
+// the pane). A launch without that entry is refused: an executor told to mem_save would have no engram.
+func (d *dsp) agyEngramCheck(proxy, label string) {
+	file := orDefaultStr(d.env("AGY_CONFIG_DIR"), d.env("HOME")+"/.gemini/config") + "/mcp_config.json"
+	var cfg struct {
+		MCPServers map[string]struct {
+			Command string `json:"command"`
+		} `json:"mcpServers"`
+	}
+	b, _ := os.ReadFile(file)
+	if json.Unmarshal(b, &cfg) == nil && strings.HasSuffix(cfg.MCPServers["engram"].Command, "/bin/engram-label-proxy") {
+		d.engramProxyLine = "the engram server of " + file + " (" + cfg.MCPServers["engram"].Command + ", label " + label + " from ENGRAM_PROJECT)"
+		return
+	}
+	msg := file + " has no engram server through foreman's label proxy, so an antigravity executor would have no engram. Run install.sh (it registers " + proxy + " there)"
+	if !d.dispatchDry {
+		d.die(msg + ". NOTHING was built.")
+	}
+	d.warn(msg + ": a launch would refuse")
+}
+
+// agySession reads the executor's conversation from the run's agy-session.json (agy_hook.py invocation writes it at the
+// first PreInvocation): (id, transcript path), "" until then.
+func agySession(runDir string) (string, string) {
+	var s struct {
+		ConversationID string `json:"conversationId"`
+		TranscriptPath string `json:"transcriptPath"`
+	}
+	b, err := os.ReadFile(runDir + "/agy-session.json")
+	if err != nil || json.Unmarshal(b, &s) != nil {
+		return "", ""
+	}
+	return s.ConversationID, s.TranscriptPath
+}
+
+// agyAdmitted reports whether the brief's sha256 is among the inputs the executor's own conversation received
+// (agy-inputs.jsonl), polling HW_AGY_PROCESSED_WAIT_MS: the `processed` proof, as pi-inputs.jsonl is pi's.
+func (l *lch) agyAdmitted(brief string) bool {
+	sum := sha256.Sum256([]byte(brief))
+	want := hex.EncodeToString(sum[:])
+	budget := lrcMillis(l.env("HW_AGY_PROCESSED_WAIT_MS"), 20000)
+	for waited := int64(0); ; waited += 1000 {
+		if b, err := os.ReadFile(l.agyHwRun() + "/agy-inputs.jsonl"); err == nil && strings.Contains(string(b), want) {
+			return true
+		}
+		if waited >= budget || l.readonly {
+			return false
+		}
+		l.lrcSleep()
+	}
+}
+
+// agyBriefReceipt is the brief_processed row: whether the brief's bytes reached the executor's own conversation.
+func (l *lch) agyBriefReceipt(addr string) {
+	const src = "agy-inputs.jsonl (agy_hook.py, PreInvocation lastUserInput)"
+	if l.agyAdmitted(l.briefText) {
+		l.receipt("brief_processed", "yes — the brief's sha256 is in the executor conversation's inputs", src)
+		return
+	}
+	l.receipt("brief_processed", "unproved — the brief's sha256 is not in agy-inputs.jsonl", src)
+	l.warn("the brief's bytes were not found in the antigravity conversation's recorded inputs: a turn opened, but whether it is the brief is unproved. Read it with `hc read " + addr + "`.")
+}
+
+// agyHcSession is hcSession for antigravity: the conversation agy_hook.py recorded, with its resume and transcript.
+func (l *lch) agyHcSession(addr string) {
+	run := l.agyHwRun()
+	budget := lrcMillis(l.env("HW_SESSION_WAIT_MS"), 15000)
+	sid, tp := "", ""
+	for waited := int64(0); ; waited += 1000 {
+		if sid, tp = agySession(run); sid != "" || waited >= budget || l.readonly {
+			break
+		}
+		l.lrcSleep()
+	}
+	if sid == "" {
+		l.receipt("session_id", "none — agy's first PreInvocation wrote no agy-session.json within "+strconv.FormatInt(budget/1000, 10)+"s", run+"/agy-session.json")
+		l.warn("NO SESSION ID: this conversation is not addressable after the fact, and `hw revive` cannot resume it.")
+		return
+	}
+	l.receipt("session_id", sid, run+"/agy-session.json (agy_hook.py, the executor's first PreInvocation)")
+	if tp != "" {
+		l.receipt("session_transcript", tp, "the PreInvocation payload's transcriptPath")
+	}
+	l.receiptResume(sid, agyVendor)
+}

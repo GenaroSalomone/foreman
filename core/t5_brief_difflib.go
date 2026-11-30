@@ -40,12 +40,9 @@ func brNewSeqMatcher(b []rune) *brSeqMatcher {
 	return s
 }
 
-// brFindLongestMatch is find_longest_match with isbjunk always false (no
-// isjunk), so only the two "non-junk" extension loops can ever run; the two
-// "junk" loops are kept as in CPython for fidelity (they are dead here).
+// brFindLongestMatch is find_longest_match with no isjunk: the two "junk" extension loops of CPython cannot run.
 func (s *brSeqMatcher) brFindLongestMatch(alo, ahi, blo, bhi int) brMatch {
 	a, b, b2j := s.a, s.b, s.b2j
-	isbjunk := func(rune) bool { return false }
 	besti, bestj, bestsize := alo, blo, 0
 	j2len := map[int]int{}
 	for i := alo; i < ahi; i++ {
@@ -65,16 +62,10 @@ func (s *brSeqMatcher) brFindLongestMatch(alo, ahi, blo, bhi int) brMatch {
 		}
 		j2len = newj2len
 	}
-	for besti > alo && bestj > blo && !isbjunk(b[bestj-1]) && a[besti-1] == b[bestj-1] {
+	for besti > alo && bestj > blo && a[besti-1] == b[bestj-1] {
 		besti, bestj, bestsize = besti-1, bestj-1, bestsize+1
 	}
-	for besti+bestsize < ahi && bestj+bestsize < bhi && !isbjunk(b[bestj+bestsize]) && a[besti+bestsize] == b[bestj+bestsize] {
-		bestsize++
-	}
-	for besti > alo && bestj > blo && isbjunk(b[bestj-1]) && a[besti-1] == b[bestj-1] {
-		besti, bestj, bestsize = besti-1, bestj-1, bestsize+1
-	}
-	for besti+bestsize < ahi && bestj+bestsize < bhi && isbjunk(b[bestj+bestsize]) && a[besti+bestsize] == b[bestj+bestsize] {
+	for besti+bestsize < ahi && bestj+bestsize < bhi && a[besti+bestsize] == b[bestj+bestsize] {
 		bestsize++
 	}
 	return brMatch{besti, bestj, bestsize}

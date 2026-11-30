@@ -17,7 +17,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 	"unicode/utf8"
 )
 
@@ -406,7 +405,7 @@ func (l *lch) trustDir(dir string) {
 		l.warn("could not back up " + cfg + "; leaving trust alone")
 		return
 	}
-	switch l.trustEdit(cfg, dir) {
+	switch trustClaudeJSON(l.fs, cfg, dir, "") {
 	case 0:
 		l.ok("workspace trusted in " + cfg + " (without this, permissions.allow is silently ignored and Claude Code opens on its folder-trust dialog)")
 	case 2: // already trusted, nothing written
@@ -430,8 +429,9 @@ func ceCopyFile(fs *fsx, src, dst string) error {
 	return fs.write(dst, data, st.Mode().Perm())
 }
 
-// trustEdit is the python3 heredoc of _trust_dir: 0 written, 2 already trusted, 1 anything else.
-func (l *lch) trustEdit(cfg, dir string) int {
+// trustClaudeJSON marks dir trusted in cfg: 0 written, 2 already trusted, 1 anything else. A non-empty bak is a copy
+// of cfg made only when the file is about to change (hw's own launch backs up before it calls, and passes "").
+func trustClaudeJSON(fs *fsx, cfg, dir, bak string) int {
 	raw, err := os.ReadFile(cfg)
 	if err != nil || !utf8.Valid(raw) {
 		return 1
@@ -462,14 +462,17 @@ func (l *lch) trustEdit(cfg, dir string) int {
 	if t := p.member("hasTrustDialogAccepted"); t != nil && t.kind == ceBool && t.b { // # MUTATION-ANCHOR: 847-A1-21
 		return 2
 	}
+	st, err := os.Stat(cfg)
+	if err != nil {
+		return 1
+	}
+	if bak != "" && fs.write(bak, raw, st.Mode().Perm()) != nil {
+		return 1
+	}
 	p.set("hasTrustDialogAccepted", &ceNode{kind: ceBool, b: true})
 	var sb strings.Builder
 	root.dump(&sb, 0)
-	tmp := cfg + ".hw-tmp"
-	if err := l.fs.write(tmp, []byte(sb.String()), 0o666); err != nil {
-		return 1
-	}
-	if err := l.fs.rename(tmp, cfg); err != nil {
+	if fs.writeAtomic(cfg, []byte(sb.String()), st.Mode().Perm()) != nil {
 		return 1
 	}
 	return 0
@@ -490,7 +493,8 @@ func (l *lch) pruneTrustBackups(cfg, newest string) {
 	var all []bk
 	seen := false
 	for _, e := range ents {
-		if !strings.HasPrefix(e.Name(), base+".bak-") {
+		// the brainer's `.bak-brain-<stamp>` is not ours to prune
+		if stamp, ok := strings.CutPrefix(e.Name(), base+".bak-"); !ok || stamp == "" || stamp[0] < '0' || stamp[0] > '9' {
 			continue
 		}
 		fi, err := os.Stat(dir + e.Name())
@@ -518,19 +522,16 @@ func (l *lch) pruneTrustBackups(cfg, newest string) {
 
 // ── _write_run_env ───────────────────────────────────────────────────────────
 
-// writeRunEnv is `_write_run_env "$workdir" "$extraJSON" "$invoker"`: <workdir>/.hw/<run>/env (KEY='value', one
+// writeRunEnv is `_write_run_env "$workdir" "{}" "$invoker"` (hw never passes a lane extra): <workdir>/.hw/<run>/env (KEY='value', one
 // per line, mode 0600) and its siblings dispatch, verify and the receipts. It is the second writer of the fact
 // `_hw_env` emits as flags, and the one that PERSISTS: `hw status` is judged against it, and so is a pane that comes
 // back after a herdr crash (shell/hw-restore-env.zsh reads this grammar).
-func (l *lch) writeRunEnv(workdir, extra, invoker string) {
+func (l *lch) writeRunEnv(workdir, invoker string) {
 	mode := "space"
 	if l.here {
 		mode = "here"
 	} else if l.tab {
 		mode = "tab"
-	}
-	if extra == "" {
-		extra = "{}"
 	}
 	dir := workdir + "/.hw/" + l.hwRun
 	if err := l.fs.mkdirAll(dir); err != nil { // # MUTATION-ANCHOR: 847-A1-23
@@ -596,14 +597,8 @@ func (l *lch) writeRunEnv(workdir, extra, invoker string) {
 	holder := l.env("HW_CHAINING_LEASE_HOLDER")
 	env := func(k string) string { return l.env(k) }
 
-	values, bad := ceParseExtra(l, extra)
-	if bad == 1 { // a python exception: no file, the warning below
-		l.warn("could not write " + dir + "/env — a pane that comes back after a herdr crash")
-		l.warn("will have no HW_* environment. Use 'herdr update --handoff' to restart.")
-		return
-	}
-	// The lane extras first, then hw's own, so hw always wins a name clash. An empty value is dropped below, so
-	// `default` persists as an ABSENT name, which is what a restored pane needs to see.
+	values := map[string]string{}
+	// An empty value is dropped below, so `default` persists as an ABSENT name, which is what a restored pane needs to see.
 	for k, v := range map[string]string{
 		"HW_PROJECT":                      l.proj,
 		"HW_TASK":                         l.task,
@@ -639,29 +634,28 @@ func (l *lch) writeRunEnv(workdir, extra, invoker string) {
 		"HW_PI_PLUGIN_AGENT_DIRS":      env("HW_PI_PLUGIN_AGENT_DIRS"),
 		"PI_SUBAGENT_EXTRA_AGENT_DIRS": env("PI_SUBAGENT_EXTRA_AGENT_DIRS"),
 	} {
-		values.set(k, v)
+		values[k] = v
 	}
 	if invoker != "" {
-		values.set("HW_INVOKER_PANE", invoker)
+		values["HW_INVOKER_PANE"] = invoker
 	}
 	if v := env("HW_NO_REPORT"); v != "" {
-		values.set("HW_NO_REPORT", v)
+		values["HW_NO_REPORT"] = v
 	}
-	values.set("HW_CHAINING_ENABLED", chaining)
+	values["HW_CHAINING_ENABLED"] = chaining
 	if chainingSecs != "" {
-		values.set("HW_CHAINING_LEASE_SECONDS", chainingSecs)
+		values["HW_CHAINING_LEASE_SECONDS"] = chainingSecs
 	}
 	if chainingWhy != "" {
-		values.set("HW_CHAINING_LEASE_REASON", chainingWhy)
+		values["HW_CHAINING_LEASE_REASON"] = chainingWhy
 	}
 	if holder != "" {
-		values.set("HW_CHAINING_LEASE_HOLDER", holder)
+		values["HW_CHAINING_LEASE_HOLDER"] = holder
 	}
 	// The discriminator run_is_here() reads: a missing value has to mean "legacy run" and nothing else.
-	values.set("HW_LAUNCH_MODE", mode)
+	values["HW_LAUNCH_MODE"] = mode
 
-	data, ok := l.runEnvBytes(values, dir+"/env")
-	if ok && l.writeEnvFile(dir+"/env", data) == nil {
+	if l.writeEnvFile(dir+"/env", l.runEnvBytes(values)) == nil {
 		l.info("restore env → " + dir + "/env (read back by shell startup after a herdr crash)")
 		return
 	}
@@ -679,62 +673,22 @@ func isReadable(p string) bool {
 	return true
 }
 
-// ceEnvValues is the python dict of _write_run_env: string values, in no order (the file is written sorted).
-type ceEnvValues struct {
-	m      map[string]string
-	nonStr bool // a lane extra that is not a string: python's `"\n" in value` raises
-}
-
-func (v *ceEnvValues) set(k, val string) {
-	if v.m == nil {
-		v.m = map[string]string{}
-	}
-	v.m[k] = val
-}
-
-// ceParseExtra reads HW_ENV_EXTRA. 0: usable (an invalid JSON text is reported on stderr and replaced by {}, as the
-// python does); 1: the python would raise.
-func ceParseExtra(l *lch, extra string) (*ceEnvValues, int) {
-	out := &ceEnvValues{m: map[string]string{}}
-	node, ok := ceParse(extra)
-	if !ok {
-		// python prints the JSONDecodeError text; its position words are not reproduced here (see the report).
-		l.errf("HW_ENV_EXTRA is not a JSON object (%s)\n", "Expecting value")
-		return out, 0
-	}
-	if node.kind != ceObj {
-		return out, 1 // dict(non-mapping): TypeError, uncaught
-	}
-	for _, m := range node.obj {
-		if m.v.kind != ceStr {
-			out.nonStr = true
-			continue
-		}
-		out.m[m.k] = m.v.s
-	}
-	return out, 0
-}
-
-// runEnvBytes is the tail of the python of _write_run_env: sorted keys, empty values dropped, a name outside
-// [A-Za-z0-9_] and a value with a newline skipped with a word on stderr, KEY='value' with ' as '\”.
-func (l *lch) runEnvBytes(v *ceEnvValues, out string) ([]byte, bool) {
-	run := v.m["HW_RUN"]
+// runEnvBytes is the tail of the python of _write_run_env: sorted keys, empty values dropped, a value with a newline
+// skipped with a word on stderr, KEY='value' with ' as '\”.
+func (l *lch) runEnvBytes(v map[string]string) []byte {
+	run := v["HW_RUN"]
 	var b strings.Builder
 	b.WriteString("# written by hw — the environment of run " + run + ".\n")
 	b.WriteString("# Reconstruct it with:  set -a; . env; set +a\n")
 	b.WriteString("# Grammar is fixed: one KEY='value' per line, inner ' as '\\''.\n")
-	keys := make([]string, 0, len(v.m))
-	for k := range v.m {
+	keys := make([]string, 0, len(v))
+	for k := range v {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
 	for _, k := range keys {
-		val := v.m[k]
+		val := v[k]
 		if val == "" {
-			continue
-		}
-		if !ceIsAlnumName(k) {
-			l.errf("skipping env name %s: not [A-Za-z0-9_]\n", cePyRepr(k))
 			continue
 		}
 		if strings.Contains(val, "\n") {
@@ -743,10 +697,7 @@ func (l *lch) runEnvBytes(v *ceEnvValues, out string) ([]byte, bool) {
 		}
 		b.WriteString(k + "='" + strings.ReplaceAll(val, "'", `'\''`) + "'\n")
 	}
-	if v.nonStr { // python: TypeError on the first non-string extra
-		return nil, false
-	}
-	return []byte(b.String()), true
+	return []byte(b.String())
 }
 
 // writeEnvFile is the O_CREAT|O_TRUNC 0600 write and the chmod 0600 that follows it.
@@ -758,55 +709,6 @@ func (l *lch) writeEnvFile(path string, data []byte) error {
 		return os.Chmod(path, 0o600)
 	}
 	return nil
-}
-
-// ceIsAlnumName is `key.replace("_", "").isalnum()`.
-func ceIsAlnumName(k string) bool {
-	s := strings.ReplaceAll(k, "_", "")
-	if s == "" {
-		return false
-	}
-	for _, r := range s {
-		if !unicode.IsLetter(r) && !unicode.IsNumber(r) {
-			return false
-		}
-	}
-	return true
-}
-
-// cePyRepr is repr(str).
-func cePyRepr(s string) string {
-	q := byte('\'')
-	if strings.Contains(s, "'") && !strings.Contains(s, `"`) {
-		q = '"'
-	}
-	var b strings.Builder
-	b.WriteByte(q)
-	for _, r := range s {
-		switch {
-		case r == rune(q) || r == '\\':
-			b.WriteByte('\\')
-			b.WriteRune(r)
-		case r == '\n':
-			b.WriteString(`\n`)
-		case r == '\r':
-			b.WriteString(`\r`)
-		case r == '\t':
-			b.WriteString(`\t`)
-		case r < 0x20 || r == 0x7f:
-			b.WriteString(fmt.Sprintf(`\x%02x`, r))
-		case r < 0x7f || unicode.IsPrint(r):
-			b.WriteRune(r)
-		case r < 0x100:
-			b.WriteString(fmt.Sprintf(`\x%02x`, r))
-		case r < 0x10000:
-			b.WriteString(fmt.Sprintf(`\u%04x`, r))
-		default:
-			b.WriteString(fmt.Sprintf(`\U%08x`, r))
-		}
-	}
-	b.WriteByte(q)
-	return b.String()
 }
 
 // ── an ordered JSON, as python's json.load / json.dump(indent=2) see it ─────

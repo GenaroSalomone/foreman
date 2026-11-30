@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>foreman — plan with one agent, build with many</title>
+<meta name="description" content="foreman runs coding agents in two roles: a brainer that plans and cannot write to your repository, and executors that each build one brief in a git worktree of their own.">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="foreman">
+<meta property="og:title" content="foreman — plan with one agent, build with many">
+<meta property="og:description" content="A brainer that plans and cannot write to your repository; executors that each build one brief in a worktree of their own.">
+<meta property="og:url" content="https://foremanhq.genarosalomone.workers.dev/">
+<meta property="og:image" content="https://foremanhq.genarosalomone.workers.dev/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Plan with one agent. Build with many. A git graph: main, a task branch built, reviewed and merged back.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="foreman — plan with one agent, build with many">
+<meta name="twitter:description" content="A brainer that plans and cannot write to your repository; executors that each build one brief in a worktree of their own.">
+<meta name="twitter:image" content="https://foremanhq.genarosalomone.workers.dev/og.png">
+<link rel="canonical" href="https://foremanhq.genarosalomone.workers.dev/">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<header class="wrap mast">
+  <a href="#top">foreman</a>
+  <nav aria-label="Site">
+    <a class="out" href="docs.html">Docs</a>
+    <a class="out" href="faq.html">FAQ</a>
+    <a class="out" href="changelog.html">Changelog</a>
+    <a class="out" href="https://github.com/GenaroSalomone/foreman">GitHub</a>
+  </nav>
+</header>
+
+<main id="top" class="wrap">
+  <section class="hero" aria-labelledby="h-hero">
+    <div>
+      <h1 id="h-hero"><span>Plan with one agent.</span><span>Build with many.</span></h1>
+      <p class="lead">Keep your repository out of the planner&rsquo;s hands.</p>
+      <div class="install">
+        <code class="cmd" id="install-cmd" tabindex="0">brew install GenaroSalomone/tap/foreman</code>
+        <button class="copy" type="button" data-copy="brew install GenaroSalomone/tap/foreman" data-target="install-cmd" aria-label="Copy the install command"><span aria-live="polite">Copy</span></button>
+      </div>
+      <p class="meta">macOS &middot; Claude Code, pi and the Antigravity CLI &middot; MIT</p>
+    </div>
+
+    <svg class="map" viewBox="0 0 520 232" role="img" aria-labelledby="map-t map-d">
+      <title id="map-t">How foreman works</title>
+      <desc id="map-d">On main, the brainer plans. A task forks into a branch of its own, where an executor builds it; the branch is reviewed, then merged back into main. Another task, task-05, is already running on its own branch beside it.</desc>
+      <line class="m" x1="8" y1="170" x2="470" y2="170"/>
+      <line class="b2" x1="8" y1="44" x2="330" y2="44"/>
+      <path class="b1" d="M150 170 C190 170 190 107 230 107 L390 107 C430 107 430 170 470 170"/>
+      <circle class="n-hollow" cx="60" cy="170" r="6"/>
+      <circle class="n-b1" cx="250" cy="107" r="6"/>
+      <circle class="n-b1" cx="300" cy="107" r="3.5"/>
+      <circle class="n-ring" cx="362" cy="107" r="6"/>
+      <circle class="n-m" cx="470" cy="170" r="6"/>
+      <circle class="n-b2" cx="190" cy="44" r="3.5"/>
+      <circle class="n-tip" cx="330" cy="44" r="6"/>
+      <text class="ref" x="8" y="150">main</text>
+      <text class="ref" x="8" y="26">task/task-05</text>
+      <text class="ref" x="236" y="89">task/fix-login</text>
+      <text x="60" y="204" text-anchor="middle">brainer</text>
+      <text x="250" y="141" text-anchor="middle">executor</text>
+      <text x="362" y="141" text-anchor="middle">review</text>
+      <text x="470" y="204" text-anchor="middle">merge</text>
+    </svg>
+  </section>
+
+  <div class="graph">
+    <section class="step" aria-labelledby="h-1">
+      <div class="rail" aria-hidden="true"><i class="m from-node"></i><i class="b2 in"></i><span class="node on-m hollow"></span></div>
+      <div class="content two">
+        <div class="text">
+          <p class="ref"><b>Brainer</b>main</p>
+          <h2 id="h-1">You say one line.</h2>
+          <p class="said">Logging in with a capitalised email returns a 500. Fix it.</p>
+          <p>The brainer reads your code and writes the brief.</p>
+        </div>
+        <figure class="mat">
+          <figcaption>~/brain/myapp/briefs/fix-login.md</figcaption>
+<pre class="wrapped" tabindex="0" aria-label="The brief the brainer wrote"><code><span class="d">---</span>
+<span class="k">kind:</span> build
+<span class="k">simplest:</span> as ordered
+<span class="k">model:</span> sonnet
+<span class="k">effort:</span> high
+<span class="d">---</span>
+
+<span class="k">## Goal</span>
+Logging in as `Ann@Example.com` works like `ann@example.com`.
+
+<span class="k">## Done when</span>
+- A test that fails on the old code passes on the new.
+
+<span class="k">## Verification</span>
+<span class="d">```</span>
+npm test -- login
+<span class="d">```</span>
+
+<span class="k">## Limits</span>
+- Touch only `src/auth/`.</code></pre>
+        </figure>
+      </div>
+    </section>
+
+    <section class="step" aria-labelledby="h-2">
+      <div class="rail" aria-hidden="true">
+        <i class="m"></i><i class="b1 after-bend"></i><i class="b2"></i>
+        <svg viewBox="0 0 100 100" preserveAspectRatio="none"><path class="b1" d="M12 0 C12 62 46 38 46 100"/></svg>
+        <span class="node on-b1 task"></span>
+        <span class="node on-b2 other sm" style="top: 60%"></span>
+      </div>
+      <div class="content two">
+        <div class="text">
+          <p class="ref"><b>Executor</b>task/fix-login</p>
+          <h2 id="h-2">One task, one worktree, one tab.</h2>
+          <p><code>hw</code> gives each executor a worktree and a branch outside your checkout. Its report comes back without polling.</p>
+        </div>
+        <figure class="mat" data-demo>
+          <figcaption><span>real hw output</span><button class="replay" type="button" hidden>Replay</button></figcaption>
+<pre tabindex="0" aria-label="Output of hw dry run"><code><span class="ln cmd">hw myapp fix-login \</span><span class="ln cmd cont">  --brief ~/brain/myapp/briefs/fix-login.md \</span><span class="ln cmd cont">  --model sonnet --effort high --dry-run</span><span class="ln"> </span><span class="ln">  dispatch myapp:fix-login  <span class="d">run=20261125-113547-70713</span></span><span class="ln">    agent       claude  <span class="d">(lane default for myapp)</span></span><span class="ln">    model=sonnet  <span class="d">(chosen)</span></span><span class="ln">    effort=high  <span class="d">(chosen)</span></span><span class="ln">    account     default  <span class="d">(lane default for myapp)</span></span><span class="ln">    worktree    ~/work/myapp/fix-login  <span class="d">(new, own branch off main)</span></span><span class="ln">    base        main  <span class="d">(lane default)</span></span><span class="ln">    verify      npm test -- login</span><span class="ln end">  &#10003; dry run &mdash; nothing created, no agent started</span></code></pre>
+        </figure>
+      </div>
+    </section>
+
+    <section class="step" aria-labelledby="h-3">
+      <div class="rail" aria-hidden="true">
+        <i class="m"></i><i class="b1"></i><i class="b2 to-node"></i>
+        <span class="node on-b2 tip"></span>
+        <span class="node on-b1 task sm" style="top: 44%"></span>
+        <span class="node on-b1 task sm" style="top: 76%"></span>
+      </div>
+      <div class="content two">
+        <div class="text">
+          <p class="ref"><b>Cockpit</b>task/task-05</p>
+          <h2 id="h-3">See which one needs you.</h2>
+          <p>A card per executor, and a band that names the one waiting on you.</p>
+        </div>
+        <div class="mat" role="group" aria-label="A cockpit card">
+          <div class="cap">/cockpit</div>
+          <div class="card">
+            <div class="row"><span class="task">task-05 &middot; Add retries to the importer</span><span class="state">working 3h12m &middot; turn 41m</span></div>
+            <div class="row dim"><span>claude &middot; claude-sonnet-5-5 &middot; high &middot; ctx 41% &#9648;&#9648;&#9649;&#9649;&#9649;&#9649;</span></div>
+            <div class="row dim"><span>2 commits &middot; last 37m ago &middot; gate running 12m</span></div>
+            <div class="row warn"><span>&#9888; no progress 47m &middot; 1 ruling queued 25m</span></div>
+            <div class="row ctl"><span>[ receipt ]</span></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="step" aria-labelledby="h-4">
+      <div class="rail" aria-hidden="true">
+        <i class="m"></i><i class="b1"></i>
+        <span class="node on-b1 ring"></span>
+      </div>
+      <div class="content two">
+        <div class="text">
+          <p class="ref"><b>Review</b>the branch tip</p>
+          <h2 id="h-4">A review you did not have to ask for.</h2>
+          <p>A fresh reviewer reads every build. <code>hw done</code> offers the merge only once it approves.</p>
+        </div>
+        <ul class="rows" aria-label="What a review row can be">
+          <li><span class="t">blocker</span><span class="x">Caused by this diff, with a file, a line and a failure scenario.</span></li>
+          <li><span class="t hollow">follow-up</span><span class="x">Was already there. It never blocks.</span></li>
+        </ul>
+      </div>
+    </section>
+
+    <section class="step" aria-labelledby="h-5">
+      <div class="rail" aria-hidden="true">
+        <i class="m to-node"></i>
+        <svg viewBox="0 0 100 100" preserveAspectRatio="none"><path class="b1" d="M46 0 C46 62 12 38 12 100"/></svg>
+        <span class="node on-m solid"></span>
+      </div>
+      <div class="content">
+        <div class="text">
+          <p class="ref"><b>Merge</b>main</p>
+          <h2 id="h-5">The merge is yours.</h2>
+          <p><code>hw done</code> runs the brief&rsquo;s verification and closes the tab. <code>hw reap</code> removes only what is merged and clean.</p>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <section class="close" aria-labelledby="h-i">
+    <div class="start">
+      <h2 id="h-i">Three requirements. Two commands.</h2>
+      <ul class="rows">
+        <li><span class="t">git</span><span class="x">With your name and email set.</span></li>
+        <li><span class="t"><a href="https://herdr.dev">herdr</a></span><span class="x">Running, with its Claude integration.</span></li>
+        <li><span class="t"><a href="https://claude.com/claude-code">Claude Code</a></span><span class="x">First run finished. It runs the brainer and, by default, the executors; pi and the Antigravity CLI are optional executors.</span></li>
+      </ul>
+      <div class="install">
+        <code class="cmd" id="install-cmd-2" tabindex="0">brew install GenaroSalomone/tap/foreman</code>
+        <button class="copy" type="button" data-copy="brew install GenaroSalomone/tap/foreman" data-target="install-cmd-2" aria-label="Copy the install command"><span aria-live="polite">Copy</span></button>
+      </div>
+      <p>Then <code>foreman-setup init</code> builds a brain with a demo lane and ends with a dry-run dispatch. <a href="docs.html#start">Getting started</a></p>
+    </div>
+    <figure class="mat" data-demo>
+      <figcaption><span>real foreman-setup init output</span><button class="replay" type="button" hidden>Replay</button></figcaption>
+<pre tabindex="0" aria-label="Output of foreman-setup init"><code><span class="ln cmd">foreman-setup init</span><span class="ln">foreman-setup init &mdash; brain ~/brain, lane demo</span><span class="ln d">  &#8942;</span><span class="ln">[5/7] a sample brief</span><span class="ln">  +     ~/brain/demo/briefs/hello.md</span><span class="ln"> </span><span class="ln">[6/7] a dry-run dispatch of the sample brief</span><span class="ln">    dispatch demo:hello  <span class="d">run=20261125-113426-38568</span></span><span class="ln">      agent       claude  <span class="d">(lane default for demo)</span></span><span class="ln">      worktree    ~/work/demo/hello  <span class="d">(new, own branch off main)</span></span><span class="ln">      base        main  <span class="d">(lane default)</span></span><span class="ln">      verify      test -s HELLO.md</span><span class="ln">  ok    dry run: hw demo hello</span></code></pre>
+    </figure>
+  </section>
+</main>
+
+<footer class="wrap">
+  <span>foreman &middot; not related to Ruby&rsquo;s foreman</span>
+  <nav aria-label="Footer">
+    <a href="docs.html">Docs</a> &middot; <a href="faq.html">FAQ</a> &middot; <a href="changelog.html">Changelog</a> &middot; <a href="https://github.com/GenaroSalomone/foreman">github.com/GenaroSalomone/foreman</a>
+  </nav>
+</footer>
+
+<script>
+(function () {
+  document.querySelectorAll('[data-copy]').forEach(function (btn) {
+    var label = btn.querySelector('span') || btn;
+    btn.addEventListener('click', function () {
+      var say = function (t) { label.textContent = t; setTimeout(function () { label.textContent = 'Copy'; }, 1800); };
+      var select = function () {
+        var el = document.getElementById(btn.dataset.target); if (!el) return;
+        var r = document.createRange(); r.selectNodeContents(el);
+        var s = window.getSelection(); s.removeAllRanges(); s.addRange(r);
+        say('Selected');
+      };
+      try { navigator.clipboard.writeText(btn.dataset.copy).then(function () { say('Copied'); }, select); }
+      catch (e) { select(); }
+    });
+  });
+
+  // the output is complete at rest; typing is an enhancement
+  var motion = window.matchMedia('(prefers-reduced-motion: no-preference)');
+  function play(term) {
+    if (term.dataset.playing) return;
+    term.dataset.playing = '1';
+    var lines = [].slice.call(term.querySelectorAll('.ln')), i = 0;
+    lines.forEach(function (l) { l.classList.add('pending'); });
+    (function next() {
+      if (i >= lines.length) { delete term.dataset.playing; return; }
+      var l = lines[i++];
+      if (!l.classList.contains('cmd')) { l.classList.remove('pending'); setTimeout(next, 80); return; }
+      var text = l.dataset.text || (l.dataset.text = l.textContent), n = 0;
+      var on = document.createElement('span'), off = document.createElement('span');
+      off.style.visibility = 'hidden'; l.textContent = ''; l.appendChild(on); l.appendChild(off);
+      l.classList.remove('pending');
+      (function tick() {
+        n += 2; on.textContent = text.slice(0, n); off.textContent = text.slice(n);
+        if (n < text.length) setTimeout(tick, 16); else { l.textContent = text; setTimeout(next, 220); }
+      })();
+    })();
+  }
+  document.querySelectorAll('[data-demo]').forEach(function (term) {
+    var btn = term.querySelector('.replay');
+    if (!motion.matches) return;
+    if (btn) { btn.hidden = false; btn.addEventListener('click', function () { play(term); }); }
+    if ('IntersectionObserver' in window) {
+      var io = new IntersectionObserver(function (es) {
+        es.forEach(function (e) { if (e.isIntersecting) { io.disconnect(); play(term); } });
+      }, { threshold: 0.5 });
+      io.observe(term);
+    }
+  });
+})();
+</script>
+</body>
+</html>

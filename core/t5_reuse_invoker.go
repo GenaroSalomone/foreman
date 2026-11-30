@@ -403,6 +403,13 @@ func (d *dsp) rtVerdictScript(panesText, pane, expected string) string {
 	return ""
 }
 
+// callerIsAgent: the process env says an agent session runs hw, not a human's shell: an executor carries HW_RUN, a
+// brainer pane carries its engram session and label (the markers the Stop hook already reads). The process's own
+// environment, never the dispatch's overrides.
+func (d *dsp) callerIsAgent() bool {
+	return d.getenv("HW_RUN") != "" || (d.getenv("BRAIN_ENGRAM_SESSION") != "" && d.getenv("ENGRAM_PROJECT") != "")
+}
+
 // validateInvokerLane is `_validate_invoker_lane`: the resolved pane must be THIS lane's brainer.
 func (d *dsp) validateInvokerLane() {
 	if !d.wantReport {

@@ -33,7 +33,6 @@ type leaseInfo struct {
 // runRec is one entry of runs_of(): a run directory with what status reads of it.
 type runRec struct {
 	name, dir     string
-	legacy        bool
 	done          bool
 	task          int
 	reopened      bool
@@ -465,9 +464,6 @@ func (s *statusReader) runsOf(workdir string) []*runRec {
 		return out
 	}
 	hw := filepath.Join(workdir, ".hw")
-	if pyIsFile(filepath.Join(hw, "done")) {
-		out = append(out, &runRec{name: "(legacy)", legacy: true, done: true, task: 1})
-	}
 	dirs := pyGlobStar(hw)
 	sort.Sort(sort.Reverse(sort.StringSlice(dirs)))
 	for _, d := range dirs {

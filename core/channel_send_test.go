@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -145,8 +146,8 @@ func TestChannelSendHelp(t *testing.T) {
 	for _, f := range []string{"--help", "-h"} {
 		r := w.cs(f)
 		r.rcIs(t, 0)
-		if r.out != channelSendHelp || !strings.HasPrefix(r.out, "Deliver one message with the requested receiver-owned receipt") {
-			t.Errorf("%s: help is not the script's header: %q", f, r.out[:60])
+		if r.out != channelSendHelp || !strings.HasPrefix(r.out, "usage: channel-send ") {
+			t.Errorf("%s: help does not open with the usage line: %q", f, r.out[:60])
 		}
 		if r.err != "" {
 			t.Errorf("%s: help spoke on stderr: %q", f, r.err)
@@ -167,7 +168,7 @@ func TestChannelSendRefusals(t *testing.T) {
 		{"report-ruling", []string{"--report", "--ruling", "herdr", "p", "-", "m"}, "channel-send: --report and --ruling are different delivery contracts and cannot be combined\n"},
 		{"turn-ended-ruling", []string{"--allow-turn-ended", "--ruling", "herdr", "p", "-", "m"}, "channel-send: --allow-turn-ended cannot make a ruling ordered; use --ruling alone\n"},
 		{"endpoint-is-an-option", []string{"herdr", "p", "--report", "-", "m"}, "channel-send: endpoint --report looks like an option: options go BEFORE the vendor"},
-		{"usage", []string{"herdr", "p", "-"}, "channel-send: usage: channel-send [--require admitted|processed]"},
+		{"usage", []string{"herdr", "p"}, "channel-send: usage: channel-send [--require admitted|processed]"},
 		{"empty-message", []string{"herdr", "p", "-", ""}, "channel-send: message is empty\n"},
 		{"unknown-vendor", []string{"nope", "p", "-", "m"}, "channel-send: unknown vendor: nope\n"},
 		{"hold-needs-intent", []string{"--reply-hold", "/x", "herdr", "p", "-", "m"}, "channel-send: --reply-hold is valid only for a declared --report answer or --ruling\n"},
@@ -238,6 +239,12 @@ func TestChannelSendMessageFromStdin(t *testing.T) {
 	empty := w.csIO("", false, false, "herdr", "w1:p1", "-", "-")
 	empty.rcIs(t, 1)
 	empty.has(t, "stdin for '-' produced no bytes")
+	// `<target> -` with no endpoint slot: the endpoint is always `-`, so the lone `-` is the stdin message (OLD: usage, exit 1)
+	short := w.csIO("from a file\n", false, false, "herdr", "w1:p1", "-")
+	short.rcIs(t, 0)
+	if !strings.Contains(w.calls(), "agent prompt w1:p1 from a file\n") {
+		t.Errorf("`herdr w1:p1 -` did not read the message from stdin: %s", w.calls())
+	}
 	argv := w.cs("herdr", "w1:p1", "-", "two", "words")
 	argv.rcIs(t, 0)
 	if !strings.Contains(w.calls(), "agent prompt w1:p1 two words\n") {
@@ -1182,4 +1189,110 @@ echo "holdfacts: unknown route"; exit 1
 	f := w.cs("claude", "t7", "-", "the answer")
 	f.rcIs(t, 1)
 	f.has(t, "is live but is not in a herdr pane", "`channel-send hc <terminal-name> - <message>`")
+}
+
+// claudeRouteWorld is a claude receiver whose transcript holds `landed` (or nothing) and whose sender stub is `claudeBody`.
+func claudeRouteWorld(t *testing.T, claudeBody string, landed bool) *csWorld {
+	t.Helper()
+	w := newCSWorld(t)
+	const sid, msg = "ses-1", "the payload"
+	os.WriteFile(w.stub+"/agent-list.json", []byte(`{"result":{"agents":[{"agent":"claude","agent_session":{"value":"`+sid+`"},"pane_id":"wC:p4"}]}}`), 0o644)
+	w.agent("idle", nil)
+	w.set("HOME", w.dir)
+	os.MkdirAll(w.dir+"/.claude/sessions", 0o755)
+	os.WriteFile(w.dir+"/.claude/sessions/1.json", []byte(fmt.Sprintf(`{"sessionId":"%s","name":"n","pid":%d}`, sid, os.Getpid())), 0o644)
+	os.MkdirAll(w.dir+"/.claude/projects/p", 0o755)
+	tr := w.dir + "/.claude/projects/p/" + sid + ".jsonl"
+	os.WriteFile(tr, []byte(`{"type":"user"}`+"\n"), 0o644)
+	if landed { // the sender stub appends the record after the watermark was taken
+		claudeBody = `printf '%s\n' '{"type":"queue-operation","operation":"enqueue","content":"` + msg + `"}' >> ` + tr + "\n" + claudeBody
+	}
+	script := "#!/bin/bash\n" + claudeBody + "\n"
+	if strings.HasPrefix(claudeBody, "#!") { // a whole script of its own (a bad interpreter: the sender cannot start)
+		script = claudeBody
+	}
+	os.WriteFile(w.bin+"/claude", []byte(script), 0o755)
+	real, err := os.ReadFile("../bin/claude-delivery-receipt.py")
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(w.bin+"/claude-delivery-receipt.py", real, 0o755)
+	w.set("HW_CLAUDE_LAND_MS", "500")
+	return w
+}
+
+// OLD: a `claude -p` that died (or said anything but CHANNEL_SENT) was exit 1, "NOTHING was sent, retry is free", without asking
+// the receiver's transcript: a message that landed was reported lost and a blind retry sent it twice. NEW: only CHANNEL_FAILED is
+// "not sent"; every other outcome is judged by the transcript (0 if the bytes are there, 5 if not).
+func TestChannelSendClaudeSenderFailureIsJudgedByTheTranscript(t *testing.T) {
+	for _, c := range []struct {
+		name, body string
+		landed     bool
+		rc         int
+		say        string
+	}{
+		{"died after sending", "exit 1", true, 0, "delivery PROVEN"},
+		{"died, nothing there", "exit 1", false, 5, "This is exit 5"},
+		{"garbled output after sending", "echo what", true, 0, "delivery PROVEN"},
+		{"garbled output, nothing there", "echo what", false, 5, "This is exit 5"},
+		{"said it failed", "echo CHANNEL_FAILED", false, 1, "Nothing was delivered."},
+		// a sender that cannot even start sent nothing: not "in flight", exit 1 (hw next must not book it as dispatched)
+		{"cannot start", "#!/nonexistent/interpreter-for-the-sender\n", false, 1, "could not be started"},
+	} {
+		r := claudeRouteWorld(t, c.body, c.landed).cs("claude", "ses-1", "-", "the payload")
+		r.rcIs(t, c.rc)
+		r.has(t, c.say)
+		_ = c.name
+	}
+}
+
+// OLD: the claude route never marked the send in flight, so a SIGTERM during `claude -p` said "NOTHING WAS SENT" (exit 1) while the
+// message may still land. NEW: exit 5, as on the herdr route.
+func TestChannelSendClaudeSendIsInFlightWhileTheSenderRuns(t *testing.T) {
+	w := claudeRouteWorld(t, "touch \"$STUB_DIR/claude-ran\"; sleep 5; echo CHANNEL_SENT", false)
+	var o, e bytes.Buffer
+	c := newChanSend(&o, &e, os.Getenv, strings.NewReader(""), false, false)
+	got := -1
+	c.exitProc = func(rc int) { got = rc }
+	c.sleep = func(float64) {}
+	done := make(chan int, 1)
+	go func() { done <- c.runGuarded([]string{"claude", "ses-1", "-", "the payload"}) }()
+	deadline := time.Now().Add(60 * time.Second)
+	for !isFile(w.stub + "/claude-ran") {
+		if time.Now().After(deadline) {
+			t.Fatalf("the sender was never started within 60 s:\n%s", e.String())
+		}
+		sleepSeconds(0.05)
+	}
+	c.onSignal("TERM")
+	if got != 5 {
+		t.Errorf("a kill while claude -p was sending exited %d, want 5:\n%s%s", got, o.String(), e.String())
+	}
+	<-done
+}
+
+// OLD: the send was marked in flight only after the sender had started, so a SIGTERM that landed in between said "NOTHING WAS SENT"
+// (exit 1) while the sender, already started, could still deliver: a retry sent it twice. NEW: marked before the child exists, under the
+// lock the signal handler reads it by, so such a signal is exit 5. A sender that cannot start is still exit 1 (the "cannot start" case above).
+func TestChannelSendClaudeSignalWhileTheSenderStartsIsInFlight(t *testing.T) {
+	w := claudeRouteWorld(t, "sleep 5; echo CHANNEL_SENT", false)
+	var o, e bytes.Buffer
+	c := newChanSend(&o, &e, os.Getenv, strings.NewReader(""), false, false)
+	got := -1
+	c.exitProc = func(rc int) { got = rc }
+	c.sleep = func(float64) {}
+	orig := csStart
+	defer func() { csStart = orig }()
+	csStart = func(cmd *exec.Cmd) error {
+		if strings.HasSuffix(cmd.Path, "/claude") {
+			go c.onSignal("TERM") // the signal lands while the sender is being started
+			time.Sleep(300 * time.Millisecond)
+		}
+		return orig(cmd)
+	}
+	_ = w
+	c.runGuarded([]string{"claude", "ses-1", "-", "the payload"})
+	if got != 5 {
+		t.Errorf("a signal while the claude sender was starting exited %d, want 5 (in flight):\n%s%s", got, o.String(), e.String())
+	}
 }

@@ -23,12 +23,17 @@ ADVANCED
                        NOT APPLIED rather than claiming a redirect. A non-default
                        account is refused unless `claude-personal --check` proves
                        its skills and plugins match the default account.
+                       `hw review --account <name>` runs the reviewer on that account, checked
+                       the same way (omitted: the lane's own).
     --below-floor-why <s>  the reason this dispatch runs below the lane's
                        model_floor (projects.json). Refused
                        without it; recorded in the manifest and the receipt.
-    --top-tier-why <s>  the reason a `kind: build` task runs on the top tier
+    --top-tier-why <s>  the reason a `kind: build` task runs on the top model tier
                        (opus, fable). Refused without it (flag or the brief's
                        `top_tier_why:`); recorded in the manifest and receipt.
     --ignore-after     dispatch although a task in the brief's `after:` is not
                        reported and merged. Needs --why "<reason>" (one line);
                        recorded in the manifest and the receipt.
+    --ignore-load <s>  launch although the machine is over its cap (load1 > 40 or
+                       10 live executors); <s> is the reason, recorded in the
+                       manifest. Without it a fresh launch is refused.

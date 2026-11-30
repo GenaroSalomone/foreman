@@ -1,8 +1,7 @@
 package main
 
-// `hw-core brain`: bin/brain (and the parts of bin/project-spaces.sh it uses), ported. The bash stays beside it
-// (HW_IMPL=bash is the way back); every message, every herdr call and its order, and every exit status are the
-// bash's. This file is the floor: what a run of the command holds, the seam every outside program goes through,
+// `hw-core brain`: bin/brain (and the parts of bin/project-spaces.sh it uses), ported. Every message, every herdr call and its order,
+// and every exit status are the bash's. This file is the floor: what a run of the command holds, the seam every outside program goes through,
 // and the small readers of JSON the bash did with jq.
 
 import (
@@ -73,6 +72,8 @@ type brainRun struct {
 	permissions, permissionsSrc      string
 	permissionsErr                   string
 	permsNoted                       bool // the `permissions: ask` notice was printed
+	piProgram                        []string // a pi brainer's program words (brain_pi.go), set with its argv
+	agentAsked                       string   // the `--agent` this launch named, "" when it named none
 }
 
 func (b *brainRun) errf(f string, a ...any) { b.a.errf(f, a...) }
@@ -80,8 +81,6 @@ func (b *brainRun) outf(f string, a ...any) { b.a.printf(f, a...) }
 
 // exit is bash's `exit n`: it unwinds to the entry point.
 func (b *brainRun) exit(rc int) { panic(exitNow{rc}) }
-
-func (b *brainRun) env1(k string) string { return b.getenv(k) }
 
 // setenv is `export k=v` in brain: the children that follow inherit it.
 func (b *brainRun) setenv(k, v string) {

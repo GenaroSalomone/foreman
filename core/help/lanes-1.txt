@@ -1,7 +1,7 @@
 LANES (projects.json)
     One entry per lane under `lanes`; the file is read once per process and a
     wrong key or shape loads nothing. Full table, defaults and examples:
-    "Customizing a lane (`projects.json`)" in the README.
+    "Customizing a lane (`projects.json`)" in docs/REFERENCE.md.
 
     identity    space (required), engram, hw_aliases, brain_aliases, hint_aliases
     agent       vendor, model, model_floor, model_pins, account, artifacts,

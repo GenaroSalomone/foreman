@@ -22,11 +22,10 @@ import (
 // its helpers (_HERDR_CLOSE_RESULT, WT_VERDICT, WT_WHY, WT_ARCHIVE, WT_MERGE_EVIDENCE, REAP_ARCHIVE_DIR).
 type doneRun struct {
 	*app
-	x           *doneLaneExtra
-	binDir      string // HW_BIN_DIR
-	agentsBlock bool   // WT_AGENTS_BLOCK: the verdict excused a tracked AGENTS.md that is only next dev's block
-	root        string // _brain_root
-	occ         occupantsReader
+	x        *doneLaneExtra
+	binDir   string // HW_BIN_DIR
+	wtEngine        // the verdict on the task's worktree: the one `hw reap` decides with
+	root     string // _brain_root
 
 	dropDB, force, blocked, keepPreview bool
 	keepFor, keepWhy, verifySkip        string
@@ -36,12 +35,7 @@ type doneRun struct {
 	closeResult    string // _HERDR_CLOSE_RESULT
 	closeReason    string // _HERDR_CLOSE_REASON
 
-	verdict, why, evidence string // WT_VERDICT, WT_WHY, WT_MERGE_EVIDENCE
-	archive                []string
-	archiveDir             string // REAP_ARCHIVE_DIR
-	prsMain                string
-	prsOK                  bool
-	prs                    string
+	archiveDir string // REAP_ARCHIVE_DIR
 }
 
 func (a *app) cmdDone() int {
@@ -63,7 +57,7 @@ func (a *app) cmdDone() int {
 	if d.root == "" {
 		d.root = a.c.brain
 	}
-	d.occ = occupantsReader{h: herdrClient{getenv: a.getenv}, win: windowsPaths(a.getenv)}
+	d.wtEngine = newWtEngine(a, false)
 	args := a.args
 	if len(args) < 2 { // # MUTATION-ANCHOR: 861-G01
 		a.die("usage: hw done <lane> <task> [--drop-db] [--force] [--accept-review <why>] [--keep-preview [<duration>] --why <reason>]")
@@ -214,9 +208,11 @@ func doneCurrentTask(rundir string) string {
 // recordRetro: a `--blocked` close owes no retro. The markers inside markRetroPending cover the rest, but the
 // chaining-lease fallback and the legacyKeep path never write them, so the flag itself is the guard.
 func (d *doneRun) recordRetro(proj, task, rundir string) {
-	if !d.blocked {
-		d.markRetroPending(proj, task, rundir)
+	if d.blocked {
+		return
 	}
+	d.markRetroPending(proj, task, rundir)
+	d.retroBatch(proj, task, rundir)
 }
 
 func (d *doneRun) run(proj, task string) int {
@@ -246,6 +242,12 @@ func (d *doneRun) run(proj, task string) int {
 		a.snapshotDoneReport(rundir)
 	}
 	d.inUseGuard(proj, task, rundir)
+	// what can still refuse the close runs before anything is written: a refusal after the ledger says "closed" (and `reopened` is
+	// gone) leaves a live pane the hook no longer tells the brainer about
+	d.brainLeakAtClose(proj, wt, branch)
+	if d.keepPreview {
+		d.leaseSeconds(d.keepFor)
+	}
 	d.ledgerOwed(proj, task, rundir)
 	d.ledgerReported(proj, task, rundir)
 	if rundir != "" && isFile(doneTaskDir(rundir)+"/reopened") {
@@ -256,7 +258,6 @@ func (d *doneRun) run(proj, task string) int {
 	v0 := doneNow()
 	d.verifyAtClose(d.newestRundir(proj, task), wt, proj, task)
 	d.verifySecs = doneNow() - v0
-	d.brainLeakAtClose(proj, wt, branch)
 	if rundir != "" && endBlockedWait(doneTaskDir(rundir)) {
 		a.info("it had reported BLOCKED and was waiting for a ruling; closing it ends the wait")
 	}
@@ -329,10 +330,7 @@ func (d *doneRun) run(proj, task string) int {
 		a.info(proj + " has no per-worktree database to release")
 	}
 
-	base := a.c.t.get(proj, "base")
-	if base == "" {
-		base = "main"
-	}
+	base := a.c.t.baseOrMain(proj)
 	ahead, aheadRef, aheadNote := int64(0), base, ""
 	if _, rc := doneGit(main, "show-ref", "--verify", "--quiet", "refs/heads/"+branch); rc == 0 {
 		if _, rc := doneGit(main, "show-ref", "--verify", "--quiet", "refs/remotes/origin/"+base); rc == 0 {
@@ -453,11 +451,6 @@ func (d *doneRun) run(proj, task string) int {
 			wtBranch = bashSub(out + "detached\n")
 		}
 	}
-	if lr, ok := doneLockReason(main, wt); ok && strings.HasPrefix(lr, "hw ") { // # MUTATION-ANCHOR: 861-G08
-		if _, rc := doneTool("", nil, "git", "-C", main, "worktree", "unlock", wt); rc == 0 {
-			a.info("unlocked " + doneBasename(wt) + " — its executor is closed")
-		}
-	}
 	d.disposition(main, wt, wtBranch, base)
 	if d.verdict == "safe" || d.verdict == "archivable" { // # MUTATION-ANCHOR: 861-G09
 		if rundir != "" && readableFile(rundir+"/receipt.jsonl") {
@@ -478,11 +471,6 @@ func (d *doneRun) run(proj, task string) int {
 	} else {
 		a.printf("  %s%s DO NOT REMOVE THIS WORKTREE YET%s\n", a.cWarn, "!", a.c0)
 		a.printf("      %s%s%s\n", a.cDim, d.why, a.c0)
-		if d.sheddable() {
-			if shed, ok := d.shed(proj, wt); ok {
-				a.printf("      %sKept, and shed what its install rebuilds: %s%s\n", a.cDim, shed, a.c0)
-			}
-		}
 		switch d.verdict {
 		case "irreplaceable":
 			a.printf("      %sgit status reports this worktree clean and it is not — those paths are%s\n", a.cDim, a.c0)
@@ -739,6 +727,7 @@ func (d *doneRun) cancelLease(rundir string) {
 // NEWEST scheduler (`hw next` writes task N's over task N-1's), so the run's other timers are found by their command line, which
 // carries the run directory. A pid is signalled only while its command line still names chaining-lease-expire.
 func cancelLeaseTimers(rundir string) (cancelled []int) {
+	rundir = strings.TrimSuffix(rundir, "/")
 	if rundir == "" || !isFile(rundir+"/chaining-lease") { // a run that never held a lease has no timer to look for
 		return nil
 	}

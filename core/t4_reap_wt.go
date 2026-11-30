@@ -3,6 +3,10 @@ package main
 // The verdict on a worktree: bin/hw's _wt_disposition and what it asks (_wt_lock_reason, _wt_irreplaceable,
 // _wt_copy_of_main, _wt_branch_merged, _wt_pr_merged, _leased_rundir_for). A verdict that is not `safe` is a reason
 // to KEEP; `safe` is the allowlist and everything that could not be measured is `undetermined`.
+//
+// ONE ENGINE: `hw reap` (its dry run too) and `hw done` embed wtEngine, so the verdict that decides what is deleted
+// is written once. What it reads of the world is `a` (the environment, the lane table, every git/gh/fd call through
+// extRun) and `occ` (who is working in the tree); `sweep` is the one thing the two callers differ in.
 
 import (
 	"os"
@@ -11,20 +15,44 @@ import (
 	"time"
 )
 
-func (r *reapApplyRun) regenerable() string {
+type wtEngine struct {
+	a   *app
+	occ occupantsReader
+	// sweep is `hw reap`, which judges every worktree of a lane: a dirty or unmerged tree of a task that reported is
+	// `closed`, and an old detached tree under the cache is `safe`. `hw done` judges one task's tree and does neither.
+	sweep bool
+
+	// WT_VERDICT, WT_WHY, WT_MERGE_EVIDENCE, WT_ARCHIVE (the entries archived before removal)
+	verdict, why, evidence string
+	archive                []string
+	// WT_AGENTS_BLOCK: the verdict excused a tracked AGENTS.md that is only next dev's block
+	agentsBlock bool
+	// hw's own lock was found with nobody in the tree (disposition): the removal unlocks first
+	deadLock bool
+	// _WT_PRS_MAIN, _WT_PRS_OK, _WT_PRS
+	prsMain string
+	prsOK   bool
+	prs     string
+}
+
+// newWtEngine is the engine of a run of `a`: sweep is hw reap's, not hw done's.
+func newWtEngine(a *app, sweep bool) wtEngine {
+	return wtEngine{a: a, sweep: sweep, occ: occupantsReader{h: herdrClient{getenv: a.getenv}, win: windowsPaths(a.getenv)}}
+}
+
+func (r *wtEngine) regenerable() string {
 	return wtRegenerable + " " + r.a.getenv("HW_WT_REGENERABLE")
 }
 
-func (r *reapApplyRun) set(verdict, why string) { r.verdict, r.why = verdict, why }
+func (r *wtEngine) set(verdict, why string) { r.verdict, r.why = verdict, why }
 
 // disposition is _wt_disposition: it sets verdict, why and the merge evidence.
-func (r *reapApplyRun) disposition(main, wt, branch, base string) {
+func (r *wtEngine) disposition(main, wt, branch, base string) {
 	if base == "" {
 		base = "main"
 	}
 	r.set("", "")
-	r.evidence = ""
-	r.deadLock = false
+	r.evidence, r.archive, r.agentsBlock, r.deadLock = "", nil, false, false
 
 	occ := r.occ.of(wt)
 	if !occ.observed { // # MUTATION-ANCHOR: 865-G07
@@ -52,7 +80,7 @@ func (r *reapApplyRun) disposition(main, wt, branch, base string) {
 		}
 	}
 	if branch == "" || branch == "detached" {
-		if expiredCacheTree(r.a.getenv, wt, time.Now()) {
+		if r.sweep && expiredCacheTree(r.a.getenv, wt, time.Now()) {
 			real, _ := reapApplyPwdP(wt)
 			if held, ok := cwdsHold(real); held || !ok {
 				r.set("detached", cacheTreeInUse(!ok))
@@ -97,41 +125,36 @@ func (r *reapApplyRun) disposition(main, wt, branch, base string) {
 		r.setClosable("unmerged", wt, branch+" has "+n+" commit(s) not in "+base)
 		return
 	}
-	keep := bashSub(r.irreplaceable(wt))
+	keep := r.irreplaceable(wt)
 	// ARCHIVABLE: every kept entry is a task output under a WT_ARCHIVABLE name; an unread one (" (") never is
-	r.archive = ""
-	if keep != "" {
-		other := false
+	r.archive = nil
+	if len(keep) > 0 {
 		var entries []string
-		for _, rel := range reapApplyLines(keep) {
+		other := false
+		for _, rel := range keep {
 			first := rel
 			if i := strings.IndexByte(rel, '/'); i >= 0 {
 				first = rel[:i]
 			}
-			if strings.Contains(rel, " (") {
+			if strings.Contains(rel, " (") || !inNameList(wtArchivable, first) {
 				other = true
 				break
 			}
-			if strings.Contains(" "+wtArchivable+" ", " "+first+" ") {
-				entries = append(entries, rel)
-			} else {
-				other = true
-				break
-			}
+			entries = append(entries, rel)
 		}
 		if !other && len(entries) > 0 { // # MUTATION-ANCHOR: 865-G13
-			r.archive = strings.Join(entries, "\n")
+			r.archive = entries
 			ev := r.evidence
 			if ev == "" {
 				ev = "merged into " + base
 			}
-			r.set("archivable", ev+" and clean; its only ignored content is task output, archived before removal: "+strings.ReplaceAll(r.archive, "\n", " "))
+			r.set("archivable", ev+" and clean; its only ignored content is task output, archived before removal: "+strings.Join(entries, " "))
 			return
 		}
-		r.archive = ""
+		r.archive = nil
 	}
-	if keep != "" {
-		r.set("irreplaceable", "git-ignored and unreproducible: "+strings.ReplaceAll(keep, "\n", " "))
+	if len(keep) > 0 {
+		r.set("irreplaceable", "git-ignored and unreproducible: "+strings.Join(keep, " "))
 		return
 	}
 	if r.evidence != "" {
@@ -142,8 +165,8 @@ func (r *reapApplyRun) disposition(main, wt, branch, base string) {
 }
 
 // setClosable is a dirty or unmerged verdict: it is `closed` (archived, then removed; the branch stays) when the task reported.
-func (r *reapApplyRun) setClosable(verdict, wt, why string) {
-	if closedTaskAt(wt, time.Now()) {
+func (r *wtEngine) setClosable(verdict, wt, why string) {
+	if r.sweep && closedTaskAt(wt, time.Now()) {
 		r.set("closed", closedWhy(why))
 		return
 	}
@@ -151,7 +174,7 @@ func (r *reapApplyRun) setClosable(verdict, wt, why string) {
 }
 
 // lockReason is _wt_lock_reason: the reason a worktree is locked (maybe empty), and whether it is locked at all.
-func (r *reapApplyRun) lockReason(main, wt string) (string, bool) {
+func (r *wtEngine) lockReason(main, wt string) (string, bool) {
 	real, ok := reapApplyPwdP(wt)
 	if !ok {
 		real = wt
@@ -177,24 +200,18 @@ func (r *reapApplyRun) lockReason(main, wt string) (string, bool) {
 	return reason, found
 }
 
-// irreplaceable is _wt_irreplaceable: the ignored top-level entries that are not on the allowlist and hold something.
-func (r *reapApplyRun) irreplaceable(wt string) string {
-	ignored, _, rc := reapApplyGit(wt, "status", "--porcelain", "--ignored")
+// irreplaceable is _wt_irreplaceable: the ignored entries that are not on the allowlist and hold something, one each.
+func (r *wtEngine) irreplaceable(wt string) []string {
+	ignored, _, rc := reapApplyGit(wt, "status", "--porcelain", "-z", "--ignored")
 	if rc != 0 {
-		return "<the ignored-file list could not be read — git status --ignored exited " + itoa(rc) + ">\n"
+		return []string{"<the ignored-file list could not be read — git status --ignored exited " + itoa(rc) + ">"}
 	}
-	var rows []string
-	for _, l := range strings.Split(ignored, "\n") {
-		if strings.HasPrefix(l, "!! ") {
-			rows = append(rows, strings.TrimSuffix(l[3:], "/"))
-		}
-	}
-	var out strings.Builder
+	var keep []string
 	regen := " " + r.regenerable() + " "
-	for _, rel := range reapApplyLines(reapApplySort(strings.Join(rows, "\n")+"\n", "-u")) {
+	for _, rel := range reapApplyLines(reapApplySort(strings.Join(ignoredRels(ignored), "\n")+"\n", "-u")) {
 		skip := false
-		for _, comp := range strings.Fields(strings.ReplaceAll(rel, "/", " ")) {
-			if strings.Contains(regen, " "+comp+" ") {
+		for _, comp := range strings.Split(rel, "/") {
+			if inNameList(regen, comp) {
 				skip = true
 				break
 			}
@@ -212,22 +229,23 @@ func (r *reapApplyRun) irreplaceable(wt string) string {
 		if isDir(entry) {
 			fdOut, frc := reapApplyFd("-H", "-t", "f", ".", entry)
 			if frc != 0 {
-				out.WriteString(rel + " (could not be read — fd exited " + itoa(frc) + ")\n")
+				keep = append(keep, rel+" (could not be read — fd exited "+itoa(frc)+")")
 			} else if bashSub(fdOut) != "" {
-				out.WriteString(rel + "\n")
+				keep = append(keep, rel)
 			}
 		} else if reapApplyExists(entry) {
-			out.WriteString(rel + "\n")
+			keep = append(keep, rel)
 		}
 	}
-	return out.String()
+	return keep
 }
 
 // copyOfMain is _wt_copy_of_main: a copy whose original the main checkout still holds is not unreproducible.
-func (r *reapApplyRun) copyOfMain(wt, rel string) bool {
+func (r *wtEngine) copyOfMain(wt, rel string) bool {
+	t := r.a.c.t
 	lane, main := "", ""
-	for _, c := range r.a.c.t.names {
-		if len(r.ex.copies[c]) == 0 {
+	for _, c := range t.names {
+		if t.get(c, "reap_copies") == "" {
 			continue
 		}
 		m := r.a.c.checkout(c)
@@ -243,35 +261,26 @@ func (r *reapApplyRun) copyOfMain(wt, rel string) bool {
 		return false
 	}
 	matched := false
-	for _, c := range r.ex.copies[lane] {
-		if c == "" {
-			continue
-		}
-		if reapApplyShellMatch(c, rel) {
+	for _, c := range strings.Split(t.get(lane, "reap_copies"), "\n") {
+		if c != "" && shellGlobMatch(c, rel) {
 			matched = true
 			break
 		}
 	}
-	if from := r.ex.copiesFrom[lane]; !matched && from != "" {
+	if from := t.get(lane, "reap_copies_from"); !matched && from != "" {
 		_, pats, _ := r.seedPatterns(main + "/" + from)
 		for _, pat := range pats {
-			if pat == "" {
-				continue
-			}
-			if reapApplyShellMatch(pat, rel) {
+			if pat != "" && shellGlobMatch(pat, rel) {
 				matched = true
 				break
 			}
 		}
 	}
-	if !matched {
-		return false
-	}
-	return isFile(main + "/" + rel)
+	return matched && isFile(main+"/"+rel)
 }
 
 // branchMerged is _wt_branch_merged: ancestry first, then the CONTENT of what the branch contributed, then a merged PR.
-func (r *reapApplyRun) branchMerged(main, branch, base string) bool {
+func (r *wtEngine) branchMerged(main, branch, base string) bool {
 	if base == "" {
 		base = "main"
 	}
@@ -306,18 +315,19 @@ func (r *reapApplyRun) branchMerged(main, branch, base string) bool {
 			paths = append(paths, p)
 		}
 	}
-	if len(paths) > 0 {
-		args := append([]string{"diff", "--quiet", ref, branch, "--"}, paths...)
-		if reapApplyGitRC(main, args...) == 0 { // # MUTATION-ANCHOR: 865-G16
-			r.evidence = "squash-merged: every path it contributed is already identical in " + base
-			return true
-		}
+	identical := len(paths) > 0
+	for i := 0; i < len(paths) && identical; i += 500 { // one argv per 500 paths: a long list is not an E2BIG that reads as unmerged
+		identical = reapApplyGitRC(main, append([]string{"diff", "--quiet", ref, branch, "--"}, paths[i:min(i+500, len(paths))]...)...) == 0
+	}
+	if identical { // # MUTATION-ANCHOR: 865-G16
+		r.evidence = "squash-merged: every path it contributed is already identical in " + base
+		return true
 	}
 	return r.prMerged(main, branch, base)
 }
 
 // prList is _wt_pr_list: every PR of the repository, once per repository.
-func (r *reapApplyRun) prList(main string) bool {
+func (r *wtEngine) prList(main string) bool {
 	if r.prsMain == main {
 		return r.prsOK
 	}
@@ -337,23 +347,23 @@ func (r *reapApplyRun) prList(main string) bool {
 		return false
 	}
 	args := []string{"pr", "list", "--state", "all", "--limit", "1000", "--json", "headRefName,state,headRefOid,baseRefName", "--jq", `.[] | [.headRefName, .state, .headRefOid, .baseRefName] | @tsv`}
-	name := gh
+	call := extCall{Dir: main, Name: gh, Args: args, KeepErr: true, Timeout: 60 * time.Second} // without timeout(1), Go bounds it
 	for _, to := range []string{"timeout", "gtimeout"} {
 		if _, err := lookPath(to); err == nil {
-			name, args = to, append([]string{"60", gh}, args...)
+			call = extCall{Dir: main, Name: to, Args: append([]string{"60", gh}, args...), KeepErr: true}
 			break
 		}
 	}
-	out, _, rc := reapApplyExec(main, "", name, args...)
-	if rc != 0 {
+	res := extRun(call)
+	if res.RC != 0 {
 		return false
 	}
-	r.prs, r.prsOK = bashSub(out), true
+	r.prs, r.prsOK = bashSub(res.Out), true
 	return true
 }
 
 // prMerged is _wt_pr_merged: the branch tip is in the head of a PR merged into the lane's base, and no PR of it is open.
-func (r *reapApplyRun) prMerged(main, branch, base string) bool {
+func (r *wtEngine) prMerged(main, branch, base string) bool {
 	if !r.prList(main) {
 		return false
 	}
@@ -411,7 +421,7 @@ func reapApplyLeaseField(rundir, key string) string { // _lease_field: the first
 }
 
 // leaseState is _lease_state: 0 live, 1 none, 2 expired.
-func (r *reapApplyRun) leaseState(rundir string) int {
+func (r *wtEngine) leaseState(rundir string) int {
 	f, err := os.Open(rundir + "/lease")
 	if err != nil {
 		return 1
@@ -428,7 +438,7 @@ func (r *reapApplyRun) leaseState(rundir string) int {
 }
 
 // leasedRundirFor is _leased_rundir_for: the run of a worktree that holds a live preview lease.
-func (r *reapApplyRun) leasedRundirFor(wt string) (string, bool) {
+func (r *wtEngine) leasedRundirFor(wt string) (string, bool) {
 	if !isDir(wt + "/.hw") {
 		return "", false
 	}

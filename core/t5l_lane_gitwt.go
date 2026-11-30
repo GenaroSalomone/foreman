@@ -13,6 +13,7 @@ func (l *lch) laneBuildGitWorktree() { l.laneGitWorktree(nil, nil) }
 func (l *lch) laneGitWorktree(beforeCut func(main, base string), localConfig func(main, wt string)) {
 	main := l.laneCheckout(l.proj)
 	base := l.taskBase()
+	ref := l.baseRef() // what the worktree is cut from: origin/main, not a local main nobody updates; a commit as given
 	wt := l.laneWtDir(l.proj, l.task)
 	l.wt = wt
 	if main == "" || !laneIsDir(main) { // # MUTATION-ANCHOR: 847-D1-20
@@ -36,7 +37,7 @@ func (l *lch) laneGitWorktree(beforeCut func(main, base string), localConfig fun
 	} else if laneExists(wt) { // # MUTATION-ANCHOR: 847-D1-23
 		l.die(wt + " exists and is not a git worktree — dispatch under another task name, or move it aside. Nothing was created.")
 	} else {
-		created = l.laneWorktreeAdd(main, wt, base)
+		created = l.laneWorktreeAdd(main, wt, ref)
 	}
 	if !laneExists(wt+"/.git") && !(l.readonly && created) {
 		l.die("worktree creation reported success but " + wt + " is not a worktree")
@@ -67,5 +68,5 @@ func (l *lch) laneGitWorktree(beforeCut func(main, base string), localConfig fun
 	l.step("4/4  agent")
 	l.agentStep()
 
-	l.printf("\n  %s%s%s  %s\n  branch %s off %s  ·  no ports, no database\n\n", l.cB, l.label, l.c0, wt, l.branch, base)
+	l.printf("\n  %s%s%s  %s\n  branch %s off %s  ·  no ports, no database\n\n", l.cB, l.label, l.c0, wt, l.branch, ref)
 }

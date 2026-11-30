@@ -133,10 +133,7 @@ func (d *doneRun) branchActedOn(proj, task string) bool {
 	if main == "" || branch == "" {
 		return false
 	}
-	base := a.c.t.get(proj, "base")
-	if base == "" {
-		base = "main"
-	}
+	base := a.c.t.baseOrMain(proj)
 	if _, rc := doneGit(main, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch); rc != 0 {
 		return false
 	}
@@ -376,13 +373,6 @@ func (d *doneRun) keepLease(proj, task, tab string) int {
 	if rc != 0 {
 		panic(exitNow{rc}) // jq … | tail -1 under pipefail, unguarded: a run with no receipt ends hw done there
 	}
-	if agentPane != "" {
-		if !d.closeObject("pane", agentPane, "agent pane "+agentPane+" closed — the executor is released", "agent pane "+agentPane+" is already gone") {
-			return 1
-		}
-	} else {
-		a.warn("no pane receipt for this run, so the agent pane could not be identified; nothing was closed")
-	}
 	until := doneNow() + secs
 	by := a.getenv("HERDR_PANE_ID")
 	if by == "" {
@@ -400,6 +390,13 @@ func (d *doneRun) keepLease(proj, task, tab string) int {
 	if err := os.WriteFile(leaseRun+"/lease", []byte(body), 0o666); err != nil { // # MUTATION-ANCHOR: 861-G21
 		a.err.Write([]byte("hw: line 1: " + leaseRun + "/lease: " + err.Error() + "\n"))
 		panic(exitNow{1})
+	}
+	if agentPane != "" {
+		if !d.closeObject("pane", agentPane, "agent pane "+agentPane+" closed — the executor is released", "agent pane "+agentPane+" is already gone") {
+			return 1 // lease written, so the worktree stays protected while the pane close is retried
+		}
+	} else {
+		a.warn("no pane receipt for this run, so the agent pane could not be identified; nothing was closed")
 	}
 	a.ok("preview LEASED until " + doneFirstKey(leaseRun+"/lease", "until_h") + " — tab " + tab + ", database and ports kept")
 	a.info("why: " + d.keepWhy)

@@ -428,7 +428,10 @@ _WRITES = {
     "find": (lambda a: any(x in ("-delete", "-exec", "-execdir", "-ok", "-okdir", "-fls") or x.startswith("-fprint")
                            for x in a), "-delete, -exec"),
     "rg": (lambda a: any(x.startswith("--pre") for x in a), "--pre"),
-    "sort": (lambda a: _flag(a, "o", ("--output",)), "-o"),
+    "bat": (lambda a: any(x.startswith("--pager") for x in a), "--pager"),  # the pager is a command it runs
+    # `--compress-program` is a command sort runs; long options may be abbreviated down to `--co` (`--compress=`).
+    "sort": (lambda a: _flag(a, "o", ("--output",)) or any(
+        len(x) > 3 and "--compress-program".startswith(x.split("=")[0]) for x in a), "-o, --compress-program"),
     "tree": (lambda a: _flag(a, "o", ("--output",)), "-o"),
     "uniq": (lambda a: len([x for x in a if not x.startswith("-")]) > 1, "a second operand"),  # `uniq in out`
 }

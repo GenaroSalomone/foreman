@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="foreman-source" content="README.md sha256:d17df3b84070b9b023c56e249f39f0f79a2a95697517426b3d71cb2c801c08fa">
+<title>foreman — foreman</title>
+<link rel="canonical" href="https://foremanhq.genarosalomone.workers.dev/docs/readme.html">
+<link rel="icon" href="../favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../site.css">
+</head>
+<body>
+<header class="wrap mast">
+  <a href="../index.html">foreman</a>
+  <nav aria-label="Site">
+    <a class="out" href="../docs.html">Docs</a>
+    <a class="out" href="../faq.html">FAQ</a>
+    <a class="out" href="../changelog.html">Changelog</a>
+    <a class="out" href="https://github.com/GenaroSalomone/foreman">GitHub</a>
+  </nav>
+</header>
+<main id="top" class="wrap page doc">
+<header><h1>foreman</h1><p class="src">From <code>README.md</code> of this release.</p></header>
+<details class="toc"><summary>On this page</summary><ul><li class="h2"><a href="#what-a-prompt-looks-like">What a prompt looks like</a></li><li class="h2"><a href="#features">Features</a></li><li class="h2"><a href="#what-10-promises">What 1.0 promises</a></li><li class="h2"><a href="#requirements">Requirements</a></li><li class="h2"><a href="#quickstart">Quickstart</a></li><li class="h2"><a href="#how-it-works">How it works</a></li><li class="h2"><a href="#everyday-use">Everyday use</a></li><li class="h2"><a href="#learn-more">Learn more</a></li><li class="h2"><a href="#license">License</a></li></ul></details>
+<article>
+<p><strong>Plan with one agent. Build with many. Keep your repository out of the planner's hands.</strong></p>
+<p><a href="https://github.com/GenaroSalomone/foreman/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/GenaroSalomone/foreman/actions/workflows/ci.yml/badge.svg"></a></p>
+<p><strong>Website:</strong> <a href="https://foremanhq.genarosalomone.workers.dev">foremanhq.genarosalomone.workers.dev</a></p>
+<p><img alt="foreman architecture: you talk to a brainer that cannot write to your repository; hw dispatches its briefs to Claude Code and pi executors in their own worktrees, reports come back through done-invoker and ask-invoker, opt-in review pieces and hw done close a task, engram keeps the memory, and merged work leaves through hw train" src="../files/docs/foreman-architecture.png"></p>
+<p>foreman runs coding agents in two roles, on top of <a href="https://herdr.dev">herdr</a>
+(the terminal UI or the desktop app):</p>
+<ul><li>a <strong>brainer</strong>, the planner of one <strong>lane</strong> (a line of work, usually one repository), that reads your code and writes briefs, but cannot touch it;</li><li><strong>executors</strong> that each take one brief, work in a git worktree of their own and report back.</li></ul>
+<p>You talk to the brainer; the results come back to it. Everything lives in your <strong>brain</strong>, a directory outside every repository (<code>~/brain</code>). Not related to Ruby's <code>foreman</code>.</p>
+<h2 id="what-a-prompt-looks-like">What a prompt looks like</h2>
+<p>You type one line to the brainer:</p>
+<pre><code class="language-text">Logging in with a capitalised email returns a 500. Fix it.</code></pre>
+<p>It writes the brief an executor works from, <code>~/brain/myapp/briefs/fix-login.md</code>:</p>
+<pre><code class="language-md">---
+kind: build
+simplest: as ordered
+model: sonnet
+effort: high
+---
+
+## Goal
+Logging in as `Ann@Example.com` works like `ann@example.com`.
+
+## Done when
+- A test that fails on the old code passes on the new.
+
+## Verification
+```
+npm test -- login
+```
+
+## Limits
+- Touch only `src/auth/`.</code></pre>
+<h2 id="features">Features</h2>
+<ul><li><strong>A planner that cannot write.</strong> A guard refuses the brainer's writes to your repository; the installer never writes inside one and never reads a credential.</li><li><strong>One worktree and one branch per task</strong>, outside your checkout; <strong>reports that arrive</strong> in the brainer's session through <code>done-invoker</code>, with no polling.</li><li><strong>One agent plans, another builds.</strong> <code>hw</code>'s flags choose the executor's agent, model and effort; the brief sets its limits and declares the model and effort it expects, and <code>hw</code> refuses a dispatch that does not match. Claude Code, pi and the Antigravity CLI (<code>--agent antigravity</code>, with the limits in <a href="known-limitations.html">KNOWN-LIMITATIONS L4</a>) are the agents foreman runs.</li><li><strong>A review you did not have to ask for</strong>, <strong>cleanup that is safe</strong> (<code>hw reap</code> removes only what is merged and clean), <strong>secrets as Bitwarden items</strong> and <strong>a cockpit</strong> with a card per executor (<a href="reference.html#the-cockpit">REFERENCE.md</a>).</li></ul>
+<h2 id="what-10-promises">What 1.0 promises</h2>
+<p>From 1.0.0 a change that breaks a working setup takes a new major version. That
+covers <code>hw</code>, <code>brain</code>, the invokers, the brief format, the install and the herdr
+app: its cockpit mod, and the <code>hc</code> backend it runs on. Claude Code and pi are the agents the promise is made for
+(<a href="reference.html#what-10-promises">REFERENCE.md</a>).</p>
+<h2 id="requirements">Requirements</h2>
+<ul><li><strong>macOS</strong> (Linux is checked by the test suite only: <a href="known-limitations.html">L1</a>), with <code>git</code> (<code>user.name</code> and <code>user.email</code> set). On macOS git's Command Line Tools also bring the <code>python3</code> foreman uses; on Linux install python3 3.9 or newer. <code>hw-core</code> comes prebuilt with a release; Go 1.22+ is needed only to build from source.</li><li><strong><a href="https://herdr.dev">herdr</a></strong>, running.</li><li><strong>One supported agent of your choice</strong>: <a href="https://claude.com/claude-code">Claude Code</a>, <a href="https://github.com/earendil-works/pi">pi</a> or the Antigravity CLI. foreman needs herdr and git, plus one supported agent of your choice (Claude Code, pi or Antigravity). The brainer runs on Claude Code today; for it, run <code>herdr integration install claude</code> and finish Claude Code's first run (<code>claude --dangerously-skip-permissions</code>, welcome and login, then <code>/exit</code>).</li></ul>
+<p>engram is recommended: without it nothing is saved to memory. <code>install.sh --check</code> lists what is missing. Minimum versions and the optional tools (engram, pi, Bitwarden, review plugins): <a href="reference.html#tools-foreman-works-with">REFERENCE.md</a>, <a href="install.html">INSTALL.md</a>.</p>
+<h2 id="quickstart">Quickstart</h2>
+<p>On macOS, <a href="https://brew.sh">Homebrew</a> installs foreman, and <code>foreman-setup init</code> builds a brain with a <code>demo</code> lane and ends with a dry-run dispatch:</p>
+<pre><code class="language-sh">/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"   # only if `brew --version` fails
+brew install GenaroSalomone/tap/foreman
+foreman-setup init</code></pre>
+<p>On Linux, or to read the installer first, run it from a clone (<code>--check</code> writes nothing and lists what is missing). It creates your brain and a first lane:</p>
+<pre><code class="language-sh">git clone https://github.com/GenaroSalomone/foreman &amp;&amp; cd foreman
+./install.sh --brain ~/brain --check
+./install.sh --brain ~/brain --lane myapp --repo ~/code/myapp
+export PATH="$HOME/.local/bin:$PATH"   # puts hw and brain on your PATH</code></pre>
+<p>Options and upgrading: <a href="install.html">INSTALL.md</a>. The first task, on a toy repository (run <code>herdr</code> once first):</p>
+<pre><code class="language-sh">git init ~/code/toy &amp;&amp; echo "toy: a throwaway repository for trying foreman." &gt; ~/code/toy/README.md
+git -C ~/code/toy add README.md &amp;&amp; git -C ~/code/toy commit -m init
+./install.sh --brain ~/brain --lane demo --repo ~/code/toy
+cp docs/examples/demo/briefs/hello.md ~/brain/demo/briefs/
+brain demo   # opens the brainer: type the next two lines in it with the ! prefix, or ask it to run them
+hw demo hello --brief ~/brain/demo/briefs/hello.md --dry-run   # shows what it would launch, builds nothing
+hw demo hello --brief ~/brain/demo/briefs/hello.md                         # launches it</code></pre>
+<p>An executor opens in a new herdr tab, writes <code>HELLO.md</code>, commits it on branch <code>task/hello</code>, and its report arrives in the brainer's session.</p>
+<p>Step by step: <a href="tutorial.html">TUTORIAL.md</a>.</p>
+<h2 id="how-it-works">How it works</h2>
+<p>The brainer writes a brief; <code>hw</code> creates a worktree and branch outside your checkout, opens a herdr tab and starts the agent.
+The executor commits on its branch, asks with <code>ask-invoker</code> if it needs a decision, and ends with <code>done-invoker</code>, whose report
+reaches the brainer without polling. <code>hw done</code> runs the brief's verification and closes the tab; merging is up to you, and
+<code>hw reap</code> then removes what is left.</p>
+<h2 id="everyday-use">Everyday use</h2>
+<div class="table"><table><thead><tr><th>Command</th><th>What it does</th></tr></thead><tbody><tr><td><code>brain &lt;lane&gt;</code></td><td>Open the lane's brainer.</td></tr><tr><td><code>hw &lt;lane&gt; &lt;task&gt; --brief &lt;path&gt;</code></td><td>Launch an executor. Add <code>--dry-run</code> to see what it would launch (<code>--dry-run=full</code> prints the whole manifest).</td></tr><tr><td><code>hw status</code></td><td>What is running, what reported and what is left over.</td></tr><tr><td><code>hw done &lt;lane&gt; &lt;task&gt;</code></td><td>Run the brief's verification and close the task's tab.</td></tr><tr><td><code>hw reap [&lt;lane&gt;]</code></td><td>List merged worktrees and branches that are safe to remove; <code>--apply</code> removes them.</td></tr><tr><td><code>hw train add|push &lt;lane&gt; …</code></td><td>Merge reported tasks into <code>train-&lt;lane&gt;</code>, run the suite and move <code>main</code> to it.</td></tr></tbody></table></div>
+<p><code>hw help all</code> lists every command and flag, <code>hw help &lt;topic&gt;</code> shows one part; <a href="reference.html">REFERENCE.md</a> has each row in full, the herdr app, the cockpit, the comparison with similar tools and every lane setting.</p>
+<h2 id="learn-more">Learn more</h2>
+<p><a href="tutorial.html"><code>TUTORIAL.md</code></a> (your first task) · <a href="how-to.html"><code>HOW-TO.md</code></a> (one goal per section) · <a href="concepts.html"><code>CONCEPTS.md</code></a> (the words, and why) ·
+<a href="install.html"><code>INSTALL.md</code></a> (install options, engram, secrets) · <a href="reference.html"><code>REFERENCE.md</code></a> (commands, brief fields, herdr app, tools, lane settings) ·
+<a href="brief-template.html"><code>BRIEF-TEMPLATE.md</code></a> · <a href="threat-model.html"><code>THREAT-MODEL.md</code></a> (the guards) ·
+<a href="known-limitations.html"><code>KNOWN-LIMITATIONS.md</code></a> · <a href="../changelog.html"><code>CHANGELOG.md</code></a> · <a href="contributing.html"><code>CONTRIBUTING.md</code></a> · <a href="code_of_conduct.html"><code>CODE_OF_CONDUCT.md</code></a> · <a href="security.html"><code>SECURITY.md</code></a></p>
+<h2 id="license">License</h2>
+<p>MIT. See <a href="../files/LICENSE.txt"><code>LICENSE</code></a>.</p>
+</article>
+</main>
+<footer class="wrap">
+  <span>foreman &middot; not related to Ruby&rsquo;s foreman</span>
+  <nav aria-label="Footer">
+    <a href="../index.html">Home</a> &middot; <a href="../faq.html">FAQ</a> &middot; <a href="../changelog.html">Changelog</a> &middot; <a href="https://github.com/GenaroSalomone/foreman">github.com/GenaroSalomone/foreman</a>
+  </nav>
+</footer>
+
+</body>
+</html>

@@ -234,6 +234,9 @@ func (b *brainRun) launchHC() int {
 		}
 	}
 	replacing := addr != "" && (b.reset || b.resume != "")
+	if addr != "" && !replacing && b.agentAsked != "" && !b.hcOpenIsAsked(addr) {
+		return 1
+	}
 	if replacing {
 		if !b.permissionsResolve() {
 			b.errf("brain: %s\n", b.permissionsErr)
@@ -282,6 +285,30 @@ func (b *brainRun) launchHC() int {
 		return 1
 	}
 	return 0
+}
+
+// hcOpenIsAsked says whether the brainer open at addr runs the agent this launch named with --agent. Focusing it is all an open
+// brainer gets, so a launch that asked for the other agent started nothing: refused, naming the pane (the answer printed
+// "focused … (t5, pi)" for a Claude brainer). A terminal `hc get` cannot read is not known to be the asked one.
+func (b *brainRun) hcOpenIsAsked(addr string) bool {
+	open := "claude"
+	m, ok := b.hcGet(addr)
+	if ok {
+		argv, _ := m["argv"].([]any)
+		if piArgvSession(argv) != "" {
+			open = "pi"
+		}
+	}
+	if ok && open == b.agentAsked {
+		return true
+	}
+	why := "runs " + open
+	if !ok {
+		why = "could not be read, so what it runs is UNKNOWN"
+	}
+	b.errf("brain: %s is the open brainer of %s and %s; --agent %s would not start a second one beside it. Nothing was started.\n", addr, b.proj, why, b.agentAsked)
+	b.errf("brain: `brain %s` focuses it; `brain %s --reset --agent %s` ends it and starts a new conversation on %s.\n", b.proj, b.proj, b.agentAsked, b.agentAsked)
+	return false
 }
 
 // hcFocus is `herdr-app do agent.focus`, tried up to 5 times a second apart: true once the app showed the terminal.
@@ -388,7 +415,11 @@ func (b *brainRun) hcStartBrainer(plan brainerLaunch) (string, int) {
 		argv = append(argv, "HW_COCKPIT_CORE="+id)
 	}
 	argv = append(argv, hcPathWord(b.binDir, b.getenv("PATH")))
-	argv = append(argv, b.kind)
+	if b.kind == "pi" {
+		argv = append(argv, b.piProgram...)
+	} else {
+		argv = append(argv, b.kind)
+	}
 	argv = append(argv, agentArgs[1:]...) // agentArgs[0] is `agent start`'s `--`
 	args := []string{"run", "--bg", "--json", "--no-parent", "--no-notify", "--keep",
 		"--name", b.hcName(), "--cwd", b.dir,

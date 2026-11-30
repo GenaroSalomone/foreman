@@ -10,9 +10,11 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"os/exec"
 	"strings"
+	"time"
 )
 
 // extCall is one run of an outside program as a helper asks for it.
@@ -22,9 +24,10 @@ type extCall struct {
 	Stdin   string
 	Name    string
 	Args    []string
-	Merge   bool // stderr goes into stdout (`2>&1`)
-	KeepErr bool // stderr is kept apart (otherwise it is dropped, `2>/dev/null`)
-	Signal  bool // a killed child's status is 128+signal (bash's) rather than 128+9
+	Merge   bool          // stderr goes into stdout (`2>&1`)
+	KeepErr bool          // stderr is kept apart (otherwise it is dropped, `2>/dev/null`)
+	Signal  bool          // a killed child's status is 128+signal (bash's) rather than 128+9
+	Timeout time.Duration // killed after this long (0: never)
 }
 
 // extResult is what the call site sees of it. RC is already the helper's status (127: it could not be run).
@@ -45,7 +48,15 @@ func extRun(c extCall) extResult {
 
 // extExec runs the program.
 func extExec(c extCall) extResult {
-	cmd := exec.Command(c.Name, c.Args...)
+	var cmd *exec.Cmd
+	if c.Timeout > 0 {
+		ctx, cancel := context.WithTimeout(context.Background(), c.Timeout)
+		defer cancel()
+		cmd = exec.CommandContext(ctx, c.Name, c.Args...)
+		cmd.WaitDelay = 2 * time.Second // a grandchild that holds the pipe does not outlive the bound
+	} else {
+		cmd = exec.Command(c.Name, c.Args...)
+	}
 	if c.Dir != "" {
 		cmd.Dir = c.Dir
 	}

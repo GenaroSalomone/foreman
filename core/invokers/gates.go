@@ -10,7 +10,6 @@ import (
 	"encoding/hex"
 	"fmt"
 	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"unicode"
@@ -64,16 +63,6 @@ func fileField(path, key string) string {
 		}
 	}
 	return trimRightFn(last, posixSpace)
-}
-
-func asciiLower(s string) string {
-	b := []byte(s)
-	for i, c := range b {
-		if c >= 'A' && c <= 'Z' {
-			b[i] = c + 32
-		}
-	}
-	return string(b)
 }
 
 // awkLower is awk's tolower under a UTF-8 locale (macOS awk 20200816 lowers
@@ -457,8 +446,6 @@ func ChecksGate(artifactsRoot string) (note string, err error) {
 	return "\nchecks.md: " + strings.TrimPrefix(parts, ", ") + " (" + file + ")", nil
 }
 
-var _ = filepath.Join
-
 // splitUnescapedPipes splits a checks.md row on its cell separators only: a `\|` (inside a code span too) is cell text, not a
 // column. 2026-11-09: strings.Split on every pipe shifted the verdict column of a row quoting `a \| b`.
 func splitUnescapedPipes(l string) []string {
@@ -516,6 +503,9 @@ func (c *Ctx) pluginVendored(receipt string) func(string) bool {
 var (
 	reviewHeadRe = regexp.MustCompile(`^verdict:[ \t]*(approve|changes-needed)[ \t]+head:[ \t]*([0-9a-fA-F]{7,40})[ \t]*$`)
 	reviewLocRe  = regexp.MustCompile(`[^\s:` + "`" + `]:[0-9]+`)
+	// reviewIDRe is the id a finding row opens with (R1, F3, B-2, T1.2): a letter prefix, a number. A line with a `|` whose first cell is
+	// not one (a prose bullet, a backtick cell, an `[old] … rc=0` line) is not a row, so it is skipped and never read as a malformed one.
+	reviewIDRe = regexp.MustCompile(`^[A-Za-z]{0,6}[-_.#]?[0-9]+([-_.][0-9A-Za-z]+)*$`)
 )
 
 // reviewSeverities are review.md's severities; `follow-up` is a defect that was already there and never blocks.
@@ -578,12 +568,17 @@ func ReviewerGate(artifactsRoot, of, workHead string) (note string, err error) {
 			continue
 		}
 		c := splitUnescapedPipes(strings.TrimPrefix(l, "|"))
+		if !reviewIDRe.MatchString(strings.Trim(strings.TrimSpace(c[0]), "` *")) { // the header row and any prose line
+			// but a skipped line shaped like a blocker row (`x | blocker | file:line`) is a blocker with an odd id, never a skipped one;
+			// a template header, a legend or a `blocker | 0` summary is not shaped like one
+			if len(c) > 2 && strings.Trim(strings.ToLower(strings.TrimSpace(c[1])), "` *") == "blocker" && reviewLocRe.MatchString(c[2]) {
+				return "", die("%s", fmt.Sprintf("line %d of %s ('%s') is a blocker row but its first cell ('%s') is not a finding id (a letter prefix and a number: R1, F3, B-2, T1.2), so it would be skipped and an approve would pass over it. Rename the id. %s", i+2, review, l, strings.TrimSpace(c[0]), how))
+			}
+			continue
+		}
 		sev := ""
 		if len(c) > 1 {
 			sev = strings.Trim(strings.ToLower(strings.TrimSpace(c[1])), "` *")
-		}
-		if sev == "severity" { // the header row
-			continue
 		}
 		rows++
 		switch {

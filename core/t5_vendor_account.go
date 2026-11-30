@@ -72,7 +72,7 @@ func (d *dsp) resolveAccount() {
 		return
 	}
 	if d.agent != "claude" { // # MUTATION-ANCHOR: 844-B93
-		d.accountLine = d.account + "  (" + d.accountSrc + ") — NOT APPLIED: this executor is " + d.agent + ", and only Claude Code reads CLAUDE_CONFIG_DIR. Its account is whatever " + d.agent + " is signed into."
+		d.accountLine = d.account + "  (" + d.accountSrc + ") — NOT APPLIED: this executor is " + d.agent + ", and only Claude Code reads CLAUDE_CONFIG_DIR. Its account is whatever " + d.agent + " is signed into." + agyAccountNote(d.agent)
 		return
 	}
 	out, good := d.vdAccountVerify(d.account)

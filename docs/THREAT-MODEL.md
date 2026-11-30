@@ -1,7 +1,7 @@
 # Threat model
 
 What foreman's guards are built to stop, what they are not, and what the
-harness assumes about the machine it runs on. The limitations register,
+foreman assumes about the machine it runs on. The limitations register,
 [`KNOWN-LIMITATIONS.md`](KNOWN-LIMITATIONS.md), carries the measured detail
 (L2 for the guards).
 
@@ -16,25 +16,28 @@ harness assumes about the machine it runs on. The limitations register,
 - **Not a goal:** containing an agent that works to get around the guards. For a
   hard boundary, see the last section.
 
-## What the harness assumes
+## What foreman assumes
 
 - One operator, one machine, one OS account. Every brainer and executor runs
   as that account, with the agent's permission prompts turned off by default
-  (`--dangerously-skip-permissions` for Claude Code, pi has no permission prompts).
+  (`--dangerously-skip-permissions` for Claude Code and the Antigravity CLI, pi has no permission prompts).
   That is the recommended setting, not a fixed one: `hw --permissions ask`
   leaves the prompts on, and the guards below do not depend on it.
 - The agents are **cooperative but fallible**: they follow instructions, and
   sometimes follow wrong ones. They are not assumed to be adversarial.
 - The operator trusts the content of the product repositories, the briefs, and
-  the agent runtimes (Claude Code, pi, herdr) and what they send
-  to a hook.
+  the agent runtimes (Claude Code, pi, the Antigravity CLI, herdr) and what they send
+  to a hook. An Antigravity CLI executor reaches the same Claude guards through a translator
+  (`setup/guards/agy_hook.py`, a PreToolUse hook on every agy tool) that fails closed: a tool it does not
+  translate or know to be inert, a hook that times out or answers nothing readable, and every MCP server but
+  engram are denied.
 
 ## What the guards stop — a tripwire
 
 | Actor | Guard | Stops |
 |---|---|---|
 | Brainer (Claude Code) | the repo-write hook plus `Edit`/`Write` deny rules | a write or a git mutation inside a protected repository or one of its live worktrees (the ones `guards.json` names), spelled with an absolute or relative path, `~`, `$HOME`, an exported or a shell-local variable, a symlink chain, `..`, `//`, `/./`, a letter-case variant, a glob or a brace expansion, or made after a `cd` into it earlier in the same command; `find -delete`/`-exec` and `fd -x`; a command nested in `sh -c` or `eval` with a literal body |
-| Product executor (Claude Code, pi) | the reverse guard | naming the brain except to read it or run its `bin/` tools; a brainer's `hw` verb, or `channel-send` to any pane but its own brainer's; a brain path in an unpushed commit |
+| Product executor (Claude Code, pi, Antigravity CLI) | the reverse guard | naming the brain except to read it or run its `bin/` tools; a brainer's `hw` verb, or `channel-send` to any pane but its own brainer's; a brain path in an unpushed commit |
 | An executor whose lane's repository is the brain itself | none | — |
 
 **Fail-closed, where it is built to.** The guards refuse on a missing or

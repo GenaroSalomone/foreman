@@ -52,6 +52,8 @@ func headlessAgent(argv string) bool {
 	switch filepath.Base(f[0]) {
 	case "claude", "pi":
 		return has("-p", "--print")
+	case "agy": // the Antigravity CLI: -p, --print and --prompt are one flag (agy --help, 1.5.19)
+		return has("-p", "--print", "--prompt")
 	}
 	return false
 }

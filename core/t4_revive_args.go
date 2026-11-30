@@ -255,6 +255,16 @@ func (a *app) reviveFrameworkArgs(st *reviveRunState, vendor, cmdArgs, rundir st
 			args += add
 		}
 	}
+	// antigravity: the run's plugin (hooks, rules) is still where .agents/plugins.json names it, under this same run dir, so
+	// what the resume cannot carry is the permission mode and the session-only trust of the workdir (agyTrustWords)
+	if vendor == agyVendor {
+		if !reviveHasWord(cmdArgs, "--dangerously-skip-permissions") && st.permissions == "skip" {
+			args += " --dangerously-skip-permissions"
+		}
+		if !strings.Contains(args, "trustedWorkspaces") {
+			args += " " + strings.Join(agyTrustWords(st.cwd), " ")
+		}
+	}
 	if vendor == "claude" {
 		if !reviveHasWord(cmdArgs, "--dangerously-skip-permissions") {
 			if st.permissions == "skip" { // # MUTATION-ANCHOR: 863-G12

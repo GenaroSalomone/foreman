@@ -37,8 +37,7 @@
 # `hw-core channel-send` with the same argv, stdin and environment; the behaviour is core/channel_send*.go. hw-core is HW_CORE (a
 # seam of the suite, never rebuilt), else beside this file, else core/dist/<os>-<arch>/ (setup/build-core builds it). A hw-core
 # not built dies naming setup/build-core --native; one older than core/'s sources is rebuilt (bin/core-rebuild) with a Go
-# toolchain on PATH. HW_IMPL, HW_IMPL_CHANNEL_SEND and the switch file name a bash twin that 0.6.0 removed: bin/impl-retired.sh
-# says so once and Go runs.
+# toolchain on PATH.
 set -euo pipefail
 _cs_src="${BASH_SOURCE[0]}"
 while [ -L "$_cs_src" ]; do
@@ -47,7 +46,6 @@ while [ -L "$_cs_src" ]; do
   case "$_cs_src" in /*) ;; *) _cs_src="$_cs_dir/$_cs_src" ;; esac
 done
 _cs_bin="$(cd -P "$(dirname "$_cs_src")" && pwd)"
-[ ! -r "$_cs_bin/impl-retired.sh" ] || { . "$_cs_bin/impl-retired.sh"; impl_retired_warn channel-send; }
 _cs_core=""
 if [ -n "${HW_CORE:-}" ]; then
   [ ! -x "$HW_CORE" ] || _cs_core="$HW_CORE"

@@ -212,7 +212,7 @@ func (a *app) cmdWorktrees() int {
 			filter = a.c.t.canonProject(arg)
 		}
 	}
-	if a.getenv("HW_CORE_READONLY") != "" { // the shim's shadow mode: a verb that moves nothing, never moves anything
+	if a.getenv("HW_CORE_READONLY") != "" { // read-only: a verb that moves nothing, never moves anything
 		migrate = false
 	}
 	strays, moved := 0, 0

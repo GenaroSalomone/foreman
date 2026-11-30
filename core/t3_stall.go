@@ -174,7 +174,7 @@ func t3ShellKids(tab map[int]t3Proc, pid int) int {
 }
 
 // stallWatchStart starts bin/stall-watch for this turn end; why is what the executor ended its turn waiting on. It does
-// nothing when the watcher is off (HW_STALL_MIN=0), the run is a shadow one, or the tool is not there.
+// nothing when the watcher is off (HW_STALL_MIN=0), the run is read-only (HW_CORE_READONLY), or the tool is not there.
 func (t *t3) stallWatchStart(stateDir string, turns int64, why string) {
 	if t.getenv("HW_STALL_MIN") == "0" {
 		return

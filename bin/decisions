@@ -107,6 +107,7 @@ import datetime
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 import tempfile
@@ -585,6 +586,7 @@ def split(path, strict=False, with_pointer_anchor=False):
     entry_now = None
     in_pointer = False
     fence = None
+    fence_at = None
     for n, line in enumerate(lines, 1):
         fm = FENCE_RE.match(line)
         if fence is not None:
@@ -593,7 +595,7 @@ def split(path, strict=False, with_pointer_anchor=False):
             if fm and fm.group(1)[0] == fence[0] and len(fm.group(1)) >= len(fence):
                 fence = None
         elif fm:
-            fence = fm.group(1)
+            fence, fence_at = fm.group(1), (n, line)
         if fence is None and H2_RE.match(line): # MUTATION-ANCHOR: 100-M11
             m = ENTRY_RE.match(line)
             key = entry_key(m) if m else None
@@ -642,6 +644,9 @@ def split(path, strict=False, with_pointer_anchor=False):
         # written.
         die("%s: unterminated `%s` fence — refusing to guess where it ends"
             % (os.path.relpath(path, ROOT), fence))
+    if fence is not None:
+        # Everything after it was read as body text: name it, so `check` exits 2 instead of counting a short file.
+        unknown.append(fence_at)
     result = (preamble, entries, unknown,
               carried_from_region(region, project_of(path)))
     return result + (pointer_followers,) if with_pointer_anchor else result
@@ -839,6 +844,8 @@ def stage(path, text):
             fh.write(text)
             fh.flush()
             os.fsync(fh.fileno())
+        if os.path.exists(path):  # mkstemp makes 0600; os.replace would hand that to the target
+            os.chmod(tmp, stat.S_IMODE(os.stat(path).st_mode))
         with open(tmp, encoding="utf-8") as fh:
             if fh.read() != text:
                 raise IOError("staged bytes differ from what was rendered")
@@ -851,6 +858,18 @@ def stage(path, text):
     return tmp
 
 
+def known_ids(project):
+    """-> every engram id carried by an entry of this project, live or archived."""
+    known = set()
+    for src in [live_path(project)] + archive_files(project):
+        _p, ents, _u, _c = split(src)
+        for e in ents:
+            i = entry_id(e[2])
+            if i:
+                known.add(i)
+    return known
+
+
 def cmd_check(argv):
     over, broken, strays, pending, nameless, unread = [], [], [], [], [], []
     for project in PROJECTS:
@@ -860,9 +879,10 @@ def cmd_check(argv):
         _, entries, unknown, _carried = split(path)
         ordered = in_order(path, entries)
         pairs, bad, unresolved = superseded_pairs(ordered)
-        bad = bad + ["  %s: Reverses #%s, which is in no live entry — check the archives, "
-                     "and if it is nowhere the id is a typo" % (h[3:][:44], t)
-                     for t, h in unresolved]
+        known = known_ids(project) if unresolved else ()
+        bad = bad + ["  %s: Reverses #%s, and no entry of this project — live or archived — carries "
+                     "that id: the id is a typo" % (h[3:][:44], t)
+                     for t, h in unresolved if t not in known]
         if pairs:
             pending.append((project, pairs))
         skipped = unreadable_reverses(ordered)
@@ -1221,7 +1241,7 @@ def cmd_archive(argv):
             while n >= 1:
                 cut = len(ordered) - n
                 keep, move = ordered[cut:], ordered[:cut]
-                text = render(preamble, keep, pointer_block(project) if move else ())
+                text = render(preamble, keep, list(pointer_block(project)) + list(carried) if move else ())
                 if line_count(text) <= WARN_LINES:
                     break
                 n -= 1
@@ -1729,13 +1749,7 @@ def cmd_supersede(argv):
     # so the command remains safe to re-run. Splitting the two is the whole
     # point: before this, both were silence, and a typo read as success.
     if unresolved:
-        known = set()
-        for src in [path] + archive_files(project):
-            _p, ents, _u, _c = split(src)
-            for e in ents:
-                i = entry_id(e[2])
-                if i:
-                    known.add(i)
+        known = known_ids(project)
         nowhere = [(t, h) for t, h in unresolved if t not in known]
         if nowhere:
             problems += ["  %s: Reverses #%s, and no entry of this project — live "
@@ -1911,4 +1925,8 @@ def main():
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except Exception as e:  # exit 1 means "over budget" to `hw status`: a crash is 4
+        print("decisions: internal error: %s: %s" % (type(e).__name__, e), file=sys.stderr)
+        raise SystemExit(4)

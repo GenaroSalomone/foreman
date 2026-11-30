@@ -15,7 +15,7 @@ the builder's. Judge the bytes at `{{head}}`; change nothing and post nothing to
 ## What you review
 
 - Branch head: `{{head}}` (check `git rev-parse HEAD` in your worktree: it must print exactly that, or close `--blocked`).
-- Range: `{{base}}..{{head}}` — {{code_lines}} code-only line(s), tier **{{tier}}**. `hw review-range` prints an empty range
+- Range: `{{base}}..{{head}}` — {{code_lines}} code-only line(s), review tier **{{tier}}**. `hw review-range` prints an empty range
   here, because this worktree is cut at the reviewed SHA: use the range above.
 - Intent: the build's brief, {{build_brief}}. Read it for what was asked, never for what was done.
 - The builder's `checks.md`, PR body and test results are **claims, not evidence**. Re-derive what you rely on: run the

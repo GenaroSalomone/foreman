@@ -1,8 +1,13 @@
 FLAGS
     --brief <path>     the file the executor is given. Without it, it gets a tab
                        and nothing to do.
-    --agent <vendor>   claude | pi. Defaults per lane; see above.
+    --dry-run=full     the dry run (--dry-run) printing the whole manifest, not the
+                       short form. Creates nothing either way.
+    --agent <name>     claude | pi | antigravity. Defaults per lane; see above.
+                       antigravity runs on the herdr app only.
     --model <m>        claude: an alias (opus, sonnet, haiku, fable) or claude-*.
+                       antigravity: a gemini-* slug of `agy models` (default
+                       gemini-3.8-flash-low); the slug's suffix is its level.
     --model-why <s>    name the OPEN DECISION this task has to work out. The
                        manifest suggests sonnet by default and opus only where
                        one is declared, and prints the model beside the
@@ -10,7 +15,7 @@ FLAGS
                        enter. It never changes the model. Opus or fable on
                        explore, audit or design with no decision named is
                        refused (review is exempt; a model hw cannot rank is
-                       not top tier): the axis is UNCERTAINTY, not importance,
+                       not top model tier): the axis is UNCERTAINTY, not importance,
                        and `kind: audit` alone does not buy opus. The same
                        declaration lives in a brief as `decision: <what is
                        undecided>`; this flag wins over it.
@@ -18,9 +23,10 @@ FLAGS
                        Same as `requested_by:` in a brief, and wins over it.
                        Required or warned per lane (projects.json).
     --effort <e>       how hard the vendor should think, in that vendor's own
-                       form: claude --effort, pi --thinking. Levels:
-                       low|medium|high|xhigh|max, plus off|minimal for pi
-                       (with none given pi sets low, and off for explore).
+                       form: claude and antigravity --effort, pi --thinking.
+                       Levels: low|medium|high|xhigh|max, plus off|minimal for
+                       pi (with none given pi sets low, and off for explore;
+                       antigravity sets high, or its --model slug's level).
                        A level travels only here, in the same words on every
                        vendor: a `:<level>` written inside a model id is
                        refused, naming the --effort to use instead.
@@ -29,5 +35,5 @@ FLAGS
                        none (CLAUDE_CODE_SUBAGENT_MODEL). Lane default:
                        `subagent_model` in projects.json, `inherit` when absent.
                        An agent that pins its own `model:` keeps it. Claude
-                       Code only: pi is NOT APPLIED. A live
+                       Code only: pi and antigravity are NOT APPLIED. A live
                        pane keeps the one it launched with.

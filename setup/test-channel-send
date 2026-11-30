@@ -353,7 +353,10 @@ MOCK
 # UNKNOWN MUST COST THE CALLER NOTHING IT DID NOT ALREADY PAY. With the screen
 # reader failing, the cross-check cannot be made — and a fix that shortened a
 # wait on no evidence would be a new instance of the bug it fixes.
-gate_out="$(gate_run 'exit 1' 3000)"
+# The budget is 8 s, not 3: its deadline is whole seconds, so a first slice that a loaded machine delays by 2-3 s spends it before the
+# cross-check runs, and channel-send then (correctly) times out with no "cross-check:" line. Measured by delaying the first slice 3 s:
+# budget 3000 -> "still working after 3s" and no cross-check; budget 8000 -> the cross-check line (the cold gate of 90b99c71b, load > 40).
+gate_out="$(gate_run 'exit 1' 8000)"
 case "$gate_out" in
   *"still working after"*) pass "channel-send: an unavailable cross-check falls back to the ordinary timeout message" ;;
   *) printf 'not ok - channel-send: unknown did not fall back to a plain timeout: %s\n' "$gate_out" >&2; exit 1 ;;

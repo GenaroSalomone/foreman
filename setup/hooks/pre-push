@@ -58,32 +58,38 @@ PUSHED_REFS="$(cat)"
   echo "pre-push: setup/hooks/attribution-pattern.sh did not define ATTRIBUTION_PATTERN — refusing to guess what counts as AI attribution." >&2
   exit 1
 }
-command -v attribution_offending_lines >/dev/null 2>&1 || {
-  echo "pre-push: setup/hooks/attribution-pattern.sh did not define attribution_offending_lines — refusing rather than reporting an offense it cannot name." >&2
+# ONE HOOK, EVERY WORKTREE'S LIB (setup/tests/771): the lib sourced above is the PUSHING worktree's, and one cut before attribution_offenders_in or attribution_rebuild_recipe existed
+# does not define them. The functions then come from beside the hook itself (its own vintage), never from a copy kept here.
+if ! { command -v attribution_offenders_in && command -v attribution_rebuild_recipe; } >/dev/null 2>&1; then
+  _ap_self="${BASH_SOURCE[0]}"
+  while [ -L "$_ap_self" ]; do
+    _ap_dir="$(cd -P "$(dirname "$_ap_self")" && pwd)" || break
+    _ap_self="$(readlink "$_ap_self")" || break
+    case "$_ap_self" in /*) ;; *) _ap_self="$_ap_dir/$_ap_self" ;; esac
+  done
+  [ ! -f "$(dirname "$_ap_self")/attribution-pattern.sh" ] || . "$(dirname "$_ap_self")/attribution-pattern.sh"
+fi
+{ command -v attribution_offenders_in && command -v attribution_rebuild_recipe; } >/dev/null 2>&1 || {
+  echo "pre-push: setup/hooks/attribution-pattern.sh did not define attribution_offenders_in or attribution_rebuild_recipe — refusing rather than reporting an offense it cannot name." >&2
   exit 1
 }
 attribution_offenders=""
 while read -r _ap_local_ref _ap_local_sha _ap_remote_ref _ap_remote_sha; do
   [ -n "${_ap_local_ref:-}" ] || continue
   [ "${_ap_local_sha:-}" != "0000000000000000000000000000000000000000" ] || continue
-  _ap_new="$(git rev-list "$_ap_local_sha" --not --remotes="$1" 2>/dev/null || true)"
+  # a rev-list that FAILS (a parent object missing) lists nothing, and nothing to check reads as clean: refuse, never skip
+  _ap_new="$(git rev-list "$_ap_local_sha" --not --remotes="$1" 2>/dev/null)" || {
+    echo "pre-push: git rev-list could not list the commits $_ap_local_ref would publish (an object missing?), so their messages were not checked for AI attribution — refusing." >&2
+    exit 1
+  }
   [ -n "$_ap_new" ] || continue
-  while read -r _ap_c; do
-    [ -n "$_ap_c" ] || continue
-    # `%B` is the message EXACTLY as stored — no indentation of its own, unlike
-    # a bare `git log`, which indents the body by four spaces. With the pattern
-    # now anchored at column 0 that distinction decides the verdict, so the
-    # format specifier here is load-bearing and not a stylistic choice.
-    _ap_lines="$(git log -1 --format='%B' "$_ap_c" 2>/dev/null \
-                 | attribution_offending_lines '        ')"
-    if [ -n "$_ap_lines" ]; then
-      attribution_offenders="$attribution_offenders
-    $_ap_c  $(git log -1 --format='%s' "$_ap_c" 2>/dev/null)
-$_ap_lines"
-    fi
-  done <<EOF
+  # the loop over the new commits is attribution_offenders_in (attribution-pattern.sh), shared with setup/merge-task
+  _ap_found="$(attribution_offenders_in <<EOF
 $_ap_new
 EOF
+)"
+  [ -z "$_ap_found" ] || attribution_offenders="$attribution_offenders
+$_ap_found"
 done <<EOF
 $PUSHED_REFS
 EOF
@@ -97,7 +103,7 @@ if [ -n "$attribution_offenders" ]; then
     echo
     echo "The rule is: conventional commits, no Co-Authored-By, no AI attribution."
     echo "Rebuild the messages, preserving the trees so a cached verdict still applies:"
-    echo "  git log --format=%B -1 <sha> | rg -v '^Co-Authored-By:' | git commit-tree <sha>^{tree} -p <parent>"
+    attribution_rebuild_recipe
     echo "If you are certain: git push --no-verify"
   } >&2
   exit 1
@@ -230,14 +236,11 @@ EOF
   return 1
 }
 
-# verdict_impl_is_current <file> → 0 when <file> measured the implementation this push is under (`impl=` from
-# HW_IMPL, go by default; a file with no `impl=` line is a go one — setup/verify-for-push writes the line).
-# The suite under the bash rollback is not the Go suite: neither verdict opens a push for the other.
+# verdict_impl_is_current <file> → 0 when <file> measured Go (`impl=go`; a file with no `impl=` line is a go one —
+# setup/verify-for-push writes the line). A verdict of another implementation opens no push.
 verdict_impl_is_current() {
-  local want=go v
-  [ "${HW_IMPL:-go}" != bash ] || want=bash
-  v="$(grep -m1 '^impl=' "$1" 2>/dev/null || true)"; v="${v#impl=}"
-  [ "${v:-go}" = "$want" ]
+  local v; v="$(grep -m1 '^impl=' "$1" 2>/dev/null || true)"; v="${v#impl=}"
+  [ "${v:-go}" = go ]
 }
 # full_verdict <file> <tree> → 0 when <file> is a FULL verdict for <tree>: it
 # names the tree, and it does not say `gate=fast`. A fast verdict lives at
@@ -256,7 +259,7 @@ full_verdict() {
 }
 
 # fast_verdict <file> <tree> → 0 when <file> is a FAST-GATE verdict for <tree>: it names the tree and says `gate=fast`, and measured the
-# implementation this push is under (`impl=` from HW_IMPL, go by default: setup/test-hw writes it). It is another file name than a full
+# implementation `impl=go` (setup/test-hw writes it). It is another file name than a full
 # verdict (`<tree>.fast`), so the two readers cannot be confused. Held by setup/tests/250 (the gate) and 1125 (the implementation).
 fast_verdict() {
   verdict_impl_is_current "$1" || return 1  # MUTATION-ANCHOR: 1125-M04

@@ -142,20 +142,6 @@ func doneDirname(p string) string {
 	return d
 }
 
-// donePhysical is `cd "$d" && pwd -P`.
-func donePhysical(d string) (string, bool) {
-	if !isDir(d) {
-		return "", false
-	}
-	cmd := exec.Command("pwd", "-P")
-	cmd.Dir = d
-	out, err := cmd.Output()
-	if err != nil {
-		return "", false
-	}
-	return bashSub(string(out)), true
-}
-
 // doneFirstKey is `sed -n "s/^key=//p" file | head -1`.
 func doneFirstKey(path, key string) string {
 	b, err := os.ReadFile(path)
@@ -187,7 +173,7 @@ type doneLaneExtra struct {
 }
 
 // doneLoadExtras reads, from the table already loaded and checked, the fields `hw done` asks lane_get for that
-// lanes.go does not keep: repoless, suite_lock, brain_guard, reap.copies / copies_from, and the operator.
+// lanes.go does not keep: repoless, suite_lock, brain_guard, and the operator.
 func doneLoadExtras(file string) *doneLaneExtra {
 	x := &doneLaneExtra{operator: "the operator", f: map[string]map[string]string{}}
 	data, err := os.ReadFile(file)
@@ -216,10 +202,6 @@ func doneLoadExtras(file string) *doneLaneExtra {
 		f["brain_guard"] = "1"
 		if g := field(v, "brain_guard"); g != nil && g.kind == vBool && !g.b {
 			f["brain_guard"] = "0"
-		}
-		if r := field(v, "reap"); r != nil {
-			f["reap_copies"] = joinStrs(field(r, "copies"), "\n")
-			f["reap_copies_from"] = orDefault(field(r, "copies_from"), "")
 		}
 		x.f[m.k] = f
 	}

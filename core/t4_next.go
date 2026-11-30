@@ -19,7 +19,7 @@ import (
 
 // nextState is cmd_next's locals, and the globals its helpers set.
 type nextState struct {
-	pane, brief, text, waitMS, nextRun string
+	pane, brief, text, waitMS string
 	force, dry, allowStale                      bool
 
 	info, cwd, vendor, status string
@@ -46,7 +46,7 @@ func (a *app) cmdNext() int {
 		s.pane, args = args[0], args[1:]
 	}
 	if s.pane == "" {
-		a.die("usage: hw next <executor-pane> [--run <revived-run-id>] [--force] [--dry-run] \"<next task>\" | --brief <path>  (flags may appear before or after the task text). Exit 0 means DELIVERED and the counter advanced; every refusal — a gate that would not open, an unknown pane, a task that has not reported — exits 1 and moves nothing.")
+		a.die("usage: hw next <executor-pane> [--force] [--dry-run] \"<next task>\" | --brief <path>  (flags may appear before or after the task text). Exit 0 means DELIVERED and the counter advanced; every refusal — a gate that would not open, an unknown pane, a task that has not reported — exits 1 and moves nothing.")
 	}
 	if why := mux.OutsideAppRefusal(a.getenv, s.pane); why != "" {
 		a.die(why)
@@ -82,8 +82,6 @@ loop:
 		case w == "--sdd":
 			needVal()
 			a.warn(sddRemoved("hw next --sdd"))
-		case w == "--run":
-			s.nextRun = needVal()
 		case w == "--allow-stale-hooks":
 			s.allowStale = true
 			args = args[1:]
@@ -147,29 +145,6 @@ loop:
 	}
 	s.rundir = rundir
 
-	// A REVIVED RUN THAT REPORTED CAN BE RE-TASKED, and only a revived one (`hw revive` marks it reopened).
-	if s.nextRun != "" {
-		if strings.Contains(s.nextRun, "/") || strings.HasPrefix(s.nextRun, ".") {
-			a.die("--run takes a run id (a directory name under .hw/), not a path: " + s.nextRun)
-		}
-		hw := nextDirname(s.rundir)
-		if !isDir(hw + "/" + s.nextRun) {
-			a.die("no run '" + s.nextRun + "' beside " + nextBasename(s.rundir) + " under " + hw + ". NOTHING was sent.")
-		}
-		s.rundir = hw + "/" + s.nextRun
-		lease := nextLeaseEligibility(s.rundir, nextCurrentTask(s.rundir))
-		if isFile(nextDoneMarker(s.rundir)) && !isFile(nextReopenedMarker(s.rundir)) && lease != "live" { // # MUTATION-ANCHOR: 862-G05
-			proj, rc := a.nextRunEnv(s.rundir, "HW_PROJECT", false)
-			if rc != 0 {
-				proj = "<lane>"
-			}
-			task, rc2 := a.nextRunEnv(s.rundir, "HW_TASK", false)
-			if rc2 != 0 {
-				task = "<task>"
-			}
-			a.die("run " + s.nextRun + " of " + s.pane + " reported and was not revived (no reopened marker), so `hw next --run` has no authority to re-task it. NOTHING was sent and the counter did NOT move. Revive it first: hw revive " + bashSub(proj) + " " + bashSub(task) + " --run " + s.nextRun + " — then re-run this. A run still on its chaining lease needs no --run.")
-		}
-	}
 	a.nextRoundGate(s.brief, s.rundir)
 	s.reopenedMarker = nextReopenedMarker(s.rundir)
 	if isFile(s.reopenedMarker) && isFile(nextDoneMarker(s.rundir)) {

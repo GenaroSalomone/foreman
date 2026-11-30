@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"hwcore/internal/mux"
 )
 
 // ── the dry run ─────────────────────────────────────────────────────────────
@@ -74,19 +76,17 @@ func (a *app) nextDeliver(s *nextState, nextSeq string) int {
 	if s.reopened {
 		seconds = ""
 	}
-	lock := ""
-	release := func() {
-		if lock != "" {
-			os.Remove(lock)
-			lock = ""
-		}
+	// Always under the run's lock (the invokers' own spelling of it): two `hw next`, or one and a `--retask`, cannot both claim task N+1.
+	lock, ok := a.nextLockTake(s.rundir)
+	if !ok {
+		a.die("could not acquire the run/task lock before delivering the next task")
+	}
+	release := func() { nextLockRelease(lock) }
+	if cur := mkTaskSeq(s.rundir); cur != s.seq {
+		release()
+		a.die("task " + cur + " was claimed on this run while this call waited (the counter was " + s.seq + "). NOTHING was sent; read the pane and re-run if it still needs this task.")
 	}
 	if seconds != "" {
-		l, ok := a.nextLockTake(s.rundir)
-		if !ok {
-			a.die("could not acquire the run/task lock before consuming its chaining lease")
-		}
-		lock = l
 		if st := nextLeaseEligibility(s.rundir, s.seq); st != "live" {
 			release()
 			a.die(nextLeaseIneligible(st, s.seq, s.rundir))
@@ -101,13 +101,20 @@ func (a *app) nextDeliver(s *nextState, nextSeq string) int {
 	cmd := exec.Command(bin+"/channel-send", s.route, s.target, s.endpoint, msg)
 	cmd.Stderr = a.err
 	sendRC := exitStatus(cmd.Run()) // stdout to /dev/null, as bash sends it
-	if sendRC != 0 {
+	delivered, uncertain := mux.DeliveredRC(s.route, sendRC)
+	switch {
+	case uncertain:
+		a.warn("delivery to " + s.pane + " is UNCERTAIN (channel-send exit 5): the task may already be in its session, so it is counted as dispatched. Do NOT send it again — read the pane first: herdr agent read " + s.pane + " --source recent-unwrapped")
+	case delivered && sendRC != 0:
+		a.warn("delivery to " + s.pane + " reached its session but its turn failed (channel-send exit " + itoa(sendRC) + "): the executor HAS the task, so it is counted as dispatched. Do not send it again.")
+	}
+	if !delivered && !uncertain {
 		os.Remove(tdir) // rmdir: only an empty directory goes
 		release()
 		a.die("delivery to " + s.pane + " failed via " + s.route + " (exit " + itoa(sendRC) + "). The task counter was NOT advanced, so the executor is still on task " + s.seq + " and its next done-invoker still refers to the task it actually ran. The pane is untouched and still usable — a failed delivery is not a reason to close an executor; fix the transport and retry.")
 	}
 
-	if lock != "" {
+	if seconds != "" {
 		by := a.nextEnvOr("HERDR_PANE_ID", "unknown")
 		f, err := os.OpenFile(s.rundir+"/chaining-lease", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o666)
 		if err == nil {

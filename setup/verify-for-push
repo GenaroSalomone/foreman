@@ -39,15 +39,12 @@ cd "$ROOT"
 # write could see a file that exists but is momentarily empty — passing the
 # existence half of the check on content that was never actually verified.
 # `mv` within the same directory is atomic on every filesystem this runs on.
-# A VERDICT NAMES THE IMPLEMENTATION IT MEASURED (`impl=go|bash`, from HW_IMPL, go by default: shadow and anything
-# else is the Go default too). The suite is not the same suite under the bash rollback, so a verdict of one is
-# never read for the other (pre-push, release/cut, the incremental record, the has_verdict check below). A file
-# with no `impl=` line is a `go` one: every verdict before this ran with Go as the default.
-verdict_impl() { if [ "${HW_IMPL:-go}" = bash ]; then echo bash; else echo go; fi; }
-# verdict_impl_is_current <file> → 0 when <file> measured the implementation this run is under
+# A VERDICT NAMES THE IMPLEMENTATION IT MEASURED (`impl=go`: the bash rollback is gone). A file with no `impl=` line is
+# a `go` one: every verdict before this ran with Go as the default. A verdict of another implementation is not read.
+# verdict_impl_is_current <file> → 0 when <file> measured Go
 verdict_impl_is_current() {
   local v; v="$(grep -m1 '^impl=' "$1" 2>/dev/null || true)"; v="${v#impl=}"
-  [ "${v:-go}" = "$(verdict_impl)" ]
+  [ "${v:-go}" = go ]
 }
 # write_verdict <commit> <tree> <elapsed-seconds> <headline> [<base_tree> <jobs_rerun> <chain_depth> <platform> <cold>]
 # — the three after the headline make it an incremental verdict, `chain_depth` hops off a recorded real full run
@@ -70,7 +67,7 @@ write_verdict() {
     echo "elapsed_seconds=$elapsed"
     echo "headline=$headline"
     echo "host=$(hostname)"
-    echo "impl=$(verdict_impl)"
+    echo "impl=go"
     [ -z "$platform" ] || echo "platform=$platform"
     [ -z "$cold" ] || echo "cold=$cold"
     if [ -n "$base_tree" ]; then
@@ -196,6 +193,28 @@ tree="$(git rev-parse HEAD^{tree})"
 cache_dir="$(git rev-parse --git-common-dir)/hw-push-verified"
 mkdir -p "$cache_dir"
 cache_file="$cache_dir/$tree"
+
+# THE EXPORT CHECK IS PART OF THE PUSH GATE, ASKED FIRST (~4 s), before the verdict lookup so a tree cached earlier is judged too. It is the
+# one that judges changelog fragments; pre-commit asks it, a commit that skips the hook does not (setup/tests/1418). It judges THE TREE THE
+# VERDICT IS CACHED FOR, extracted from git, never the working tree: a bad fragment committed and fixed only on disk would pass and cache the
+# bad tree. No export in that tree, nothing to ask.
+if git cat-file -e "$tree:setup/export/check" 2>/dev/null && git cat-file -e "$tree:setup/export/manifest" 2>/dev/null; then
+  export_dir="$(mktemp -d "${TMPDIR:-/tmp}/verify-for-push-export.XXXXXX")"
+  mkdir "$export_dir/tree"
+  git archive "$tree" | tar -x -C "$export_dir/tree"
+  git ls-tree -r --name-only "$tree" > "$export_dir/tracked"
+  export_rc=0
+  export_out="$(python3 "$export_dir/tree/setup/export/check" --root "$export_dir/tree" --tracked "$export_dir/tracked" 2>&1)" || export_rc=$?  # MUTATION-ANCHOR: 1418-M01
+  rm -rf "$export_dir"
+  if [ "$export_rc" -ne 0 ]; then
+    {
+      echo "verify-for-push: setup/export/check refused this tree (exit $export_rc), so it is not verified and the push would be refused:"
+      printf '%s\n' "$export_out" | sed 's/^/    /'
+      echo "Fix it, commit, and ask again; to see it cheaply:  python3 setup/export/check   (about 2 s, judges the working tree)"
+    } >&2
+    exit 1
+  fi
+fi
 
 # A TREE THAT ALREADY HAS ITS FULL VERDICT IS NOT MEASURED AGAIN. The verdict
 # names the exact tree and its bytes are all the suite reads, so a second run

@@ -25,36 +25,6 @@ func (l *lch) laneCheckout(proj string) string { return l.c.checkout(proj) }
 // laneWtDir is `_lane_wt_dir <lane> <task>`.
 func (l *lch) laneWtDir(proj, task string) string { return l.c.lanePath(proj, "worktree", task) }
 
-// laneBranch is `_lane_branch <lane> <task>`.
-func (l *lch) laneBranch(proj, task string) string {
-	if !l.c.t.known(proj) {
-		return "task/" + task
-	}
-	return l.c.lanePath(proj, "branch", task)
-}
-
-// laneBaseRefPrefixOf is `_lane_base_ref_prefix <lane>` (for the dispatch's own project: d.laneBaseRefPrefix()).
-func (l *lch) laneBaseRefPrefixOf(proj string) string {
-	if !l.c.t.known(proj) {
-		return "origin/"
-	}
-	return l.c.t.get(proj, "base_ref_prefix")
-}
-
-// laneBaseOf is `_lane_base <lane>`.
-func (l *lch) laneBaseOf(proj string) string { return l.c.t.get(proj, "base") }
-
-// laneAgentsRef is `_lane_agents_ref <lane>`.
-func (l *lch) laneAgentsRef(proj string) string {
-	return l.laneBaseRefPrefixOf(proj) + l.laneBaseOf(proj)
-}
-
-// laneMainCheckout is `_lane_main_checkout`.
-func (l *lch) laneMainCheckout(proj string) string { return l.c.checkout(proj) }
-
-// laneIsProductRepo is `_lane_is_product_repo`.
-func (l *lch) laneIsProductRepo(proj string) bool { return l.c.t.get(proj, "product_repo") == "1" }
-
 // laneBuildHook is `lane_build_hook <lane>`: the file that builds the lane's worktree, or "".
 func (l *lch) laneBuildHook(proj string) string {
 	b := l.c.t.get(proj, "build")
@@ -120,29 +90,64 @@ func (l *lch) laneHead(wt string) string {
 	return trimNL(out)
 }
 
-// laneWorktreeAdd is the `git worktree add` block both plain lanes carry: the branch is used if it already
-// exists (and the rollback then leaves it alone), created off base otherwise. It reports whether it added one.
+// laneWorktreeAdd is the `git worktree add` block both plain lanes carry: `base` is the ref to cut from (prefix included).
+// A branch that does not exist is created off it. One that does is cut again at base when it holds nothing base lacks
+// (its tip is an ancestor of base, so nothing is lost: it is a leftover of an earlier task of the same name), and
+// otherwise used as it is (REUSED, and the rollback then leaves it alone). It reports whether it added one.
 func (l *lch) laneWorktreeAdd(main, wt, base string) (added bool) {
 	_, rc := l.sh(cmdSpec{name: "git", args: []string{"-C", main, "show-ref", "--verify", "--quiet", "refs/heads/" + l.branch}, merge: true})
-	branchExisted := rc == 0
+	existed := rc == 0
+	sha, ahead := "", 0
+	if existed {
+		sha, ahead = l.existingBranch(main, l.branch, base)
+	}
 	if err := l.fs.mkdirAll(filepath.Dir(wt)); err != nil {
 		panic(exitNow{1})
 	}
-	if branchExisted { // # MUTATION-ANCHOR: 847-D1-04
-		if _, rc := l.sh(cmdSpec{name: "git", args: []string{"-C", main, "worktree", "add", wt, l.branch}, mut: true}); rc != 0 {
-			panic(exitNow{rc})
-		}
-		l.launchWT, l.launchWTCreated = wt, true
-		l.info("branch " + l.branch + " already existed — worktree added on it, so a rollback will not delete it")
-	} else {
-		if _, rc := l.sh(cmdSpec{name: "git", args: []string{"-C", main, "worktree", "add", "-b", l.branch, wt, base}, mut: true}); rc != 0 {
-			panic(exitNow{rc})
-		}
-		l.launchWT, l.launchWTCreated = wt, true
+	add := []string{"-b", l.branch, wt, base}
+	switch {
+	case !existed:
+	case ahead == 0: // # MUTATION-ANCHOR: 847-D1-04
+		add = []string{"-B", l.branch, wt, base}
+		l.info("branch " + l.branch + " already existed at " + sha + " with no commit of its own — worktree cut again at " + base + ", so a rollback will not delete it")
+	default:
+		add = []string{wt, l.branch}
+		l.info("branch " + l.branch + " already existed — worktree added on it, so a rollback will not delete it (" + branchReuseText(l.branch, sha, ahead, base) + ")")
+	}
+	if _, rc := l.sh(cmdSpec{name: "git", args: append([]string{"-C", main, "worktree", "add"}, add...), mut: true}); rc != 0 {
+		panic(exitNow{rc})
+	}
+	l.launchWT, l.launchWTCreated = wt, true
+	if !existed {
 		l.launchBranch, l.launchBranchCreated = l.branch, true
 	}
 	l.ok("worktree " + wt + " on " + l.branch + " (from " + base + ")")
 	return true
+}
+
+// existingBranch is what the dispatch and its dry run both say about a task branch already in main: its short tip and
+// how many commits it holds that base lacks. -1 when that cannot be counted (base is not a ref): the branch is then
+// treated as having work of its own, which is today's behaviour.
+func (d *dsp) existingBranch(main, branch, base string) (sha string, ahead int) {
+	out, err := childCmd("git", "-C", main, "rev-parse", "--verify", "--quiet", "--short", "refs/heads/"+branch).Output()
+	if err != nil {
+		return "", 0
+	}
+	sha = trimNL(string(out))
+	out, err = childCmd("git", "-C", main, "rev-list", "--count", "refs/heads/"+branch, "^"+base).Output()
+	if n, e := strconv.Atoi(trimNL(string(out))); err == nil && e == nil {
+		return sha, n
+	}
+	return sha, -1
+}
+
+// branchReuseText is the sentence for a task branch that keeps its own commits.
+func branchReuseText(branch, sha string, ahead int, base string) string {
+	n := strconv.Itoa(ahead) + " commits"
+	if ahead < 0 {
+		n = "an unknown number of commits"
+	}
+	return "REUSED branch " + branch + " at " + sha + ", " + n + " not in " + base
 }
 
 // laneSpaceTwoPane is `_export_hw_env … ok "agent=… shell=…"`: the artifacts directory, repoless.json and the panes.

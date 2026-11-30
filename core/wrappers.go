@@ -2,8 +2,7 @@ package main
 
 // The small runtime wrappers of bin/, as verbs of hw-core: browser-close, brain-archive, secret-unlock,
 // stall-watch and hw-reconcile (ported 2026-11-10, bash-justify-or-port and bash-port-rest). Each is a port of the bash it replaced — same stdout, stderr, exit status and on-disk effects.
-// 0.7.0 removed those bash bodies: bin/<tool> is a shim that execs `hw-core <tool> "$@"`, and a HW_IMPL_<TOOL> or `<tool>=bash`
-// word is said once and never chooses an implementation.
+// 0.7.0 removed those bash bodies: bin/<tool> is a shim that execs `hw-core <tool> "$@"`.
 //
 // The shim hands over `HW_WRAPPER_ARGV0` (the bash's own $0): the bash resolves the directory it lives in, and the files
 // beside it (hw-secret, herdr-rpc, the brain root), from where it was started, so the Go does the same from that path.
@@ -12,12 +11,10 @@ package main
 // project-spaces.sh and the witness through state-witness.sh, two more bash dependencies for a tool that only reads.
 
 import (
-	"bytes"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
-	"unicode/utf8"
 )
 
 // wenv is what a wrapper runs against: its streams, its environment and the path the bash was started as.
@@ -85,35 +82,3 @@ func physDir(d string) string {
 
 // ownDir is `cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd` with NO link of the file itself followed.
 func (w *wenv) ownDir() string { return physDir(filepath.Dir(w.argv0)) }
-
-// jqString is a string as `jq -c` prints it: UTF-8 as it is, the escapes of RFC 8259, and DEL as \u007f.
-func jqString(s string) string {
-	var b bytes.Buffer
-	b.WriteByte('"')
-	for _, r := range s {
-		switch {
-		case r == '"':
-			b.WriteString(`\"`)
-		case r == '\\':
-			b.WriteString(`\\`)
-		case r == '\n':
-			b.WriteString(`\n`)
-		case r == '\t':
-			b.WriteString(`\t`)
-		case r == '\r':
-			b.WriteString(`\r`)
-		case r == '\b':
-			b.WriteString(`\b`)
-		case r == '\f':
-			b.WriteString(`\f`)
-		case r < 0x20 || r == 0x7f:
-			fmt.Fprintf(&b, `\u%04x`, r)
-		case r == utf8.RuneError:
-			b.WriteString("�") // invalid UTF-8 comes out as U+FFFD, as jq does
-		default:
-			b.WriteRune(r)
-		}
-	}
-	b.WriteByte('"')
-	return b.String()
-}

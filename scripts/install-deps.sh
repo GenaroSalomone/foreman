@@ -12,9 +12,10 @@
 # WHAT IT INSTALLS: packages, and only through Homebrew (macOS, or Linux with
 # Homebrew on PATH). What Homebrew does not carry is NAMED with its own official
 # method and never run here: git and python3 (the Command Line Tools on macOS, the
-# distribution's packages on Linux), Claude Code on Linux. It configures nothing:
-# Claude Code's first run, `herdr integration install claude` and
-# `engram setup claude-code` stay the person's (`install.sh --check` names them).
+# distribution's packages on Linux), Claude Code on Linux. The agent is a choice: ONE of
+# Claude Code, pi or Antigravity is enough, and Claude Code is installed only when none is
+# there. It configures nothing: Claude Code's first run, `herdr integration install claude`
+# and `engram setup claude-code` stay the person's (`install.sh --check` names them).
 #
 # Exit 0: nothing left missing. Exit 1: something failed, still missing, or needs
 # the person — every one of them named.
@@ -44,7 +45,10 @@ deps() {
   row required python3 python3 "" "the guards and the JSON merges" \
     "$([ "$OS" = Linux ] && echo "your distribution's package (apt install python3)" || echo "xcode-select --install")"
   row required herdr herdr herdr "every brainer and executor is a herdr pane" ""
-  row required claude claude "$claude_brew" "the agent runtime" "$claude_how"
+  # The agent is a choice among the supported ones: each one present is `ok`, and Claude Code is the row only when none is.
+  local a agent_why="one supported agent: Claude Code, pi or Antigravity" found=0
+  for a in claude pi agy; do present "$a" && { row required "$a" "$a" "" "$agent_why" ""; found=1; }; done
+  [ "$found" = 1 ] || row required claude claude "$claude_brew" "$agent_why" "$claude_how"
   row recommended engram engram gentleman-programming/tap/engram "memory across sessions; without it nothing is saved between them" ""
   row recommended fzf fzf fzf "hw's interactive pickers" ""
 }

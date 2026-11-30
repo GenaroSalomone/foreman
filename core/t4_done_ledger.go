@@ -24,7 +24,7 @@ func (d *doneRun) ledgerOwed(proj, task, rundir string) {
 		return
 	}
 	a, marker, rc := d.app, doneTaskDir(rundir)+"/ledger-owed", rundir+"/receipt.jsonl"
-	if isFile(marker) || briefFmValue("asked", a.reviewBuildBrief(proj, task)) != "investigate" {
+	if isFile(marker) || isRetroBatch(task) || briefFmValue("asked", a.reviewBuildBrief(proj, task)) != "investigate" { // a batch writes its own Owed line (retroBatchClose)
 		return
 	}
 	if st, _ := doneReceiptLast(rc, "report_status"); st != "done" {

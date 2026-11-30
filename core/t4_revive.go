@@ -196,13 +196,13 @@ func (a *app) reviveCmd(proj, task string, dry bool, wantRun string) {
 		a.reviveDie("run " + filepath.Base(rundir) + " recorded no session_resume — its executor published no session id in time (see the session_id receipt line, if any), so the conversation is not addressable and hw will not guess at it by title. 58 of setup's 143 receipts are in this state; this is one of them.")
 	}
 	switch vendor {
-	case "claude", "pi": // # MUTATION-ANCHOR: 863-G29
+	case "claude", "pi", agyVendor: // # MUTATION-ANCHOR: 863-G29
 	default:
 		shown := vendor
 		if shown == "" {
 			shown = "absent"
 		}
-		a.reviveDie("session_vendor is '" + shown + "', not one of claude|pi — no agent kind is claimed for it")
+		a.reviveDie("session_vendor is '" + shown + "', not one of claude|pi|antigravity — no agent kind is claimed for it")
 	}
 	// FACT 1 AND FACT 3 FROM ONE RECORD: `cd <dir> && <vendor> <args>[   # comment]`
 	if !strings.HasPrefix(resume, "cd ") || !strings.Contains(resume[3:], " && ") {
@@ -219,7 +219,7 @@ func (a *app) reviveCmd(proj, task string, dry bool, wantRun string) {
 	if k := strings.IndexByte(restS, ' '); k >= 0 {
 		cmdBin, cmdArgs = restS[:k], restS[k+1:]
 	}
-	if cmdBin != vendor { // # MUTATION-ANCHOR: 863-G22
+	if cmdBin != vendorExe(vendor) { // # MUTATION-ANCHOR: 863-G22 (antigravity's resume runs `agy`)
 		a.reviveDie("session_resume runs '" + cmdBin + "' but session_vendor says '" + vendor + "' — two recorded facts disagree, and hw will not pick one")
 	}
 	if cmdArgs == restS {

@@ -105,16 +105,12 @@ func (l *lch) promptFacts() *promptFacts {
 	f.portWeb = l.env("HW_PORT_WEB")
 	f.build = l.checksGateApplies()
 	f.consultant = l.briefIsConsultant()
-	piSkill, _ := l.piSkillDirFor("judgment-day")
-	f.jdJudges, f.jdSkill, f.jdSkillPath = jdFacts(f.vendor, l.accountConfigDir, l.env("HOME"), l.workdir(), piSkill, l.piSubagentsReady())
 	f.fastGate = isFile(l.workdir() + "/setup/test-hw")
 	f.reviewMode = l.reviewMode()
 	f.designGate = l.designGateApplies()
 	if f.designGate {
 		f.boundary = l.briefBoundary()
 	}
-	f.jdRequired = l.reviewDeclared() && f.reviewMode == "judgment-day"
-	f.plugins = l.pluginsDeclared()
 	f.independent = l.independentReview()
 	f.secrets = l.brSecrets
 	f.requestedBy = l.requestedBy

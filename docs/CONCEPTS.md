@@ -1,0 +1,272 @@
+# Concepts
+
+What the words mean, and why foreman is built the way it is. The glossary comes first: every other page links its
+entries instead of defining a word again. To do something, go to [HOW-TO.md](HOW-TO.md); to look something up, go to
+[REFERENCE.md](REFERENCE.md#commands).
+
+## Glossary
+
+Each word has one meaning. A word in backticks is a literal (a key, a flag value, a file name) and keeps its spelling,
+because the [1.0 promise](REFERENCE.md#what-10-promises) covers it.
+
+**The six words**
+
+### brainer
+The long-lived agent session that plans one lane. It reads your code and writes briefs, and a guard stops it from writing to your repository.
+
+### executor
+An agent session that `hw` launches for one task. It works from one brief, in a worktree of its own, and reports back to its brainer.
+
+### brief
+The file an executor works from, `<brain>/<lane>/briefs/<task>.md`: frontmatter keys, then Goal, Limits, Done when and Verification. Its keys are listed under `hw help flags`, and [BRIEF-TEMPLATE.md](BRIEF-TEMPLATE.md) is a skeleton to copy.
+
+### worktree
+The git worktree that `hw` creates for one task, on its own branch, in the work directory (`~/work/<lane>/<task>`), outside your checkout. In herdr, a workspace is a different thing: see [space](#space).
+
+### review
+The independent check of a build. `hw review` starts a fresh reviewer (Claude Code, opus) on the branch tip, and the reviewer writes `review.md`, whose first line is the [verdict](#verdict).
+
+### merge
+Your step, never foreman's: `hw done` closes the task and offers the merge, and you merge it, or `hw train` merges a batch.
+
+**Places and names**
+
+### brain
+The directory that holds your lanes' briefs and memory files and foreman's copy of its own tools, usually `~/brain`, outside every repository. `brain` in backticks is the command that opens a brainer in it.
+
+### lane
+A line of work with its own brainer and its own entry in `projects.json`. It is usually one repository, or none (`repoless`).
+
+### work directory
+The directory beside the brain (`~/work`, the `work` key of `projects.json`) that holds every task's worktree and the [dispatch ledger](#dispatch-ledger).
+
+### space
+The herdr workspace a lane's tabs open in, named by the lane's `space` key.
+
+### base
+The branch a task's worktree is cut from, and the one its review is measured against (the `base` key, `--base`, a brief's `base:`).
+
+**Roles and programs**
+
+### agent
+The program that runs a brainer or an executor: Claude Code, pi or the Antigravity CLI. The lane's `vendor` key names its default agent, and `--agent` picks one for a single dispatch.
+
+### subagent
+A helper an agent starts inside its own session, such as `cheap-explorer` or a lane's `qa-tester`. Write "subagent", never just "agent".
+
+### specialist
+A subagent that the lane's repository defines for one job, in its `.claude/agents/`, such as `qa-tester`.
+
+### account
+The Claude Code configuration a session runs under (`CLAUDE_CONFIG_DIR`): `default`, or `personal` for a second login. It is set by the `account` key or by `--account`, and pi does not read it.
+
+### operator
+The person an agent leaves a decision to (the `operator` key). These pages say "you"; "operator" appears only as the key's name.
+
+**A task, start to finish**
+
+### task
+One unit of work: a name, a brief and the runs that work on it, usually with a branch and a worktree. It is the `<task>` in `hw <lane> <task>`.
+
+### dispatch
+Launching an executor on a brief with `hw <lane> <task> --brief <path>`. `--dry-run` prints the dispatch and builds nothing.
+
+### run
+One launch of an executor, named by a run id (`<yyyymmdd>-<hhmmss>-<pid>`). Its manifest, receipt and reports are in the run directory, `.hw/<run id>/` in the task's directory.
+
+### placement
+Where the executor's agent sits: the lane's tab (`project-tab`), a legacy space, or `here`. Placement is independent of [isolation](#isolation).
+
+### isolation
+What the task gets of its own: a worktree (`--worktree new|none`) and a database (`--no-db`). Read-only work runs with neither.
+
+### ask
+One question an executor sends its brainer with `ask-invoker "<question>"`. Each task gets three, and the executor ends its turn until the answer arrives.
+
+### challenge
+An executor's objection to something its brief forbids, with the evidence against it: `ask-invoker --challenge "<what the brief forbids> :: <evidence>"`. It has a budget of its own.
+
+### ruling
+The brainer's answer to a challenge or a blocked report, or a correction to a working executor, sent with `hw ruling <pane> "<text>"`. A ruling says either that the prohibition stands, and why, or that it is lifted, and what is now allowed.
+
+### invoker
+One of the two commands an executor uses to reach its brainer: `ask-invoker` (an [ask](#ask) or a [challenge](#challenge)) and `done-invoker` (the [report](#report)). `channel-send` is the delivery tool they and the cockpit use, not an invoker.
+
+### report
+What an executor sends with `done-invoker`: done, or blocked with `--blocked`, plus a summary of at most 900 characters. It arrives in the brainer's session, with no polling.
+
+### outbox
+Reports written to disk that never reached a brainer. `hw outbox` lists them, `hw outbox flush --to <pane>` redelivers them, and `brain <lane>` flushes them when it opens.
+
+### receipt
+What `hw receipt <lane> <task>` prints: what the run measured (model, account, review tier and more) next to what was dispatched.
+
+### preview
+A task's dev environment, kept after its agent is released: tab, dev server, ports and database, held under a lease by `hw done --keep-preview`. `hw preview` lists the leases.
+
+### train
+The branch `train-<lane>`. `hw train add` merges reported tasks into it, and `hw train push` runs the full suite on it once and then moves the base to it.
+
+### reap
+Removing what a merged task left behind (worktree, branch, database), and only when that is provably safe: `hw reap`.
+
+### sweep
+Closing the tabs of runs that have reported: `hw sweep`. It removes no files.
+
+**Review**
+
+### verdict
+The first line of a review's `review.md`: `approve` or `changes-needed`. The word means nothing else.
+
+### review tier
+The size of a review, set by the build's code-only lines: `0` (no review), `S` (1-400 lines) or `L` (more). A larger review tier adds [review pieces](#review-piece).
+
+### model tier
+A rung of the Claude model ladder: haiku, sonnet, opus, fable. pi and Antigravity map their own models onto it; "top model tier" means opus and fable.
+
+### review piece
+One extra pass a review runs: `thermo`, `tests`, `ponytail`, `pstack`, `comment-sicko` or `qa`. The review tier, the brief's `review:` and the lane's `review_default` add them.
+
+### Judgment Day
+An optional blind review by two judges who read the same diff and never see each other's findings. A brief asks for it with `review: judgment-day`.
+
+**Safety and plumbing**
+
+### guard
+A hook that refuses a write: the repo guard stops a brainer writing to your repository, and the brain guard stops a product executor writing to the brain. It is a tripwire, not a boundary ([L2](KNOWN-LIMITATIONS.md#l2-the-guards-are-a-tripwire-not-a-boundary)).
+
+### hook
+A command that Claude Code or pi runs on an event (Stop, SessionStart, before a tool call). foreman's guards and its report delivery are hooks; a hook of your repository's own is a "git hook".
+
+### secret
+A credential that a brief names as a Bitwarden item (`secrets: [<item>]`, folder `agents`), never as a value. An executor reaches it only through `hw secret run`.
+
+### handle
+The name of a macOS Keychain item. `hw handle <handle>` reports whether it resolves and never reads the value.
+
+### suite
+A lane's test command, run with `hw suite <lane> -- <cmd>` behind that lane's suite lock, so only one runs at a time.
+
+**The ledgers: two things, two names**
+
+### dispatch ledger
+One line per real dispatch, in `~/work/.hw-ledger/<lane>.jsonl`. `hw ledger` reads it.
+
+### brainer's ledger
+The brainer's agreed state (orders in force, items owed, facts handed over) in `<brain>/<lane>/ledger.md`. `bin/ledger` writes it, and a SessionStart hook puts it back into the brainer's context.
+
+**herdr and the cockpit**
+
+### herdr
+The terminal multiplexer that foreman opens every brainer and executor in, in its terminal UI or its desktop app.
+
+### pane
+The herdr terminal area that one agent runs in, named by the id that `hw status` prints, and written `<pane>` in commands. In the herdr app the same thing is an app terminal.
+
+### tab
+The herdr tab a task's pane opens in.
+
+### the herdr app
+herdr's desktop app. foreman runs in it as well as in the terminal UI.
+
+### cockpit
+The panel inside a Claude Code brainer: one card per executor, and a band that names the one that needs you. It ships as a Claude Code mod, the cockpit mod.
+
+**Memory**
+
+### memory
+What engram keeps across sessions: a brainer's context and an executor's findings. foreman runs without it, and then nothing is saved.
+
+### memory label
+The label a lane's memories are filed under, set by the lane's `engram` key. engram calls it a `project`.
+
+**Names you may see in output**
+
+These are not concepts. They are listed so that a name in a message can be looked up.
+
+| Name | What it is |
+|---|---|
+| `hw-core` | The Go binary that `hw`, `brain`, the invokers and `channel-send` run in. |
+| `channel-send` | The delivery tool that carries reports, asks, replies and rulings into a pane. |
+| `hc`, herdr-core | The herdr app's backend process, and its command line. |
+| `cheap-explorer` | The read-only subagent that every executor is given, on its agent's cheapest model tier. |
+| `.hw/<run id>/` | A [run](#run) directory. |
+
+## How a task flows
+
+The brainer writes a brief; `hw` creates a worktree and branch outside your checkout, opens a herdr tab and starts the agent.
+The executor commits on its branch, asks with `ask-invoker` if it needs a decision, and ends with `done-invoker`, whose report
+reaches the brainer without polling. `hw done` runs the brief's verification and closes the tab; merging is up to you, and
+`hw reap` then removes what is left.
+
+![foreman architecture: you talk to a brainer that cannot write to your repository; hw dispatches its briefs to Claude Code and pi executors in their own worktrees, reports come back through done-invoker and ask-invoker, opt-in review pieces and hw done close a task, engram keeps the memory, and merged work leaves through hw train](foreman-architecture.png)
+
+You do the planning and the merge, and nothing else is yours. Everything in between is a command you can read: [HOW-TO.md](HOW-TO.md) walks it goal by goal.
+
+## Why the brainer cannot write
+
+A brainer that could edit your repository would plan and build in one context, with no brief between the idea and the change. foreman splits the two roles: the [brainer](#brainer) reads and plans, and an [executor](#executor) builds in a [worktree](#worktree). A [guard](#guard) enforces the split. It refuses the brainer's writes and git mutations inside a protected repository, and it refuses a product executor's writes into the brain.
+
+The guards read the tool call they are shown, so they stop the careless write and not a process that works to get around them. They are a tripwire, not a boundary ([L2](KNOWN-LIMITATIONS.md#l2-the-guards-are-a-tripwire-not-a-boundary)). [THREAT-MODEL.md](THREAT-MODEL.md) says what they stop, what they do not, and the one way an executor's report can carry hostile text back to the brainer. For a hard boundary, give the agent an account or a mount that cannot write.
+
+## Isolation and placement
+
+Two choices are separate. [Placement](#placement) is where the agent sits: the lane's tab, a legacy space, or `here`, which splits your pane. [Isolation](#isolation) is what the task gets of its own.
+
+By default a task gets all of it. The worktree is `<work>/<lane>/<task>`, outside your checkout and outside the brain. Its branch is `task/<task>`, cut from the lane's [base](#base). A lane that provisions databases gives it a database of its own, so two tasks never share state. Read-only work, such as a browser audit or a review, needs none of it: `--worktree none --no-db` gives a full tab with no branch, no dependency install and no database. `hw reap` removes a merged task's worktree, branch and database, and only when that is provably safe.
+
+## How reports arrive
+
+An executor reaches its brainer with two commands, the [invokers](#invoker). `done-invoker` sends the [report](#report). `ask-invoker` sends an [ask](#ask) or a [challenge](#challenge), and the executor ends its turn until the answer arrives. Both deliver through `channel-send`, which writes into the brainer's pane and proves the delivery in the receiver's own transcript.
+
+There is no polling, because nothing waits. A report is text that arrives in the brainer's session as its next prompt, and the brainer does other work until then. One that cannot be delivered is written to disk, and `hw outbox` lists it. `hw outbox flush --to <pane>` redelivers it, and `brain <lane>` does that when it opens. A report is capped at 900 characters and carries no code fences, which limits what a hostile report can smuggle in but does not stop it ([THREAT-MODEL.md](THREAT-MODEL.md#injection-content-that-carries-instructions)).
+
+`hw` has exactly one failure code. Every refusal exits 1, so a script can branch on the status alone. Exit 0 means the thing was done, and the two usage exits (2 and 64) are not refusals.
+
+`channel-send` says more, because its callers branch on it. Exit 0 is delivered. Exit 1 is not delivered, with nothing landed and nothing lost, so a retry is free. Exit 4 is delivered and provably in the receiver's session while its turn failed, so do not resend. Exit 5 is unconfirmed: the receiver may yet have the message, so do not retry blindly.
+
+## Why every build is reviewed
+
+A builder checks its own work against its own understanding, and that is the check most likely to miss. So when a `kind: build` task reports done, `hw review <lane> <task>` starts a fresh [review](#review) on the branch tip: a new Claude Code session on opus that has read nothing the builder said. Its first line is the [verdict](#verdict): `approve` or `changes-needed`. `hw done` offers the merge only for an approved review at the branch head, an opt-out, or a brainer's `--accept-review "<why>"`.
+
+The size of the review follows the size of the change. The [review tier](#review-tier) counts code-only lines (docs, decisions, briefs and changelog fragments do not count). Review tier `0` is no review, `S` runs `thermo` and `tests`, and `L` adds `ponytail` and two `pstack` principles. The brief's `review:` key and the lane's `review_default` add [review pieces](#review-piece) on top, and `review: judgment-day` has the reviewer run [Judgment Day](#judgment-day), a blind review by two judges. The one opt-out is `review: none` with a `review-skip: <why>` line.
+
+The builder runs none of this itself. It closes with its own tests and, on Claude Code, `/simplify`. A review that the builder could run on its own work would be the builder's judgment again.
+
+## Models and delegation
+
+Every executor, on every agent, is handed a read-only `cheap-explorer` [subagent](#subagent) on its agent's cheapest [model tier](#model-tier) (Claude Code: haiku; pi:
+`deepseek-v4.1-flash`), and the prompt `hw` prepends names it and says which job goes where:
+search and mapping to the explorer, edits and tests to a mid model tier, design and the verdict to
+the executor. The role lives in the brain (`_agents/cheap-explorer.md`) and reaches each
+agent through its own per-launch mechanism, so nothing is written into a product repository. The
+dry run's `explorer` line says what reached the launch, or `NOT INJECTED` and why; a brief
+can require it with `requires-agents: subagent:cheap-explorer`.
+
+A `kind: build` task refuses the top model tier (opus, fable) unless it says why: pass
+`--top-tier-why "<reason>"`, or put a `top_tier_why:` line in the brief's frontmatter. The
+prompt asks for delegation and nothing forces it, and the ceiling reaches only models `hw` can
+rank.
+
+## Memory and ledgers
+
+foreman keeps what it learns in four places, each with one job.
+
+- **engram** is the [memory](#memory): a brainer's context and an executor's findings, kept across sessions. It is recommended, not required. Without it every report still reaches the brainer, but nothing is saved and the next session starts cold. A lane files its memories under its [memory label](#memory-label).
+- **`decisions.md`**, at `<brain>/<lane>/decisions.md`, holds what the lane decided, what that rules out, and what would reverse it. It is a file in your brain, so it is read, diffed and committed like code.
+- **The brainer's ledger** holds the brainer's agreed state, which would otherwise live only in a conversation that compacts several times a day.
+- **The dispatch ledger** holds one line per real dispatch, so `hw ledger` can say which briefs were never dispatched, are in progress or are done.
+
+## How it compares
+
+| | Isolation | Guards the brainer | UI |
+|---|---|---|---|
+| **foreman** | worktree and branch per task | yes | the herdr app or panes |
+| [claude-squad](https://github.com/smtg-ai/claude-squad) | tmux and worktree per agent | — | TUI |
+| [Conductor](https://www.conductor.build) | isolated workspaces | — | macOS app |
+| [uzi](https://github.com/devflowinc/uzi) | worktree per agent | — | CLI and tmux |
+| [container-use](https://github.com/dagger/container-use) | container per agent | — | terminal and web |
+| [vibe-kanban](https://github.com/BloopAI/vibe-kanban) | branch per task | — | web kanban |
+| [Claude Code agent teams](https://code.claude.com/docs/en/agent-teams) | shared checkout | plan approval | panel or tmux |
+
+Compared from each tool's own documentation, September 2026.

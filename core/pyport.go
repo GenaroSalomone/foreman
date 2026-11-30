@@ -6,7 +6,6 @@ package main
 // the Python it stands for.
 
 import (
-	"bytes"
 	"encoding/json"
 	"math"
 	"os"
@@ -36,14 +35,6 @@ func pyLoads(s string) (any, bool) {
 		return nil, false
 	}
 	return v, true
-}
-
-// pyGet is d.get(k) on a value that may not be a dict.
-func pyGet(v any, k string) any {
-	if m, ok := v.(jmap); ok {
-		return m[k]
-	}
-	return nil
 }
 
 // pyDict is `x or {}` for something that should be a dict.
@@ -503,9 +494,6 @@ func splitPath(p string) (string, string) {
 	}
 	return head, tail
 }
-
-// bytesTrimNL is rstrip("\n") on bytes.
-func bytesTrimNL(b []byte) string { return string(bytes.TrimRight(b, "\n")) }
 
 // pyInt64 is pyInt for a value that may not fit an int on a 32-bit system.
 func pyInt64(s string) (int64, bool) {

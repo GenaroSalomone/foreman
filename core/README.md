@@ -5,11 +5,10 @@ The Go half of `bin/hw`, as a pilot (trains T0, T1, T2, T3 and T5, the dispatch 
 (T3: `ruling`, `human-boundary`, `executor-turn-end`, `chaining-lease-start`/`-expire`, `outbox flush`, `output`,
 `stage`), and the dispatch (T5: `hw <lane> <task> …`, its dry run and its launch), ported byte for byte from the bash they replace. Nothing else is
 ported. Since 0.6.0 Go is the only implementation of `bin/hw`, `bin/brain`, `bin/channel-send`, `bin/ask-invoker` and
-`bin/done-invoker` (go-060 S3): `HW_IMPL`, `HW_IMPL_<VERB>` and the switch file `~/.config/hw/impl` no longer choose. A `bash` or
-`shadow` in them is said once per state (`bin/impl-retired.sh`) and Go runs; `hw shadow` is gone (exit 64). `bin/hw` has no bash body left (go-060 S4):
+`bin/done-invoker` (go-060 S3): `HW_IMPL`, `HW_IMPL_<VERB>` and the switch file `~/.config/hw/impl` no longer choose, and nothing reads them; `hw shadow` is gone (exit 64). `bin/hw` has no bash body left (go-060 S4):
 it is a shim that execs hw-core, and hw-core's two former re-entries into it, `hw ruling` of a task that reported `--blocked` and a lane
 build hook outside `lanes/`, were ported (`resumeBlocked`, and a refusal). The internal seam `HW_BASH_BODY=1` is gone (go-060 S5 deleted the last bash bodies, those of `bin/brain`,
-`bin/channel-send`, `bin/ask-invoker` and `bin/done-invoker`): setting it does nothing. Since 0.7.0 the eight small tools are shims too: a `HW_IMPL_<TOOL>=bash` is said once and Go runs.
+`bin/channel-send`, `bin/ask-invoker` and `bin/done-invoker`): setting it does nothing. Since 0.7.0 the eight small tools are shims too.
 
 `hw-core status-full` prints all of `hw status` (the table, `worktrees --quiet`, and the quiet checks after them: outbox, release,
 gate, tabs, hygiene, rules, decisions); `bin/hw` execs it with the argv as typed.
@@ -31,9 +30,8 @@ Hooks and invokers read what these verbs write (`turns`, `handback-refused`, `pe
 Two things differ from the readers above:
 
 - **`HW_CORE_READONLY=1` and `HW_CORE_PLAN=<file>` record instead of writing.** Every write goes through `fsx` (`t3.go`),
-  which records it (path, bytes, mode) instead of doing it, and `hw-core shadow-verify <plan>` compares the plan with the files
-  bash left, timestamps, epochs, tokens and pids normalised. This was the shim's `shadow` mode, retired in 0.6.0 (`bin/hw`
-  no longer drives it); the code stays in hw-core, held by its own tests (`t3_test.go`, `t5l_shadow_test.go`, `readonly_test.go`).
+  which records it (path, bytes, mode) instead of doing it. This was the shim's `shadow` mode, retired in 0.6.0 (`bin/hw`
+  no longer drives it); the recorder stays for the lane tests (`t3_test.go`, `readonly_test.go`).
 - **Some of what the bash does stays an exec.** `holdfacts` (the validity of an `ask-invoker` hold), `cockpit-state` and
   `channel-send` are Python/bash helpers on `HW_CORE_BIN_DIR`; hw-core runs them as bash did and does not port them.
   The herdr metadata publish, the engram session renewal and the pane witness are native.
@@ -55,11 +53,10 @@ timestamp and a pid) differs between two processes by
 construction: the contract reads it as `@RUN@`. A shell error bash prints about its own arithmetic (`[: …: integer
 expression expected`) is not in the contract and hw-core does not reproduce it.
 
-**The launch's shadow mode is retired** (0.6.0): the shim no longer runs hw-core first with `HW_CORE_READONLY=1` and
-`HW_CORE_PLAN=<file>` and then bash for real. The recording code stays in hw-core (`t5l_exec.go`, `t5l_state.go`, `t5l_shadow.go`:
-mutating calls recorded, file writes through `fsx`, `hw-core shadow-verify --launch <plan>` holding the plan against the files
-bash left, `exec` ops not compared) and is held by its own tests (`t5l_shadow_test.go`); the byte comparison of the launch's
-answer is the contract world's (847).
+**The launch's shadow mode is retired** (0.6.0), and `hw-core shadow-verify` with it: the shim no longer runs hw-core first
+with `HW_CORE_READONLY=1` and `HW_CORE_PLAN=<file>` and then bash for real. The plan recorder stays (`fsx`, `t5l_exec.go`:
+mutating calls recorded, file writes through `fsx`) because the lane tests read the plan; the byte comparison of the
+launch's answer is the contract world's (847).
 
 The reuse route (a live, leased executor in the lane) prints the same manifest and then hands the brief's dry run to
 `<HW_CORE_BIN_DIR>/hw next … --dry-run`, a child process, as bash called `cmd_next`.
@@ -112,7 +109,7 @@ in one line, and lets the export leave the pilot out with one `exclude core/` (`
     help.go      help (and fold)
     jsonjq.go    JSON as jq reads and writes it: the stream, the numbers, the escapes
     term.go      info / warn / die, colour
-    t3*.go       the marker writers: t3.go (dispatch, the fsx write plan, shadow-verify), t3_ruling.go, t3_turnend.go,
+    t3*.go       the marker writers: t3.go (dispatch, the fsx write plan), t3_ruling.go, t3_turnend.go,
                  t3_lease.go, t3_outbox.go, t3_simple.go (human-boundary, output, stage), t3_pid_*.go
     t5*.go       the dispatch's dry run: t5.go (flow, flags), t5_state.go, t5_manifest.go, t5_lanefields.go,
                  t5_brief*.go, t5_vendor*.go, t5_reuse*.go, t5_sdd*.go
@@ -136,7 +133,7 @@ keeps once.
 `hw-core channel-send <args>` is `bin/channel-send` in Go (`channel_send*.go`): the same command line, stdout, stderr,
 exit codes (0, 1, 4, 5 — the table `--help` prints) and on-disk effects (the delivery lock, the reply hold, the
 task transcript). `bin/channel-send` execs hw-core (Go is the only implementation since 0.6.0: the file is a shim with no bash body, and
-`HW_IMPL=bash` is a one-line warning). The programs it ran it still runs (`herdr`, `herdr-rpc`,
+`HW_IMPL` is not read). The programs it ran it still runs (`herdr`, `herdr-rpc`,
 `holdfacts`, `claude-delivery-receipt.py`, `claude`, `ps`, `find`); what it did with `jq` and two `python3`
 heredocs is native here. `setup/tests/1015` replays its scenarios against the goldens recorded from the bash once (the bash is gone);
 `setup/tests/1016` kills a mutant of each mutation anchor (named `<n>-G<nn>`, the bash's former `<n>-M<nn>`) with
@@ -148,7 +145,7 @@ text, imitated for the two common shapes).
 `hw-core hw-secret <verb>` is `bin/hw-secret` in Go (`hw_secret*.go`): `run`, `check`, `status`, `ensure` and `unlock`
 (`secret-unlock`, with `--hours`, `--lock`, `--auto` and `--setup`), with the same words, streams, exit statuses and files
 (the session file 0600 in a 0700 directory, the status file), and `put`. 0.7.0 removed the bash body: `bin/hw-secret` is a
-shim that execs hw-core, and a `HW_IMPL_HW_SECRET` or `hw-secret=bash` word is said once and never chooses anything. The value is read into one string, put in the child's
+shim that execs hw-core, and no `HW_IMPL_*` word is read. The value is read into one string, put in the child's
 environment and exec'd over this process; `BW_*` never reaches the child. The five `jq` programs of the bash are read in
 Go (`hw_secret_json.go`), so a machine with no `jq` works. `setup/tests/1077` runs 84 scenarios of both on stubs
 (`bw`, `security`) and diffs them against the bash's recorded transcripts; `setup/tests/1078` kills a mutant of each of the

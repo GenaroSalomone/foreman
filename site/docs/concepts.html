@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="foreman-source" content="docs/CONCEPTS.md sha256:b5ffeb53d147985d52e4f3bd5e421d203162a6611bf100d798f811400ee87983">
+<title>Concepts — foreman</title>
+<link rel="canonical" href="https://foremanhq.genarosalomone.workers.dev/docs/concepts.html">
+<link rel="icon" href="../favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../site.css">
+</head>
+<body>
+<header class="wrap mast">
+  <a href="../index.html">foreman</a>
+  <nav aria-label="Site">
+    <a class="out" href="../docs.html">Docs</a>
+    <a class="out" href="../faq.html">FAQ</a>
+    <a class="out" href="../changelog.html">Changelog</a>
+    <a class="out" href="https://github.com/GenaroSalomone/foreman">GitHub</a>
+  </nav>
+</header>
+<main id="top" class="wrap page doc">
+<header><h1>Concepts</h1><p class="src">From <code>docs/CONCEPTS.md</code> of this release.</p></header>
+<details class="toc"><summary>On this page</summary><ul><li class="h2"><a href="#glossary">Glossary</a></li><li class="h3"><a href="#brainer">brainer</a></li><li class="h3"><a href="#executor">executor</a></li><li class="h3"><a href="#brief">brief</a></li><li class="h3"><a href="#worktree">worktree</a></li><li class="h3"><a href="#review">review</a></li><li class="h3"><a href="#merge">merge</a></li><li class="h3"><a href="#brain">brain</a></li><li class="h3"><a href="#lane">lane</a></li><li class="h3"><a href="#work-directory">work directory</a></li><li class="h3"><a href="#space">space</a></li><li class="h3"><a href="#base">base</a></li><li class="h3"><a href="#agent">agent</a></li><li class="h3"><a href="#subagent">subagent</a></li><li class="h3"><a href="#specialist">specialist</a></li><li class="h3"><a href="#account">account</a></li><li class="h3"><a href="#operator">operator</a></li><li class="h3"><a href="#task">task</a></li><li class="h3"><a href="#dispatch">dispatch</a></li><li class="h3"><a href="#run">run</a></li><li class="h3"><a href="#placement">placement</a></li><li class="h3"><a href="#isolation">isolation</a></li><li class="h3"><a href="#ask">ask</a></li><li class="h3"><a href="#challenge">challenge</a></li><li class="h3"><a href="#ruling">ruling</a></li><li class="h3"><a href="#invoker">invoker</a></li><li class="h3"><a href="#report">report</a></li><li class="h3"><a href="#outbox">outbox</a></li><li class="h3"><a href="#receipt">receipt</a></li><li class="h3"><a href="#preview">preview</a></li><li class="h3"><a href="#train">train</a></li><li class="h3"><a href="#reap">reap</a></li><li class="h3"><a href="#sweep">sweep</a></li><li class="h3"><a href="#verdict">verdict</a></li><li class="h3"><a href="#review-tier">review tier</a></li><li class="h3"><a href="#model-tier">model tier</a></li><li class="h3"><a href="#review-piece">review piece</a></li><li class="h3"><a href="#judgment-day">Judgment Day</a></li><li class="h3"><a href="#guard">guard</a></li><li class="h3"><a href="#hook">hook</a></li><li class="h3"><a href="#secret">secret</a></li><li class="h3"><a href="#handle">handle</a></li><li class="h3"><a href="#suite">suite</a></li><li class="h3"><a href="#dispatch-ledger">dispatch ledger</a></li><li class="h3"><a href="#brainers-ledger">brainer's ledger</a></li><li class="h3"><a href="#herdr">herdr</a></li><li class="h3"><a href="#pane">pane</a></li><li class="h3"><a href="#tab">tab</a></li><li class="h3"><a href="#the-herdr-app">the herdr app</a></li><li class="h3"><a href="#cockpit">cockpit</a></li><li class="h3"><a href="#memory">memory</a></li><li class="h3"><a href="#memory-label">memory label</a></li><li class="h2"><a href="#how-a-task-flows">How a task flows</a></li><li class="h2"><a href="#why-the-brainer-cannot-write">Why the brainer cannot write</a></li><li class="h2"><a href="#isolation-and-placement">Isolation and placement</a></li><li class="h2"><a href="#how-reports-arrive">How reports arrive</a></li><li class="h2"><a href="#why-every-build-is-reviewed">Why every build is reviewed</a></li><li class="h2"><a href="#models-and-delegation">Models and delegation</a></li><li class="h2"><a href="#memory-and-ledgers">Memory and ledgers</a></li><li class="h2"><a href="#how-it-compares">How it compares</a></li></ul></details>
+<article>
+<p>What the words mean, and why foreman is built the way it is. The glossary comes first: every other page links its
+entries instead of defining a word again. To do something, go to <a href="how-to.html">HOW-TO.md</a>; to look something up, go to
+<a href="reference.html#commands">REFERENCE.md</a>.</p>
+<h2 id="glossary">Glossary</h2>
+<p>Each word has one meaning. A word in backticks is a literal (a key, a flag value, a file name) and keeps its spelling,
+because the <a href="reference.html#what-10-promises">1.0 promise</a> covers it.</p>
+<p><strong>The six words</strong></p>
+<h3 id="brainer">brainer</h3>
+<p>The long-lived agent session that plans one lane. It reads your code and writes briefs, and a guard stops it from writing to your repository.</p>
+<h3 id="executor">executor</h3>
+<p>An agent session that <code>hw</code> launches for one task. It works from one brief, in a worktree of its own, and reports back to its brainer.</p>
+<h3 id="brief">brief</h3>
+<p>The file an executor works from, <code>&lt;brain&gt;/&lt;lane&gt;/briefs/&lt;task&gt;.md</code>: frontmatter keys, then Goal, Limits, Done when and Verification. Its keys are listed under <code>hw help flags</code>, and <a href="brief-template.html">BRIEF-TEMPLATE.md</a> is a skeleton to copy.</p>
+<h3 id="worktree">worktree</h3>
+<p>The git worktree that <code>hw</code> creates for one task, on its own branch, in the work directory (<code>~/work/&lt;lane&gt;/&lt;task&gt;</code>), outside your checkout. In herdr, a workspace is a different thing: see <a href="#space">space</a>.</p>
+<h3 id="review">review</h3>
+<p>The independent check of a build. <code>hw review</code> starts a fresh reviewer (Claude Code, opus) on the branch tip, and the reviewer writes <code>review.md</code>, whose first line is the <a href="#verdict">verdict</a>.</p>
+<h3 id="merge">merge</h3>
+<p>Your step, never foreman's: <code>hw done</code> closes the task and offers the merge, and you merge it, or <code>hw train</code> merges a batch.</p>
+<p><strong>Places and names</strong></p>
+<h3 id="brain">brain</h3>
+<p>The directory that holds your lanes' briefs and memory files and foreman's copy of its own tools, usually <code>~/brain</code>, outside every repository. <code>brain</code> in backticks is the command that opens a brainer in it.</p>
+<h3 id="lane">lane</h3>
+<p>A line of work with its own brainer and its own entry in <code>projects.json</code>. It is usually one repository, or none (<code>repoless</code>).</p>
+<h3 id="work-directory">work directory</h3>
+<p>The directory beside the brain (<code>~/work</code>, the <code>work</code> key of <code>projects.json</code>) that holds every task's worktree and the <a href="#dispatch-ledger">dispatch ledger</a>.</p>
+<h3 id="space">space</h3>
+<p>The herdr workspace a lane's tabs open in, named by the lane's <code>space</code> key.</p>
+<h3 id="base">base</h3>
+<p>The branch a task's worktree is cut from, and the one its review is measured against (the <code>base</code> key, <code>--base</code>, a brief's <code>base:</code>).</p>
+<p><strong>Roles and programs</strong></p>
+<h3 id="agent">agent</h3>
+<p>The program that runs a brainer or an executor: Claude Code, pi or the Antigravity CLI. The lane's <code>vendor</code> key names its default agent, and <code>--agent</code> picks one for a single dispatch.</p>
+<h3 id="subagent">subagent</h3>
+<p>A helper an agent starts inside its own session, such as <code>cheap-explorer</code> or a lane's <code>qa-tester</code>. Write "subagent", never just "agent".</p>
+<h3 id="specialist">specialist</h3>
+<p>A subagent that the lane's repository defines for one job, in its <code>.claude/agents/</code>, such as <code>qa-tester</code>.</p>
+<h3 id="account">account</h3>
+<p>The Claude Code configuration a session runs under (<code>CLAUDE_CONFIG_DIR</code>): <code>default</code>, or <code>personal</code> for a second login. It is set by the <code>account</code> key or by <code>--account</code>, and pi does not read it.</p>
+<h3 id="operator">operator</h3>
+<p>The person an agent leaves a decision to (the <code>operator</code> key). These pages say "you"; "operator" appears only as the key's name.</p>
+<p><strong>A task, start to finish</strong></p>
+<h3 id="task">task</h3>
+<p>One unit of work: a name, a brief and the runs that work on it, usually with a branch and a worktree. It is the <code>&lt;task&gt;</code> in <code>hw &lt;lane&gt; &lt;task&gt;</code>.</p>
+<h3 id="dispatch">dispatch</h3>
+<p>Launching an executor on a brief with <code>hw &lt;lane&gt; &lt;task&gt; --brief &lt;path&gt;</code>. <code>--dry-run</code> prints the dispatch and builds nothing.</p>
+<h3 id="run">run</h3>
+<p>One launch of an executor, named by a run id (<code>&lt;yyyymmdd&gt;-&lt;hhmmss&gt;-&lt;pid&gt;</code>). Its manifest, receipt and reports are in the run directory, <code>.hw/&lt;run id&gt;/</code> in the task's directory.</p>
+<h3 id="placement">placement</h3>
+<p>Where the executor's agent sits: the lane's tab (<code>project-tab</code>), a legacy space, or <code>here</code>. Placement is independent of <a href="#isolation">isolation</a>.</p>
+<h3 id="isolation">isolation</h3>
+<p>What the task gets of its own: a worktree (<code>--worktree new|none</code>) and a database (<code>--no-db</code>). Read-only work runs with neither.</p>
+<h3 id="ask">ask</h3>
+<p>One question an executor sends its brainer with <code>ask-invoker &quot;&lt;question&gt;&quot;</code>. Each task gets three, and the executor ends its turn until the answer arrives.</p>
+<h3 id="challenge">challenge</h3>
+<p>An executor's objection to something its brief forbids, with the evidence against it: <code>ask-invoker --challenge &quot;&lt;what the brief forbids&gt; :: &lt;evidence&gt;&quot;</code>. It has a budget of its own.</p>
+<h3 id="ruling">ruling</h3>
+<p>The brainer's answer to a challenge or a blocked report, or a correction to a working executor, sent with <code>hw ruling &lt;pane&gt; &quot;&lt;text&gt;&quot;</code>. A ruling says either that the prohibition stands, and why, or that it is lifted, and what is now allowed.</p>
+<h3 id="invoker">invoker</h3>
+<p>One of the two commands an executor uses to reach its brainer: <code>ask-invoker</code> (an <a href="#ask">ask</a> or a <a href="#challenge">challenge</a>) and <code>done-invoker</code> (the <a href="#report">report</a>). <code>channel-send</code> is the delivery tool they and the cockpit use, not an invoker.</p>
+<h3 id="report">report</h3>
+<p>What an executor sends with <code>done-invoker</code>: done, or blocked with <code>--blocked</code>, plus a summary of at most 900 characters. It arrives in the brainer's session, with no polling.</p>
+<h3 id="outbox">outbox</h3>
+<p>Reports written to disk that never reached a brainer. <code>hw outbox</code> lists them, <code>hw outbox flush --to &lt;pane&gt;</code> redelivers them, and <code>brain &lt;lane&gt;</code> flushes them when it opens.</p>
+<h3 id="receipt">receipt</h3>
+<p>What <code>hw receipt &lt;lane&gt; &lt;task&gt;</code> prints: what the run measured (model, account, review tier and more) next to what was dispatched.</p>
+<h3 id="preview">preview</h3>
+<p>A task's dev environment, kept after its agent is released: tab, dev server, ports and database, held under a lease by <code>hw done --keep-preview</code>. <code>hw preview</code> lists the leases.</p>
+<h3 id="train">train</h3>
+<p>The branch <code>train-&lt;lane&gt;</code>. <code>hw train add</code> merges reported tasks into it, and <code>hw train push</code> runs the full suite on it once and then moves the base to it.</p>
+<h3 id="reap">reap</h3>
+<p>Removing what a merged task left behind (worktree, branch, database), and only when that is provably safe: <code>hw reap</code>.</p>
+<h3 id="sweep">sweep</h3>
+<p>Closing the tabs of runs that have reported: <code>hw sweep</code>. It removes no files.</p>
+<p><strong>Review</strong></p>
+<h3 id="verdict">verdict</h3>
+<p>The first line of a review's <code>review.md</code>: <code>approve</code> or <code>changes-needed</code>. The word means nothing else.</p>
+<h3 id="review-tier">review tier</h3>
+<p>The size of a review, set by the build's code-only lines: <code>0</code> (no review), <code>S</code> (1-400 lines) or <code>L</code> (more). A larger review tier adds <a href="#review-piece">review pieces</a>.</p>
+<h3 id="model-tier">model tier</h3>
+<p>A rung of the Claude model ladder: haiku, sonnet, opus, fable. pi and Antigravity map their own models onto it; "top model tier" means opus and fable.</p>
+<h3 id="review-piece">review piece</h3>
+<p>One extra pass a review runs: <code>thermo</code>, <code>tests</code>, <code>ponytail</code>, <code>pstack</code>, <code>comment-sicko</code> or <code>qa</code>. The review tier, the brief's <code>review:</code> and the lane's <code>review_default</code> add them.</p>
+<h3 id="judgment-day">Judgment Day</h3>
+<p>An optional blind review by two judges who read the same diff and never see each other's findings. A brief asks for it with <code>review: judgment-day</code>.</p>
+<p><strong>Safety and plumbing</strong></p>
+<h3 id="guard">guard</h3>
+<p>A hook that refuses a write: the repo guard stops a brainer writing to your repository, and the brain guard stops a product executor writing to the brain. It is a tripwire, not a boundary (<a href="known-limitations.html#l2-the-guards-are-a-tripwire-not-a-boundary">L2</a>).</p>
+<h3 id="hook">hook</h3>
+<p>A command that Claude Code or pi runs on an event (Stop, SessionStart, before a tool call). foreman's guards and its report delivery are hooks; a hook of your repository's own is a "git hook".</p>
+<h3 id="secret">secret</h3>
+<p>A credential that a brief names as a Bitwarden item (<code>secrets: [&lt;item&gt;]</code>, folder <code>agents</code>), never as a value. An executor reaches it only through <code>hw secret run</code>.</p>
+<h3 id="handle">handle</h3>
+<p>The name of a macOS Keychain item. <code>hw handle &lt;handle&gt;</code> reports whether it resolves and never reads the value.</p>
+<h3 id="suite">suite</h3>
+<p>A lane's test command, run with <code>hw suite &lt;lane&gt; -- &lt;cmd&gt;</code> behind that lane's suite lock, so only one runs at a time.</p>
+<p><strong>The ledgers: two things, two names</strong></p>
+<h3 id="dispatch-ledger">dispatch ledger</h3>
+<p>One line per real dispatch, in <code>~/work/.hw-ledger/&lt;lane&gt;.jsonl</code>. <code>hw ledger</code> reads it.</p>
+<h3 id="brainers-ledger">brainer's ledger</h3>
+<p>The brainer's agreed state (orders in force, items owed, facts handed over) in <code>&lt;brain&gt;/&lt;lane&gt;/ledger.md</code>. <code>bin/ledger</code> writes it, and a SessionStart hook puts it back into the brainer's context.</p>
+<p><strong>herdr and the cockpit</strong></p>
+<h3 id="herdr">herdr</h3>
+<p>The terminal multiplexer that foreman opens every brainer and executor in, in its terminal UI or its desktop app.</p>
+<h3 id="pane">pane</h3>
+<p>The herdr terminal area that one agent runs in, named by the id that <code>hw status</code> prints, and written <code>&lt;pane&gt;</code> in commands. In the herdr app the same thing is an app terminal.</p>
+<h3 id="tab">tab</h3>
+<p>The herdr tab a task's pane opens in.</p>
+<h3 id="the-herdr-app">the herdr app</h3>
+<p>herdr's desktop app. foreman runs in it as well as in the terminal UI.</p>
+<h3 id="cockpit">cockpit</h3>
+<p>The panel inside a Claude Code brainer: one card per executor, and a band that names the one that needs you. It ships as a Claude Code mod, the cockpit mod.</p>
+<p><strong>Memory</strong></p>
+<h3 id="memory">memory</h3>
+<p>What engram keeps across sessions: a brainer's context and an executor's findings. foreman runs without it, and then nothing is saved.</p>
+<h3 id="memory-label">memory label</h3>
+<p>The label a lane's memories are filed under, set by the lane's <code>engram</code> key. engram calls it a <code>project</code>.</p>
+<p><strong>Names you may see in output</strong></p>
+<p>These are not concepts. They are listed so that a name in a message can be looked up.</p>
+<div class="table"><table><thead><tr><th>Name</th><th>What it is</th></tr></thead><tbody><tr><td><code>hw-core</code></td><td>The Go binary that <code>hw</code>, <code>brain</code>, the invokers and <code>channel-send</code> run in.</td></tr><tr><td><code>channel-send</code></td><td>The delivery tool that carries reports, asks, replies and rulings into a pane.</td></tr><tr><td><code>hc</code>, herdr-core</td><td>The herdr app's backend process, and its command line.</td></tr><tr><td><code>cheap-explorer</code></td><td>The read-only subagent that every executor is given, on its agent's cheapest model tier.</td></tr><tr><td><code>.hw/&lt;run id&gt;/</code></td><td>A <a href="#run">run</a> directory.</td></tr></tbody></table></div>
+<h2 id="how-a-task-flows">How a task flows</h2>
+<p>The brainer writes a brief; <code>hw</code> creates a worktree and branch outside your checkout, opens a herdr tab and starts the agent.
+The executor commits on its branch, asks with <code>ask-invoker</code> if it needs a decision, and ends with <code>done-invoker</code>, whose report
+reaches the brainer without polling. <code>hw done</code> runs the brief's verification and closes the tab; merging is up to you, and
+<code>hw reap</code> then removes what is left.</p>
+<p><img alt="foreman architecture: you talk to a brainer that cannot write to your repository; hw dispatches its briefs to Claude Code and pi executors in their own worktrees, reports come back through done-invoker and ask-invoker, opt-in review pieces and hw done close a task, engram keeps the memory, and merged work leaves through hw train" src="../files/docs/foreman-architecture.png"></p>
+<p>You do the planning and the merge, and nothing else is yours. Everything in between is a command you can read: <a href="how-to.html">HOW-TO.md</a> walks it goal by goal.</p>
+<h2 id="why-the-brainer-cannot-write">Why the brainer cannot write</h2>
+<p>A brainer that could edit your repository would plan and build in one context, with no brief between the idea and the change. foreman splits the two roles: the <a href="#brainer">brainer</a> reads and plans, and an <a href="#executor">executor</a> builds in a <a href="#worktree">worktree</a>. A <a href="#guard">guard</a> enforces the split. It refuses the brainer's writes and git mutations inside a protected repository, and it refuses a product executor's writes into the brain.</p>
+<p>The guards read the tool call they are shown, so they stop the careless write and not a process that works to get around them. They are a tripwire, not a boundary (<a href="known-limitations.html#l2-the-guards-are-a-tripwire-not-a-boundary">L2</a>). <a href="threat-model.html">THREAT-MODEL.md</a> says what they stop, what they do not, and the one way an executor's report can carry hostile text back to the brainer. For a hard boundary, give the agent an account or a mount that cannot write.</p>
+<h2 id="isolation-and-placement">Isolation and placement</h2>
+<p>Two choices are separate. <a href="#placement">Placement</a> is where the agent sits: the lane's tab, a legacy space, or <code>here</code>, which splits your pane. <a href="#isolation">Isolation</a> is what the task gets of its own.</p>
+<p>By default a task gets all of it. The worktree is <code>&lt;work&gt;/&lt;lane&gt;/&lt;task&gt;</code>, outside your checkout and outside the brain. Its branch is <code>task/&lt;task&gt;</code>, cut from the lane's <a href="#base">base</a>. A lane that provisions databases gives it a database of its own, so two tasks never share state. Read-only work, such as a browser audit or a review, needs none of it: <code>--worktree none --no-db</code> gives a full tab with no branch, no dependency install and no database. <code>hw reap</code> removes a merged task's worktree, branch and database, and only when that is provably safe.</p>
+<h2 id="how-reports-arrive">How reports arrive</h2>
+<p>An executor reaches its brainer with two commands, the <a href="#invoker">invokers</a>. <code>done-invoker</code> sends the <a href="#report">report</a>. <code>ask-invoker</code> sends an <a href="#ask">ask</a> or a <a href="#challenge">challenge</a>, and the executor ends its turn until the answer arrives. Both deliver through <code>channel-send</code>, which writes into the brainer's pane and proves the delivery in the receiver's own transcript.</p>
+<p>There is no polling, because nothing waits. A report is text that arrives in the brainer's session as its next prompt, and the brainer does other work until then. One that cannot be delivered is written to disk, and <code>hw outbox</code> lists it. <code>hw outbox flush --to &lt;pane&gt;</code> redelivers it, and <code>brain &lt;lane&gt;</code> does that when it opens. A report is capped at 900 characters and carries no code fences, which limits what a hostile report can smuggle in but does not stop it (<a href="threat-model.html#injection-content-that-carries-instructions">THREAT-MODEL.md</a>).</p>
+<p><code>hw</code> has exactly one failure code. Every refusal exits 1, so a script can branch on the status alone. Exit 0 means the thing was done, and the two usage exits (2 and 64) are not refusals.</p>
+<p><code>channel-send</code> says more, because its callers branch on it. Exit 0 is delivered. Exit 1 is not delivered, with nothing landed and nothing lost, so a retry is free. Exit 4 is delivered and provably in the receiver's session while its turn failed, so do not resend. Exit 5 is unconfirmed: the receiver may yet have the message, so do not retry blindly.</p>
+<h2 id="why-every-build-is-reviewed">Why every build is reviewed</h2>
+<p>A builder checks its own work against its own understanding, and that is the check most likely to miss. So when a <code>kind: build</code> task reports done, <code>hw review &lt;lane&gt; &lt;task&gt;</code> starts a fresh <a href="#review">review</a> on the branch tip: a new Claude Code session on opus that has read nothing the builder said. Its first line is the <a href="#verdict">verdict</a>: <code>approve</code> or <code>changes-needed</code>. <code>hw done</code> offers the merge only for an approved review at the branch head, an opt-out, or a brainer's <code>--accept-review &quot;&lt;why&gt;&quot;</code>.</p>
+<p>The size of the review follows the size of the change. The <a href="#review-tier">review tier</a> counts code-only lines (docs, decisions, briefs and changelog fragments do not count). Review tier <code>0</code> is no review, <code>S</code> runs <code>thermo</code> and <code>tests</code>, and <code>L</code> adds <code>ponytail</code> and two <code>pstack</code> principles. The brief's <code>review:</code> key and the lane's <code>review_default</code> add <a href="#review-piece">review pieces</a> on top, and <code>review: judgment-day</code> has the reviewer run <a href="#judgment-day">Judgment Day</a>, a blind review by two judges. The one opt-out is <code>review: none</code> with a <code>review-skip: &lt;why&gt;</code> line.</p>
+<p>The builder runs none of this itself. It closes with its own tests and, on Claude Code, <code>/simplify</code>. A review that the builder could run on its own work would be the builder's judgment again.</p>
+<h2 id="models-and-delegation">Models and delegation</h2>
+<p>Every executor, on every agent, is handed a read-only <code>cheap-explorer</code> <a href="#subagent">subagent</a> on its agent's cheapest <a href="#model-tier">model tier</a> (Claude Code: haiku; pi:
+<code>deepseek-v4.1-flash</code>), and the prompt <code>hw</code> prepends names it and says which job goes where:
+search and mapping to the explorer, edits and tests to a mid model tier, design and the verdict to
+the executor. The role lives in the brain (<code>_agents/cheap-explorer.md</code>) and reaches each
+agent through its own per-launch mechanism, so nothing is written into a product repository. The
+dry run's <code>explorer</code> line says what reached the launch, or <code>NOT INJECTED</code> and why; a brief
+can require it with <code>requires-agents: subagent:cheap-explorer</code>.</p>
+<p>A <code>kind: build</code> task refuses the top model tier (opus, fable) unless it says why: pass
+<code>--top-tier-why &quot;&lt;reason&gt;&quot;</code>, or put a <code>top_tier_why:</code> line in the brief's frontmatter. The
+prompt asks for delegation and nothing forces it, and the ceiling reaches only models <code>hw</code> can
+rank.</p>
+<h2 id="memory-and-ledgers">Memory and ledgers</h2>
+<p>foreman keeps what it learns in four places, each with one job.</p>
+<ul><li><strong>engram</strong> is the <a href="#memory">memory</a>: a brainer's context and an executor's findings, kept across sessions. It is recommended, not required. Without it every report still reaches the brainer, but nothing is saved and the next session starts cold. A lane files its memories under its <a href="#memory-label">memory label</a>.</li><li><strong><code>decisions.md</code></strong>, at <code>&lt;brain&gt;/&lt;lane&gt;/decisions.md</code>, holds what the lane decided, what that rules out, and what would reverse it. It is a file in your brain, so it is read, diffed and committed like code.</li><li><strong>The brainer's ledger</strong> holds the brainer's agreed state, which would otherwise live only in a conversation that compacts several times a day.</li><li><strong>The dispatch ledger</strong> holds one line per real dispatch, so <code>hw ledger</code> can say which briefs were never dispatched, are in progress or are done.</li></ul>
+<h2 id="how-it-compares">How it compares</h2>
+<div class="table"><table><thead><tr><th></th><th>Isolation</th><th>Guards the brainer</th><th>UI</th></tr></thead><tbody><tr><td><strong>foreman</strong></td><td>worktree and branch per task</td><td>yes</td><td>the herdr app or panes</td></tr><tr><td><a href="https://github.com/smtg-ai/claude-squad">claude-squad</a></td><td>tmux and worktree per agent</td><td>—</td><td>TUI</td></tr><tr><td><a href="https://www.conductor.build">Conductor</a></td><td>isolated workspaces</td><td>—</td><td>macOS app</td></tr><tr><td><a href="https://github.com/devflowinc/uzi">uzi</a></td><td>worktree per agent</td><td>—</td><td>CLI and tmux</td></tr><tr><td><a href="https://github.com/dagger/container-use">container-use</a></td><td>container per agent</td><td>—</td><td>terminal and web</td></tr><tr><td><a href="https://github.com/BloopAI/vibe-kanban">vibe-kanban</a></td><td>branch per task</td><td>—</td><td>web kanban</td></tr><tr><td><a href="https://code.claude.com/docs/en/agent-teams">Claude Code agent teams</a></td><td>shared checkout</td><td>plan approval</td><td>panel or tmux</td></tr></tbody></table></div>
+<p>Compared from each tool's own documentation, September 2026.</p>
+</article>
+</main>
+<footer class="wrap">
+  <span>foreman &middot; not related to Ruby&rsquo;s foreman</span>
+  <nav aria-label="Footer">
+    <a href="../index.html">Home</a> &middot; <a href="../faq.html">FAQ</a> &middot; <a href="../changelog.html">Changelog</a> &middot; <a href="https://github.com/GenaroSalomone/foreman">github.com/GenaroSalomone/foreman</a>
+  </nav>
+</footer>
+
+</body>
+</html>

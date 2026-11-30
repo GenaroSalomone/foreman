@@ -14,13 +14,12 @@
     --fresh            build a fresh executor even when a reusable one is live
                        (contaminated context, another vendor/model, deliberate
                        concurrent work — recorded in the manifest)
-    --no-reuse-check   legacy exact alias for --fresh
 
 BRIEF KEYS (front-matter; docs/BRIEF-TEMPLATE.md lists the ones in use, this is the one owner of what each means)
     kind: build|explore|audit|review|design
                        what the task IS. A model the lane marks build-only is refused for
                        explore/audit/review. `design` + `asked: investigate` + `decision:`
-                       is the consultant (fable, effort low); `design` + `asked: build`
+                       is the consultant (opus, effort low); `design` + `asked: build`
                        meets the build ceiling (`top_tier_why:`). `build` silences the name
                        heuristic for a task like `fix-the-audit-script`.
     requested_by: "<who, date: the request, quoted>"  and  asked: investigate|build
@@ -28,7 +27,7 @@ BRIEF KEYS (front-matter; docs/BRIEF-TEMPLATE.md lists the ones in use, this is 
                        requires one and warns elsewhere; `investigate` does not implement.
     base: <branch>     the branch the worktree is built on; declare it on any task whose
                        result is measured. A check, never a source.
-    agent: claude|pi   a check against the resolved vendor, like model:.
+    agent: claude|pi|antigravity   a check against the resolved vendor, like model:.
     requires: browser|subagents|repo|database  (comma-separated)
                        what the task NEEDS. hw warns, never refuses, when the target may
                        not have it: it knows the vendor, not what the session can reach.
@@ -57,8 +56,9 @@ BRIEF KEYS (front-matter; docs/BRIEF-TEMPLATE.md lists the ones in use, this is 
                        Dispatched, never `hw next`.
     rehearsal-of: <release brief>  (+ its own env-from:) refused unless that env matches the
                        release's env-to, or every difference is ruled not-needed there.
-    model: <m>         a check against the resolved dispatch, refused before
-                       anything is built on disagreement; never a source.
+    model: <m>         the model hw launches when --model is not typed (shown as
+                       "(brief)"); a lane floor or --model still decides, and a
+                       disagreement is refused before anything is built.
     effort: <level>    the same, for --effort: the same levels per vendor and
                        the same refusal words. A brief that declares neither
                        model: nor effort: gets one warning naming both.
@@ -75,10 +75,10 @@ BRIEF KEYS (front-matter; docs/BRIEF-TEMPLATE.md lists the ones in use, this is 
                        (`hw review`; the builder runs no Judgment Day):
                        judgment-day has the reviewer run Judgment Day; plugins
                        and list items add the plugins: review skills to the
-                       reviewer's tier; none opts out only with a review-skip:
+                       review tier; none opts out only with a review-skip:
                        line. Other kinds owe none: absent = no review. Another
-                       value refuses the dispatch. `rdd` is retired: it warns
-                       and runs judgment-day.
+                       value refuses the dispatch; `rdd`
+                       was removed (use judgment-day).
                        qa in the list: the reviewer runs the lane's qa-tester
                        once on its own dev server, the brief's Do and
                        Verification as cases, at 375 and 1440, captures in the

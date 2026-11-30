@@ -97,7 +97,7 @@ func (a *app) blockedSecondsLeft(marker string) int64 {
 	// the clock is HW_ST_NOW when it is a whole number of seconds: the shadow gives bash and Go one reading for the pair
 	now := time.Now().Unix()
 	if v := a.getenv("HW_ST_NOW"); allDigits(v) {
-		now, _ = pyInt64(v) // # MUTATION-ANCHOR: 960-G01
+		now, _ = pyInt64(v)
 	}
 	left := s + hours*3600 - now
 	if left < 0 {

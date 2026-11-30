@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="foreman-source" content="docs/BRIEF-TEMPLATE.md sha256:74228175578a2a5f99c5dc0dce1675a65777371522f6a9e79ee65624075adeec">
+<title>BRIEF-TEMPLATE — foreman</title>
+<link rel="canonical" href="https://foremanhq.genarosalomone.workers.dev/docs/brief-template.html">
+<link rel="icon" href="../favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../site.css">
+</head>
+<body>
+<header class="wrap mast">
+  <a href="../index.html">foreman</a>
+  <nav aria-label="Site">
+    <a class="out" href="../docs.html">Docs</a>
+    <a class="out" href="../faq.html">FAQ</a>
+    <a class="out" href="../changelog.html">Changelog</a>
+    <a class="out" href="https://github.com/GenaroSalomone/foreman">GitHub</a>
+  </nav>
+</header>
+<main id="top" class="wrap page doc">
+<header><h1>BRIEF-TEMPLATE</h1><p class="src">From <code>docs/BRIEF-TEMPLATE.md</code> of this release.</p></header>
+
+<article>
+<p>The template as it ships in <code>docs/BRIEF-TEMPLATE.md</code>. Copy it whole.</p><div><button class="copy" type="button" data-copy-from="raw">Copy</button></div><pre class="raw" id="raw" tabindex="0" aria-label="docs/BRIEF-TEMPLATE.md"><code class="language-md">---
+# A value is bare: hw reads everything after `key:` (no inline comments). Rare keys
+# (release, rehearsal-of, skills, requires-agents, plugins, boundary, placement,
+# worktree, database, invoker) and what each key does: `hw help flags`.
+# kind: build | explore | audit | review | design
+kind: build
+# asked: build | investigate
+asked: build
+requested_by: "&lt;who, date: «the request, quoted»&gt;"
+# simplest: a kind: build is refused without it. `as ordered` (the request names the solution), or
+# `&lt;the change&gt; — rejected: &lt;a simpler option&gt; (&lt;why&gt;)[, &lt;another&gt; (&lt;why&gt;)]`
+simplest: &lt;the change&gt; — rejected: &lt;a simpler option&gt; (&lt;why&gt;)
+# base: any task whose result is measured
+base: main
+# model: the model hw launches when --model is not typed (a lane floor or --model still decides)
+model: &lt;alias&gt;
+effort: &lt;level&gt;
+# Only when they apply:
+# review: none (+ review-skip: &lt;why&gt;; absent = the independent review)
+# review: [tests, qa] (qa: the reviewer runs the lane's qa-tester at 375 and 1440; a UI diff gets it added to any list; only `review: none` turns it off)
+# decision: &lt;what is undecided&gt; (design, or opus/fable outside a build)
+# requires: browser, subagents, repo, database
+# authorizes: &lt;destination&gt; :: &lt;operation&gt; :: &lt;handle|none&gt;
+# secrets: [&lt;Bitwarden item&gt;]
+# round_of: &lt;parent task&gt; (a fix round dispatched as its own task: hw review re-checks only the delta)
+---
+
+# &lt;task-name&gt;
+
+## Goal
+&lt;One sentence: what is true when this is done that is not true now.&gt;
+
+## Context
+&lt;Only what the executor cannot get from the code, the CLAUDE.md files or the hw prompt:
+history, prior attempts, the engram #ids to read first.&gt;
+&lt;One line per premise: &lt;claim&gt; — &lt;file:line | command | engram #id&gt;, or ASSUMED.&gt;
+&lt;A file the executor must open: `briefs/assets/&lt;file&gt;` (hw copies it to $HW_ARTIFACTS/brief-assets/).&gt;
+
+## Findings
+&lt;A fix round only (`round_of:`): one row per prior review row, `id | disposition | what was done, or why not`. `disposition` is
+exactly accepted, declined or deferred; the re-check reviewer reads it from this brief.&gt;
+
+## Limits
+- &lt;What THIS task must not touch or do, and why: who owns it, what breaks.&gt;
+
+## Done when
+&lt;build — the rules the behaviour must hold on real data, and what it is FOR:&gt;
+- [ ] Rule: &lt;…&gt;. Purpose: &lt;…&gt;.
+- [ ] &lt;observable, checkable condition&gt;
+&lt;investigate — name this section `## Answer` and say what the answer contains.&gt;
+
+## Verification
+```
+&lt;the command hw pins at dispatch and runs itself in `hw done`&gt;
+```
+&lt;The fence is hw's, run at close, and a setup build needs one. The executor does not run it: for a change that reaches the whole fast gate it exits 75 and nothing runs. The executor runs the touched subjects (`bash setup/tests/&lt;n&gt;.sh`) plus a focused `go test -run` for the Go it touched.&gt;
+&lt;A rule that only breaks on real data: a check that runs on that data. A deployed build: a
+string only the new build carries. A target that may be unreachable: report the measurement and stop.&gt;
+
+## Mechanism
+&lt;Only when the work goes through a tool, MCP, skill, host or credential:&gt;
+Mechanism: `&lt;exact name as invoked&gt;`; credential: `secrets: [&lt;item&gt;]` or handle `&lt;handle&gt;`
+Precheck:  `&lt;the cheapest call that proves it is live&gt;`
+If it fails: report blocked. Not acceptable instead: &lt;the substitutes, by name&gt;.
+</code></pre>
+</article>
+</main>
+<footer class="wrap">
+  <span>foreman &middot; not related to Ruby&rsquo;s foreman</span>
+  <nav aria-label="Footer">
+    <a href="../index.html">Home</a> &middot; <a href="../faq.html">FAQ</a> &middot; <a href="../changelog.html">Changelog</a> &middot; <a href="https://github.com/GenaroSalomone/foreman">github.com/GenaroSalomone/foreman</a>
+  </nav>
+</footer>
+<script>
+(function () {
+  function open() { var t = document.getElementById(decodeURIComponent(location.hash.slice(1))); for (var d = t && t.closest('details'); d; d = d.parentElement && d.parentElement.closest('details')) d.open = true; if (t) t.scrollIntoView(); }
+  addEventListener('hashchange', open); open();
+  document.querySelectorAll('[data-copy-from]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var el = document.getElementById(btn.dataset.copyFrom), say = function (t) { btn.textContent = t; setTimeout(function () { btn.textContent = 'Copy'; }, 1800); };
+      var select = function () { var r = document.createRange(); r.selectNodeContents(el); var s = getSelection(); s.removeAllRanges(); s.addRange(r); say('Selected'); };
+      try { navigator.clipboard.writeText(el.textContent).then(function () { say('Copied'); }, select); } catch (e) { select(); }
+    });
+  });
+})();
+</script>
+</body>
+</html>

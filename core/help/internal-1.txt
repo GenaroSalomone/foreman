@@ -1,0 +1,45 @@
+INTERNAL: CALLED BY HOOKS AND TOOLS, NOT BY YOU
+    Hooks, invokers and executors call these. A person has no need to type one.
+
+    hw cockpit-state [--once|--loop N]
+                                    write the file the brainer's cockpit panel reads
+                                    (`brain` keeps it fresh; the invokers refresh it on events)
+    hw output tree <path>...        executor declaration of repository-tree output
+    hw output none | outside <ref>  executor declaration of no-tree / external output
+    hw stage                        brainer check: which executor declared each staged path
+    hw retro-done <task>            clear a setup run's retro reminder in `hw status`
+                                    (it also clears itself once engram holds
+                                    topic_key setup/retro/<task>)
+    hw wait <pane> [pane ...] [--timeout-ms <ms>] [--dry-run]
+                                    launch concurrent witness-backed waits in a separate
+                                    unfocused monitor tab, then return immediately so the
+                                    brainer remains reachable. One target finishing never
+                                    drops the others. --dry-run witnesses each target once
+                                    and creates no tab.
+
+  THE ONE-SHOT ESCAPE
+    hw human-boundary "<why>"       executor-only one-shot escape for a genuine
+                                    money/third-party/irreversible/outward/priority
+                                    decision; names why the ordinary exits do not apply
+
+  QA IN AN ISOLATED HERDR APP (a brief that checks the app, `hc`, the cockpit, or a `brain`/`hw` run inside the app)
+    bin/herdr-isolated start <short dir under /tmp>     start the instance; add --brain for a brainer inside it
+    bin/herdr-isolated stop <dir>                       end it BEFORE reporting: closing the app's pid leaves
+                       its herdr-core running, and done-invoker warns about it. To CHECK for a leak do not
+                       `pgrep` by name: the leaked core's argv is `hc --hc-launchd`, so
+                       a name match finds nothing. The detector is HerdrLeaks in
+                       core/invokers/herdr_leak.go (what done-invoker runs): it ties a process to the run
+                       by the sockets and cwd under the instance dir. By hand, after stop:
+                       `lsof -nP -U | rg <dir>` listing nothing.
+    A herdr-core proof names three lines, because an executor that is not told how to reach the app guesses
+    and the guess is the person's own:
+      Mechanism: bin/herdr-isolated start <short dir under /tmp> --brain, then every command through
+                 <dir>/q ... (never a bare hc, herdr-app or herdr).
+      Precheck:  `lsof -a -U -p <app pid>` showing its sockets under <dir> and not the person's, and
+                 `<dir>/q hc ls` listing only your own terminals; a terminal started with `hc run` is not in
+                 the Agents list until `<dir>/q herdr-app do terminal.keep '{"terminal":"<id>"}'` gives it a
+                 pane (recipe in herdr-app/README.md).
+      If it fails: report blocked and stop with `bin/herdr-isolated stop <dir>`: never a fake marked pass,
+                 never a stand-in answer typed as if the app had given it, never the person's app or core.
+    A browser or deployed-build check is handed one string that only the new build carries (a commit sha, or
+    a marker in the bundle) and FAILS if it is not there: a 200 alone does not prove the new build.

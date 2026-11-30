@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Docs — foreman</title>
+<meta name="description" content="The foreman docs in four parts: Getting started, How-to, Concepts and Reference, each linking the page that holds it in full.">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="foreman">
+<meta property="og:title" content="Docs — foreman">
+<meta property="og:description" content="Install, foreman-setup init, the first dispatch, the review and the merge.">
+<meta property="og:url" content="https://foremanhq.genarosalomone.workers.dev/docs.html">
+<meta property="og:image" content="https://foremanhq.genarosalomone.workers.dev/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Docs — foreman">
+<meta name="twitter:description" content="Install, foreman-setup init, the first dispatch, the review and the merge.">
+<meta name="twitter:image" content="https://foremanhq.genarosalomone.workers.dev/og.png">
+<link rel="canonical" href="https://foremanhq.genarosalomone.workers.dev/docs.html">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<header class="wrap mast">
+  <a href="index.html">foreman</a>
+  <nav aria-label="Site">
+    <a class="out" href="docs.html" aria-current="page">Docs</a>
+    <a class="out" href="faq.html">FAQ</a>
+    <a class="out" href="changelog.html">Changelog</a>
+    <a class="out" href="https://github.com/GenaroSalomone/foreman">GitHub</a>
+  </nav>
+</header>
+
+<main id="top" class="wrap page">
+  <header>
+    <h1>Docs</h1>
+    <p>Four parts: Getting started, How-to, Concepts and Reference. Every command here is copied from the docs that ship with foreman, and each part links the page that holds it in full.</p>
+  </header>
+
+  <ul class="toc" aria-label="On this page">
+    <li><a href="#start">Getting started</a></li>
+    <li><a href="#how-to">How-to</a></li>
+    <li><a href="#concepts">Concepts</a></li>
+    <li><a href="#reference">Reference</a></li>
+    <li><a href="#docs">In full</a></li>
+  </ul>
+
+  <section class="part" id="start" aria-labelledby="h-start">
+    <p class="ref"><b>1</b>Getting started</p>
+    <h2 id="h-start">Install</h2>
+    <ul class="rows" aria-label="Requirements">
+      <li><span class="t">macOS</span><span class="x">Linux is checked by the test suite only.</span></li>
+      <li><span class="t">git</span><span class="x">With <code>user.name</code> and <code>user.email</code> set.</span></li>
+      <li><span class="t"><a href="https://herdr.dev">herdr</a></span><span class="x">Running, with <code>herdr integration install claude</code>.</span></li>
+      <li><span class="t"><a href="https://claude.com/claude-code">Claude Code</a></span><span class="x">First run finished: welcome and login, then <code>/exit</code>.</span></li>
+    </ul>
+    <p class="src">Source: <a href="docs/readme.html#requirements" data-quote="Linux is checked by the test suite only">README.md#requirements</a> &middot; <a href="docs/tutorial.html#before-you-start" data-quote="finish its first run">TUTORIAL.md#before-you-start</a></p>
+    <p>On macOS, Homebrew installs foreman, and <code>foreman-setup init</code> builds a brain with a <code>demo</code> lane and ends with a dry-run dispatch:</p>
+    <figure class="mat">
+      <figcaption>macOS</figcaption>
+<pre tabindex="0" aria-label="Install with Homebrew"><code>brew install GenaroSalomone/tap/foreman
+foreman-setup init</code></pre>
+    </figure>
+    <p><code>foreman-setup init --dry-run</code> prints the plan and changes nothing. A second run changes nothing and says so. Claude Code&rsquo;s first run and your PATH stay yours: <code>init</code> names them.</p>
+    <p class="src">Source: <a href="docs/tutorial.html#1-install-foreman" data-quote="and ends with a dry-run dispatch">TUTORIAL.md#1-install-foreman</a> &middot; <a href="docs/install.html#quick-start-foreman-setup-init" data-quote="prints the plan and changes nothing">INSTALL.md#quick-start-foreman-setup-init</a></p>
+    <p>On Linux, or to read the installer first, run it from a clone. <code>--check</code> writes nothing and lists what is missing:</p>
+    <figure class="mat">
+      <figcaption>from a clone</figcaption>
+<pre tabindex="0" aria-label="Install from a clone"><code>git clone https://github.com/GenaroSalomone/foreman &amp;&amp; cd foreman
+./install.sh --brain ~/brain --check
+./install.sh --brain ~/brain --lane myapp --repo ~/code/myapp</code></pre>
+    </figure>
+    <p class="src">Source: <a href="docs/readme.html#quickstart" data-quote="`--check` writes nothing and lists what is missing">README.md#quickstart</a> &middot; options and upgrading: <a href="docs/install.html">INSTALL.md</a></p>
+
+    <h3 id="first-dispatch">The first dispatch</h3>
+    <p>Open the lane&rsquo;s brainer, see the dispatch first, then launch it:</p>
+    <figure class="mat">
+      <figcaption>the demo lane</figcaption>
+<pre tabindex="0" aria-label="The first dispatch"><code>brain demo
+hw demo hello --brief ~/brain/demo/briefs/hello.md --dry-run
+hw demo hello --brief ~/brain/demo/briefs/hello.md</code></pre>
+    </figure>
+    <p>An executor opens in a new herdr tab, writes <code>HELLO.md</code>, commits it on branch <code>task/hello</code>, and its report arrives in the brainer&rsquo;s session.</p>
+    <p class="src">Source: <a href="docs/tutorial.html#5-see-the-dispatch-first" data-quote="A dry run prints the whole">TUTORIAL.md#5-see-the-dispatch-first</a> &middot; <a href="docs/tutorial.html#6-launch-it" data-quote="The executor is now working on branch">TUTORIAL.md#6-launch-it</a> &middot; <a href="docs/readme.html#quickstart" data-quote="An executor opens in a new herdr tab, writes `HELLO.md`, commits it on branch `task/hello`">README.md#quickstart</a></p>
+
+    <h3 id="review">The review</h3>
+    <p>A <code>kind: build</code> owes an independent review: when it reports done, <code>hw review &lt;lane&gt; &lt;task&gt;</code> dispatches a fresh claude opus reviewer on its head. The one opt-out is <code>review: none</code> with a <code>review-skip: &lt;why&gt;</code> line.</p>
+    <p>The reviewer leaves <code>review.md</code>, whose first line is the verdict, <code>approve</code> or <code>changes-needed</code>, then one row per finding. A <code>blocker</code> is caused by the diff and carries a failure scenario and a file:line; a defect that was already there is a <code>follow-up</code>, and it never blocks.</p>
+    <p class="src">Source: <a href="docs/tutorial.html#9-the-review" data-quote="owes an independent">TUTORIAL.md#9-the-review</a> &middot; <a href="docs/reference.html#brief-fields" data-quote="dispatches a fresh claude opus reviewer on its head">REFERENCE.md#brief-fields</a> &middot; <a href="docs/review-brief.html" data-quote="A `blocker` is caused by this diff and carries a failure scenario and a file:line">REVIEW-BRIEF.md</a></p>
+
+    <h3 id="merge">The merge</h3>
+    <p><code>hw done &lt;lane&gt; &lt;task&gt;</code> runs the brief&rsquo;s verification and closes the task&rsquo;s tab. It offers the merge only for an approved review at the branch head, an opt-out, or a brainer&rsquo;s <code>--accept-review</code>. Merging is up to you; <code>hw reap</code> then removes what is merged and clean.</p>
+    <p class="src">Source: <a href="docs/tutorial.html#10-close-it" data-quote="Merging is yours, never foreman's">TUTORIAL.md#10-close-it</a> &middot; <a href="docs/reference.html#brief-fields" data-quote="`hw done` offers the merge only for an approved review at the branch head, an opt-out, or a brainer's `--accept-review">REFERENCE.md#brief-fields</a> &middot; <a href="docs/tutorial.html#11-merge-and-clean-up" data-quote="removes what the task left">TUTORIAL.md#11-merge-and-clean-up</a></p>
+  </section>
+
+  <section class="part" id="how-to" aria-labelledby="h-how-to">
+    <p class="ref"><b>2</b>How-to</p>
+    <h2 id="h-how-to">One section per goal</h2>
+    <ul class="rows" aria-label="How-to guides">
+      <li><span class="t"><a href="docs/how-to.html#answer-an-executors-question" data-quote="An ask asks for a decision">Answer an executor&rsquo;s question</a></span><span class="x">An executor asked: an ask or a challenge arrived, and you answer it.</span></li>
+      <li><span class="t"><a href="docs/how-to.html#correct-a-working-executor" data-quote="is queued">Correct a working executor</a></span><span class="x">Send a ruling to an executor that is going the wrong way.</span></li>
+      <li><span class="t"><a href="docs/how-to.html#resume-a-blocked-task-with-a-ruling" data-quote="That resumes the same task in the same session">Resume a blocked task with a ruling</a></span><span class="x">An executor reported blocked: send it a ruling and it resumes.</span></li>
+      <li><span class="t"><a href="docs/how-to.html#give-a-live-executor-its-next-task" data-quote="Only `hw next` advances the task counter">Give a live executor its next task</a></span><span class="x">Re-task an executor that already reported, with <code>hw next</code>.</span></li>
+      <li><span class="t"><a href="docs/how-to.html#review-a-build" data-quote="what it would start">Review a build</a></span><span class="x">Have a reported build checked before you merge it.</span></li>
+      <li><span class="t"><a href="docs/how-to.html#close-a-task" data-quote="Merging is yours">Close a task</a></span><span class="x">Run the brief&rsquo;s verification and close the pane with <code>hw done</code>.</span></li>
+      <li><span class="t"><a href="docs/how-to.html#merge-a-batch-with-the-train" data-quote="hw train add myapp parse-csv">Merge a batch with the train</a></span><span class="x">Merge several reported tasks and test them together.</span></li>
+      <li><span class="t"><a href="docs/how-to.html#clean-up-after-merging-hw-reap" data-quote="removes only what is provably safe">Clean up after merging (<code>hw reap</code>)</a></span><span class="x">Remove what merged tasks left behind.</span></li>
+      <li><span class="t"><a href="docs/how-to.html#use-a-secret-in-a-task" data-quote="hw secret run">Use a secret in a task</a></span><span class="x">Give a task a credential without it ever seeing the value.</span></li>
+      <li><span class="t"><a href="docs/how-to.html#add-a-lane" data-quote="./install.sh --brain ~/brain --lane docs --repo ~/code/docs">Add a lane</a></span><span class="x">Add another line of work with its own brainer.</span></li>
+    </ul>
+  </section>
+
+  <section class="part" id="concepts" aria-labelledby="h-concepts">
+    <p class="ref"><b>3</b>Concepts</p>
+    <h2 id="h-concepts">Six words</h2>
+    <ul class="rows" aria-label="Concepts">
+      <li id="brainer"><span class="t">brainer</span><span class="x">The long-lived agent session that plans one lane. <span class="src"><a href="docs/concepts.html#brainer" data-quote="The long-lived agent session that plans one lane.">CONCEPTS.md#brainer</a></span></span></li>
+      <li id="executor"><span class="t">executor</span><span class="x">An agent session that <code>hw</code> launches for one task. <span class="src"><a href="docs/concepts.html#executor" data-quote="An agent session that `hw` launches for one task.">CONCEPTS.md#executor</a></span></span></li>
+      <li id="brief"><span class="t">brief</span><span class="x">The file an executor works from, <code>&lt;brain&gt;/&lt;lane&gt;/briefs/&lt;task&gt;.md</code>: frontmatter keys, then Goal, Limits, Done when and Verification. <span class="src"><a href="docs/concepts.html#brief" data-quote="The file an executor works from, `&lt;brain&gt;/&lt;lane&gt;/briefs/&lt;task&gt;.md`: frontmatter keys, then Goal, Limits, Done when and Verification.">CONCEPTS.md#brief</a></span></span></li>
+      <li id="worktree"><span class="t">worktree</span><span class="x">The git worktree that <code>hw</code> creates for one task, on its own branch, in the work directory (<code>~/work/&lt;lane&gt;/&lt;task&gt;</code>), outside your checkout. <span class="src"><a href="docs/concepts.html#worktree" data-quote="The git worktree that `hw` creates for one task, on its own branch, in the work directory (`~/work/&lt;lane&gt;/&lt;task&gt;`), outside your checkout.">CONCEPTS.md#worktree</a></span></span></li>
+      <li id="review-word"><span class="t">review</span><span class="x">The independent check of a build. <span class="src"><a href="docs/concepts.html#review" data-quote="The independent check of a build.">CONCEPTS.md#review</a></span></span></li>
+      <li id="merge-word"><span class="t">merge</span><span class="x">Your step, never foreman's: <code>hw done</code> closes the task and offers the merge, and you merge it, or <code>hw train</code> merges a batch. <span class="src"><a href="docs/concepts.html#merge" data-quote="Your step, never foreman's: `hw done` closes the task and offers the merge, and you merge it, or `hw train` merges a batch.">CONCEPTS.md#merge</a></span></span></li>
+      <li><span class="t">every term</span><span class="x">The glossary defines each word once. <span class="src"><a href="docs/concepts.html#glossary">CONCEPTS.md#glossary</a></span></span></li>
+    </ul>
+    <ul class="rows" aria-label="Places and names">
+      <li><span class="t">brain</span><span class="x">The directory that holds your lanes' briefs and memory files and foreman's copy of its own tools, usually <code>~/brain</code>, outside every repository. <span class="src"><a href="docs/concepts.html#brain" data-quote="The directory that holds your lanes' briefs and memory files and foreman's copy of its own tools, usually `~/brain`, outside every repository.">CONCEPTS.md#brain</a></span></span></li>
+      <li><span class="t">lane</span><span class="x">A line of work with its own brainer and its own entry in <code>projects.json</code>. <span class="src"><a href="docs/concepts.html#lane" data-quote="A line of work with its own brainer and its own entry in `projects.json`.">CONCEPTS.md#lane</a></span></span></li>
+    </ul>
+  </section>
+
+  <section class="part" id="reference" aria-labelledby="h-reference">
+    <p class="ref"><b>4</b>Reference</p>
+    <h2 id="h-reference">Look it up</h2>
+    <ul class="rows" aria-label="Reference">
+      <li><span class="t"><a href="docs/reference.html#commands">Commands</a></span><span class="x">Every <code>hw</code> command and flag, then the brainer and the invokers.</span></li>
+      <li><span class="t"><a href="docs/reference.html#brief-fields">Brief fields</a></span><span class="x">Every frontmatter key of a brief, with its values and default.</span></li>
+      <li><span class="t"><a href="docs/reference.html#customizing-a-lane-projectsjson">Lane settings</a></span><span class="x">The keys of a lane in <code>projects.json</code>.</span></li>
+      <li><span class="t"><a href="docs/reference.html#environment-variables">Environment variables</a></span><span class="x">What foreman reads and what it sets.</span></li>
+      <li><span class="t"><a href="docs/reference.html#hw-exit-codes">Exit codes</a></span><span class="x">What each <code>hw</code> exit code means.</span></li>
+      <li><span class="t"><a href="docs/install.html#what-it-installs">Files</a></span><span class="x">What <code>install.sh</code> puts where.</span></li>
+    </ul>
+  </section>
+
+  <section class="part" id="docs" aria-labelledby="h-docs">
+    <p class="ref"><b>5</b>In full</p>
+    <h2 id="h-docs">The docs that ship with foreman</h2>
+    <ul class="rows" aria-label="Shipped docs">
+      <li><span class="t"><a href="docs/readme.html">README</a></span><span class="x">The tour: features, requirements, quickstart, everyday commands.</span></li>
+      <li><span class="t"><a href="docs/tutorial.html">TUTORIAL</a></span><span class="x">Your first task, from install to merge, on a toy repository.</span></li>
+      <li><span class="t"><a href="docs/how-to.html">HOW-TO</a></span><span class="x">One section per goal.</span></li>
+      <li><span class="t"><a href="docs/concepts.html">CONCEPTS</a></span><span class="x">The glossary, and why foreman is built the way it is.</span></li>
+      <li><span class="t"><a href="docs/install.html">INSTALL</a></span><span class="x">Prerequisites, install options, optional pieces, what it installs, upgrading.</span></li>
+      <li><span class="t"><a href="docs/reference.html">REFERENCE</a></span><span class="x">Commands, brief fields, lane settings, environment variables, exit codes, files.</span></li>
+      <li><span class="t"><a href="docs/brief-template.html">BRIEF-TEMPLATE</a></span><span class="x">The brief, key by key.</span></li>
+      <li><span class="t"><a href="docs/threat-model.html">THREAT-MODEL</a></span><span class="x">The guards.</span></li>
+      <li><span class="t"><a href="docs/known-limitations.html">KNOWN-LIMITATIONS</a></span><span class="x">What you can hit, why, and what to do about it.</span></li>
+      <li><span class="t"><a href="changelog.html">CHANGELOG</a></span><span class="x">Every release.</span></li>
+    </ul>
+    <p class="src">Source: <a href="docs/readme.html#learn-more" data-quote="(install options, engram, secrets)">README.md#learn-more</a> &middot; <a href="docs/known-limitations.html" data-quote="the limit, why, what to do about it">KNOWN-LIMITATIONS.md</a></p>
+  </section>
+</main>
+
+<footer class="wrap">
+  <span>foreman &middot; not related to Ruby&rsquo;s foreman</span>
+  <nav aria-label="Footer">
+    <a href="index.html">Home</a> &middot; <a href="faq.html">FAQ</a> &middot; <a href="changelog.html">Changelog</a> &middot; <a href="https://github.com/GenaroSalomone/foreman">github.com/GenaroSalomone/foreman</a>
+  </nav>
+</footer>
+</body>
+</html>

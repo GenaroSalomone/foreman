@@ -166,6 +166,3 @@ func (l *lch) deliverBrief(pane string) int {
 	l.briefUndelivered(pane)
 	return 1
 }
-
-// psep is `$(printf '%s\n\n---\n\n%s' "$a" "$b")`.
-func psep(a, b string) string { return bashSub(a + "\n\n---\n\n" + b) }

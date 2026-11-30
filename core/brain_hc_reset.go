@@ -132,7 +132,15 @@ func (b *brainRun) relaunchHC(args []string) int {
 			b.outf("skipped %s (%s): it is the terminal brain is running in\n", t.addr, lane)
 			continue
 		}
-		if !live || jqRawOr(info, "", "result", "agent", "agent") != "claude-code" {
+		// a pi brainer names its session in its own argv (`--session-id`, brain_pi.go); a claude one is found by its pid
+		agent, piSid := jqRawOr(info, "", "result", "agent", "agent"), ""
+		if live && agent == "pi" {
+			if m, ok := b.hcGet(t.addr); ok {
+				argv, _ := m["argv"].([]any)
+				piSid = piArgvSession(argv)
+			}
+		}
+		if !live || (agent != "claude-code" && piSid == "") {
 			continue
 		}
 		n++
@@ -140,7 +148,10 @@ func (b *brainRun) relaunchHC(args []string) int {
 			b.outf("skipped %s: its cwd (%s) is not a lane directory under %s\n", t.addr, t.cwd, b.brain)
 			continue
 		}
-		sid := b.hcSessionOf(t.addr, b.laneAccountDir(lane))
+		sid := piSid
+		if sid == "" {
+			sid = b.hcSessionOf(t.addr, b.laneAccountDir(lane))
+		}
 		if sid == "" {
 			b.outf("skipped %s (%s): no session id could be read for it, so there is no conversation to resume\n", t.addr, lane)
 			continue
@@ -149,7 +160,13 @@ func (b *brainRun) relaunchHC(args []string) int {
 			b.outf("skipped %s (%s): %s — a turn may be in flight, and a relaunch would cut it\n", t.addr, lane, orStr(st, "no status"))
 			continue
 		}
-		_, conv := b.sessionTranscript(sid, b.laneAccountDir(lane))
+		args := []string{lane, "--resume", sid}
+		var conv bool
+		if piSid != "" {
+			conv, args = b.piSessionFile(sid) != "", append(args, "--agent", "pi")
+		} else {
+			_, conv = b.sessionTranscript(sid, b.laneAccountDir(lane))
+		}
 		if !conv { // never a fresh conversation in a brainer's place
 			b.outf("FAILED %s (%s): %s has no transcript under any account, so there is no conversation to resume; the brainer was left running\n", t.addr, lane, sid)
 			fails++
@@ -160,7 +177,7 @@ func (b *brainRun) relaunchHC(args []string) int {
 			b.outf("would relaunch %s (%s) %s\n", t.addr, lane, how)
 			continue
 		}
-		res := b.run(brainCmd{Name: b.binDir + "/brain", Args: []string{lane, "--resume", sid}, Merge: true})
+		res := b.run(brainCmd{Name: b.binDir + "/brain", Args: args, Merge: true})
 		if res.RC != 0 {
 			b.outf("FAILED %s (%s): brain refused, rc=%d: %s\n", t.addr, lane, res.RC, tail2(brTrimNL(res.Out)))
 			fails++

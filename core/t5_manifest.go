@@ -7,6 +7,7 @@ package main
 
 import (
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -16,6 +17,7 @@ func trimNL(s string) string { return strings.TrimRight(s, "\n") }
 // 2026-11-08, «las mismas palabras en el dry-run»): the value the dispatch will ask for, and where it came from.
 //
 //	chosen                 — the operator asked, with --effort
+//	brief                  — nothing was asked, and the brief's `effort:` supplied the level
 //	default; <source>      — nothing was asked, and the level comes from hw: the lane's declared default for that vendor
 //	                         where one exists (pi's roster picks it by the brief's kind, the only vendor whose level hw
 //	                         declares), else `the vendor's own`, which is what runs when hw passes no level at all
@@ -24,6 +26,9 @@ func trimNL(s string) string { return strings.TrimRight(s, "\n") }
 func (d *dsp) effortShownAndMark() (string, string) {
 	if d.effort == "" {
 		return "<agent default>", "default; the vendor's own"
+	}
+	if d.effortSrc == "brief" {
+		return d.effort, "brief"
 	}
 	if d.effortSrc != "" {
 		return d.effort, "default; " + d.effortSrc
@@ -42,6 +47,18 @@ func (d *dsp) laneBaseRefPrefix() string {
 	return d.c.t.get(d.proj, "base_ref_prefix")
 }
 
+// shaBase is a base that names a commit, as `hw review --at` passes one: a ref nobody prefixes with the lane's remote.
+var shaBase = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
+
+// baseRef is the ref a new worktree is cut from: the lane's remote prefix on a branch name, a commit as given.
+func (d *dsp) baseRef() string {
+	b := d.taskBase()
+	if shaBase.MatchString(b) {
+		return b
+	}
+	return d.laneBaseRefPrefix() + b
+}
+
 // taskBase is `_task_base`: an explicit --base wins, the lane's otherwise.
 func (d *dsp) taskBase() string {
 	if d.baseOverride != "" { // # MUTATION-ANCHOR: 844-M36
@@ -51,6 +68,33 @@ func (d *dsp) taskBase() string {
 }
 
 func (d *dsp) laneHasRepo() bool { return d.c.checkout(d.proj) != "" }
+
+// taskBranch is the branch a task's worktree is on: the lane's template, task/<task> for a lane the table lacks.
+func (d *dsp) taskBranch() string {
+	if !d.c.t.known(d.proj) {
+		return "task/" + d.task
+	}
+	return d.c.lanePath(d.proj, "branch", d.task)
+}
+
+// newWorktreeText says what a worktree not yet built will be cut from, the truth the dispatch will act on:
+// a branch of the task's name left over from before is named, with what becomes of it.
+func (d *dsp) newWorktreeText() string {
+	ref, branch := d.baseRef(), d.taskBranch()
+	main := d.worktreeAddMain(filepath.Base(d.c.t.get(d.proj, "build")))
+	sha, ahead := "", 0
+	if main != "" {
+		sha, ahead = d.existingBranch(main, branch, ref)
+	}
+	switch {
+	case sha == "":
+		return "new, own branch off " + ref
+	case ahead == 0:
+		return "new, branch " + branch + " already exists at " + sha + " with no commit of its own: cut again at " + ref
+	default:
+		return branchReuseText(branch, sha, ahead, ref) + " — --base cannot rebase it"
+	}
+}
 
 // intendedWorkdir is `_intended_workdir`.
 func (d *dsp) intendedWorkdir() string {
@@ -372,7 +416,7 @@ func (d *dsp) dispatchManifest(dir string) {
 			}
 			wtLine = dir + "  (REUSED — it already exists, with whatever branch and uncommitted state it holds; HEAD is " + head + ", and --base cannot rebase it)"
 		default:
-			wtLine = dir + "  (new, own branch off " + d.laneBaseRefPrefix() + d.taskBase() + ")"
+			wtLine = dir + "  (" + d.newWorktreeText() + ")"
 		}
 	} else {
 		wtLine = "none (" + d.proj + " is repo-less: no worktree, no branch, no ports)"
@@ -396,6 +440,10 @@ func (d *dsp) dispatchManifest(dir string) {
 		permissionsLine = "ask  (" + d.permissionsSrc + ") — no skip flag; the executor WAITS on every permission dialog, and nothing answers it in an unattended pane"
 	case "pi:skip":
 		permissionsLine = "skip  (" + d.permissionsSrc + ") — pi has no permission prompts; hw's write guard is the tool_call veto in setup/pi/hw-executor.ts"
+	case "antigravity:skip":
+		permissionsLine = "skip  (" + d.permissionsSrc + ") — --dangerously-skip-permissions; hw's guards are the PreToolUse hooks of the run's agy plugin, whose deny holds under it (measured)"
+	case "antigravity:ask":
+		permissionsLine = "ask  (" + d.permissionsSrc + ") — no skip flag; the executor WAITS on every agy permission prompt, and nothing answers it in an unattended pane"
 	}
 	providerLine := "n/a (" + d.agent + " resolves its own)"
 
@@ -462,6 +510,8 @@ func (d *dsp) dispatchManifest(dir string) {
 			gl = "--plugin-dir " + d.brainGuardClaudePlugin() + "  " + why
 		case "pi":
 			gl = "HW_PI_BRAIN_GUARD=1 (setup/pi/hw-executor.ts asks " + d.brainGuardDir() + "/deny_brain_writes.py in tool_call)  " + why // # MUTATION-ANCHOR: 844-M51
+		case agyVendor:
+			gl = "--plugin " + d.brainGuardClaudePlugin() + " in the PreToolUse hook of the run's agy plugin (agy_hook.py asks the guard's hooks.json for every call)  " + why
 		default:
 			gl = "NOT APPLIED — " + d.agent + " loads none, so nothing stops this executor writing in brain"
 		}
@@ -488,6 +538,9 @@ func (d *dsp) dispatchManifest(dir string) {
 	}
 	if d.afterLine != "" {
 		sb.WriteString("\n  after       " + d.afterLine)
+	}
+	if d.loadLine != "" {
+		sb.WriteString("\n  load        " + d.loadLine)
 	}
 	sb.WriteString("\n")
 	sb.WriteString("  " + effortLine + "\n")
@@ -567,7 +620,7 @@ func (d *dsp) dispatchManifest(dir string) {
 	}
 	d.refuseUnestablishedAccount()
 	if d.account != "default" && !d.accountApplies && d.agent != "claude" {
-		d.warn("account '" + d.account + "' does NOT apply to a " + d.agent + " executor — only Claude Code reads CLAUDE_CONFIG_DIR")
+		d.warn("account '" + d.account + "' does NOT apply to " + aOrAn(d.agent) + " executor — only Claude Code reads CLAUDE_CONFIG_DIR")
 		d.warn("this executor runs under whatever account " + d.agent + " is signed into. If the account matters, launch it with --agent claude.")
 	}
 	if d.agent == "claude" && d.accountVerdict != "refused" {

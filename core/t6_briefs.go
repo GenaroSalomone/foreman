@@ -87,7 +87,7 @@ func (a *app) briefsArchive(args []string) int {
 	if !isDir(brain + "/" + lane + "/briefs") {
 		a.die("no briefs directory for " + lane + ": " + brain + "/" + lane + "/briefs")
 	}
-	if _, ok := briefsGit(brain, "rev-parse", "--show-toplevel"); !ok {
+	if _, ok := gitOut(brain, "rev-parse", "--show-toplevel"); !ok {
 		a.die("briefs: " + brain + " is not a git checkout; archive commits what it moves")
 	}
 	plan := a.briefsPlan(lane)
@@ -139,7 +139,7 @@ func (a *app) briefsArchive(args []string) int {
 		return 0
 	}
 
-	top, ok := briefsGit(brain, "rev-parse", "--show-toplevel")
+	top, ok := gitOut(brain, "rev-parse", "--show-toplevel")
 	top = strings.TrimRight(top, "\n")
 	if !ok {
 		a.die("briefs: " + brain + " has no git toplevel")
@@ -276,10 +276,10 @@ func briefsRealDir(p string) string {
 // gathered before anything moves, and a problem refuses the whole run.
 func (a *app) briefsMoveBack(lane, what, single string, manifests []string) {
 	brain := a.c.brain
-	if _, ok := briefsGit(brain, "rev-parse", "--show-toplevel"); !ok {
+	if _, ok := gitOut(brain, "rev-parse", "--show-toplevel"); !ok {
 		a.die("briefs: " + brain + " is not a git checkout")
 	}
-	top, ok := briefsGit(brain, "rev-parse", "--show-toplevel")
+	top, ok := gitOut(brain, "rev-parse", "--show-toplevel")
 	top = strings.TrimRight(top, "\n")
 	if !ok {
 		a.die("briefs: " + brain + " has no git toplevel")

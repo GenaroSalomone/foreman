@@ -2,7 +2,7 @@ package main
 
 // `channel-send`: deliver one message with the requested receiver-owned receipt (bin/channel-send, 2107 lines of
 // bash), ported byte for byte. Its exit-code table (0 delivered, 1 not delivered, 4 delivered but the turn failed,
-// 5 unknown, 6 receiver unusable), its stdout and stderr and its on-disk effects (the delivery lock, the reply
+// 5 unknown; never 6), its stdout and stderr and its on-disk effects (the delivery lock, the reply
 // hold, the transcript) are the contract: callers branch on them, and setup/fixtures/verb-golden/
 // channel-send-exit-codes holds them.
 //
@@ -27,6 +27,12 @@ import (
 
 	"hwcore/internal/mux"
 )
+
+// channel_send_help.txt is `channel-send --help`. The history behind its stdin sentinel stays here, out of the help:
+// MEASURED 2026-09-11, a ruling containing backticked identifiers reached its receiver with every one of them missing,
+// because the SENDER's shell expanded them as command substitution before this tool ever ran. Quoting could not have
+// prevented it; only not putting the text on argv can (the example in the help once named deny-repo-writes.py, the guard
+// that file belongs to).
 
 //go:embed channel_send_help.txt
 var channelSendHelp string
@@ -336,6 +342,9 @@ parse:
 	if c.allowTurnEnded && c.isRuling {
 		c.die("--allow-turn-ended cannot make a ruling ordered; use --ruling alone")
 	}
+	if len(args) == 3 && args[2] == "-" { // `<vendor> <target> -`: the endpoint slot is always `-`, so a lone `-` after the target is the stdin message
+		args = append(args, "-")
+	}
 	if len(args) < 4 {
 		c.die("usage: channel-send [--require admitted|processed] [--id logical-id] [--allow-turn-ended] [--report|--ruling] [--report-state absolute-directory] [--reply-hold absolute-file] <claude|herdr|hc> <session-or-pane-or-directory> <endpoint|-> <message|-> (a lone '-' for the message reads it from stdin — the way for text with backticks, $, quotes or newlines that argv would mangle)")
 	}
@@ -589,13 +598,26 @@ func (c *chanSend) csRPCWait(pane string, ms int64) int {
 	return c.csChildWait(exec.Command(c.binDir+"/herdr-rpc", "wait-agent", pane, "idle,done", "--timeout-ms", strconv.FormatInt(ms, 10)))
 }
 
-// csChildWait runs cmd as a child the signal handler knows, and returns its status.
-func (c *chanSend) csChildWait(cmd *exec.Cmd) int {
+// csStart starts a child (a var so a test can pause between the call and its return).
+var csStart = func(cmd *exec.Cmd) error { return cmd.Start() }
+
+// csChildWait runs cmd as a child the signal handler knows, and returns its status (127 when it could not even start). With
+// inflight the send is marked in flight BEFORE the child exists, under the lock the signal handler reads it by: a signal can then
+// never see "nothing sent" while the child that may send is already starting. A child that cannot start sent nothing: not in flight.
+func (c *chanSend) csChildWait(cmd *exec.Cmd, inflight ...bool) int {
 	cmd.Env = childEnv()
-	if err := cmd.Start(); err != nil {
+	mark := len(inflight) > 0 && inflight[0]
+	c.mu.Lock()
+	if mark {
+		c.sent = csInflight
+	}
+	if err := csStart(cmd); err != nil {
+		if mark {
+			c.sent = csNotSent
+		}
+		c.mu.Unlock()
 		return 127
 	}
-	c.mu.Lock()
 	c.child = cmd.Process
 	c.mu.Unlock()
 	err := cmd.Wait()
@@ -613,13 +635,4 @@ func (c *chanSend) csChildWait(cmd *exec.Cmd) int {
 		c.exit(rc)
 	}
 	return exitStatus(err)
-}
-
-func csReadable(p string) bool {
-	f, err := os.Open(p)
-	if err != nil {
-		return false
-	}
-	f.Close()
-	return true
 }

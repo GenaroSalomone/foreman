@@ -589,7 +589,6 @@ func (t *t3) executorTurnEnd() int {
 	t.engramRenew(stateDir)
 
 	taskDir := mkTaskDir(stateDir)
-	t.fs.watch(taskDir)
 	var turns int64
 	readTurns := func() {
 		turns = 0
@@ -689,16 +688,63 @@ func (t *t3) executorTurnEnd() int {
 	}
 
 	reason := t.turnReason()
-	t.fs.write(stateDir+"/handback-refused", t3Lines(
-		"at="+t3IsoNow(),                      // # MUTATION-ANCHOR: 841-H01
-		"turns="+strconv.FormatInt(turns, 10), // # MUTATION-ANCHOR: 841-H02
-		"reason="+reason,                      // # MUTATION-ANCHOR: 841-H03
-	), 0o666)
+	// CONSECUTIVE refusals are counted in the refusal fact itself: every legal fact above removes that file, which is the reset.
+	refused := t.refusals(stateDir+"/handback-refused") + 1
+	fact := []string{
+		"at=" + t3IsoNow(),                      // # MUTATION-ANCHOR: 841-H01
+		"turns=" + strconv.FormatInt(turns, 10), // # MUTATION-ANCHOR: 841-H02
+		"reason=" + reason,                      // # MUTATION-ANCHOR: 841-H03
+		"consecutive=" + strconv.FormatInt(refused, 10),
+	}
+	if refused >= t3HandbackCeiling {
+		// A guard that cannot load refuses every legal exit, and this hook refused the turn end 10,105 times (2026-11-28): at the
+		// ceiling the turn ends with one alert to the brainer, and the refusal fact is cleared. The pane is idle now, and a ruling
+		// that reaches it by channel-send --ruling leaves nothing on disk: the next run of turn ends is judged from zero again.
+		t.fs.remove(stateDir + "/handback-refused")
+		t.handbackCeilingAlert(refused)
+		t.publish("handback_ceiling", turns, "", "")
+		return 0
+	}
+	t.fs.write(stateDir+"/handback-refused", t3Lines(fact...), 0o666)
 	t.publish("handback_refused", turns, "", "")
 	if hookJSON {
 		t.blockJSON(reason)
 	}
 	return 8 // # MUTATION-ANCHOR: 841-T09
+}
+
+// t3HandbackCeiling is the consecutive handback refusals after which the turn is let end.
+const t3HandbackCeiling = 5
+
+// refusals is how many consecutive refusals the refusal fact records (0 when there is none).
+func (t *t3) refusals(path string) int64 {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return 0
+	}
+	for _, l := range strings.Split(string(b), "\n") {
+		if strings.HasPrefix(l, "consecutive=") {
+			return t3Atoi(t3Digits(l))
+		}
+	}
+	return 0
+}
+
+// handbackCeilingAlert tells the brainer, once, that this run was released at the ceiling. Detached: a hook must not wait on delivery.
+func (t *t3) handbackCeilingAlert(n int64) {
+	invoker := t.getenv("HW_INVOKER_PANE")
+	cs := t.binDir() + "/channel-send"
+	if invoker == "" || t.fs.readonly || !t3IsExec(cs) {
+		return
+	}
+	msg := "handback ceiling: " + t.getenv("HW_PROJECT") + ":" + t.getenv("HW_TASK") + " (run " + t.getenv("HW_RUN") + ", pane " + t.getenv("HERDR_PANE_ID") +
+		") had " + strconv.FormatInt(n, 10) + " consecutive turn ends refused for want of a legal handoff fact, and its turn was let end. Its exits are probably refused too (a guard that cannot load?): look at the pane, then rule it or `hw done` it."
+	cmd := exec.Command(cs, "--report", "herdr", invoker, "-", msg)
+	cmd.Env = os.Environ()
+	t3Detach(cmd)
+	if cmd.Start() == nil {
+		cmd.Process.Release()
+	}
 }
 
 // t3HasLinePrefix is `grep -q '^<prefix>' file`.

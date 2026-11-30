@@ -186,6 +186,8 @@ func (d *dsp) laneRulesLine() string {
 			return "NOT APPLIED — " + d.agent + " would need --append-system-prompt " + f + ", and that path cannot travel as one word on the launch line"
 		}
 		return "appended — " + f + " via --append-system-prompt (pi reads no .claude/CLAUDE.md)"
+	case agyVendor:
+		return "generated — " + f + " is copied at launch into the rules/ of the run's agy plugin, with the rest of the CLAUDE.md chain (agy reads no CLAUDE.md)"
 	default:
 		return "NOT APPLIED — " + d.agent + " reads neither .claude/CLAUDE.md nor an appended prompt, so the lane's executor rules do not reach it"
 	}

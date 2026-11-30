@@ -154,7 +154,11 @@ func (c *Ctx) outboxWriteMeta(envelope, state, status string) error {
 	run := c.or("HW_RUN", "norun")
 	body := "envelope=" + envelope + "\nproject=" + c.get("HW_PROJECT") + "\ntask=" + c.get("HW_TASK") +
 		"\nrun=" + run + "\nstatus=" + status + "\nstate=" + state + "\nat=" + c.stamp() + "\npid=" + itoa(c.Pid) + "\n"
-	return os.WriteFile(d+"/"+key+".meta", []byte(body), 0o666)
+	// tmp + rename, like the .msg: a reader (outbox flush) never sees a meta half written, without its state=uncertain
+	if err := os.WriteFile(d+"/"+key+".meta.tmp", []byte(body), 0o666); err != nil {
+		return err
+	}
+	return os.Rename(d+"/"+key+".meta.tmp", d+"/"+key+".meta")
 }
 
 // outboxPut writes the report down before it is sent.

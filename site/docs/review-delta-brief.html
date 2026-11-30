@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="foreman-source" content="docs/REVIEW-DELTA-BRIEF.md sha256:24f4dcd0ec5f2a1e4f511f40a0e6429ef07fd3678d639c8ff300eac17d6071fa">
+<title>REVIEW-DELTA-BRIEF — foreman</title>
+<link rel="canonical" href="https://foremanhq.genarosalomone.workers.dev/docs/review-delta-brief.html">
+<link rel="icon" href="../favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../site.css">
+</head>
+<body>
+<header class="wrap mast">
+  <a href="../index.html">foreman</a>
+  <nav aria-label="Site">
+    <a class="out" href="../docs.html">Docs</a>
+    <a class="out" href="../faq.html">FAQ</a>
+    <a class="out" href="../changelog.html">Changelog</a>
+    <a class="out" href="https://github.com/GenaroSalomone/foreman">GitHub</a>
+  </nav>
+</header>
+<main id="top" class="wrap page doc">
+<header><h1>REVIEW-DELTA-BRIEF</h1><p class="src">From <code>docs/REVIEW-DELTA-BRIEF.md</code> of this release.</p></header>
+
+<article>
+<p>The template as it ships in <code>docs/REVIEW-DELTA-BRIEF.md</code>. Copy it whole.</p><div><button class="copy" type="button" data-copy-from="raw">Copy</button></div><pre class="raw" id="raw" tabindex="0" aria-label="docs/REVIEW-DELTA-BRIEF.md"><code class="language-md">---
+kind: review
+model: opus
+review: [{{review_list}}]
+review_of: {{review_of}}
+requested_by: "{{requested_by}}"
+asked: {{asked}}
+---
+
+# Independent re-check of {{lane}}:{{task}} @ {{head}}, since {{prior_head}}
+
+This file is the template `hw review` fills for a build that was reviewed before (core/t6_review_delta.go): `{{slot}}` words are
+its slots. The last review judged `{{prior_head}}` and said **{{prior_verdict}}**. You judge what changed since: the builder's fix
+round. Judge the bytes at `{{head}}`; change nothing and post nothing to GitHub.
+
+## What you review
+
+- Branch head: `{{head}}` (check `git rev-parse HEAD` in your worktree: it must print exactly that, or close `--blocked`).
+- Delta: `git diff {{delta_from}} {{head}}` — {{code_lines}} code-only line(s), review tier **{{tier}}**: {{delta_how}}. Review this
+  diff, not the whole build; `hw review-range` prints an empty range here, because this worktree is cut at the reviewed SHA.
+- The prior review: `{{prior_review}}`. Read it before the diff. For **each of its rows** write one line in `review.md`, under a
+  `## Prior rows` heading, **with no `|` in it** (review.md's finding rows are the only lines that carry one):
+  `&lt;id&gt;: resolved — &lt;file:line at the head, what now holds&gt;` or `&lt;id&gt;: open — &lt;why it still stands&gt;`. A prior `blocker` that is
+  open is a `blocker` row again, in the finding rows, so the verdict stays `changes-needed`. A prior `should` or `follow-up` that is
+  open is only its line.
+  If the build's brief has a `## Findings` table with a `disposition` column (a fix round's: `accepted`, `declined` or `deferred`
+  per prior row), end each row's line with `[disposition: &lt;that value&gt;]`, and with `[disposition: none recorded]` when the brief
+  has no such table or no row for it. The disposition is data for the next retro: it never changes a verdict.
+- **You report a `blocker` this delta introduced (a fix that broke something, or a path the fix opened), or you approve.** It carries
+  a failure scenario and a file:line, and it is the only new finding row: no new `should`, no new `follow-up`. A `should` or a defect
+  outside the delta that you see goes in ONE line under a `## Backlog` heading in `review.md`, with no `|` in it, never a row (this narrows «What you leave» below). Read the files the delta touches, not only its hunks.
+- Intent: the build's brief, {{build_brief}}. Read it for what was asked, never for what was done.
+- The builder's `checks.md`, PR body and test results are **claims, not evidence**. Re-derive what you rely on: run the tests
+  yourself when one decides a finding.
+
+{{common}}
+</code></pre>
+</article>
+</main>
+<footer class="wrap">
+  <span>foreman &middot; not related to Ruby&rsquo;s foreman</span>
+  <nav aria-label="Footer">
+    <a href="../index.html">Home</a> &middot; <a href="../faq.html">FAQ</a> &middot; <a href="../changelog.html">Changelog</a> &middot; <a href="https://github.com/GenaroSalomone/foreman">github.com/GenaroSalomone/foreman</a>
+  </nav>
+</footer>
+<script>
+(function () {
+  function open() { var t = document.getElementById(decodeURIComponent(location.hash.slice(1))); for (var d = t && t.closest('details'); d; d = d.parentElement && d.parentElement.closest('details')) d.open = true; if (t) t.scrollIntoView(); }
+  addEventListener('hashchange', open); open();
+  document.querySelectorAll('[data-copy-from]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var el = document.getElementById(btn.dataset.copyFrom), say = function (t) { btn.textContent = t; setTimeout(function () { btn.textContent = 'Copy'; }, 1800); };
+      var select = function () { var r = document.createRange(); r.selectNodeContents(el); var s = getSelection(); s.removeAllRanges(); s.addRange(r); say('Selected'); };
+      try { navigator.clipboard.writeText(el.textContent).then(function () { say('Copied'); }, select); } catch (e) { select(); }
+    });
+  });
+})();
+</script>
+</body>
+</html>

@@ -37,9 +37,36 @@ func trimRead(s string) string { return strings.Trim(s, messageTrimWS) }
 // askUsage is what `ask-invoker --help` prints, and what a call with no argument at all prints.
 const askUsage = "Usage: ask-invoker \"<one question>\" | ask-invoker --challenge \"<what the brief forbids> :: <what you observed>\" (budget: HW_INVOKER_WAIT_MS in the environment)"
 
+// askHelp is what `ask-invoker --help` prints: the usage line, the budgets and every exit code. The budgets are askMax,
+// challengeMax and askMaxChars above, the wait is waitMs, and the codes are the Die codes of ask below.
+const askHelp = askUsage + `
+
+An executor asks its brainer ONE question, or challenges what its brief forbids, and then ENDS ITS TURN: the reply
+arrives as its next prompt.
+
+  "<question>"    a question of at most 600 characters, no code fences. A lone '-' reads it from stdin.
+  --challenge "<what the brief forbids> :: <what you observed>"
+                  contest a prohibition with evidence: both halves, separated by ' :: '.
+  --help, -h      this text
+
+BUDGETS
+  3 asks per task. A challenge has its own budget of 2 per task and spends no ask. A call that is refused
+  spends neither.
+  HW_INVOKER_WAIT_MS  how long (milliseconds, default 90000) to wait for a working brainer to finish its turn
+                  before sending. Still working after that: the question is NOT sent and nothing is spent. Raise
+                  it together with the Bash timeout of the call.
+
+EXIT CODES, because callers branch on them:
+  0   delivered (a message that reached the brainer's session counts, even if its turn then failed)
+  1   NOT delivered: refused, or the brainer could not be reached. No ask was spent; the message says what clears it.
+  5   delivery UNCERTAIN: the question MAY already be with the brainer. Do NOT re-ask; end your turn.
+  64  no argument at all: the usage is printed
+  130 killed by SIGINT, 143 by SIGTERM
+`
+
 func (c *Ctx) ask(args []string) error {
 	if len(args) > 0 && (args[0] == "--help" || args[0] == "-h") {
-		c.printf(c.Stdout, "%s\n", askUsage)
+		c.printf(c.Stdout, "%s\n", askHelp)
 		return nil
 	}
 	c.loadRoots()
@@ -224,11 +251,7 @@ func (c *Ctx) ask(args []string) error {
 
 	route := c.route()
 	rc := c.deliver(msg, "")
-	if rc == 4 && route != "herdr" {
-		c.errf("ask-invoker: the brainer RECEIVED this (it is in its session) but the turn it started did not complete — see the message above. Counting it as delivered, because it was.\n")
-		rc = 0
-	}
-	if rc == 5 {
+	if rc == 5 { // deliver already counted a received-but-failed-turn send (exit 4) as 0
 		logAsk("uncertain")
 		activatePendingReply(pending)
 		c.cockpitKick()

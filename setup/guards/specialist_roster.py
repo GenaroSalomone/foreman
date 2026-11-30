@@ -144,7 +144,7 @@ def _read_agent(path):
     try:
         with open(path, "r", encoding="utf-8") as fh:
             text = fh.read()
-    except OSError:
+    except (OSError, UnicodeDecodeError):  # a file that is not UTF-8 is not an agent: skip it, never raise
         return None
     fields = _parse_frontmatter(text)
     if not fields:

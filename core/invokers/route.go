@@ -19,14 +19,21 @@ func (c *Ctx) route() string {
 func (c *Ctx) channelSend() string { return c.BinDir + "/channel-send" }
 
 // deliver is invoker_deliver: channel-send, its streams ours. reportState is the
-// state dir done-invoker names for the held-for-reply fact.
+// state dir done-invoker names for the held-for-reply fact. A send the receiver took whose turn then failed (exit 4 off herdr)
+// is delivered, and comes back as 0.
 func (c *Ctx) deliver(message, reportState string) int {
 	route := c.route()
 	o := runOpts{stdin: c.Stdin, stdout: c.Stdout, stderr: c.Stderr}
+	args := []string{"--report"}
 	if reportState != "" {
-		return c.run(o, c.channelSend(), "--report", "--report-state", reportState, route, c.get("HW_INVOKER_PANE"), "-", message)
+		args = append(args, "--report-state", reportState)
 	}
-	return c.run(o, c.channelSend(), "--report", route, c.get("HW_INVOKER_PANE"), "-", message)
+	rc := c.run(o, c.channelSend(), append(args, route, c.get("HW_INVOKER_PANE"), "-", message)...)
+	if delivered, _ := mux.DeliveredRC(route, rc); delivered && rc != 0 {
+		c.errf("%s: the brainer RECEIVED this (it is in its session) but the turn it started did not complete — see the message above. Counting it as delivered, because it was.\n", c.Prog)
+		return 0
+	}
+	return rc
 }
 
 // bashQ is bash's printf %q.

@@ -1,9 +1,9 @@
 package main
 
 // `hw reap` — lib/hw/reap.sh (cmd_reap and the removal `hw done` shares with it), with the verdicts of bin/hw
-// (_wt_disposition, _workdir_disposition, _wt_branch_merged, the retention windows). The shim sends `reap … --apply`
-// here; the plan half (no --apply) is the read of another train, and the code that prints it is the same code, so a
-// direct `hw-core reap` prints the plan the way bash does.
+// (_wt_disposition, _workdir_disposition, _wt_branch_merged, the retention windows). `hw reap` with and without
+// --apply is this one run: the dry run is the same walk with every removal an `if apply` away, so the plan it prints is
+// what --apply would do (there was a second engine for the plan, whose verdicts had already drifted from this one).
 //
 // WHAT IS KEPT FROM BASH ON PURPOSE, bugs and orderings included: every git, herdr, psql, pg_dump, pg_restore and
 // fd call is made with bash's argv in bash's order (the contract records them in `calls`); `safe` stays an
@@ -24,13 +24,9 @@ import (
 )
 
 type reapApplyRun struct {
-	a     *app
-	apply bool
-	occ   *occupantsReader
-	ex    *reapApplyExtras
+	wtEngine // the verdict on a worktree, the one `hw done` shares
+	apply    bool
 
-	// WT_VERDICT, WT_WHY, WT_MERGE_EVIDENCE, WT_ARCHIVE
-	verdict, why, evidence, archive string
 	// WD_VERDICT, WD_WHY, WD_RET_AGE
 	wdVerdict, wdWhy, wdRetAge string
 	// RET_AGE, RET_WIN, RET_KIND
@@ -41,53 +37,6 @@ type reapApplyRun struct {
 	buildAge  int64
 	// REAP_ARCHIVE_DIR
 	archiveDir string
-	// WT_AGENTS_BLOCK: the verdict excused a tracked AGENTS.md that is only next dev's block
-	agentsBlock bool
-	// the executor that took the lock is dead (disposition): the removal unlocks first
-	deadLock bool
-	// _WT_PRS_MAIN, _WT_PRS_OK, _WT_PRS
-	prsMain string
-	prsOK   bool
-	prs     string
-}
-
-// reapApplyExtras are the lane fields lanes.go does not carry: `reap` (copies, copies_from) and the retention windows,
-// read from the lane table the way project-spaces.sh's jq program reads them.
-type reapApplyExtras struct {
-	copies     map[string][]string
-	copiesFrom map[string]string
-	retArt     string
-	retBak     string
-	retBuild   string
-}
-
-func reapApplyLoadExtras(file string) *reapApplyExtras {
-	ex := &reapApplyExtras{copies: map[string][]string{}, copiesFrom: map[string]string{}, retArt: "14", retBak: "60", retBuild: "7"}
-	data, err := os.ReadFile(file)
-	if err != nil {
-		return ex
-	}
-	vals, _ := parseStream(data)
-	if len(vals) == 0 {
-		return ex
-	}
-	root := vals[0]
-	if ret := field(root, "retention"); ret != nil {
-		ex.retArt = orDefault(field(ret, "artifact_retention_days"), "14")
-		ex.retBak = orDefault(field(ret, "backup_retention_days"), "60")
-		ex.retBuild = orDefault(field(ret, "build_output_days"), "7")
-	}
-	if lanes := field(root, "lanes"); lanes != nil && lanes.kind == vObj {
-		for _, m := range lanes.obj {
-			reap := field(m.v, "reap")
-			if reap == nil {
-				continue
-			}
-			ex.copies[m.k] = strList(field(reap, "copies"))
-			ex.copiesFrom[m.k] = orDefault(field(reap, "copies_from"), "")
-		}
-	}
-	return ex
 }
 
 func (a *app) cmdReapApply() int {
@@ -97,9 +46,7 @@ func (a *app) cmdReapApply() int {
 			a.die("missing required command: " + tool)
 		}
 	}
-	r := &reapApplyRun{a: a}
-	r.occ = &occupantsReader{h: herdrClient{getenv: a.getenv}, win: windowsPaths(a.getenv)}
-	r.ex = reapApplyLoadExtras(a.c.t.file)
+	r := &reapApplyRun{wtEngine: newWtEngine(a, true)}
 	return r.cmdReap()
 }
 
@@ -173,7 +120,7 @@ func (r *reapApplyRun) windowDays(envName, table, def string) string {
 }
 
 func (r *reapApplyRun) buildWindow() string {
-	return r.windowDays("HW_BUILD_OUTPUT_DAYS", r.ex.retBuild, "7")
+	return r.windowDays("HW_BUILD_OUTPUT_DAYS", r.a.c.t.retBuild, "7")
 }
 
 func (r *reapApplyRun) blockedWaitHours() string { // _blocked_wait_hours
@@ -227,13 +174,10 @@ func (r *reapApplyRun) cmdReap() int {
 		if !isDir(main) {
 			continue
 		}
-		base := a.c.t.get(proj, "base")
-		if base == "" {
-			base = "main"
-		}
+		base := a.c.t.baseOrMain(proj)
 		a.printf("\n  %s%s%s  (base %s)\n", a.cB, proj, a.c0, base)
 		laneSafe0, laneRemoved0 := totalSafe, totalRemoved
-		if seedFrom := r.ex.copiesFrom[proj]; seedFrom != "" {
+		if seedFrom := a.c.t.get(proj, "reap_copies_from"); seedFrom != "" {
 			note, _, _ := r.seedPatterns(main + "/" + seedFrom)
 			a.info(note)
 		}
@@ -279,6 +223,7 @@ func (r *reapApplyRun) cmdReap() int {
 					if r.verdict == "closed" {
 						a.printf("      %sarchive to %s/%s/<date>/%s, then remove — the branch stays%s\n", a.cDim, r.archiveRoot(), proj, reapApplyBasename(wt), a.c0)
 					}
+					a.dockerReapTask(wt, false)
 				}
 				continue
 			}
@@ -303,11 +248,6 @@ func (r *reapApplyRun) cmdReap() int {
 					a.printf("      %sbuild output of %s idle %dd > %sd, freed %d MB: %s%s\n", a.cDim, reapApplyBasename(wt), r.buildAge, bwin, r.buildKB/1024, dirs, a.c0)
 				} else {
 					a.warn("kept the build output of " + reapApplyBasename(wt) + " — " + r.logFile() + " cannot be written, and an unlogged removal is the one this log forbids")
-				}
-			}
-			if apply && r.sheddable() {
-				if shed, ok := r.shed(proj, wt); ok {
-					a.printf("      %skept, and shed %s%s\n", a.cDim, shed, a.c0)
 				}
 			}
 		}
@@ -358,6 +298,7 @@ func (r *reapApplyRun) cmdReap() int {
 							retKB = r.duKB(wd)
 						}
 						a.reapBrowsersOfDir(wd) // a browser of a run in this directory dies with it, whatever profile its launcher picked
+						a.dockerReapTask(wd, true)
 						if removeWithRunTmps(a.getenv, wd, r.archiveRoot()+"/"+proj+"/"+reapApplyBasename(wd), a.warn, a.info, func() bool { return r.rmWorkdir(wd) }) {
 							totalRemoved++
 							if r.wdRetAge != "" {
@@ -375,6 +316,7 @@ func (r *reapApplyRun) cmdReap() int {
 						}
 					} else {
 						a.ok(reapApplyBasename(wd) + "  " + a.cDim + "loose work dir: " + r.wdWhy + a.c0)
+						a.dockerReapTask(wd, false)
 					}
 				} else {
 					totalKept++
@@ -510,6 +452,9 @@ func (r *reapApplyRun) cmdReap() int {
 		}
 	}
 
+	if projFilter == "" { // a container belongs to no lane: only the pass over every lane looks for the ones nobody closed
+		a.dockerReapOrphans(apply)
+	}
 	a.printf("\n")
 	if buildKBTotal != 0 {
 		verb := "would be freed by --apply"
@@ -615,7 +560,7 @@ func (r *reapApplyRun) receiptDatabases(wt string) []string {
 
 // seedPatterns is _wt_seed_patterns: the case labels of the worktree script that name a copy, and the note saying
 // which line they came from or why none did.
-func (r *reapApplyRun) seedPatterns(wtSh string) (string, []string, bool) {
+func (r *wtEngine) seedPatterns(wtSh string) (string, []string, bool) {
 	f, err := os.Open(wtSh)
 	if err != nil {
 		return "no " + wtSh + " — reap falls back to the hand-maintained allowlist", nil, false

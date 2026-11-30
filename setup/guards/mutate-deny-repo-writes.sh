@@ -390,4 +390,30 @@ mutate python-env-cd-moves-cwd "$GUARD_PY" \
 mutate python-start-cwd-ask "$GUARD_PY" \
   '        if seg.get("start") and seg["start"] != seg["cwd"]:' "        if False:"
 
+# ── The spellings the whole-repo review found ALLOWED (guard-holes-repo-writes, 2026-11-25) ──
+# Each arm undoes one fix; the vectors of that fix must go red. Wrappers and
+# shell options hide the mutator or its script; unnamed git verbs, in-place
+# flags and a teardown exemption that returns before any redirect check let it write.
+mutate python-wrapper-runners "$GUARD_PY" "nohup|sudo|time|timeout|nice" "nohup"
+mutate python-wrapper-keywords "$GUARD_PY" '\{|!|if|then|else|elif|do|while|until' '\{|!'
+mutate python-shell-option-cluster "$GUARD_PY" '_C_FLAG = r"(?:-[A-Za-z]*c|<<<)"' '_C_FLAG = r"(?:-c|<<<)"'
+mutate python-shell-here-string "$GUARD_PY" '_C_FLAG = r"(?:-[A-Za-z]*c|<<<)"' '_C_FLAG = r"(?:-[A-Za-z]*c)"'
+mutate python-shell-piped "$GUARD_PY" "or (has_pipe and _PIPED_TO_SHELL.match(text, i + 1))" "or False"
+mutate python-git-unnamed-verbs "$GUARD_PY" "symbolic-ref|pull|fetch|clone|init|filter-branch|update-index|repack|" "symbolic-ref|"
+mutate python-git-compound-verbs "$GUARD_PY" 'r"update|expire"' 'r"zzupdate|zzexpire"'
+mutate python-git-worktree-verbs "$GUARD_PY" '(?:add|remove|prune|move|lock|unlock|repair)(?![\w-])")' '(?:add|remove|prune)(?![\w-])")'
+mutate python-git-branch-force "$GUARD_PY" '"-[dDmMfcC](?![\w-])")' '"-[dDmM](?![\w-])")'
+mutate python-git-branch-flag-position "$GUARD_PY" 'return any(_GIT_BRANCH_MUTATOR.match(t) for t in toks[i + 1:])' 'return bool(_GIT_BRANCH_MUTATOR.match(nxt))'
+mutate python-inplace-flag-cluster "$GUARD_PY" '[nEerszuplawy0-9]*i|-in-place\b' 'i'
+mutate python-inplace-long-form "$GUARD_PY" '[nEerszuplawy0-9]*i|-in-place\b' '[nEerszuplawy0-9]*i'
+mutate python-inplace-sort-output "$GUARD_PY" '|sort\b[^|;&]*\s-(?:[A-Za-z]*o\b|-output\b))' ')'
+mutate python-inplace-yq "$GUARD_PY" "(?:sed|perl|gawk|awk|yq)" "(?:sed|perl|gawk|awk)"
+mutate python-awk-quoted-redirect "$GUARD_PY" "inplace = INPLACE.search(masked) or _awk_redirect(segs)" "inplace = INPLACE.search(masked)"
+mutate python-awk-line-level-words "$GUARD_PY" 'words = [value for seg in segs for value, _ in seg["words"]]' 'words = [value for value, _ in segs[-1]["words"]]'
+mutate python-awk-line-level-print "$GUARD_PY" 'map(_AWK_PRINT_REDIRECT.search, words)' 'map(_AWK_PRINT_REDIRECT.search, words[:1])'
+mutate python-awk-nesting-kept "$GUARD_PY" 'self.segs.append({"words": [(text, text)], "redirects": [],' 'self.segs.append({"words": [], "redirects": [],'
+mutate python-teardown-branch-names "$GUARD_PY" '(?P<br>[\w@%+=:,./~-]+(?:\s+[\w@%+=:,./~-]+)*)' '(?P<br>[^;|&]+?)'
+mutate python-teardown-worktree-path "$GUARD_PY" '(?P<wt>[\w@%+=:,./~"'"'"'-]+)' '(?P<wt>[^\s;|&]+)'
+mutate python-teardown-c-path "$GUARD_PY" '(?P<c>[\w@%+=:,./~"'"'"'-]+)' '(?P<c>[^\s;|&]+)'
+
 _mutate_report

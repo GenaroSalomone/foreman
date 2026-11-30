@@ -139,6 +139,11 @@ var transcriptVendors = map[string]vendorTranscript{
 // so, it never passes silently.
 func (c *Ctx) ReadTranscriptProof(receipt string, since time.Time) (*TranscriptProof, string) {
 	vendor, sid := receiptValue(receipt, "session_vendor"), receiptValue(receipt, "session_id")
+	if vendor == "" || vendor == "unknown" { // the receipt did not record it: the dispatch's own agent kind is the vendor (retro 2026-11-25, item 3: 6 plugin-review closes refused)
+		if kind := c.get("HW_EXECUTOR_VENDOR"); kind != "" {
+			vendor = kind
+		}
+	}
 	v, ok := transcriptVendors[vendor]
 	if !ok {
 		if vendor == "" {

@@ -17,11 +17,6 @@ import (
 //go:embed wrappers_browser_close_help.txt
 var bcHelp string
 
-const (
-	bcSleepLine = 157 // bin/browser-close: the `"${BROWSER_CLOSE_SLEEP:-/bin/sleep}" "$((SETTLE_MS / 1000)).…"` line
-	bcKillLine  = 205 // … and the `kill -0 "$pid"` line: bash names them when it fails
-)
-
 // bcNamespacePath is agent-browser's sanitize_session_component as the bash reproduces it: ASCII lowercased, the first
 // separator of each '-'/'_' run kept, everything else a '-', no leading or trailing separator.
 func bcNamespacePath(ns string) string {
@@ -56,6 +51,9 @@ func bcNamespacePath(ns string) string {
 
 // bcSettleMillis is `$((SETTLE_MS))` in bash: a leading 0 is octal (and 8 or 9 then an error), and the arithmetic wraps at 64 bits.
 func bcSettleMillis(s string) (int64, bool) {
+	if s == "" {
+		return 0, false
+	}
 	base := uint64(10)
 	if len(s) > 1 && s[0] == '0' {
 		base = 8
@@ -108,7 +106,8 @@ func bcRun(w *wenv, args []string) int {
 			return die("unknown option: " + args[0] + " (takes --session, --profile, --settle-ms)")
 		}
 	}
-	if settle == "" || strings.Trim(settle, "0123456789") != "" {
+	settleMS, settleOK := bcSettleMillis(settle)
+	if !settleOK { // "", a non-digit and "08" (octal-invalid) are refused before anything is closed
 		return die("--settle-ms must be a whole number of milliseconds (got: " + settle + ")")
 	}
 
@@ -118,7 +117,7 @@ func bcRun(w *wenv, args []string) int {
 		}
 		ms := int64(3000)
 		if settleSet {
-			ms, _ = bcSettleMillis(settle)
+			ms = settleMS
 		}
 		return bcRunMode(w, run, time.Duration(ms)*time.Millisecond)
 	}
@@ -178,10 +177,7 @@ func bcRun(w *wenv, args []string) int {
 	closeOut := bcCapture(abPath, closeArgs...)
 
 	// ── 2. let the registration daemon die ──
-	// An arithmetic error in the argument skips that one command and the script goes on (bash 3.2, set -e or not).
-	if ms, ok := bcSettleMillis(settle); !ok {
-		w.errf("%s: line %d: %s: value too great for base (error token is \"%s\")\n", w.argv0, bcSleepLine, settle, settle)
-	} else if rc := w.bcSleep(strconv.FormatInt(ms/1000, 10) + "." + bcPad3(ms%1000)); rc != 0 {
+	if rc := w.bcSleep(strconv.FormatInt(settleMS/1000, 10) + "." + bcPad3(settleMS%1000)); rc != 0 {
 		return rc
 	}
 
@@ -241,7 +237,7 @@ func bcRun(w *wenv, args []string) int {
 		}
 		n, perr := strconv.Atoi(pid)
 		if perr != nil {
-			inspectionError = "could not establish liveness for pid " + pid + " from " + pf + ": " + w.argv0 + ": line " + strconv.Itoa(bcKillLine) + ": kill: " + pid + ": arguments must be process or job IDs"
+			inspectionError = "could not establish liveness for pid " + pid + " from " + pf + ": not a process id"
 			continue
 		}
 		alive, why := kill0(n)
@@ -254,7 +250,7 @@ func bcRun(w *wenv, args []string) int {
 			liveSidecars += name + " (pid " + pid + ")"
 		case why == "No such process":
 		default:
-			inspectionError = "could not establish liveness for pid " + pid + " from " + pf + ": " + w.argv0 + ": line " + strconv.Itoa(bcKillLine) + ": kill: (" + pid + ") - " + why
+			inspectionError = "could not establish liveness for pid " + pid + " from " + pf + ": " + why
 		}
 	}
 
@@ -358,11 +354,8 @@ func (w *wenv) bcSleep(secs string) int {
 	if _, isExit := err.(*exec.ExitError); isExit {
 		return exitCodeOf(err)
 	}
-	w.errf("%s: line %d: %s: No such file or directory\n", w.argv0, bcSleepLine, prog)
-	if !bashIsLegacy() {
-		return 127 // bash 4+ (5.2.15 measured on Linux): set -e leaves with the status of the failed command
-	}
-	return 1 // bash 3.2: set -e leaves with 1 here, not the 127 of the failed command (measured)
+	w.errf("browser-close: cannot run %s: %v\n", prog, err)
+	return 127
 }
 
 func bcIsDir(p string) bool  { fi, err := os.Stat(p); return err == nil && fi.IsDir() }

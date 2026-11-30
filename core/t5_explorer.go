@@ -190,6 +190,8 @@ func (d *dsp) explorerResolve() {
 		}
 	case "pi":
 		d.piExplorerResolve(m) // t6_pi.go
+	case agyVendor:
+		d.explorerLine = "NOT INJECTED — agy takes no --agents JSON and reads no .claude/agents, so " + explorerName + " is not delegable on antigravity (docs/antigravity-vendor.md)"
 	default:
 		d.explorerLine = "not applicable — unknown vendor '" + d.agent + "'"
 	}

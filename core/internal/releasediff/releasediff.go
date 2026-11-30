@@ -6,6 +6,7 @@
 package releasediff
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -55,17 +56,22 @@ func FromEnv(brain string) Cfg {
 }
 
 var (
-	uuidRe = regexp.MustCompile(`^[a-z0-9]+$`)
+	uuidRe = regexp.MustCompile(`^[a-z0-9]{8,}$`)   // a real one is 24 characters; a short one is a typo that matches too much
+	wordRe = regexp.MustCompile(`[A-Za-z0-9@._-]+`) // a destination's words: a host, user@host, a uuid
 	nameRe = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
 	envRe  = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 )
+
+// runTimeout bounds one remote call: a hung remote call must not hold the dispatch.
+const runTimeout = 60 * time.Second
 
 func run(argv []string, extra ...string) (string, error) {
 	if len(argv) == 0 {
 		return "", fmt.Errorf("HW_RELEASE_ENVLIST / HW_RELEASE_SSH are not configured (env, or setup/release-prod.env)")
 	}
-	cmd := exec.Command(argv[0], append(append([]string{}, argv[1:]...), extra...)...)
-	out, err := cmd.Output()
+	ctx, cancel := context.WithTimeout(context.Background(), runTimeout)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, argv[0], append(append([]string{}, argv[1:]...), extra...)...).Output()
 	if err != nil {
 		return "", fmt.Errorf("%s failed: %v", argv[0], err)
 	}
@@ -254,17 +260,31 @@ func CheckRehearsal(d, ruled map[string]string) error {
 	return nil
 }
 
-// Authorized: the brief's authorizes: entries cover the SSH host, printenv, and both apps.
+// Authorized: the brief's authorizes: entries cover the SSH host, printenv, and both apps. A destination is read as whole
+// fields (`root@h` is the host h), never as a substring: a host that is a prefix of another is not covered by it.
 func Authorized(authorizes, host string, uuids ...string) bool {
 	if host == "" {
 		return false
 	}
+	for _, u := range uuids {
+		if !uuidRe.MatchString(u) {
+			return false
+		}
+	}
 	for _, e := range strings.Split(authorizes, "\n") {
 		dest, rest, _ := strings.Cut(e, " :: ")
 		op, _, _ := strings.Cut(rest, " :: ")
-		ok := strings.Contains(dest, host) && strings.Contains(op, "printenv")
+		got := map[string]bool{}
+		for _, f := range wordRe.FindAllString(dest, -1) {
+			f = strings.Trim(f, ".-_")
+			got[f] = true
+			if _, h, ok := strings.Cut(f, "@"); ok {
+				got[h] = true
+			}
+		}
+		ok := got[host] && strings.Contains(op, "printenv")
 		for _, u := range uuids {
-			ok = ok && strings.Contains(dest, u)
+			ok = ok && got[u]
 		}
 		if ok {
 			return true

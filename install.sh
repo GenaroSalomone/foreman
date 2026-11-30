@@ -167,7 +167,7 @@ usage: install.sh init [--brain DIR] [--lane NAME] [--repo PATH] [--yes] [--dry-
                   nothing and says so. --yes answers its questions, --dry-run prints the plan
   upgrade         (or --upgrade) reinstall with the flags this brain's install recorded
                   (<brain>/.foreman/install.json), from the newest release, then --check and print
-                  that release's "In short". --to VERSION installs that one instead (the way
+                  that release's "Highlights". --to VERSION installs that one instead (the way
                   back); --dry-run prints what it would do and changes nothing. A brain with no
                   record is refused, naming the flags to pass once
   -V, --version   print the version (the tag this checkout sits on, else its short sha)
@@ -258,7 +258,7 @@ abspath() {  # absolute, symlinks resolved for the parts that exist
 # The install records its flags in <brain>/.foreman/install.json (no secret is
 # ever among them: paths, names and switches). `upgrade` replays them from the
 # target release's own install.sh, runs --check and prints that release's
-# "In short". Three ways to get the target, by how this copy got here:
+# "Highlights". Three ways to get the target, by how this copy got here:
 #   - a Homebrew keg:        `brew upgrade foreman`, then the new keg applies it;
 #   - `curl | bash`, or a copy already fetched for this: it IS the target, applies it;
 #   - a checkout or tarball: the release tarball is downloaded, and its install.sh applies it.
@@ -316,12 +316,12 @@ for l in (r.get("lanes") or [None]):
     print(" ".join(shlex.quote(x) for x in a))
 PY
 }
-in_short() {  # <release notes file> — the "## In short" section, else nothing
+in_short() {  # <release notes file> — the "## Highlights" section ("## In short" before 1.4.0), else nothing
   python3 - "$1" <<'PY'
 import re, sys
 try: t = open(sys.argv[1], encoding="utf-8").read()
 except OSError: raise SystemExit(1)
-m = re.search(r"^## In short[ \t]*\n(.*?)(?=^## |\Z)", t, re.M | re.S)
+m = re.search(r"^## (?:Highlights|In short)[ \t]*\n(.*?)(?=^## |\Z)", t, re.M | re.S)
 if not m or not m.group(1).strip(): raise SystemExit(1)
 print(m.group(1).strip())
 PY
@@ -376,7 +376,7 @@ do_upgrade() {
   while IFS= read -r line; do printf '               install.sh %s\n' "$line"; done <<EOF
 $lines
 EOF
-  printf '  then       install.sh --brain %s --check, and the "In short" of %s\n' "$BR" "$tag"
+  printf '  then       install.sh --brain %s --check, and the "Highlights" of %s\n' "$BR" "$tag"
   [ "$DRY_RUN" = 0 ] || exit 0
 
   case "$how" in
@@ -411,9 +411,9 @@ EOF
   # docs/RELEASE-NOTES.md since the docs moved; a release cut before that has it at the root
   notes_file="$SRC/docs/RELEASE-NOTES.md"; [ -f "$notes_file" ] || notes_file="$SRC/RELEASE-NOTES.md"
   if ver_note="$(in_short "$notes_file")"; then
-    printf '\nIn short (%s)\n%s\n' "$tag" "$ver_note"
+    printf '\nHighlights (%s)\n%s\n' "$tag" "$ver_note"
   else
-    printf '\n%s has no "In short" section in its RELEASE-NOTES.md; the full notes are in docs/RELEASE-NOTES.md and CHANGELOG.md\n' "$tag"
+    printf '\n%s has no "Highlights" section in its RELEASE-NOTES.md; the full notes are in docs/RELEASE-NOTES.md and CHANGELOG.md\n' "$tag"
   fi
   [ "$rc" = 0 ] || printf '\nupgrade: installed, but --check found something to fix (above)\n' >&2
   exit "$rc"
@@ -679,9 +679,10 @@ FIX_TOOLS="" FIX_INTEGRATIONS="" ENGRAM_MISSING=0
 NL=$'\n'
 fix_tool() { FIX_TOOLS="${FIX_TOOLS}${FIX_TOOLS:+$NL}$1"; }
 fix_integration() { FIX_INTEGRATIONS="${FIX_INTEGRATIONS}${FIX_INTEGRATIONS:+$NL}$1"; }
-# floor <name> <unknown is MISSING: 0|1> [<what goes wrong below it>] — the binary is there
+# floor <name> <unknown is MISSING: 0|1|optional> [<what goes wrong below it>] — the binary is there
 # (`need` proved it); its version against lib/hw/deps.conf. Below the floor is MISSING with
-# the update command; a version that cannot be read is MISSING only where it always was.
+# the update command; a version that cannot be read is MISSING only where it always was. An
+# optional tool (agy: only --agent antigravity runs it) below its floor is a WARN, never a stop.
 floor() {
   local n="$1" strict="$2" why="${3:-}"
   deps_row "$n" || die "lib/hw/deps.conf has no row for $n"
@@ -695,6 +696,7 @@ floor() {
         case "$DEPS_UPDATE" in http*) fix_tool "$n >= $DEPS_MIN: $DEPS_UPDATE" ;; *) fix_tool "$DEPS_UPDATE" ;; esac
       else say "WARN  $(deps_message "$n") — its floor is $DEPS_MIN"; fi ;;
     *)
+      if [ "$strict" = optional ]; then say "WARN  $(deps_message "$n")$why; the install goes on"; return; fi
       printf '  MISSING %s >= %s — found %s%s. Install: %s\n' "$n" "$DEPS_MIN" "$DEPS_VERSION" "$why" "$DEPS_UPDATE"; missing=1
       case "$DEPS_UPDATE" in http*) fix_tool "$n >= $DEPS_MIN: $DEPS_UPDATE" ;; *) fix_tool "$DEPS_UPDATE" ;; esac ;;
   esac
@@ -709,9 +711,20 @@ need() {  # <command> <why> <how>
 need git     "worktrees and branches"                "$([ "$(uname -s)" = Linux ] && echo "apt install git" || echo "xcode-select --install")"
 need python3 "the guards and the JSON merges"        "$([ "$(uname -s)" = Linux ] && echo "apt install python3" || echo "xcode-select --install")"
 need herdr   "every brainer and executor is a herdr pane" "https://herdr.dev"
-need claude  "the agent runtime"                     "https://claude.com/claude-code"
+# The agent is a choice among the supported ones (claude, pi, agy), not a dependency: MISSING only when none is on PATH.
+# The brainer (bin/brain) still runs on Claude Code only, so its absence is a NOTE, not a stop.
+AGENTS_FOUND=""
+for _a in claude pi agy; do
+  if type -P "$_a" >/dev/null 2>&1; then ok "$_a"; AGENTS_FOUND="${AGENTS_FOUND}${AGENTS_FOUND:+ }$_a"; fi
+done
+if [ -z "$AGENTS_FOUND" ]; then
+  printf '  MISSING a supported agent — executors run on Claude Code (claude), pi or the Antigravity CLI (agy); install at least one. Install: https://claude.com/claude-code\n'
+  missing=1; fix_tool "a supported agent: https://claude.com/claude-code (or pi, agy)"
+fi
 if type -P herdr >/dev/null 2>&1; then floor herdr 0; fi
-if type -P claude >/dev/null 2>&1; then floor claude 0; fi
+if type -P claude >/dev/null 2>&1; then floor claude 0
+elif [ -n "$AGENTS_FOUND" ]; then say "NOTE  claude not found — the brainer (brain) runs on Claude Code today; executors run on: $AGENTS_FOUND"; fi
+if type -P agy >/dev/null 2>&1; then floor agy optional " (optional: only --agent antigravity runs it)"; fi   # absent: nothing to say, no lane needs it
 # hw-core, the Go half of hw, is REQUIRED (0.6.0). A release carries it PREBUILT in core/dist/<os>-<arch>/, with the
 # SHA256SUMS of the pair beside it (the release asset, or the Homebrew resource, unpacked there): that is installed and no Go
 # is needed. Without a matching prebuilt it is built here, so a Go toolchain of 1.22 or newer on PATH is required, and
@@ -753,7 +766,7 @@ case "$(uname -s)" in
   *)      say "WARN  $(uname -s) is not supported — macOS and Linux only" ;;
 esac
 [ "$bash_major" -ge 3 ] || { printf '  MISSING bash >= 3\n'; missing=1; fix_tool "bash >= 3"; }
-if type -P herdr >/dev/null 2>&1; then
+if type -P herdr >/dev/null 2>&1 && type -P claude >/dev/null 2>&1; then   # only the Claude Code agent is read through herdr's integration
   # Captured first: `| grep -q` exits on the first match, herdr takes SIGPIPE,
   # and pipefail turns an installed integration into a missing one.
   herdr_int="$(herdr integration status 2>/dev/null || true)"
@@ -797,6 +810,8 @@ case "$SRC/" in "$BRAIN/"*) die "--brain $BRAIN is (or contains) the checkout th
 # clears both. It never writes the keys that record them.
 # shellcheck source=bin/project-spaces.sh
 . "$SRC/bin/project-spaces.sh"
+FIRST_RUN=""
+if type -P claude >/dev/null 2>&1; then   # no claude: the NOTE above says what it is for, and there is no first run to finish
 printf '\nfirst run of Claude Code in this account (yours to do)\n'
 FIRST_RUN="$(claude_first_run_pending "${CLAUDE_CONFIG_DIR:-}")"
 login_state="$(claude auth status --json 2>/dev/null | python3 -c 'import json,sys
@@ -812,6 +827,7 @@ case "$FIRST_RUN" in *onboarding*) say "PENDING the welcome (theme, then login) 
 case "$FIRST_RUN" in *login*) say "PENDING not logged in" ;; esac
 case "$FIRST_RUN" in *bypass*) say "PENDING the Bypass Permissions warning was never accepted — every brainer and executor starts in that mode" ;; esac
 [ -z "$FIRST_RUN" ] || say "  do it once, in a terminal: $(claude_first_run_command "${CLAUDE_CONFIG_DIR:-}")   — finish the welcome and login, accept the warning, /exit"
+fi
 
 # ── permissions: skip (recommended) or ask ──────────────────────────────────
 # Whether hw and brain launch agents with their permission prompts skipped. The
@@ -860,6 +876,12 @@ print("yes" if "engram" in servers or any(k.split("@")[0] == "engram" and v is T
 ' 2>/dev/null || echo no)"
   if [ "$ENGRAM_WIRED" = yes ]; then ok "engram is wired into Claude Code"
   else say "PENDING engram is installed but Claude Code has no engram server, so reports never reach memory — run: engram setup claude-code"; fi
+fi
+# --check only (a real run registers it below, and says so): an agy on PATH without foreman's engram entry refuses to launch
+if [ "$CHECK" = 1 ] && type -P agy >/dev/null 2>&1; then
+  if python3 -c 'import json, sys; e = (json.load(open(sys.argv[1])).get("mcpServers") or {}).get("engram") or {}; sys.exit(0 if str(e.get("command", "")).endswith("/bin/engram-label-proxy") else 1)' "${AGY_CONFIG_DIR:-$HOME/.gemini/config}/mcp_config.json" 2>/dev/null
+  then ok "engram is wired into the Antigravity CLI (foreman's label proxy)"
+  else say "PENDING agy has no engram server through foreman's label proxy, so --agent antigravity refuses to launch — a real run of this installer registers it"; fi
 fi
 
 # `~/.local/bin` is not on every PATH, and without it `brain` and `hw` are not found.
@@ -1215,7 +1237,7 @@ for _d in REVIEW-BRIEF.md REVIEW-DELTA-BRIEF.md; do
   [ ! -f "$SRC/docs/$_d" ] || { mkdir -p "$BRAIN/docs"; put "$SRC/docs/$_d" "$BRAIN/docs/$_d"; }
 done
 unset _d
-for g in deny_repo_writes.py deny_repo_writes_ask.py specialist_roster.py lane_housekeeping.py; do
+for g in deny_repo_writes.py deny_repo_writes_ask.py deny_executor_repo_writes.py specialist_roster.py lane_housekeeping.py; do
   put "$SRC/setup/guards/$g" "$BRAIN/setup/guards/$g"
 done
 # The brain guard: a product lane's executor is not launched without it, so it
@@ -1533,6 +1555,38 @@ tmp = path + ".tmp"
 open(tmp, "w").write(json.dumps(st, indent=2) + "\n"); os.replace(tmp, path)
 PY
   chg "$CLAUDE_CFG/settings.json — Stop, StopFailure and PostToolUse hooks merged (previous file kept as settings.json.bak-brain-install)"
+fi
+
+# Antigravity CLI (optional): its executors' engram. agy loads a PLUGIN's MCP servers only once its login is read, which an
+# interactive start has not done yet (MEASURED on agy 1.5.19: "Not reloading plugin MCP servers: … not logged into
+# Antigravity"), while the global mcp_config.json loads. So the label proxy is registered there once, under its own key; the
+# proxy resolves the label from ENGRAM_PROJECT or the cwd and only relays outside the org root (bin/engram-label-proxy).
+AGY_CFG="${AGY_CONFIG_DIR:-$HOME/.gemini/config}"
+if type -P agy >/dev/null 2>&1 && type -P engram >/dev/null 2>&1; then
+  agy_out="$(python3 - "$AGY_CFG/mcp_config.json" "$BRAIN/bin/engram-label-proxy" "$(type -P engram)" <<'PY'
+import json, os, sys
+path, proxy, eng = sys.argv[1:4]
+want = {"command": proxy, "args": ["--", eng, "mcp", "--tools=agent"]}
+try:
+    raw = open(path).read() if os.path.exists(path) else ""
+    st = json.loads(raw) if raw.strip() else {}
+    servers = st.setdefault("mcpServers", {})
+except (ValueError, AttributeError) as e:
+    sys.exit("install: %s is not an agy mcp_config.json this installer can merge into (%s) — fix it or move it aside, then rerun" % (path, e))
+have = servers.get("engram")
+if have == want:
+    print("ok")
+    sys.exit(0)
+if have is not None and not str(have.get("command", "")).endswith("/bin/engram-label-proxy"):
+    sys.exit("install: %s already has an engram server that is not foreman's label proxy (%s): one user, one brain — move it aside, then rerun" % (path, have.get("command")))
+servers["engram"] = want
+os.makedirs(os.path.dirname(path), exist_ok=True)
+open(path + ".tmp", "w").write(json.dumps(st, indent=2) + "\n"); os.replace(path + ".tmp", path)
+print("wrote")
+PY
+)" || die "$agy_out"
+  if [ "$agy_out" = ok ]; then ok "$AGY_CFG/mcp_config.json already serves engram through this brain's label proxy (Antigravity CLI executors)"
+  else chg "$AGY_CFG/mcp_config.json — engram through $BRAIN/bin/engram-label-proxy, for Antigravity CLI executors"; fi
 fi
 
 if [ "$WITH_JD" = 1 ]; then

@@ -104,12 +104,13 @@ func (a *app) cmdStatusFull() int {
 	worktrees := a.startJob(one, []string{"--quiet"}, (*app).cmdWorktrees)
 	agentTools := a.startJob(one, nil, func(b *app) int { return b.agentToolsQuiet(project) })
 	throughput := a.startJob(one, nil, (*app).throughputQuiet)
-	var tabs, hygiene, rules, decisions, briefs *heldJob
+	var tabs, hygiene, rules, decisions, docker, briefs *heldJob
 	if project == "" {
 		tabs = a.startJob(one, nil, (*app).tabsQuiet)
 		hygiene = a.startJob(one, nil, (*app).hygieneQuiet)
 		rules = a.startJob(one, nil, (*app).rulesQuiet)
 		decisions = a.startJob(one, nil, (*app).decisionsQuiet)
+		docker = a.startJob(one, nil, (*app).dockerOrphansQuiet)
 	}
 	if project != "" {
 		briefs = a.startJob(one, nil, func(b *app) int { return b.briefsQuiet(project) })
@@ -126,7 +127,7 @@ func (a *app) cmdStatusFull() int {
 		}
 	}
 	if project == "" {
-		for _, j := range []*heldJob{worktrees, tabs, hygiene, rules, decisions} { // # MUTATION-ANCHOR: 826-G27
+		for _, j := range []*heldJob{worktrees, tabs, hygiene, rules, decisions, docker} { // # MUTATION-ANCHOR: 826-G27
 			if rc := a.replay(j); rc != 0 {
 				return rc
 			}

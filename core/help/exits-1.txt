@@ -10,7 +10,7 @@ EXIT STATUS
     Two usage exits are not refusals: `hw` alone with no terminal to draw its
     picker on prints the usage and exits 2; `hw <one word>` prints it and exits 64.
 
-    `hw wait` additionally reports VERDICTS, which are not refusals — the wait
+    `hw wait` also reports RESULTS, which are not refusals — the wait
     ran, and these say what it found about the TARGET. 1 still means hw refused
     (bad argument, unknown pane, missing cross-check library) and never that the
     executor is in some state. The numbers match the state witness's own, so the

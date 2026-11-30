@@ -263,21 +263,30 @@ func hsUntil(exp string) string {
 }
 
 // sessionWrite: the session file, 0600 in a 0700 dir, with its expiry.
-func (w *hsWorld) sessionWrite(tok string, hours int64) {
+func (w *hsWorld) sessionWrite(tok string, hours int64) error {
 	dir := w.secretDir()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		w.die(err.Error())
+		return err
 	}
 	os.Chmod(dir, 0o700)
 	exp := w.now().Unix() + hours*3600
 	tmp, err := os.CreateTemp(dir, ".bw-session.") // 0600
 	if err != nil {
-		w.die(err.Error())
+		return err
 	}
-	fmt.Fprintf(tmp, "expires=%d\n%s\n", exp, tok)
-	tmp.Close()
-	os.Rename(tmp.Name(), w.sessionFile()) // # MUTATION-ANCHOR: 1009-G06
+	_, err = fmt.Fprintf(tmp, "expires=%d\n%s\n", exp, tok)
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(tmp.Name(), w.sessionFile()) // # MUTATION-ANCHOR: 1009-G06
+	}
+	if err != nil {
+		os.Remove(tmp.Name())
+		return err
+	}
 	fmt.Fprintf(w.out, "unlocked until %s (%d h); the session is in %s (0600), nothing secret was printed\n", hsUntil(strconv.FormatInt(exp, 10)), hours, w.sessionFile())
+	return nil
 }
 
 func (w *hsWorld) autoStatus(state, why string) {
@@ -418,14 +427,14 @@ func (w *hsWorld) masterStore(sec, pw string) bool {
 	if k := w.getenv("HW_BW_KEYCHAIN"); k != "" {
 		kc = ` "` + hsEsc(k) + `"`
 	}
-	cmd := fmt.Sprintf("add-generic-password -U -s %s -a %s -w \"%s\"%s\n", hsMasterService, user, hsEsc(pw), kc)
+	cmd := fmt.Sprintf("add-generic-password -U -s %s -a \"%s\" -w \"%s\"%s\n", hsMasterService, hsEsc(user), hsEsc(pw), kc)
 	c := exec.Command(sec, "-i") // # MUTATION-ANCHOR: 1012-G05
 	c.Env = w.env
 	c.Stdin = strings.NewReader(cmd)
-	c.Run()
+	added := c.Run() == nil
 	meta := exec.Command(sec, append([]string{"find-generic-password", "-s", hsMasterService}, w.keychainArg()...)...) // metadata only
 	meta.Env = w.env
-	return meta.Run() == nil
+	return meta.Run() == nil && added
 }
 
 func (w *hsWorld) masterRead(sec string) string {
@@ -474,8 +483,11 @@ func (w *hsWorld) cmdAuto(hours int64) int {
 	pw = ""
 	keep := w.out
 	w.out = io.Discard
-	w.sessionWrite(tok, hours)
+	err := w.sessionWrite(tok, hours)
 	w.out = keep
+	if err != nil {
+		return w.autoMachineFail("could not write the session file: "+err.Error(), "") // the machine's fault, not the password's
+	}
 	w.autoStatus("ok", "")
 	w.autoLog(fmt.Sprintf("ok: unlocked, new %d h session", hours))
 	fmt.Fprintln(w.out, "unlocked (auto)")
@@ -602,7 +614,7 @@ func (w *hsWorld) cmdUnlock(args []string) int {
 		return 0
 	}
 	h, err := strconv.ParseInt(hours, 10, 64)
-	if hours == "" || strings.Trim(hours, "0123456789") != "" || hours == "0" || (err == nil && h > 168) || err != nil {
+	if err != nil || strings.Trim(hours, "0123456789") != "" || h < 1 || h > 168 {
 		w.die("--hours takes a whole number of hours, 1 to 168 (got: " + hours + ")")
 	}
 	switch mode {
@@ -633,7 +645,9 @@ func (w *hsWorld) cmdUnlock(args []string) int {
 	if tok == "" {
 		w.die("bw unlock returned no session")
 	}
-	w.sessionWrite(tok, h)
+	if err := w.sessionWrite(tok, h); err != nil {
+		w.die("could not write the session file: " + err.Error())
+	}
 	return 0
 }
 
@@ -924,17 +938,7 @@ func (w *hsWorld) cmdRun(args []string) int {
 
 // ── hw secret put, the way in ───────────────────────────────────────────────
 
-const hsPutUsage = "usage: <command that prints the value> | hw secret put <item>[.<field>] [--replace]   (the value comes from a pipe on stdin, never from argv)"
-
-// hsStdinTerminal is `[ -t 0 ]`; a reader that is not a file (an in-process test) is not a terminal.
-func (w *hsWorld) hsStdinTerminal() bool {
-	f, ok := w.in.(*os.File)
-	if !ok {
-		return false
-	}
-	fi, err := f.Stat()
-	return err == nil && fi.Mode()&os.ModeCharDevice != 0
-}
+const hsPutUsage = "usage: <command that prints the value> | hw secret put <item>[.<field>] [--replace]   (a pipe on stdin, or a hidden prompt in a terminal; never argv)"
 
 // hsStdinPipe is `[ -p /dev/stdin ]`: a FIFO or a socket, never a regular file and never /dev/null's char device.
 func (w *hsWorld) hsStdinPipe() bool {
@@ -1012,17 +1016,25 @@ func (w *hsWorld) cmdPut(args []string) int {
 	if !hsValidSpec(spec) {
 		w.die("not an item name: " + spec)
 	}
-	// stdin must be a pipe: nobody pastes a secret into a pane, and a file or /dev/null is not a producer
-	if w.hsStdinTerminal() {
-		w.die("stdin is a terminal: the value comes from a pipe (<command> | hw secret put " + spec + "), never typed or pasted into a pane")
+	var value string
+	if f, ok := w.in.(*os.File); ok && isTerminal(f) {
+		// a person in their own terminal: a hidden prompt, so no command carrying the key has to be copied
+		fmt.Fprint(w.err, "paste the value for "+spec+" (hidden), then Enter: ")
+		value = w.readLine(true)
+		fmt.Fprintln(w.err)
+	} else {
+		if !w.hsStdinPipe() { // # MUTATION-ANCHOR: 1009-G11
+			w.die("stdin is not a pipe: the value comes from <command> | hw secret put " + spec)
+		}
+		b, _ := io.ReadAll(w.in)
+		value = strings.TrimSuffix(string(b), "\n") // # MUTATION-ANCHOR: 1009-G12
 	}
-	if !w.hsStdinPipe() { // # MUTATION-ANCHOR: 1009-G11
-		w.die("stdin is not a pipe: the value comes from <command> | hw secret put " + spec)
-	}
-	b, _ := io.ReadAll(w.in)
-	value := strings.TrimSuffix(string(b), "\n") // # MUTATION-ANCHOR: 1009-G12
 	if value == "" { // # MUTATION-ANCHOR: 1009-G13
 		w.die("stdin was empty: nothing was stored (did the command before the pipe fail?)")
+	}
+	// the copied command replaced the key on the clipboard: a command-shaped value is that mistake, never a secret
+	if strings.Contains(value, "pbpaste") || strings.Contains(value, "hw secret") || strings.Contains(value, " | ") { // # MUTATION-ANCHOR: 1009-G17
+		w.die("that looks like a command, not a secret: copy the secret itself. Nothing was stored")
 	}
 	bw := w.needBw()
 	if !w.sessionLoad(bw) {

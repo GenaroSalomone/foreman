@@ -7,7 +7,6 @@ package main
 // exactly the surface the bash implementation reached through `jq -r`/`jq -c`.
 
 import (
-	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -217,8 +216,6 @@ type jparser struct {
 	i     int
 	depth int
 }
-
-var errJSON = errors.New("json")
 
 func (p *jparser) fail(msg string) error {
 	line, col := 1, 0

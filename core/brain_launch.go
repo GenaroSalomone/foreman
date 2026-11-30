@@ -19,19 +19,35 @@ func (b *brainRun) launch(args []string) int {
 	if b.kind == "" {
 		b.kind = "claude"
 	}
-	// A lane whose vendor is a retired one (opencode, codex: what the released install.sh --vendor wrote) names who ran its
-	// EXECUTORS: the brainer is Claude Code either way, and a dispatch of that vendor is refused by hw.
-	if b.kind == "opencode" || b.kind == "codex" {
+	// A lane whose vendor is a retired one (opencode, codex: what the released install.sh --vendor wrote), antigravity
+	// (an executor vendor only: no brainer was measured on agy) or pi names who runs its EXECUTORS: the brainer is Claude Code
+	// unless this launch asks for pi (`--agent pi`), so no lane setting turns every brainer of a lane into pi at once.
+	if b.kind == "opencode" || b.kind == "codex" || b.kind == agyVendor || b.kind == "pi" {
 		b.kind = "claude"
 	}
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
 		case "--claude", "-c":
 			b.kind = "claude"
+		case "--agent": // hw's word for the same choice (setup/decisions.md, the one-door ruling)
+			i++
+			v := ""
+			if i < len(args) {
+				v = args[i]
+			}
+			switch v {
+			case "claude", "pi":
+				b.kind, b.agentAsked = v, v
+			case agyVendor:
+				b.errf("brain: --agent %s: no brainer measured on agy yet. antigravity runs executors (hw <lane> <task> --agent %s); an agy brainer is a later task. Nothing was started.\n", v, v)
+				return 64
+			default:
+				b.errf("brain: --agent takes claude or pi (got %q)\n", v)
+				return 64
+			}
 		case "--no-cockpit":
 			b.noCockpit = true
 		case "--resume":
-			b.kind = "claude"
 			i++
 			if i < len(args) {
 				b.resume = args[i]
@@ -75,10 +91,6 @@ func (b *brainRun) launch(args []string) int {
 			return 64
 		}
 	}
-	if b.resume != "" && b.kind != "claude" {
-		b.errf("--resume is a Claude Code conversation: it does not apply to a %s brainer\n", b.kind)
-		return 64
-	}
 	if b.resume != "" && (b.reset || b.self || b.awaitPane != "") {
 		b.errf("--resume replaces the agent keeping its conversation; it does not combine with --reset, --self or --await-idle\n")
 		return 64
@@ -113,7 +125,11 @@ func (b *brainRun) launch(args []string) int {
 			b.noConversation = true
 		}
 		// # MUTATION-ANCHOR-END: go-896-M01
-		if b.noConversation {
+		if b.kind == "pi" {
+			if b.noConversation = b.piSessionFile(b.resume) == ""; b.noConversation {
+				b.errf("brain: %s is no pi session under %s, so there is no conversation to resume — starting a NEW one.\n", b.resume, piSessionsRootOf(b.getenv))
+			}
+		} else if b.noConversation {
 			b.errf("brain: session %s has no transcript under any account on this machine (it never had a turn), so there is no conversation to resume — starting a NEW one in the same pane.\n", b.resume)
 		}
 	}
@@ -154,6 +170,10 @@ func (b *brainRun) launch(args []string) int {
 		}, "workspace", "list")
 	if !listed {
 		b.exit(1)
+	}
+	if b.kind == "pi" {
+		b.errf("brain: a pi brainer runs on the herdr app (herdr-core): the herdr TUI types an agent's launch line into a shell and no pi brainer was measured there. Run brain from an app terminal. Nothing was started.\n")
+		return 1
 	}
 
 	// `--in-pane <pane>` (brain relaunch): the workspace and tab are the pane's own, read from herdr.

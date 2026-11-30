@@ -161,11 +161,6 @@ lane_alias() {
   eval "printf '%s' \"\${$_v-}\""
 }
 
-# "a | b | c" — the known lanes, in table order, for a refusal message.
-lane_names_bar() {
-  printf '%s' "${HW_LANES:-}" | sed 's/ / | /g'
-}
-
 # "a|x | b | c" — the same list with the aliases a lane's `hint_aliases`
 # names, the spelling the status and reports refusals print.
 lane_names_hint() {
@@ -193,11 +188,6 @@ project_space_label() {
   lane_known "$1" || return 1
   lane_get "$1" space
 }
-
-# The tab label for an agent inside that space. The brainer is long-lived and
-# there is one; executors are named by their task, which is also what `hw done`
-# looks up.
-project_brainer_tab() { printf 'brainer'; }
 
 # The vendor a project's brainer actually runs: the lane's own `vendor`, claude
 # when it names none. A default that contradicts the project is not a default.
@@ -278,30 +268,10 @@ project_default_model() {
 # Empty means the lane declares no floor and nothing about its model changes.
 # The first is opus: the operator rejected sonnet executors in that lane on
 # 2026-09-22, 09-24 and 09-28, and the `--model` note was only informative
-# (setup/decisions.md, 2026-09-28). The ladder is Claude's; `accepts` lists the off-ladder models the
-# lane's own decisions admit, because "above opus" is not a question the ladder
+# (setup/decisions.md, 2026-09-28). The ladder is Claude's: "above opus" is not a question it
 # can answer about `openai/gpt-5.6-sol`.
 project_model_floor() {
   lane_get "$1" model_floor || true
-}
-
-project_model_floor_accepts() {
-  lane_get "$1" model_floor_accepts || true
-}
-
-# THE MODEL A CLAUDE EXECUTOR'S SUBAGENTS RUN ON when they name none: `inherit`
-# (Claude Code's own behaviour, the executor's model) or a model. hw hands it to
-# Claude Code as CLAUDE_CODE_SUBAGENT_MODEL, and to nothing else: pi does
-# not read it. Absent is `inherit`. An agent that pins its own `model:`
-# keeps it, because hw never sets the _FORCE variant (setup/decisions.md).
-project_subagent_model() {
-  local v; v="$(lane_get "$1" subagent_model)" || v=""
-  printf '%s' "${v:-inherit}"
-}
-
-# Whether a dispatch must cite the request it answers: required | warn | "".
-project_requested_by_mode() {
-  lane_get "$1" requested_by || true
 }
 
 # ── the Claude Code ACCOUNT a lane runs under ───────────────────────────────

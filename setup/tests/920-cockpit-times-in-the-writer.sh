@@ -52,6 +52,7 @@ mutant_dir 920-M03; mutate_anchor 920-M03 "$MD/cockpit-state" 'if False:'; kill_
 mutant_dir 920-M04; mutate_anchor 920-M04 "$MD/cockpit-state" 'if True:'; kill_mutant 920-M04 last_progress ".git, .hw and node_modules are not progress" "though no file moved"
 mutant_dir 920-M05; mutate_anchor 920-M05 "$MD/cockpit-state" 'turn_started = turn_at'; kill_mutant 920-M05 times_published "a first turn began with the run"
 mutant_dir 920-M06; mutate_anchor 920-M06 "$MD/cockpit-state" 'if False:'; kill_mutant 920-M06 last_progress "the transcript's last write is progress"
+mutant_dir 920-M09; mutate_anchor 920-M09 "$MD/cockpit-state" 'if False:'; kill_mutant 920-M09 last_progress "an antigravity run's step log"
 mutant_dir 920-M07; mutate_anchor 920-M07 "$MD/cockpit-state" 'pass'; kill_mutant 920-M07 progress_cache_is_shared_by_writers "second write inside the TTL"
 mutant_dir 920-M08; mutate_anchor 920-M08 "$MD/cockpit-state" 'progress = None'; kill_mutant 920-M08 last_progress "wanted about"
 pass "920: 8 mutants of the writer, each killed by the check that names its rule"

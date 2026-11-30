@@ -6,7 +6,6 @@ package main
 // and the receipt line, and `ParseEnv` is held to bin/runenv by golden fixtures.
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -43,9 +42,6 @@ func RunIDs(hwDir string) []string {
 	sort.Sort(sort.Reverse(sort.StringSlice(out)))
 	return out
 }
-
-// HasMarker is `[ -f <rundir>/<marker> ]`.
-func HasMarker(runDir, marker string) bool { return isFile(runDir + "/" + marker) }
 
 // ── the env file: KEY='value', one per line (bin/runenv is the one reader) ───
 
@@ -139,33 +135,4 @@ func ParseEnv(data []byte, lenient, bare bool) ([]KV, error) {
 		return nil, fmt.Errorf("%w: not UTF-8", ErrEnvUnusable)
 	}
 	return out, nil
-}
-
-// DumpNul is `runenv dump --nul`: KEY=value NUL records.
-func DumpNul(kvs []KV) []byte {
-	var b bytes.Buffer
-	for _, kv := range kvs {
-		b.WriteString(kv.Key + "=" + kv.Value + "\x00")
-	}
-	return b.Bytes()
-}
-
-// EncodeEnv writes the grammar: one KEY='value' per line in key order, an inner
-// ' as '\” , an empty value never written, and a value with a newline, or a
-// name outside [A-Za-z0-9_], skipped (the writer's own rules, bin/hw:2676-2760).
-func EncodeEnv(values map[string]string) []byte {
-	keys := make([]string, 0, len(values))
-	for k := range values {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	var b bytes.Buffer
-	for _, k := range keys {
-		v := values[k]
-		if v == "" || strings.Contains(v, "\n") || !regexp.MustCompile(`^[A-Za-z0-9_]+$`).MatchString(k) {
-			continue
-		}
-		b.WriteString(k + "='" + strings.ReplaceAll(v, "'", `'\''`) + "'\n")
-	}
-	return b.Bytes()
 }

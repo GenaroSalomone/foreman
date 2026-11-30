@@ -47,7 +47,6 @@
 # (core/cmd/invokers); the behaviour is core/invokers. It has no bash body since go-060 S5. HW_INVOKERS names a binary (a seam of
 # the suite, never rebuilt); else core/dist/<os>-<arch>/invokers. One older than core/'s sources is rebuilt (bin/core-rebuild,
 # ~11 s, one at a time) or runs with ONE line per state; a binary that is not built dies naming setup/build-core --native.
-# HW_IMPL, HW_IMPL_<TOOL> and the switch file name a bash twin that 0.6.0 removed: bin/impl-retired.sh says so once and Go runs.
 set -euo pipefail
 # locate the real brain/bin through the ~/bin symlink, hop by hop (`readlink -f` reached macOS only in 12.3)
 _src="${BASH_SOURCE[0]}"
@@ -57,7 +56,6 @@ while [ -L "$_src" ]; do
   case "$_src" in /*) ;; *) _src="$_dir/$_src" ;; esac
 done
 INVOKER_BIN_DIR="$(cd -P "$(dirname "$_src")" && pwd)"
-[ ! -r "$INVOKER_BIN_DIR/impl-retired.sh" ] || { . "$INVOKER_BIN_DIR/impl-retired.sh"; impl_retired_warn ask-invoker; }
 _inv_os="$(uname -s | tr 'A-Z' 'a-z')"; _inv_arch="$(uname -m)"
 case "$_inv_arch" in x86_64) _inv_arch=amd64 ;; aarch64) _inv_arch=arm64 ;; esac
 _inv_go="${HW_INVOKERS:-$INVOKER_BIN_DIR/../core/dist/$_inv_os-$_inv_arch/invokers}"

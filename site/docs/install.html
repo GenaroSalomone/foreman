@@ -1,0 +1,303 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="foreman-source" content="docs/INSTALL.md sha256:61e258087996510eb6eefde93f95e570efe202296016b1408ab246b3ee7b7cfd">
+<title>Installing a brain of your own — foreman</title>
+<link rel="canonical" href="https://foremanhq.genarosalomone.workers.dev/docs/install.html">
+<link rel="icon" href="../favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../site.css">
+</head>
+<body>
+<header class="wrap mast">
+  <a href="../index.html">foreman</a>
+  <nav aria-label="Site">
+    <a class="out" href="../docs.html">Docs</a>
+    <a class="out" href="../faq.html">FAQ</a>
+    <a class="out" href="../changelog.html">Changelog</a>
+    <a class="out" href="https://github.com/GenaroSalomone/foreman">GitHub</a>
+  </nav>
+</header>
+<main id="top" class="wrap page doc">
+<header><h1>Installing a brain of your own</h1><p class="src">From <code>docs/INSTALL.md</code> of this release.</p></header>
+<details class="toc"><summary>On this page</summary><ul><li class="h2"><a href="#prerequisites">Prerequisites</a></li><li class="h2"><a href="#quick-start-foreman-setup-init">Quick start: foreman-setup init</a></li><li class="h2"><a href="#installing-the-dependencies---with-recommended">Installing the dependencies: --with-recommended</a></li><li class="h2"><a href="#claude-codes-first-run-is-yours">Claude Code's first run is yours</a></li><li class="h2"><a href="#localbin-on-your-path">~/.local/bin on your PATH</a></li><li class="h2"><a href="#the-command">The command</a></li><li class="h2"><a href="#what-it-asks">What it asks</a></li><li class="h2"><a href="#permissions-skip-recommended-or-ask">Permissions: skip (recommended) or ask</a></li><li class="h2"><a href="#your-own-files-in-the-bin-directory">Your own files in the bin directory</a></li><li class="h2"><a href="#optional-pieces">Optional pieces</a></li><li class="h3"><a href="#memory-engram">Memory (engram)</a></li><li class="h3"><a href="#judgment-day">Judgment Day</a></li><li class="h3"><a href="#review-plugins">Review plugins</a></li><li class="h3"><a href="#bitwarden">Bitwarden</a></li><li class="h2"><a href="#what-it-installs">What it installs</a></li><li class="h2"><a href="#upgrading">Upgrading</a></li></ul></details>
+<article>
+<p>One command builds a brain for your own repositories: a brainer that plans and
+cannot write into your repository, and <code>hw</code>, which gives each task its own
+executor in its own worktree that reports back with <code>done-invoker</code>.</p>
+<p>This page is installation only. To run your first task, follow <a href="tutorial.html">TUTORIAL.md</a>; to do something with foreman afterwards, <a href="how-to.html">HOW-TO.md</a>.</p>
+<h2 id="prerequisites">Prerequisites</h2>
+<p>On macOS, first install <a href="https://brew.sh">Homebrew</a>, which needs Apple's Command Line
+Tools (its installer asks for them, so one command covers both; skip it if
+<code>brew --version</code> already answers). It then prints two <code>eval &quot;$(…/brew shellenv)&quot;</code>
+lines for your shell profile: add them and open a new terminal.</p>
+<pre><code class="language-sh">/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"</code></pre>
+<ul><li>macOS, or Linux (Debian/Ubuntu-class, bash 5; Linux works, not verified per release, see
+<code>KNOWN-LIMITATIONS.md</code> L1). Windows is not supported.</li><li><code>git</code> with <code>user.name</code> and <code>user.email</code> set (a dispatch commits as you; an unset identity can fail it), <code>python3</code>, which on macOS comes with git's Command Line Tools (the pi executor's adapter runs its write guard with <code>/usr/bin/python3</code>, an absolute path so a <code>PATH</code> entry cannot stand in for it: without one there, every pi tool call is refused).
+On Linux, also Node 22.7 or newer (the pi executor's adapter, <code>setup/pi/hw-executor.ts</code>, and the guard's conformance drivers run on it; the guard's decision itself is Python).</li><li><a href="https://herdr.dev">herdr</a>, running.</li><li>one supported agent of your choice: <a href="https://claude.com/claude-code">Claude Code</a>, <a href="https://github.com/earendil-works/pi">pi</a> or the Antigravity CLI (<code>agy</code>). foreman needs herdr and git, plus one supported agent of your choice (Claude Code, pi or Antigravity). The brainer runs on Claude Code today. With Claude Code, with it, herdr needs its integration (<code>herdr integration install claude</code>) and its first run finished (below). <code>--check</code> passes when at least one of the three is on PATH and says which it found.</li><li>recommended: <code>engram</code> (memory, see <a href="#memory-engram">Memory</a>); optional: <code>fzf</code> (the picker behind a bare <code>hw</code>)</li><li><code>hw-core</code>, the Go binary that runs <code>hw</code>, <code>brain</code>, <code>channel-send</code> and the invokers (see <a href="#what-it-installs">What it installs</a>),
+comes prebuilt with a release (Homebrew, <code>curl | bash</code>, <code>upgrade</code>): no Go needed. <a href="https://go.dev/dl">Go</a> 1.22 or newer
+only for a source checkout that carries no prebuilt for your system</li><li>optional: the Bitwarden CLI (<code>npm i -g @bitwarden/cli</code>), only for a brief that declares <code>secrets:</code>
+(see <a href="#bitwarden">Bitwarden</a>)</li></ul>
+<p>Every version floor above (herdr, Claude Code, Node and engram)
+is one row of <code>lib/hw/deps.conf</code>. <code>--check</code> prints each installed version against its floor and
+refuses one below it with the command to update it; <code>hw preflight --json -- &lt;dispatch&gt;</code> does the
+same for the tools that dispatch uses (rule <code>dep-floor</code>). A tool that is not installed is reported
+where it is needed, as before. The installed versions are remembered in <code>~/.cache/hw/deps</code>.</p>
+<p><code>./install.sh --brain ~/brain --check</code> evaluates all of it in one pass and
+writes nothing. It names anything missing with its install command, then lists
+the fixes in the order they must be done (tools, Claude Code's first run,
+herdr's integrations, engram, a lane) and ends with one line, <code>Next step: …</code>.
+Run it again after each fix.</p>
+<h2 id="quick-start-foreman-setup-init">Quick start: <code>foreman-setup init</code></h2>
+<p>One command takes a fresh install to a first dispatch:</p>
+<pre><code class="language-sh">foreman-setup init             # from a checkout: ./install.sh init
+foreman-setup init --dry-run   # prints the plan and changes nothing
+foreman-setup init --yes       # answers its questions yes</code></pre>
+<p>It checks <code>git</code>, <code>python3</code>, <code>herdr</code> and <code>claude</code>: a missing
+one is named with its install command. With Homebrew on PATH <code>init</code> then asks
+whether to install what Homebrew carries (<code>--with-recommended</code>, below; <code>--yes</code>
+answers yes) and checks again in the same run, so a machine without <code>claude</code> needs
+one <code>init</code>, not <code>init</code>, <code>--with-recommended</code>, <code>init</code>. Without that answer, or if
+something is still missing, it stops having written nothing and prints one line to
+copy: <code>foreman-setup --with-recommended &amp;&amp; foreman-setup init</code>. It then offers herdr's
+Claude integration and <code>engram setup claude-code</code> (it asks first, and <code>--yes</code> answers
+for you), builds <code>~/brain</code> with a <code>demo</code> lane over a toy repository at <code>~/code/toy</code>
+(<code>--lane NAME --repo PATH</code> for your own), copies a sample brief to
+<code>~/brain/demo/briefs/hello.md</code> and ends with <code>hw demo hello … --dry-run</code>. Claude
+Code's first run and your PATH stay yours: <code>init</code> names them. A source checkout with no prebuilt <code>hw-core</code> and no Go toolchain
+(1.22 or newer) refuses before writing anything, naming <a href="https://go.dev/dl">https://go.dev/dl</a>. A second run changes
+nothing and says so. <code>--brain DIR</code> and <code>--bin-dir DIR</code> move what it writes.</p>
+<h2 id="installing-the-dependencies---with-recommended">Installing the dependencies: <code>--with-recommended</code></h2>
+<p><code>install.sh --with-recommended</code> installs what is missing, required and
+recommended, through Homebrew: one <code>brew install</code> per package, each printed
+before it runs. A failed one is named and the rest are still tried. It exits 0
+only when nothing is left missing.</p>
+<div class="table"><table><thead><tr><th>Package</th><th>Kind</th><th>Command it runs</th></tr></thead><tbody><tr><td>herdr</td><td>required</td><td><code>brew install herdr</code></td></tr><tr><td>Claude Code</td><td>required</td><td><code>brew install --cask claude-code@latest</code> (macOS; see below)</td></tr><tr><td>engram</td><td>recommended</td><td><code>brew install gentleman-programming/tap/engram</code></td></tr><tr><td>fzf</td><td>recommended</td><td><code>brew install fzf</code></td></tr></tbody></table></div>
+<p>What Homebrew does not install here is named with its own method and never
+run: <code>git</code> and <code>python3</code> (<code>xcode-select --install</code> on macOS, your distribution's
+packages on Linux), and Claude Code on Linux (<a href="https://claude.com/claude-code">https://claude.com/claude-code</a>).
+Without Homebrew it installs nothing, names <a href="https://brew.sh">https://brew.sh</a> and exits 1. On
+Linux the list also has Node (<code>brew install node</code>).</p>
+<p>Claude Code is the <code>claude-code@latest</code> cask on purpose: measured on a clean macOS
+VM, the <code>claude-code</code> cask (stable channel) was 2.1.287, below the 2.1.289 floor
+(<code>lib/hw/deps.conf</code>), so <code>install.sh</code> refused a machine <code>--with-recommended</code> had just
+set up. <code>claude update</code> does nothing for a Homebrew install (it prints a tip), so the update
+command <code>--check</code> and <code>hw preflight</code> print for Claude Code is detected from where the binary
+lives, not assumed: the <code>claude-code@latest</code> cask gets <code>brew upgrade --cask claude-code@latest</code>,
+the stable cask gets <code>brew uninstall --cask claude-code &amp;&amp; brew install --cask claude-code@latest</code>,
+and any other install (the native installer) gets <code>claude update</code>. Measured on a clean macOS VM:
+the stable cask (2.1.287) refused by <code>--check</code> with the second command, which then
+installed 2.1.296 in 18 s.</p>
+<p><code>foreman-setup init</code> offers Homebrew only for what Homebrew carries. If only <code>git</code> or <code>python3</code>
+is missing it names <code>xcode-select --install</code> (Apple's Command Line Tools) and sends you
+to nothing else. A <code>git</code> or <code>python3</code> that does not run counts as missing: on a Mac without
+the Command Line Tools, <code>/usr/bin/git</code> and <code>/usr/bin/python3</code> exist as shims that print
+"No developer tools were found" and exit 1 (<code>--check</code> and <code>init</code> both say so, measured on a clean macOS VM).</p>
+<p>It installs packages and configures nothing. Claude Code's first run,
+<code>herdr integration install claude</code> and <code>engram setup claude-code</code> stay yours;
+<code>--check</code> names them.</p>
+<pre><code class="language-sh">./install.sh --with-recommended --check   # prints the commands, runs none
+./install.sh --with-recommended           # runs them</code></pre>
+<p>With <code>--brain</code> it continues into the install once the packages are done. With
+<code>--check</code> it runs nothing. When <code>brew</code> is on your PATH and a required tool is
+missing, <code>--check</code> points at this flag.</p>
+<h2 id="claude-codes-first-run-is-yours">Claude Code's first run is yours</h2>
+<p>Once per account, Claude Code shows a welcome (theme, then login) and, the
+first time it runs in Bypass Permissions mode, a warning you have to accept.
+Every brainer and executor runs in that mode, so each of them would stop on
+those screens. Only you can answer them, and the installer never answers them
+for you. Do it once, in a terminal, before the first <code>brain</code>:</p>
+<pre><code class="language-sh">claude --dangerously-skip-permissions   # finish the welcome and login, accept the warning, /exit</code></pre>
+<p><code>claude auth login</code> alone is not enough: it logs you in but does not finish
+the welcome, so the next interactive <code>claude</code> shows it again. With
+<code>CLAUDE_CONFIG_DIR</code> set, run it with that variable set. The installer checks
+all three (welcome, login, warning) and prints this command when one is
+missing. So do <code>hw</code>'s dry run and <code>brain</code>.</p>
+<p>Other first-run screens are handled for you. <code>brain</code> and <code>hw</code> mark their
+folders trusted. An executor answers the fullscreen-renderer offer with "Not
+now", which changes nothing. The brainer is yours to answer: on Claude Code's
+first start it may stop on that same offer; press <code>Esc</code>, and <code>brain</code> says when
+it is waiting on it. Any other screen an executor stops on is named
+in <code>hw</code>'s error, never answered.</p>
+<h2 id="localbin-on-your-path"><code>~/.local/bin</code> on your PATH</h2>
+<p><code>hw</code>, <code>brain</code> and the invokers are linked into <code>~/.local/bin</code> (or <code>--bin-dir</code>).
+If that directory is not on your <code>PATH</code> they are not found and <code>brain demo</code>
+fails. The installer warns and <code>--check</code> lists the fix: add
+<code>export PATH=&quot;$HOME/.local/bin:$PATH&quot;</code> to your shell profile, open a new
+terminal and restart herdr, so its panes inherit it.</p>
+<h2 id="the-command">The command</h2>
+<p>On macOS, the Homebrew formula is the shortest way. It installs foreman
+with herdr, and links <code>foreman-setup</code>, which is this
+<code>install.sh</code> with the same flags:</p>
+<pre><code class="language-sh">brew install GenaroSalomone/tap/foreman
+foreman-setup --brain ~/brain --lane myapp --repo ~/code/myapp</code></pre>
+<p>Claude Code is a cask, so the formula cannot depend on it: <code>foreman-setup --with-recommended</code>
+installs it (above). Nothing is installed unless you ask for it with that flag, and
+<code>foreman-setup --with-recommended --check</code> prints the commands without running them.</p>
+<p>The installer never writes inside your repositories and never reads a credential.</p>
+<p>Without Homebrew, it is one line on a machine without the repository. It clones the latest published
+release tag into a temporary directory, runs that <code>install.sh</code> with your
+arguments and removes the directory (<code>git</code> and <code>curl</code> are required):</p>
+<pre><code class="language-sh">curl -fsSL https://raw.githubusercontent.com/GenaroSalomone/foreman/main/install.sh | bash -s -- --brain ~/brain --lane myapp --repo ~/code/myapp</code></pre>
+<p>Or from a checkout, as the README's Quickstart shows:</p>
+<pre><code class="language-sh">./install.sh --brain ~/brain --lane myapp --repo ~/code/myapp</code></pre>
+<p>Run it again with another <code>--lane</code>/<code>--repo</code> to add a lane. Running the same
+command twice changes nothing.</p>
+<h2 id="what-it-asks">What it asks</h2>
+<p>In a terminal, a <strong>new</strong> lane is asked three things it would otherwise leave
+generic. Each shows its default, and Enter keeps it:</p>
+<div class="table"><table><thead><tr><th>Option</th><th>Asked as</th><th>Where it lands</th><th>Default</th></tr></thead><tbody><tr><td><code>--operator NAME</code></td><td>your name, as <code>hw</code>'s messages say it</td><td><code>projects.json</code> <code>operator</code></td><td>"the operator"</td></tr><tr><td><code>--min-model haiku|sonnet|opus|none</code></td><td>lowest Claude model tier its executors may run without <code>--below-floor-why</code></td><td>the lane's <code>model_floor</code></td><td>none</td></tr><tr><td><code>--requested-by required|warn|none</code></td><td>whether every brief must cite the request it answers (<code>requested_by:</code>)</td><td>the lane's <code>requested_by</code></td><td>none</td></tr></tbody></table></div>
+<p>Give an option and it is not asked. Without a terminal (a script, CI, a pipe)
+nothing is asked and the result is exactly what the installer made before
+these options existed. A lane that already exists is never asked again and
+keeps its row; naming a different value for it is refused, and so is a
+different <code>--operator</code> over one already in <code>projects.json</code>. There is no
+per-lane default <code>--effort</code>: <code>hw</code> takes <code>--effort</code> per dispatch only.</p>
+<h2 id="permissions-skip-recommended-or-ask">Permissions: skip (recommended) or ask</h2>
+<p><code>hw</code> and <code>brain</code> launch agents with their permission prompts skipped: Claude
+Code with <code>--dangerously-skip-permissions</code>. That is <strong>recommended</strong> because
+an executor runs unattended, and it is a choice, not a requirement:</p>
+<pre><code class="language-sh">./install.sh --brain ~/brain --permissions ask   # or skip
+hw &lt;lane&gt; &lt;task&gt; --permissions ask               # one dispatch
+HW_PERMISSIONS=ask hw &lt;lane&gt; &lt;task&gt;              # one shell</code></pre>
+<p>The first form writes <code>~/.config/hw/permissions</code> (under <code>$XDG_CONFIG_HOME</code>),
+one word. In a terminal the installer asks once when nothing is set; with no
+terminal, a pipe, or <code>--check</code>, it asks nothing and writes nothing. The order
+is the flag, then <code>HW_PERMISSIONS</code>, then that file, then <code>skip</code>, and the
+manifest's <code>permissions</code> line shows which one won. Anything other than <code>ask</code>
+or <code>skip</code> is refused. With <code>ask</code>, an unattended executor waits on its prompts until a person answers them in its pane; <code>hw</code> has no detector for that dialog.</p>
+<p>The cost of <code>ask</code>: Claude Code then stops on every prompt, and
+<code>hw</code> cannot answer it or detect it. A running pane keeps
+what it launched with. The Bypass Permissions warning in "first run" above
+matters only for <code>skip</code>.</p>
+<h2 id="your-own-files-in-the-bin-directory">Your own files in the bin directory</h2>
+<p>Every link the installer writes (<code>hw</code>, <code>brain</code>, <code>done-invoker</code>, <code>ask-invoker</code>,
+<code>channel-send</code> and <code>decisions</code>) is
+checked before anything is written. A file or directory of yours under one of
+those names, or a link that points elsewhere, stops the run naming the path,
+and so does a <code>--bin-dir</code> that cannot be a directory. Nothing is overwritten.</p>
+<h2 id="optional-pieces">Optional pieces</h2>
+<p>None of these is needed to dispatch a task. Each is one install step.</p>
+<h3 id="memory-engram">Memory (engram)</h3>
+<p>engram is recommended, not required, and becomes mandatory only per task: when
+<code>hw</code> registered an engram session for an executor (receipt <code>engram_session</code> is
+an <code>hw-…</code> id), <code>done-invoker</code> refuses a completion that names no stored
+observation as <code>#&lt;id&gt;</code>. With no registered session, or with <code>--blocked</code>, it
+asks for none. Without engram foreman runs and each
+report still reaches the brainer's session, but nothing is saved to memory:
+later sessions start cold. For reports to reach memory, Claude Code needs an
+<code>engram</code> server (<code>brew install gentleman-programming/tap/engram</code>, or engram's
+<a href="https://github.com/Gentleman-Programming/engram/blob/main/docs/INSTALLATION.md">installation guide</a>).
+The installer checks for one (a <code>mcpServers.engram</code> entry or an enabled engram
+plugin) and, when it is missing, prints:</p>
+<pre><code class="language-sh">engram setup claude-code</code></pre>
+<p>engram asks <code>Add to allowlist? (y/N)</code>: answer <code>y</code>. It lists only engram's own
+memory tools in Claude Code's permissions, so saving to memory never stops to ask.</p>
+<p><code>brain</code> also needs <code>engram serve</code> running (<code>127.0.0.1:7437</code>) to register its memory session; without it
+it warns <code>engram session NOT registered</code>. Nothing in this release starts it after a reboot: on macOS a user
+LaunchAgent with <code>RunAtLoad</code> does it, and it should start <code>engram serve</code> only when
+<code>curl -fsS http://127.0.0.1:7437/health</code> does not answer (a second serve on the same store is what that check
+avoids), without <code>KeepAlive</code>, its output in <code>~/.cache/hw/engram-serve.log</code>. You write and load that one yourself
+(<code>launchctl bootstrap gui/$(id -u) &lt;plist&gt;</code>).</p>
+<p>It does not run that itself. That command writes your Claude Code config by
+engram's own rules, which falls outside what this installer says it writes,
+and it would add a second registration where the plugin already provides one.</p>
+<p>How to keep the memory honest: <a href="how-to.html#keep-the-memory-honest">HOW-TO.md</a>.</p>
+<h3 id="judgment-day">Judgment Day</h3>
+<p>Nothing requires it, with one exception: a brief that declares <code>boundary:</code> is
+not accepted as done without an <code>APPROVED</code> design judgment, which needs this
+skill.</p>
+<p>Judgment Day is a blind review by two judges of a diff before it counts as
+finished: both read the same target, neither sees the other's findings, and only
+a severe defect both confirm is fixed, in at most two rounds. It ships in
+<code>_skills/judgment-day/</code> with its three agents in <code>_agents/</code>, derived from Gentle
+AI: the skill under the Apache License 2.0, the agents under the MIT License
+(<code>_skills/judgment-day/LICENSE</code>, <code>LICENSE-MIT</code> and <code>NOTICE</code>). To activate it for
+Claude Code:</p>
+<pre><code class="language-sh">./install.sh --brain ~/brain --with-judgment-day</code></pre>
+<p>It copies the skill into <code>$CLAUDE_CONFIG_DIR/skills/judgment-day/</code> and the
+three agents into <code>$CLAUDE_CONFIG_DIR/agents/</code> (<code>~/.claude/</code> when unset), and
+does nothing else with them. It is idempotent: a second run changes no file,
+and a newer checkout updates the copies an earlier run made. It has the same
+collision rule as the links: a file of yours under one of those names, one that
+differs from this checkout's copy and that no earlier run made, or a symlink
+that points anywhere but at an identical copy (one that does is left alone and
+never written through), stops the run naming the path before anything is
+written. <code>--check</code> says on one line whether Judgment Day is active, and with
+<code>--with-judgment-day</code> also reports any collision.</p>
+<p>Then ask a session for "judgment day" over a diff. The judges use engram to
+recall context when it is registered (see <a href="#memory-engram">Memory</a>).</p>
+<p>How a build's review works: <a href="concepts.html#why-every-build-is-reviewed">CONCEPTS.md</a>. How to ask for one: <a href="how-to.html#review-a-build">HOW-TO.md</a>.</p>
+<h3 id="review-plugins">Review plugins</h3>
+<p>A brief can load third-party code-quality plugins into one executor with <code>plugins:</code> (how: <a href="how-to.html#use-review-plugins-on-one-executor">HOW-TO.md</a>).</p>
+<p><strong>Installing them is an optional step, off by default.</strong> The plugins are pinned copies (the upstream sha, a sha256
+manifest and the license are in each, checked offline). Installing them only copies them, after checking
+every file against its manifest, into <code>&lt;brain&gt;/plugins/</code>, where a brief that declares <code>plugins:</code> can
+find them; nothing is written to <code>~/.claude</code> or <code>~/.pi</code> and nothing becomes active by itself. Without
+the step, a brief with <code>plugins:</code> is refused before anything is built, and the refusal names the
+command that installs them and lists what is installed.</p>
+<pre><code class="language-bash">./install.sh --brain ~/brain --with-review-plugins         # a new or existing brain (also: init --with-review-plugins)
+./install.sh --brain ~/brain --check                       # says whether they are installed ("Review plugins (optional)")</code></pre>
+<p><code>upgrade</code> replays the flag once it was used. Their hooks are <strong>not</strong> vendored, so none runs. <strong>The
+export does not ship the copies</strong>, so there <code>--with-review-plugins</code> refuses; to use the field in your
+own brain, put a plugin at <code>&lt;brain&gt;/plugins/&lt;name&gt;/</code> with a <code>.claude-plugin/plugin.json</code> and its
+skills. A re-task with <code>hw next</code> cannot add plugins to a live executor.</p>
+<h3 id="bitwarden">Bitwarden</h3>
+<p>A brief that declares <code>secrets: [&lt;item&gt;]</code> names Bitwarden items (folder <code>agents</code>)
+instead of carrying a value; how a task uses one is in
+<a href="how-to.html#use-a-secret-in-a-task">HOW-TO.md</a>. <code>hw</code> checks the vault before it
+builds anything. A locked one gets one automatic unlock try, which works only on
+macOS with the master password kept in the login Keychain.</p>
+<p>What you set up: the <code>bw</code> CLI, logged in once (<code>bw login</code>), and a vault folder
+named <code>agents</code> that holds only what an agent may use. Then, in a terminal and
+once a day, <code>secret-unlock</code> (the master password is asked by <code>bw</code>; the session
+token goes to <code>~/.cache/hw/bw-session</code>, mode 0600, for 12 hours by default, and
+<code>secret-unlock --lock</code> drops it). On macOS, <code>secret-unlock --setup</code> stores the
+master password in the login Keychain so a dispatch can unlock by itself;
+nothing else here reads it.</p>
+<p>What this release does <strong>not</strong> ship: the global guard that refuses an agent's
+own <code>bw get|unlock|export|list|serve</code>, and the job that runs <code>secret-unlock
+--auto</code> on a schedule: you write that one yourself, and only on macOS, where
+<code>--auto</code> has a Keychain to read (launchd; elsewhere unlock with
+<code>secret-unlock</code> before the dispatch).
+Without the guard, <code>hw secret run</code> is the sanctioned path and nothing forces an
+agent onto it, and the session token opens the whole vault, not just the folder.
+The session token and the master password are readable by your own processes (<a href="known-limitations.html#l2-the-guards-are-a-tripwire-not-a-boundary">L2</a>).</p>
+<h2 id="what-it-installs">What it installs</h2>
+<div class="table"><table><thead><tr><th>Where</th><th>What</th></tr></thead><tbody><tr><td><code>~/brain/bin</code>, <code>lib/hw</code>, <code>layouts</code>, <code>lanes/git-worktree.sh</code>, <code>setup/guards</code>, <code>cockpit</code></td><td>the mechanism, copied from this checkout; refreshed on every run. <code>bin/hw</code> loads its modules from <code>lib/hw</code> (<code>reap</code>, <code>status</code>, <code>done</code>, <code>next</code>, <code>ledger</code>) and stops naming one that is missing</td></tr><tr><td><code>~/brain/core/dist/&lt;os&gt;-&lt;arch&gt;/hw-core</code></td><td>the Go binary that runs <code>hw</code>, <code>brain</code>, <code>channel-send</code> and the invokers, the release's prebuilt, or built from this checkout with Go 1.22 or newer (required: with neither the installer refuses)</td></tr><tr><td><code>~/.config/hw/impl</code></td><td>never written: Go needs no file (<code>$XDG_CONFIG_HOME</code> and <code>HW_IMPL_FILE</code> are honoured). An install that builds a core removes the byte-identical <code>default=bash</code> file an older <code>--no-core</code> install wrote; any other file is left as it is (a <code>bash</code> line in it is not read)</td></tr><tr><td><code>~/brain/projects.json</code>, <code>guards.json</code></td><td>your lanes and what the guards protect; created, then only added to</td></tr><tr><td><code>~/brain/&lt;lane&gt;/</code></td><td><code>CLAUDE.md</code>, <code>decisions.md</code>, <code>briefs/</code>, and <code>.claude/</code> with the read-only guard</td></tr><tr><td><code>~/work/&lt;lane&gt;/&lt;task&gt;</code></td><td>each task's git worktree: beside the brain, never inside it (the brain guard would refuse every command an executor ran there), and outside your repo. Set by <code>&quot;work&quot;</code> in <code>projects.json</code></td></tr><tr><td><code>~/.config/hw/permissions</code></td><td>only with <code>--permissions</code> or an answer in a terminal: <code>ask</code> or <code>skip</code> (see Permissions above)</td></tr><tr><td><code>~/work/.hw-ledger/&lt;lane&gt;.jsonl</code></td><td>the dispatch ledger <code>hw ledger</code> reads: one line per real dispatch (brief and its sha, run, account, model, effort, agent, base, pane). Outside every worktree, so <code>hw reap</code> never removes it; <code>HW_LEDGER_DIR</code> moves it</td></tr><tr><td><code>~/brain/&lt;lane&gt;/briefs/archive/&lt;yyyy-mm&gt;/</code></td><td>what <code>hw briefs archive --apply</code> moves a finished brief into, with a <code>MANIFEST.tsv</code> (path, blob, reason) that <code>hw briefs unarchive</code> reads. Inside the brain, committed; <code>hw &lt;lane&gt; &lt;task&gt;</code> refuses an archived task instead of launching it with no brief</td></tr><tr><td><code>~/archive/&lt;lane&gt;/&lt;task&gt;/</code></td><td>what <code>hw reap --apply</code> and <code>hw done</code> keep of a merged task before removing its worktree: its <code>.artifacts</code>, <code>qa-report</code>, <code>test-results</code>, <code>playwright-report</code>, and a <code>pg_dump -Fc</code> of its database on a lane with <code>db.provisioned</code>. Beside <code>&quot;work&quot;</code>; <code>HW_ARCHIVE_ROOT</code> moves it</td></tr><tr><td><code>~/.local/bin</code></td><td>links: <code>hw</code>, <code>brain</code>, <code>done-invoker</code>, <code>ask-invoker</code>, <code>channel-send</code> and <code>decisions</code></td></tr><tr><td><code>~/.claude/settings.json</code> (or <code>$CLAUDE_CONFIG_DIR</code>)</td><td>one Stop hook, merged; the previous file is kept as <code>settings.json.bak-brain-install</code></td></tr><tr><td><code>~/.claude/skills/judgment-day/</code>, <code>~/.claude/agents/jd-*.md</code></td><td>only with <code>--with-judgment-day</code> (see Judgment Day above)</td></tr></tbody></table></div>
+<p>Nothing is written inside your repository. If something already exists and
+differs, like another brain's Stop hook, a lane with that name over a
+different repo, a foreign link in <code>~/.local/bin</code>, or a non-empty directory the
+installer did not make, it refuses and names it before writing anything.</p>
+<p>The export carries the builders of git-worktree lanes only: a lane <code>build</code> hook of another name is refused before anything is created, so dispatch with <code>--worktree none</code> for a plain work directory.</p>
+<h2 id="upgrading">Upgrading</h2>
+<p>The brain keeps its own copy of the mechanism. To refresh it, run
+<code>foreman-setup upgrade --brain ~/brain</code>: it takes the newest release (<code>brew upgrade
+foreman</code>), reinstalls with the flags recorded in <code>~/brain/.foreman/install.json</code>,
+runs <code>--check</code> and prints the release's "Highlights". <code>--to VERSION</code> installs that
+one (the way back) and <code>--dry-run</code> changes nothing.</p>
+<p>From <code>1.0.0-rc.1</code> the repository and the formula are <code>foreman</code> (they were
+<code>foreman-sh</code>); the command is still <code>foreman-setup</code>, because homebrew-core has its own
+<code>foreman</code> formula and this one links no <code>foreman</code> executable. An install made by 0.9.x
+upgrades with <code>foreman-setup upgrade --brain ~/brain</code>, and the <code>FOREMAN_SH_*</code> variables
+are now <code>FOREMAN_*</code> (the three a 0.9.x installer hands to the new one are still read).
+The formula also links <code>foreman-sh</code>, only so that a 0.9.x install's own <code>foreman-sh upgrade</code>
+completes; it is deprecated, like the name.
+The <a href="reference.html#what-10-promises">1.0 promise</a> covers this install.</p>
+<p><code>upgrade</code> reads what a lane declares from <code>projects.json</code>, so your hand edits there
+win. <code>hw status</code> tells you when a newer release exists (once a day, silent offline).
+A brain installed before <code>upgrade</code> existed has no record of its flags: run your install
+command once more, and <code>upgrade</code> works from then on. Without Homebrew, pipe it:
+<code>curl -fsSL … | bash -s -- upgrade --brain ~/brain</code>.</p>
+</article>
+</main>
+<footer class="wrap">
+  <span>foreman &middot; not related to Ruby&rsquo;s foreman</span>
+  <nav aria-label="Footer">
+    <a href="../index.html">Home</a> &middot; <a href="../faq.html">FAQ</a> &middot; <a href="../changelog.html">Changelog</a> &middot; <a href="https://github.com/GenaroSalomone/foreman">github.com/GenaroSalomone/foreman</a>
+  </nav>
+</footer>
+
+</body>
+</html>

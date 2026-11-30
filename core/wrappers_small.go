@@ -20,8 +20,8 @@ const (
 )
 
 // bashIsLegacy: the bash the wrappers run under (`#!/usr/bin/env bash`, the first one on PATH) is older than 4: macOS's /bin/bash 3.2. A
-// bash 4+ (5.2.15 measured in the Linux container, 2026-10-19) answers differently where a program cannot be started: bashExecFail and
-// bcSleep say how. Asked once, of that bash itself; with none to ask, the platform's: only macOS ships 3.2.
+// bash 4+ (5.2.15 measured in the Linux container, 2026-10-19) answers differently where a program cannot be started: bashExecFail says
+// how. Asked once, of that bash itself; with none to ask, the platform's: only macOS ships 3.2.
 var bashIsLegacy = sync.OnceValue(func() bool {
 	if out, err := exec.Command("bash", "-c", `printf %s "${BASH_VERSINFO[0]}"`).Output(); err == nil {
 		if n, err := strconv.Atoi(strings.TrimSpace(string(out))); err == nil {

@@ -8,7 +8,7 @@ package main
 //
 // Conventions are t5_state.go's (a bash `_foo_bar` is the method `fooBar`; text byte for byte; d.env, never
 // os.Getenv). Effects go through the exec layer and the fsx (t5l_exec.go): an exec is `l.sh(...)`, never exec.Command,
-// so that HW_CORE_READONLY=1 (shadow's first leg) records instead of doing.
+// so that HW_CORE_READONLY=1 (the lane tests' plan recorder) records instead of doing.
 
 type lch struct {
 	*dsp
@@ -27,7 +27,7 @@ type lch struct {
 
 	// where it stands (bash globals set by _build_space / the lane files)
 	ws, hwTab, hwWorkdir string // WS, HW_TAB, HW_WORKDIR
-	layoutOut, layoutDoc string // LAYOUT_OUT, LAYOUT_DOC
+	layoutOut string // LAYOUT_OUT
 	pAgent, pShell, pDev string // P_AGENT, P_SHELL, P_DEV
 	wt                   string // WT  the work directory the lane built
 	hcDevAddrs           []string // herdr-core: the dev-server terminals this launch started or found (hcDevStart)

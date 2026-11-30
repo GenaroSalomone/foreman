@@ -42,7 +42,10 @@ restore() { # MUTATION-ANCHOR: 1140-M01
   fi
   return "$rc"
 }
-trap 'restore; exit $?' INT TERM
+# exit with the signal's own status (128+n), never restore's 0: a killed run must not read as a green one
+trap 'restore || exit 1; exit 130' INT
+trap 'restore || exit 1; exit 143' TERM
+trap 'restore || exit 1; exit 129' HUP
 cmd_rc=0
 "$@" || cmd_rc=$?
 restore || exit 1

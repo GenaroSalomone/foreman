@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="foreman-source" content="docs/HOW-TO.md sha256:ddcd9ae22731da187568c8c80398fb92b5a1ae8ae9f565f9cc079246879cdbd1">
+<title>How-to guides — foreman</title>
+<link rel="canonical" href="https://foremanhq.genarosalomone.workers.dev/docs/how-to.html">
+<link rel="icon" href="../favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../site.css">
+</head>
+<body>
+<header class="wrap mast">
+  <a href="../index.html">foreman</a>
+  <nav aria-label="Site">
+    <a class="out" href="../docs.html">Docs</a>
+    <a class="out" href="../faq.html">FAQ</a>
+    <a class="out" href="../changelog.html">Changelog</a>
+    <a class="out" href="https://github.com/GenaroSalomone/foreman">GitHub</a>
+  </nav>
+</header>
+<main id="top" class="wrap page doc">
+<header><h1>How-to guides</h1><p class="src">From <code>docs/HOW-TO.md</code> of this release.</p></header>
+<details class="toc"><summary>On this page</summary><ul><li class="h2"><a href="#write-a-brief">Write a brief</a></li><li class="h2"><a href="#dispatch-a-task">Dispatch a task</a></li><li class="h2"><a href="#run-read-only-work">Run read-only work</a></li><li class="h2"><a href="#choose-the-agent-model-and-effort">Choose the agent, model and effort</a></li><li class="h2"><a href="#run-several-tasks-in-order">Run several tasks in order</a></li><li class="h2"><a href="#use-review-plugins-on-one-executor">Use review plugins on one executor</a></li><li class="h2"><a href="#follow-what-is-running">Follow what is running</a></li><li class="h2"><a href="#answer-an-executors-question">Answer an executor's question</a></li><li class="h2"><a href="#correct-a-working-executor">Correct a working executor</a></li><li class="h2"><a href="#resume-a-blocked-task-with-a-ruling">Resume a blocked task with a ruling</a></li><li class="h2"><a href="#recover-a-report-that-never-arrived">Recover a report that never arrived</a></li><li class="h2"><a href="#give-a-live-executor-its-next-task">Give a live executor its next task</a></li><li class="h2"><a href="#bring-back-a-closed-run">Bring back a closed run</a></li><li class="h2"><a href="#run-a-suite-behind-the-lane-lock">Run a suite behind the lane lock</a></li><li class="h2"><a href="#use-a-secret-in-a-task">Use a secret in a task</a></li><li class="h2"><a href="#use-a-keychain-handle">Use a Keychain handle</a></li><li class="h2"><a href="#review-a-build">Review a build</a></li><li class="h2"><a href="#close-a-task">Close a task</a></li><li class="h2"><a href="#merge-a-batch-with-the-train">Merge a batch with the train</a></li><li class="h2"><a href="#clean-up-after-merging-hw-reap">Clean up after merging (hw reap)</a></li><li class="h2"><a href="#reopen-brainers">Reopen brainers</a></li><li class="h2"><a href="#replace-a-brainers-agent">Replace a brainer's agent</a></li><li class="h2"><a href="#keep-a-brainers-agreed-state">Keep a brainer's agreed state</a></li><li class="h2"><a href="#keep-the-memory-honest">Keep the memory honest</a></li><li class="h2"><a href="#add-a-lane">Add a lane</a></li><li class="h2"><a href="#give-every-executor-of-a-lane-one-rule">Give every executor of a lane one rule</a></li><li class="h2"><a href="#run-pi-or-antigravity-as-the-executor">Run pi or Antigravity as the executor</a></li><li class="h2"><a href="#use-the-herdr-app">Use the herdr app</a></li></ul></details>
+<article>
+<p>Each section reaches one goal. The flags are in <a href="reference.html#commands">REFERENCE.md</a>, and the ideas behind them are in <a href="concepts.html">CONCEPTS.md</a>. To learn foreman from the start, follow <a href="tutorial.html">TUTORIAL.md</a> first.</p>
+<ul><li>Planning and dispatching: <a href="#write-a-brief">write a brief</a>, <a href="#dispatch-a-task">dispatch a task</a>, <a href="#run-read-only-work">run read-only work</a>, <a href="#choose-the-agent-model-and-effort">choose the agent, model and effort</a>, <a href="#run-several-tasks-in-order">run several tasks in order</a>, <a href="#use-review-plugins-on-one-executor">use review plugins</a>.</li><li>While it runs: <a href="#follow-what-is-running">follow what is running</a>, <a href="#answer-an-executors-question">answer a question</a>, <a href="#correct-a-working-executor">correct an executor</a>, <a href="#resume-a-blocked-task-with-a-ruling">resume a blocked task</a>, <a href="#recover-a-report-that-never-arrived">recover a report</a>, <a href="#give-a-live-executor-its-next-task">give it its next task</a>, <a href="#bring-back-a-closed-run">bring back a closed run</a>, <a href="#run-a-suite-behind-the-lane-lock">run a suite</a>, <a href="#use-a-secret-in-a-task">use a secret</a>, <a href="#use-a-keychain-handle">use a Keychain handle</a>.</li><li>Closing and merging: <a href="#review-a-build">review a build</a>, <a href="#close-a-task">close a task</a>, <a href="#merge-a-batch-with-the-train">merge a batch</a>, <a href="#clean-up-after-merging-hw-reap">clean up</a>.</li><li>Brainers and lanes: <a href="#reopen-brainers">reopen brainers</a>, <a href="#replace-a-brainers-agent">replace a brainer's agent</a>, <a href="#keep-a-brainers-agreed-state">keep its agreed state</a>, <a href="#keep-the-memory-honest">keep the memory honest</a>, <a href="#add-a-lane">add a lane</a>, <a href="#give-every-executor-of-a-lane-one-rule">give a lane one rule</a>, <a href="#run-pi-or-antigravity-as-the-executor">run pi or Antigravity</a>, <a href="#use-the-herdr-app">use the herdr app</a>.</li></ul>
+<h2 id="write-a-brief">Write a brief</h2>
+<p>You need a brief for every task: it is the only thing an <a href="concepts.html#executor">executor</a> is given.</p>
+<p>Copy <a href="brief-template.html">BRIEF-TEMPLATE.md</a> to <code>~/brain/&lt;lane&gt;/briefs/&lt;task&gt;.md</code>, or ask the brainer to write it. The body has four parts: Goal, Limits, Done when and Verification. The frontmatter says what the task is and what it may use:</p>
+<pre><code class="language-md">---
+kind: build
+simplest: as ordered
+model: sonnet
+effort: high
+---</code></pre>
+<ul><li><code>kind:</code> is <code>build</code>, <code>explore</code>, <code>audit</code>, <code>review</code> or <code>design</code>. Only a build owes a <a href="concepts.html#review">review</a>.</li><li>A <code>kind: build</code> brief is refused without <code>simplest:</code>: <code>as ordered</code> when the request names the solution, or the change followed by the simpler option you rejected.</li><li><code>model:</code> is a check against the dispatch, never a source. <code>effort:</code> is the level <code>hw</code> launches when you type no <code>--effort</code>; a <code>--effort</code> that differs from it is refused. A disagreement is refused before anything is built.</li><li><code>hw help flags</code> prints every key and what it does.</li></ul>
+<p>Put the check that proves the work in Verification. <code>hw</code> pins that command at dispatch and runs it again in <code>hw done</code>.</p>
+<h2 id="dispatch-a-task">Dispatch a task</h2>
+<p>You have a brief and want an <a href="concepts.html#executor">executor</a> on it.</p>
+<pre><code class="language-sh">hw myapp first-task --brief ~/brain/myapp/briefs/first-task.md --dry-run
+hw myapp first-task --brief ~/brain/myapp/briefs/first-task.md</code></pre>
+<p>The dry run prints the whole <a href="concepts.html#dispatch">dispatch</a> and creates nothing. Each field says whether it was chosen or defaulted. Read <code>worktree</code> and <code>database</code> every time: a reused worktree inherits its branch and its uncommitted state.</p>
+<ul><li>Without <code>--brief</code>, <code>hw &lt;lane&gt; &lt;task&gt;</code> reads <code>~/brain/&lt;lane&gt;/briefs/&lt;task&gt;.md</code>. With neither it stops, naming the path it looked for and the nearest brief names. <code>--no-brief</code> launches with no contract on purpose and warns that the executor has no verification.</li><li>A brief under <code>~/brain/&lt;lane&gt;/briefs/</code> is committed at dispatch when the brain is a git repository on <code>main</code> and the brief is untracked or changed. On another branch <code>hw</code> warns and leaves it. The installer does not make the brain a git repository.</li><li>Each real dispatch appends a line to the <a href="concepts.html#dispatch-ledger">dispatch ledger</a>. <code>hw ledger &lt;lane&gt;</code> lists every brief as never dispatched, in progress or done.</li><li>A bare <code>hw</code> opens an <code>fzf</code> picker over every lane's briefs.</li><li><code>--fresh</code> builds a new executor even when a reusable one is live (a contaminated context, another model, deliberate concurrent work); the manifest records it. <code>--report-to &lt;pane&gt;</code> routes the report to a live pane other than the lane's brainer, on purpose.</li><li>Outside a herdr pane that <code>brain</code> opened, <code>hw</code> exits 1 with <code>HW_INVOKER_PANE UNRESOLVED</code>, because an executor launched there could not report back. Run the launch from the brainer, or add <code>--no-report</code> on purpose.</li><li><code>hw preflight --json -- &lt;hw arguments&gt;</code> prints what <code>hw</code> would warn or refuse about a dispatch you have not run, as <code>{&quot;level&quot;:&quot;ok|warn|block&quot;,&quot;rules&quot;:[…]}</code>. It is read-only and exits 0 whatever the level.</li></ul>
+<h2 id="run-read-only-work">Run read-only work</h2>
+<p>You want a browser audit, a review or an investigation: work that only looks.</p>
+<pre><code class="language-sh">hw myapp audit-login --brief ~/brain/myapp/briefs/audit-login.md --worktree none --no-db</code></pre>
+<p>This gives a full tab with no branch, no dependency install and no database (<a href="concepts.html#isolation">isolation</a> off). <code>--here</code> is <code>--placement here --worktree none</code>: it splits your own pane instead of opening a tab. Placement and isolation are separate choices; the flags are in <a href="reference.html#commands">REFERENCE.md</a>.</p>
+<h2 id="choose-the-agent-model-and-effort">Choose the agent, model and effort</h2>
+<p>A lane has defaults. To change them for one dispatch:</p>
+<pre><code class="language-sh">hw myapp first-task --brief … --agent pi --model sonnet --effort high</code></pre>
+<ul><li><code>--agent claude|pi|antigravity</code> picks the <a href="concepts.html#agent">agent</a>. <a href="#run-pi-or-antigravity-as-the-executor">Run pi or Antigravity as the executor</a> has the limits.</li><li><code>--model</code> takes an alias (<code>opus</code>, <code>sonnet</code>, <code>haiku</code>, <code>fable</code>) or a <code>claude-*</code> id. <code>--effort</code> takes <code>low</code>, <code>medium</code>, <code>high</code>, <code>xhigh</code> or <code>max</code>. The brief's <code>model:</code> and <code>effort:</code> must agree with them.</li><li>A lane's <code>model_floor</code> names the lowest <a href="concepts.html#model-tier">model tier</a> it launches. Going below it needs <code>--below-floor-why &quot;&lt;reason&gt;&quot;</code>.</li><li>A <code>kind: build</code> task on the top model tier (opus, fable) needs <code>--top-tier-why &quot;&lt;reason&gt;&quot;</code>, or a <code>top_tier_why:</code> line in the brief.</li><li><code>--model-why &quot;&lt;open decision&gt;&quot;</code> (or <code>decision:</code> in the brief) names what the task has to work out. Opus or fable on explore, audit or design with no decision named is refused.</li><li><code>--subagent-model inherit|haiku|sonnet|opus|fable|claude-*</code> sets the model of the executor's subagents. It applies to Claude Code only.</li><li><code>--account default|personal</code> picks the Claude Code <a href="concepts.html#account">account</a>.</li></ul>
+<h2 id="run-several-tasks-in-order">Run several tasks in order</h2>
+<p>A task needs another one finished first.</p>
+<p>Declare it in the brief: <code>after: [parse-csv, add-schema]</code>. Before anything is built, <code>hw</code> checks that each named task is reported and that its branch is already in the base. Otherwise it refuses and names which. To dispatch anyway, pass <code>--ignore-after --why &quot;&lt;reason&gt;&quot;</code>; the reason lands in the manifest and the receipt.</p>
+<h2 id="use-review-plugins-on-one-executor">Use review plugins on one executor</h2>
+<p>A brief can ask for third-party code-quality plugins with <code>plugins: [thermo, ponytail, pstack]</code>. <code>hw</code> loads them into that executor only: a Claude Code executor gets one <code>--plugin-dir</code> per plugin, and a pi executor one <code>-e &lt;plugin dir&gt;</code>. Nothing is installed globally, and what a hook writes goes to <code>$HW_ARTIFACTS/plugin-state</code>. The run's receipt records the field.</p>
+<p>When the brief also asks for them in its review (<code>review: plugins</code>, or a list of them), each plugin has one focus and every <a href="concepts.html#review-piece">review piece</a> runs once:</p>
+<ul><li><code>thermo</code>: maintainability.</li><li><code>ponytail</code>: senior review (correct, safe, tested, fast, lean).</li><li><code>pstack</code>: the diff's security and correctness, what breaks outside the diff, needless comments and workaround code, and maintainability.</li></ul>
+<p>A piece two plugins carry runs once, from the first plugin declared. A re-task with <code>hw next</code> cannot add plugins to a live executor. Until the plugins are installed, a brief with <code>plugins:</code> is refused before anything is built, and the refusal names the command that installs them: see <a href="install.html#review-plugins">Review plugins</a>.</p>
+<h2 id="follow-what-is-running">Follow what is running</h2>
+<p>You dispatched something and want to know where it is.</p>
+<ul><li><code>hw status</code> shows what is running, what reported and what is left over.</li><li><code>hw receipt &lt;lane&gt; &lt;task&gt;</code> prints what the run measured next to what was dispatched.</li><li><code>hw log &lt;lane&gt; &lt;task&gt;</code> prints what was asked, ruled and reported, from disk.</li><li><code>hw reports [&lt;lane&gt;]</code> lists which reports are on disk, one line per task. <code>hw reports &lt;lane&gt; &lt;task&gt;</code> prints one report, and <code>--full</code> prints every report in the lane.</li><li>The <a href="concepts.html#cockpit">cockpit</a> shows a card per executor. <a href="reference.html#the-cockpit">REFERENCE.md</a> lists its controls.</li></ul>
+<p>Reports arrive on their own: you do not wait for them (see <a href="concepts.html#how-reports-arrive">how reports arrive</a>).</p>
+<h2 id="answer-an-executors-question">Answer an executor's question</h2>
+<p>An executor asked something: an <a href="concepts.html#ask">ask</a> or a <a href="concepts.html#challenge">challenge</a> arrived in the brainer's session, and the cockpit's band names the executor that needs you.</p>
+<p>Answer it in the brainer's session, or with the card's <code>reply</code> control, which sends it back through <code>channel-send</code>. An ask asks for a decision. A challenge says that the brief forbids something the executor measured, and the answer is a <a href="concepts.html#ruling">ruling</a>: either the prohibition stands, and why, or it is lifted, and what is now allowed. Fix the brief if it was wrong.</p>
+<p>Each task gets three asks, and a challenge has a budget of its own, so a vague question costs the executor one of them. The executor ends its turn until your answer arrives.</p>
+<h2 id="correct-a-working-executor">Correct a working executor</h2>
+<p>An executor is going the wrong way and has not reported.</p>
+<pre><code class="language-sh">hw ruling &lt;pane&gt; "Do not touch src/billing/. Move the helper into src/auth/."</code></pre>
+<p><code>&lt;pane&gt;</code> is the id <code>hw status</code> prints. The correction is queued, up to five, and delivered at the executor's next turn end, in the order sent. Nothing is stopped and you do not wait. Do not use <code>hw done</code> for a correction: it throws away the executor's whole session.</p>
+<h2 id="resume-a-blocked-task-with-a-ruling">Resume a blocked task with a ruling</h2>
+<p>An executor reported <code>--blocked</code>: it needs something from you that its brief did not give it.</p>
+<p>The executor stays, waiting. Fix what blocked it, then send a <a href="concepts.html#ruling">ruling</a> to its pane with <code>hw ruling &lt;pane&gt; &quot;&lt;text&gt;&quot;</code>. That resumes the same task in the same session, and the executor reports again with its own <code>done-invoker</code>. A blocked executor that nobody answers for 24 hours is closed by <code>hw reap --apply</code>.</p>
+<h2 id="recover-a-report-that-never-arrived">Recover a report that never arrived</h2>
+<p><code>hw status</code> shows a task as reported but you saw nothing, or the brainer was closed when the report was sent.</p>
+<pre><code class="language-sh">hw outbox                         # reports waiting on disk
+hw outbox flush myapp --to &lt;pane&gt; # redeliver them to that brainer pane</code></pre>
+<p><code>brain &lt;lane&gt;</code> flushes the <a href="concepts.html#outbox">outbox</a> itself when it opens. A report whose delivery is uncertain is never resent on its own.</p>
+<h2 id="give-a-live-executor-its-next-task">Give a live executor its next task</h2>
+<p>An executor reported, its context is useful, and you have a follow-up for it.</p>
+<p>Launch it with <code>--keep-pane [time] --why &quot;&lt;who will re-task it&gt;&quot;</code>, which keeps the pane under a lease (4 hours by default, 24 at most). Then:</p>
+<pre><code class="language-sh">hw next &lt;pane&gt; "Now add the retry test"
+hw next &lt;pane&gt; --brief ~/brain/myapp/briefs/next-task.md</code></pre>
+<p>Use <code>hw next</code> and nothing else: typing into the pane or a hand-written <code>channel-send</code> opens no task, and the executor's next report is refused as "already notified". Only <code>hw next</code> advances the task counter. If that already happened, the executor runs <code>done-invoker --retask</code>, which files the work as a duplicate. <code>--dry-run</code> shows what would be sent. An executor can rehearse its own report first with <code>done-invoker --check</code>, which sends nothing.</p>
+<h2 id="bring-back-a-closed-run">Bring back a closed run</h2>
+<p>A task's tab was closed, and you want it again.</p>
+<pre><code class="language-sh">hw revive myapp first-task            # a new tab with the recorded cwd, env and session resume
+hw next &lt;pane&gt; "Continue with …"      # then hand it work</code></pre>
+<p><code>hw revive &lt;lane&gt; &lt;task&gt; [--run &lt;id&gt;]</code> repeats a closed run's recorded cwd, env and session. It refuses anything that was not recorded (the cwd is gone, there is no session, no env). <code>--dry-run</code> shows the plan.</p>
+<h2 id="run-a-suite-behind-the-lane-lock">Run a suite behind the lane lock</h2>
+<p>You want to run a lane's tests without two runs fighting over one machine.</p>
+<pre><code class="language-sh">hw suite myapp -- npm test
+hw suite myapp --status</code></pre>
+<p>The command runs behind the lane's suite lock, one at a time. A second caller is told who holds it instead of waiting mutely, and an orphaned lock is broken on the first pass. Never stop a suite with <code>pkill -f</code>: the pattern matches every lane's run and every agent's. Kill by pid, or wait. The lane's <code>suite_lock: none</code> lets a suite and a task's close verification run at once.</p>
+<h2 id="use-a-secret-in-a-task">Use a secret in a task</h2>
+<p>A task needs a credential, and it must never see the value.</p>
+<ol><li>Store it once in a Bitwarden vault folder named <code>agents</code> (<a href="install.html#bitwarden">Bitwarden setup</a>). <code>&lt;cmd&gt; | hw secret put &lt;item&gt;[.&lt;field&gt;] [--replace]</code> stores what a pipe carries, never printed and never in <code>argv</code>.</li><li>Name the item in the brief: <code>secrets: [github-token, stripe-key.password]</code>.</li><li>Dispatch. Before anything is built, <code>hw</code> checks that the vault is unlocked and each item exists. A locked vault gets one <code>secret-unlock --auto</code> try (macOS, with the master password kept in the login Keychain). A missing item refuses the dispatch by name.</li></ol>
+<p>The executor reaches a value only through <code>hw secret run &lt;item&gt;[.&lt;field&gt;] --as VAR [--item &lt;item&gt; --as VAR …] -- &lt;cmd…&gt;</code>, which puts it in <code>&lt;cmd&gt;</code>'s environment: never printed, never written to disk, never in <code>argv</code>. <code>hw secret check &lt;item&gt;…</code> says present or absent, and <code>hw secret status</code> says locked or unlocked. The limits of this protection are in <a href="known-limitations.html#l2-the-guards-are-a-tripwire-not-a-boundary">L2</a>.</p>
+<h2 id="use-a-keychain-handle">Use a Keychain handle</h2>
+<p>A brief names a macOS Keychain item instead of a Bitwarden one.</p>
+<p><code>hw handle &lt;handle&gt;…</code> reports whether each <a href="concepts.html#handle">handle</a> resolves and never reads its value. <code>hw</code> refuses a brief naming a handle that does not resolve; <code>--no-handle-check</code> skips that check and says so. On Linux there is no Keychain backend and <code>hw handle</code> exits 2 (<a href="known-limitations.html#l1-macos-and-linux-only">L1</a>).</p>
+<h2 id="review-a-build">Review a build</h2>
+<p>A build reported done, and you want it checked before you merge.</p>
+<pre><code class="language-sh">hw review myapp first-task --dry-run   # what it would start
+hw review myapp first-task</code></pre>
+<p><code>hw review</code> starts a fresh reviewer (Claude Code, opus) on the branch tip, and its first line is the <a href="concepts.html#verdict">verdict</a>. Its <a href="concepts.html#review-tier">review tier</a> follows the build's code-only lines. Choose what it adds in the brief:</p>
+<ul><li><code>review:</code> takes <code>judgment-day</code>, <code>plugins</code>, a list such as <code>[tests, qa]</code>, or <code>none</code>. The key absent still owes the review. <code>qa</code> has the reviewer run the lane's <code>qa-tester</code> at 375 and 1440 pixels.</li><li>The one opt-out is <code>review: none</code> with a <code>review-skip: &lt;why&gt;</code> line. The reason lands in the manifest.</li><li>A brief that declares <code>boundary:</code> is not accepted as done without an APPROVED design judgment, which needs <a href="install.html#judgment-day">Judgment Day</a>. To use it, ask a session for "judgment day" over a diff.</li><li>A lane's <code>review_default</code> adds <a href="concepts.html#review-piece">review pieces</a> to every build's reviewer. To change one build's review after dispatch, edit its brief's <code>review:</code> before <code>hw review</code>.</li></ul>
+<p>Flags of <code>hw review</code>:</p>
+<ul><li><code>--at &lt;sha&gt;</code> reviews a past head. The build's receipt is not touched, so it never satisfies <code>hw done</code>'s merge gate.</li><li><code>--model &lt;m&gt;</code>, <code>--effort &lt;e&gt;</code> and <code>--account &lt;name&gt;</code> override the reviewer's defaults.</li><li><code>--here</code> and <code>--no-report</code> place and route it as they do for a dispatch.</li><li>A build gets at most three reviews. The fourth dispatch is refused unless you pass <code>--lift-cap &quot;&lt;why&gt;&quot;</code>.</li></ul>
+<p><code>hw done</code> offers the merge only for an approved review at the branch head, an opt-out, or <code>--accept-review &quot;&lt;why&gt;&quot;</code>, which only a brainer may pass.</p>
+<h2 id="close-a-task">Close a task</h2>
+<p>A task reported and you have read the report.</p>
+<pre><code class="language-sh">hw done myapp first-task</code></pre>
+<p><code>hw done</code> runs the brief's verification and closes the pane. It refuses a task that never reported, a pane that is still working, or one where turns ended after the report; <code>--force</code> is the only exit. It waits up to 60 seconds (<code>HW_DONE_TURN_WAIT</code>) for the report's own turn to end. A merged, clean task is then reaped as <code>hw reap --apply</code> would, with its outputs archived and its database dumped first.</p>
+<ul><li><code>--drop-db</code> drops the task's database. It cannot be combined with <code>--keep-preview</code>, which needs that database.</li><li><code>--keep-preview [&lt;duration&gt;] --why &quot;&lt;who still reads it&gt;&quot;</code> releases the agent and keeps the <a href="concepts.html#preview">preview</a>: tab, dev server, ports and database, under a lease that expires (4 hours by default, 24 at most). <code>hw preview</code> lists what is held, by whom and until when; <code>hw preview release &lt;lane&gt; &lt;task&gt;</code> ends a lease early, and removes no worktree and deletes no branch.</li></ul>
+<p>Merging is yours. When <code>hw done</code> prints «Merge it», merge the branch the way you merge anything.</p>
+<h2 id="merge-a-batch-with-the-train">Merge a batch with the train</h2>
+<p>Several tasks reported and you want them merged and tested together.</p>
+<pre><code class="language-sh">hw train add myapp parse-csv
+hw train add myapp add-schema
+hw train status myapp
+hw train push myapp</code></pre>
+<p><code>add</code> merges a reported task's branch into <code>train-myapp</code>. Only a <code>setup/suite-data/test-budgets.json</code> conflict is resolved; any other is named with the task that should resolve it. <code>push</code> runs the full suite on the <a href="concepts.html#train">train</a> once, then moves the base to it, keeping uncommitted edits in your checkout. It pushes nothing to a remote.</p>
+<h2 id="clean-up-after-merging-hw-reap">Clean up after merging (<code>hw reap</code>)</h2>
+<p>Merged tasks left worktrees, branches and databases behind.</p>
+<pre><code class="language-sh">hw reap myapp            # lists what is safe to remove
+hw reap myapp --apply    # removes it</code></pre>
+<p><a href="concepts.html#reap">Reaping</a> removes only what is provably safe: merged, clean and unoccupied. It archives <code>.artifacts</code> and <code>qa-report</code> to <code>archive/&lt;lane&gt;/&lt;task&gt;/</code> beside the work directory, and dumps a provisioned database, before it removes anything. Occupied work, and dirty or unmerged work of a task that has not reported, is never removed.</p>
+<ul><li><code>hw sweep [--apply]</code> closes the tabs of runs that reported. It removes no files.</li><li><code>hw worktrees [&lt;lane&gt;] [--migrate]</code> lists worktrees outside their repository's canonical root, and moves them.</li><li><code>hw briefs archive &lt;lane&gt; [--apply]</code> moves a lane's finished briefs to <code>briefs/archive/&lt;yyyy-mm&gt;/</code>. An archived task does not launch. <code>hw briefs restore &lt;lane&gt; &lt;task&gt;</code> and <code>hw briefs unarchive &lt;lane&gt; --manifest &lt;file&gt;</code> undo it.</li><li><code>hw status</code> starts a reap in the background, once a day, for a lane over its worktree threshold.</li></ul>
+<h2 id="reopen-brainers">Reopen brainers</h2>
+<p>A brainer is open without the cockpit, or the machine rebooted.</p>
+<pre><code class="language-sh">brain relaunch --all          # every idle Claude Code brainer, in place
+brain relaunch myapp --dry-run
+brain myapp --resume &lt;session-id&gt;
+brain restore --dry-run       # after a reboot of a machine that runs the herdr app</code></pre>
+<ul><li><code>brain relaunch</code> resumes each idle brainer's own session under its own account (<code>CLAUDE_CONFIG_DIR</code>). A working pane is skipped and named, and a pane whose agent was stopped but did not come back is reported <code>FAILED</code> with a non-zero exit. Executors are not relaunched.</li><li><code>brain &lt;lane&gt; --resume &lt;id&gt;</code> is the single-lane form. It exits 75 when it did not start.</li><li><code>brain restore</code> resumes every lane's last conversation into its <code>brain-&lt;lane&gt;</code> terminal in one command. The cockpit mod runs <code>brain restore --on-start</code> every time the app starts, so nobody has to type it. It restores once per core holder, only lanes whose terminal the core kept, and writes what it did to <code>~/.cache/hw/brain-restore.log</code>.</li><li>A lane's last conversation is the newest transcript under its own directory or under the old directories its <code>brain_aliases</code> name.</li><li>With the herdr server off, <code>brain &lt;lane&gt; --resume &lt;id&gt;</code>, <code>brain relaunch</code> and <code>hw status</code> use the app's core instead of refusing.</li></ul>
+<p>The cockpit mod needs Claude Code 2.1.289 or newer: below that, <code>brain</code> prints <code>cockpit needs claude &gt;= 2.1.289</code> and opens without it. To open a brainer without it on purpose, set <code>FOREMAN_COCKPIT=0</code> or pass <code>brain &lt;lane&gt; --no-cockpit</code>.</p>
+<h2 id="replace-a-brainers-agent">Replace a brainer's agent</h2>
+<p>A brainer's agent is stuck, or you want a fresh one in the same place.</p>
+<pre><code class="language-sh">brain myapp --reset            # replaces the agent, keeping the space, tab and pane</code></pre>
+<ul><li><code>--reset</code> refuses when executors of the lane have not reported yet, because their return address is this pane. <code>--force</code> resets anyway.</li><li><code>--self</code> resets the brainer from inside its own session: it is armed now and performed by a detached process once the turn ends.</li></ul>
+<h2 id="keep-a-brainers-agreed-state">Keep a brainer's agreed state</h2>
+<p>The brainer's orders in force, items it owes and facts it was handed live in a conversation that compacts, and you want them to survive.</p>
+<p>Run <code>ledger</code> from <code>&lt;brain&gt;/&lt;lane&gt;</code>, or pass <code>--lane &lt;lane&gt;</code>.</p>
+<pre><code class="language-sh">ledger add order "Never merge on Fridays" --expires 2026-12-31
+ledger add owed "reply to the vendor"
+ledger add fact "the staging key rotates monthly"
+ledger show                  # numbered across the three sections
+ledger done 2                # remove entry 2</code></pre>
+<p>The <a href="concepts.html#brainers-ledger">brainer's ledger</a> is <code>&lt;brain&gt;/&lt;lane&gt;/ledger.md</code>. A SessionStart hook puts it back into the brainer's context at start, resume and compaction. An order is standing unless <code>--expires</code> is given. A write that would pass 4096 bytes is refused: finish an item with <code>done</code> first.</p>
+<h2 id="keep-the-memory-honest">Keep the memory honest</h2>
+<p><code>hw status</code> audits the brainer's memory, read-only, and prints one line only when it has drifted: a memory with no <code>type:</code>, a <code>project</code> memory past its <code>expires:</code> date, a memory that repeats a ruling, or engram holding many pending conflicts or reports saved without a <code>topic_key</code>.</p>
+<p>The judgment that line asks for is a skill, <code>_skills/memory-retro/SKILL.md</code>. Copy that directory into your brain's <code>.claude/skills/</code> and ask the brainer for a memory retro. Memory itself needs engram: <a href="install.html#memory-engram">Memory (engram)</a>.</p>
+<h2 id="add-a-lane">Add a lane</h2>
+<p>You want another line of work with its own brainer.</p>
+<pre><code class="language-sh">./install.sh --brain ~/brain --lane docs --repo ~/code/docs</code></pre>
+<p>Running it again with another <code>--lane</code> and <code>--repo</code> adds a <a href="concepts.html#lane">lane</a>; running the same command twice changes nothing. In a terminal a new lane is asked three things (<code>--operator</code>, <code>--min-model</code>, <code>--requested-by</code>): <a href="install.html#what-it-asks">What it asks</a>. A lane that has no repository is <code>repoless</code>: it has no checkout and no worktree. Every other setting of a lane is one row of <a href="reference.html#customizing-a-lane-projectsjson">the lane table</a>, and <code>hw</code>, <code>brain</code> and the invokers read the file once per process.</p>
+<h2 id="give-every-executor-of-a-lane-one-rule">Give every executor of a lane one rule</h2>
+<p>A rule holds for every task of a lane, such as a pull request template, and you do not want it copied into each brief and forgotten in one of them.</p>
+<p>Put it in the lane's <code>brief_note</code>: <code>hw</code> appends it to the preamble of every prompt it builds for that lane, including a task sent with <code>hw next</code>.</p>
+<pre><code class="language-json">"myapp": {
+  "space": "myapp",
+  "checkout": "~/code/myapp",
+  "base": "main",
+  "brief_note": "Open every pull request with .github/pull_request_template.md and keep its headings as they are. Do not add sections of your own."
+}</code></pre>
+<p><code>hw &lt;lane&gt; &lt;task&gt; --dry-run</code> shows the note inside the prompt. The note is plain text, one string, with no tokens expanded.</p>
+<h2 id="run-pi-or-antigravity-as-the-executor">Run pi or Antigravity as the executor</h2>
+<p>A lane's executors default to Claude Code. To use another agent:</p>
+<ul><li>pi: <code>hw &lt;lane&gt; &lt;task&gt; --brief &lt;path&gt; --agent pi</code>, or <code>&quot;vendor&quot;: &quot;pi&quot;</code> on the lane. foreman does not install it: run <code>herdr integration install pi</code>.</li><li>Antigravity CLI: <code>--agent antigravity</code>, per dispatch. It runs on the herdr app only.</li></ul>
+<p>Both have limits that Claude Code does not. The Antigravity executor is not at full parity (<a href="known-limitations.html#l4-an-antigravity-cli-executor-is-not-at-full-parity">L4</a>): it refuses <code>kind: review</code> briefs and a brief's own <code>plugins:</code>, and a review of its build runs on Claude Code.</p>
+<h2 id="use-the-herdr-app">Use the herdr app</h2>
+<p>foreman also runs from <a href="https://herdr.dev">herdr's desktop app</a>, beside the terminal UI. In a terminal the app opened, <code>brain &lt;lane&gt;</code> opens the lane's brainer there and <code>hw</code> launches its executors in app terminals of their own. A report, an ask, a ruling, <code>hw next</code>, <code>hw done</code> and <code>hw revive</code> go through the same commands as in the terminal UI. A report sent while the brainer is closed arrives when it reopens.</p>
+<p>This export carries the cockpit mod only, which draws the cockpit inside the app (<a href="herdr-app-readme.html"><code>herdr-app/</code></a> says how to install it and put it in a layout). Without the app, <code>brain &lt;lane&gt;</code> opens the brainer in a herdr pane. The app route does not do <code>--here</code>, <code>brain --in-pane</code> or <code>hw revive</code> of an agent other than Claude: use a herdr pane for those.</p>
+<p>To upgrade foreman itself, see <a href="install.html#upgrading">Upgrading</a>: it is installation, not a how-to.</p>
+</article>
+</main>
+<footer class="wrap">
+  <span>foreman &middot; not related to Ruby&rsquo;s foreman</span>
+  <nav aria-label="Footer">
+    <a href="../index.html">Home</a> &middot; <a href="../faq.html">FAQ</a> &middot; <a href="../changelog.html">Changelog</a> &middot; <a href="https://github.com/GenaroSalomone/foreman">github.com/GenaroSalomone/foreman</a>
+  </nav>
+</footer>
+
+</body>
+</html>

@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="foreman-source" content="docs/THREAT-MODEL.md sha256:a79ed3db0782650a8cfb9708fd31530db07251a1ffc1bd9ac284a69feace39f3">
+<title>Threat model — foreman</title>
+<link rel="canonical" href="https://foremanhq.genarosalomone.workers.dev/docs/threat-model.html">
+<link rel="icon" href="../favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../site.css">
+</head>
+<body>
+<header class="wrap mast">
+  <a href="../index.html">foreman</a>
+  <nav aria-label="Site">
+    <a class="out" href="../docs.html">Docs</a>
+    <a class="out" href="../faq.html">FAQ</a>
+    <a class="out" href="../changelog.html">Changelog</a>
+    <a class="out" href="https://github.com/GenaroSalomone/foreman">GitHub</a>
+  </nav>
+</header>
+<main id="top" class="wrap page doc">
+<header><h1>Threat model</h1><p class="src">From <code>docs/THREAT-MODEL.md</code> of this release.</p></header>
+<details class="toc"><summary>On this page</summary><ul><li class="h2"><a href="#in-short">In short</a></li><li class="h2"><a href="#what-foreman-assumes">What foreman assumes</a></li><li class="h2"><a href="#what-the-guards-stop--a-tripwire">What the guards stop — a tripwire</a></li><li class="h2"><a href="#what-they-do-not-stop">What they do not stop</a></li><li class="h2"><a href="#injection-content-that-carries-instructions">Injection: content that carries instructions</a></li><li class="h2"><a href="#stated-non-goals">Stated non-goals</a></li><li class="h2"><a href="#a-hard-boundary-if-you-need-one">A hard boundary, if you need one</a></li></ul></details>
+<article>
+<p>What foreman's guards are built to stop, what they are not, and what the
+foreman assumes about the machine it runs on. The limitations register,
+<a href="known-limitations.html"><code>KNOWN-LIMITATIONS.md</code></a>, carries the measured detail
+(L2 for the guards).</p>
+<h2 id="in-short">In short</h2>
+<ul><li><strong>Assumed:</strong> one operator, one machine, one OS account, and agents that are
+cooperative but fallible, not adversarial.</li><li><strong>Stopped:</strong> a brainer's write into a protected repository, and an
+executor's reach into the brain, by guards that are a tripwire.</li><li><strong>Not stopped:</strong> a path computed at run time, an executor's writes outside the
+brain.</li><li><strong>Not a goal:</strong> containing an agent that works to get around the guards. For a
+hard boundary, see the last section.</li></ul>
+<h2 id="what-foreman-assumes">What foreman assumes</h2>
+<ul><li>One operator, one machine, one OS account. Every brainer and executor runs
+as that account, with the agent's permission prompts turned off by default
+(<code>--dangerously-skip-permissions</code> for Claude Code and the Antigravity CLI, pi has no permission prompts).
+That is the recommended setting, not a fixed one: <code>hw --permissions ask</code>
+leaves the prompts on, and the guards below do not depend on it.</li><li>The agents are <strong>cooperative but fallible</strong>: they follow instructions, and
+sometimes follow wrong ones. They are not assumed to be adversarial.</li><li>The operator trusts the content of the product repositories, the briefs, and
+the agent runtimes (Claude Code, pi, the Antigravity CLI, herdr) and what they send
+to a hook. An Antigravity CLI executor reaches the same Claude guards through a translator
+(<code>setup/guards/agy_hook.py</code>, a PreToolUse hook on every agy tool) that fails closed: a tool it does not
+translate or know to be inert, a hook that times out or answers nothing readable, and every MCP server but
+engram are denied.</li></ul>
+<h2 id="what-the-guards-stop--a-tripwire">What the guards stop — a tripwire</h2>
+<div class="table"><table><thead><tr><th>Actor</th><th>Guard</th><th>Stops</th></tr></thead><tbody><tr><td>Brainer (Claude Code)</td><td>the repo-write hook plus <code>Edit</code>/<code>Write</code> deny rules</td><td>a write or a git mutation inside a protected repository or one of its live worktrees (the ones <code>guards.json</code> names), spelled with an absolute or relative path, <code>~</code>, <code>$HOME</code>, an exported or a shell-local variable, a symlink chain, <code>..</code>, <code>//</code>, <code>/./</code>, a letter-case variant, a glob or a brace expansion, or made after a <code>cd</code> into it earlier in the same command; <code>find -delete</code>/<code>-exec</code> and <code>fd -x</code>; a command nested in <code>sh -c</code> or <code>eval</code> with a literal body</td></tr><tr><td>Product executor (Claude Code, pi, Antigravity CLI)</td><td>the reverse guard</td><td>naming the brain except to read it or run its <code>bin/</code> tools; a brainer's <code>hw</code> verb, or <code>channel-send</code> to any pane but its own brainer's; a brain path in an unpushed commit</td></tr><tr><td>An executor whose lane's repository is the brain itself</td><td>none</td><td>—</td></tr></tbody></table></div>
+<p><strong>Fail-closed, where it is built to.</strong> The guards refuse on a missing or
+malformed <code>guards.json</code> and a missing shared module. The Python guards (the
+Claude Code hooks) refuse a payload that is not an object
+or a shell call whose input is not an object. The Claude Code
+brainer hook also refuses when it crashes while deciding. The reverse guard, on
+Claude Code, refuses when there is no <code>python3</code> to run it. Not covered:
+input that is not JSON at all names no tool and is allowed.</p>
+<h2 id="what-they-do-not-stop">What they do not stop</h2>
+<ul><li><strong>Brainer:</strong> a path computed at run time — <code>eval</code> or <code>sh -c</code> over a
+substitution, <code>$(…)</code>, a script, a <code>while read</code> loop.</li><li><strong>Executor:</strong> everything outside the brain: the home directory and its
+dotfiles, the agents' own configuration, <code>~/.local/bin</code>, LaunchAgents,
+crontab, <code>git config --global</code>, other repositories, <code>git push --force</code> or
+<code>--delete</code>, <code>branch -D</code>, the keychain, the network.</li><li><strong>Executor → control plane:</strong> the brain's <code>bin/</code> tools are allowed to an
+executor so it can report. <code>hw</code> refuses it the brainer's verbs (re-task,
+rule, restart, reap, close another task, dispatch), and the reverse guard
+allows only its own <code>hw</code> verbs and <code>channel-send</code> toward its own brainer;
+the guard reads the command it is shown, so a script gets past it, and
+<code>hw</code>'s check reads the executor's environment, so unsetting <code>HW_TASK</code> and
+<code>HW_RUN</code> gets past that one (the guard refuses that spelling).</li><li><strong>Content:</strong> a product repository's own versioned agent configuration
+(Claude Code settings and hooks, <code>CLAUDE.md</code>) loads in the
+executor with the operator's rights. An executor's report text arrives as a
+prompt in the brainer's session.</li></ul>
+<h2 id="injection-content-that-carries-instructions">Injection: content that carries instructions</h2>
+<p>Two routes put text or code in front of an agent that runs without permission
+prompts.</p>
+<p><strong>A product repository's own content.</strong> An executor works in a worktree of the
+repository, so whatever the repository versions loads with the operator's
+rights: Claude Code hooks in <code>.claude/settings.json</code>,
+<code>CLAUDE.md</code> and other instruction files. A change merged into the repository
+therefore runs on the operator's machine at the next dispatch, and text in a
+file can steer the executor toward anything the executor is allowed to do
+(see the executor row above: the account's whole reach outside the brain).
+<em>Mitigation today:</em> <code>hw</code> reads a worktree's versioned hook settings before it
+hands over a brief, but only to refuse a hook that names a binary missing from
+<code>PATH</code>; it does not judge what a hook does, and there is no trust prompt for a
+repository's hooks. Merging stays with the operator, who is the only review of
+that content.</p>
+<p><strong>A report that returns to the brainer.</strong> The text of a <code>done-invoker</code> report
+arrives as a prompt in the brainer's session, which also runs without
+permission prompts and holds every <code>hw</code> verb. An executor that read hostile
+content can pass it on inside its report. <em>Mitigation today:</em> <code>done-invoker</code>'s
+report is capped in length and forbidden code fences, but an executor can also
+reach the brainer through <code>channel-send</code>, which has no such limit, so the limit is friction and not a barrier; and the brainer's own guard still
+refuses its writes into protected repositories; nothing filters or marks the
+report's text as untrusted, and the brainer can still dispatch, close and
+message other panes. Treat a report as data from a session that may have read
+untrusted files.</p>
+<p>Not done: prompting before a repository's versioned hooks load, refusing or
+warning when a worktree carries them, and isolating the executor from the
+account's reach. Containment is the operating system's job (last section);
+<code>hw</code> no longer ships an executor sandbox.</p>
+<h2 id="stated-non-goals">Stated non-goals</h2>
+<p>Containing an agent that works to get around the guards; protecting secrets
+readable by the account; protecting remotes the account can push to.</p>
+<h2 id="a-hard-boundary-if-you-need-one">A hard boundary, if you need one</h2>
+<p>It is only as strong as the operating system: a separate account or a mount
+the agent cannot write, or a sandbox or container around the agent. <code>hw</code> used to
+offer a Seatbelt <code>--sandbox</code> for one executor; it was removed (2026-11-16) because
+nobody dispatched with it and the guards are a tripwire, not a boundary.</p>
+</article>
+</main>
+<footer class="wrap">
+  <span>foreman &middot; not related to Ruby&rsquo;s foreman</span>
+  <nav aria-label="Footer">
+    <a href="../index.html">Home</a> &middot; <a href="../faq.html">FAQ</a> &middot; <a href="../changelog.html">Changelog</a> &middot; <a href="https://github.com/GenaroSalomone/foreman">github.com/GenaroSalomone/foreman</a>
+  </nav>
+</footer>
+
+</body>
+</html>

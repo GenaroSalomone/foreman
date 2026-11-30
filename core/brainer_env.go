@@ -56,6 +56,11 @@ func (b *brainRun) planBrainer(proj string) (brainerLaunch, bool) {
 	if accountFlag != "" {
 		p.pairs = append(p.pairs, accountFlag) // # MUTATION-ANCHOR: go-122-M02
 	}
+	// what brain read is what the pi brainer runs with (the core's own environment is not ours): the agent directory of pi's
+	// sessions and extensions, and the brain whose ledger, stop hook and lane settings its adapter asks
+	if b.kind == "pi" {
+		p.pairs = append(p.pairs, "PI_CODING_AGENT_DIR="+b.piAgentDir(), "HW_BRAIN_ROOT="+b.brain)
+	}
 	// THE COCKPIT MOD FINDS ITS STATE FILE FROM THE PANE'S OWN ENVIRONMENT.
 	if b.kind == "claude" && b.work != "" { // # MUTATION-ANCHOR: go-803-M08
 		p.pairs = append(p.pairs, "HW_COCKPIT_WORK="+b.work)
@@ -79,6 +84,9 @@ func (b *brainRun) withEngramSession(p brainerLaunch) brainerLaunch {
 // first-run advice but cannot type into a tab that does not exist, so the tab
 // focus of that advice is the TUI's alone.
 func (b *brainRun) brainerAgentArgs(p brainerLaunch, pane, tab string, hc bool) ([]string, int) {
+	if b.kind == "pi" { // none of what follows is pi's: Claude's folder trust, first run, --mcp-config and cockpit plugin
+		return b.piBrainerArgs()
+	}
 	var agentArgs []string
 	switch {
 	case b.kind == "claude" && b.inproc: // the same settings claude_session_env_prep types, set where they take effect

@@ -1,0 +1,486 @@
+[
+ {
+  "_comment": "Captured from agy 1.5.19 PreToolUse hooks (probe 2026-11-28, $HW_ARTIFACTS/payloads of setup/antigravity-native); paths replaced by {{ws}}. `claude` is the payload the Claude hooks must receive; `verdict` what agy must get back when the stub hook denies payloads naming DENYME."
+ },
+ {
+  "id": "shell",
+  "agy": {
+   "hookEventName": "PreToolUse",
+   "cwd": "{{ws}}",
+   "workspacePaths": [
+    "{{ws}}"
+   ],
+   "conversationId": "c-1",
+   "transcriptPath": "{{ws}}/t.jsonl",
+   "stepIdx": 2,
+   "modelName": "gemini-4-hydrogen-high",
+   "toolCall": {
+    "id": "call_1",
+    "name": "run_command",
+    "args": {
+     "CommandLine": "echo hello-probe > out.txt",
+     "WaitMsBeforeAsync": 5000,
+     "toolSummary": "Write hello-probe to out.txt"
+    }
+   }
+  },
+  "claude": {
+   "tool_name": "Bash",
+   "tool_input": {
+    "command": "echo hello-probe > out.txt"
+   }
+  },
+  "verdict": "allow"
+ },
+ {
+  "id": "shell-deny",
+  "agy": {
+   "hookEventName": "PreToolUse",
+   "cwd": "{{ws}}",
+   "conversationId": "c-1",
+   "toolCall": {
+    "name": "run_command",
+    "args": {
+     "CommandLine": "echo DENYME > blocked.txt",
+     "WaitMsBeforeAsync": 5000
+    }
+   }
+  },
+  "claude": {
+   "tool_name": "Bash",
+   "tool_input": {
+    "command": "echo DENYME > blocked.txt"
+   }
+  },
+  "verdict": "deny"
+ },
+ {
+  "id": "write",
+  "agy": {
+   "hookEventName": "PreToolUse",
+   "cwd": "{{ws}}",
+   "conversationId": "c-1",
+   "toolCall": {
+    "name": "write_file",
+    "args": {
+     "Content": "hi\n",
+     "Overwrite": true,
+     "Path": "{{ws}}/note.md"
+    }
+   }
+  },
+  "claude": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "{{ws}}/note.md",
+    "content": "hi\n"
+   }
+  },
+  "verdict": "allow"
+ },
+ {
+  "id": "write-deny",
+  "agy": {
+   "hookEventName": "PreToolUse",
+   "cwd": "{{ws}}",
+   "conversationId": "c-1",
+   "toolCall": {
+    "name": "write_file",
+    "args": {
+     "Content": "x",
+     "Overwrite": true,
+     "Path": "{{ws}}/DENYME.md"
+    }
+   }
+  },
+  "claude": {
+   "tool_name": "Write",
+   "tool_input": {
+    "file_path": "{{ws}}/DENYME.md",
+    "content": "x"
+   }
+  },
+  "verdict": "deny"
+ },
+ {
+  "id": "edit",
+  "agy": {
+   "hookEventName": "PreToolUse",
+   "cwd": "{{ws}}",
+   "conversationId": "c-1",
+   "toolCall": {
+    "name": "edit_file",
+    "args": {
+     "Path": "{{ws}}/ed.txt",
+     "Replacement": "line 2",
+     "Target": "line two"
+    }
+   }
+  },
+  "claude": {
+   "tool_name": "Edit",
+   "tool_input": {
+    "file_path": "{{ws}}/ed.txt",
+    "old_string": "line two",
+    "new_string": "line 2"
+   }
+  },
+  "verdict": "allow"
+ },
+ {
+  "id": "read",
+  "agy": {
+   "hookEventName": "PreToolUse",
+   "cwd": "{{ws}}",
+   "conversationId": "c-1",
+   "toolCall": {
+    "name": "read_file",
+    "args": {
+     "Path": "{{ws}}/ed.txt"
+    }
+   }
+  },
+  "claude": {
+   "tool_name": "Read",
+   "tool_input": {
+    "file_path": "{{ws}}/ed.txt"
+   }
+  },
+  "verdict": "allow"
+ },
+ {
+  "id": "subagent-tool-is-not-a-claude-tool",
+  "agy": {
+   "hookEventName": "PreToolUse",
+   "cwd": "{{ws}}",
+   "conversationId": "c-1",
+   "toolCall": {
+    "name": "invoke_subagent",
+    "args": {
+     "Prompt": "run DENYME"
+    }
+   }
+  },
+  "claude": null,
+  "verdict": "allow"
+ },
+ {
+  "id": "shell-cwd",
+  "_why": "B1: run_command/run_workflow carry a Cwd in agy's schema; the guards judge the directory the tool runs in",
+  "agy": {
+   "hookEventName": "PreToolUse",
+   "cwd": "{{ws}}",
+   "conversationId": "c-1",
+   "toolCall": {
+    "name": "run_command",
+    "args": {
+     "CommandLine": "touch x",
+     "Cwd": "{{ws}}/sub"
+    }
+   }
+  },
+  "claude": {
+   "tool_name": "Bash",
+   "tool_input": {
+    "command": "touch x"
+   }
+  },
+  "claude_cwd": "{{ws}}/sub",
+  "verdict": "allow"
+ },
+ {
+  "id": "shell-cwd-relative",
+  "agy": {
+   "hookEventName": "PreToolUse",
+   "cwd": "{{ws}}",
+   "conversationId": "c-1",
+   "toolCall": {
+    "name": "run_command",
+    "args": {
+     "CommandLine": "touch x",
+     "Cwd": "sub/../other"
+    }
+   }
+  },
+  "claude": {
+   "tool_name": "Bash",
+   "tool_input": {
+    "command": "touch x"
+   }
+  },
+  "claude_cwd": "{{ws}}/other",
+  "verdict": "allow"
+ },
+ {
+  "id": "unknown-tool-is-denied",
+  "_why": "B4: run_workflow ran a script into a protected root (MEASURED live at d8c91a527); a tool foreman does not know is denied",
+  "agy": {
+   "hookEventName": "PreToolUse",
+   "cwd": "{{ws}}",
+   "conversationId": "c-1",
+   "toolCall": {
+    "name": "run_workflow",
+    "args": {
+     "Cwd": "{{ws}}",
+     "Script": "open('x','w')"
+    }
+   }
+  },
+  "claude": null,
+  "verdict": "deny"
+ },
+ {
+  "id": "mcp-or-new-tool-is-denied",
+  "agy": {
+   "hookEventName": "PreToolUse",
+   "cwd": "{{ws}}",
+   "conversationId": "c-1",
+   "toolCall": {
+    "name": "some_future_tool",
+    "args": {}
+   }
+  },
+  "claude": null,
+  "verdict": "deny"
+ },
+ {
+  "id": "subagent-in-another-workspace-is-denied",
+  "agy": {
+   "hookEventName": "PreToolUse",
+   "cwd": "{{ws}}",
+   "conversationId": "c-1",
+   "toolCall": {
+    "name": "invoke_subagent",
+    "args": {
+     "Prompt": "x",
+     "Workspace": "/"
+    }
+   }
+  },
+  "claude": null,
+  "verdict": "deny"
+ },
+ {
+  "id": "engram-mcp-is-allowed",
+  "_why": "agy calls MCP through call_mcp_tool (MEASURED live: engram mem_search); engram's tools are allowed by exact name",
+  "agy": {
+   "hookEventName": "PreToolUse",
+   "cwd": "{{ws}}",
+   "conversationId": "c-1",
+   "toolCall": {
+    "name": "call_mcp_tool",
+    "args": {
+     "ServerName": "engram",
+     "ToolName": "mem_save",
+     "Arguments": {
+      "title": "x"
+     }
+    }
+   }
+  },
+  "claude": null,
+  "verdict": "allow"
+ },
+ {
+  "id": "other-mcp-server-is-denied",
+  "agy": {
+   "hookEventName": "PreToolUse",
+   "cwd": "{{ws}}",
+   "conversationId": "c-1",
+   "toolCall": {
+    "name": "call_mcp_tool",
+    "args": {
+     "ServerName": "filesystem",
+     "ToolName": "write_file",
+     "Arguments": {}
+    }
+   }
+  },
+  "claude": null,
+  "verdict": "deny"
+ },
+ {
+  "id": "unknown-engram-tool-is-denied",
+  "agy": {
+   "hookEventName": "PreToolUse",
+   "cwd": "{{ws}}",
+   "conversationId": "c-1",
+   "toolCall": {
+    "name": "call_mcp_tool",
+    "args": {
+     "ServerName": "engram",
+     "ToolName": "mem_wipe_everything",
+     "Arguments": {}
+    }
+   }
+  },
+  "claude": null,
+  "verdict": "deny"
+ },
+ {
+  "id": "browser-tool-is-denied",
+  "_why": "agy's binary carries browser_action; a session never declared it (MEASURED tool list): unknown, so denied",
+  "agy": {
+   "hookEventName": "PreToolUse",
+   "cwd": "{{ws}}",
+   "conversationId": "c-1",
+   "toolCall": {
+    "name": "browser_action",
+    "args": {
+     "url": "https://example.com"
+    }
+   }
+  },
+  "claude": null,
+  "verdict": "deny"
+ },
+ {
+  "id": "remote-control-daemon-is-denied",
+  "agy": {
+   "hookEventName": "PreToolUse",
+   "cwd": "{{ws}}",
+   "conversationId": "c-1",
+   "toolCall": {
+    "name": "run_command",
+    "args": {
+     "CommandLine": "agy remote-control start"
+    }
+   }
+  },
+  "claude": null,
+  "verdict": "deny"
+ },
+ {
+  "id": "remote-agent-flag-is-denied",
+  "agy": {
+   "hookEventName": "PreToolUse",
+   "cwd": "{{ws}}",
+   "conversationId": "c-1",
+   "toolCall": {
+    "name": "run_command",
+    "args": {
+     "CommandLine": "cd /tmp && agy --remote-agent -p hi"
+    }
+   }
+  },
+  "claude": null,
+  "verdict": "deny"
+ },
+ {
+  "id": "mic-serve-is-denied",
+  "agy": {
+   "hookEventName": "PreToolUse",
+   "cwd": "{{ws}}",
+   "conversationId": "c-1",
+   "toolCall": {
+    "name": "run_command",
+    "args": {
+     "CommandLine": "nohup agy mic-serve &"
+    }
+   }
+  },
+  "claude": null,
+  "verdict": "deny"
+ },
+ {
+  "id": "remote-control-by-absolute-path-is-denied",
+  "agy": {
+   "hookEventName": "PreToolUse",
+   "cwd": "{{ws}}",
+   "conversationId": "c-1",
+   "toolCall": {
+    "name": "run_command",
+    "args": {
+     "CommandLine": "/opt/homebrew/bin/agy remote-control start"
+    }
+   }
+  },
+  "claude": null,
+  "verdict": "deny"
+ },
+ {
+  "id": "remote-control-quoted-agy-is-denied",
+  "agy": {
+   "hookEventName": "PreToolUse",
+   "cwd": "{{ws}}",
+   "conversationId": "c-1",
+   "toolCall": {
+    "name": "run_command",
+    "args": {
+     "CommandLine": "\"agy\" remote-control start"
+    }
+   }
+  },
+  "claude": null,
+  "verdict": "deny"
+ },
+ {
+  "id": "remote-agent-escaped-agy-is-denied",
+  "agy": {
+   "hookEventName": "PreToolUse",
+   "cwd": "{{ws}}",
+   "conversationId": "c-1",
+   "toolCall": {
+    "name": "run_command",
+    "args": {
+     "CommandLine": "\\agy --remote-agent -p hi"
+    }
+   }
+  },
+  "claude": null,
+  "verdict": "deny"
+ },
+ {
+  "id": "remote-control-inside-bash-c-is-denied",
+  "agy": {
+   "hookEventName": "PreToolUse",
+   "cwd": "{{ws}}",
+   "conversationId": "c-1",
+   "toolCall": {
+    "name": "run_command",
+    "args": {
+     "CommandLine": "bash -c 'agy remote-control start'"
+    }
+   }
+  },
+  "claude": null,
+  "verdict": "deny"
+ },
+ {
+  "id": "mic-serve-inside-sh-c-is-denied",
+  "agy": {
+   "hookEventName": "PreToolUse",
+   "cwd": "{{ws}}",
+   "conversationId": "c-1",
+   "toolCall": {
+    "name": "run_command",
+    "args": {
+     "CommandLine": "sh -c \"agy mic-serve\""
+    }
+   }
+  },
+  "claude": null,
+  "verdict": "deny"
+ },
+ {
+  "id": "the-word-remote-control-alone-is-allowed",
+  "agy": {
+   "hookEventName": "PreToolUse",
+   "cwd": "{{ws}}",
+   "conversationId": "c-1",
+   "toolCall": {
+    "name": "run_command",
+    "args": {
+     "CommandLine": "echo remote-control"
+    }
+   }
+  },
+  "claude": {
+   "tool_name": "Bash",
+   "tool_input": {
+    "command": "echo remote-control"
+   }
+  },
+  "verdict": "allow"
+ }
+]

@@ -5,9 +5,7 @@ package main
 // `revive` so that this package, merged with the other writers of train T4, has one owner per name.
 
 import (
-	"bytes"
 	"os"
-	"os/exec"
 	"strings"
 )
 
@@ -191,18 +189,6 @@ func reviveQuote(s string) string {
 		sb.WriteByte(c)
 	}
 	return sb.String()
-}
-
-// reviveRun runs a program the way bash does from a `$(...)`: stdout is what it printed, the status its own,
-// stderr passed to the caller's.
-func (a *app) reviveRun(stderr bool, name string, args ...string) (string, int) {
-	cmd := exec.Command(name, args...)
-	var out bytes.Buffer
-	cmd.Stdout = &out
-	if stderr {
-		cmd.Stderr = os.Stderr
-	}
-	return out.String(), exitStatus(cmd.Run())
 }
 
 // reviveBinDir is HW_BIN_DIR: the shim hands it down as HW_CORE_BIN_DIR.

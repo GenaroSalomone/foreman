@@ -41,6 +41,11 @@ export LC_ALL=C
 # of the checked-out main must all act on the repository the cwd is in (an inherited GIT_DIR would send some of them elsewhere)
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_NAMESPACE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_PREFIX GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_ICASE_PATHSPECS  # MUTATION-ANCHOR: 1383-M11
 
+# the one definition of "AI attribution in a commit message", beside this script (not under the repo it runs in: the checkout may be a scratch one)
+mt_here="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)" || { printf 'merge-task: cannot resolve its own directory\n' >&2; exit 1; }
+. "$mt_here/hooks/attribution-pattern.sh"
+command -v attribution_offenders_in >/dev/null 2>&1 && command -v attribution_rebuild_recipe >/dev/null 2>&1 || { printf 'merge-task: %s/hooks/attribution-pattern.sh defines no attribution_offenders_in or attribution_rebuild_recipe\n' "$mt_here" >&2; exit 1; }
+
 usage() {
   printf 'usage: setup/merge-task <branch> [-m <msg>]\n' >&2
   printf '       setup/merge-task --base <branch> --advance <old> <new>\n' >&2
@@ -215,6 +220,18 @@ else
 fi
 if git merge-base --is-ancestor "$tip" "$old"; then  # MUTATION-ANCHOR: 1383-M07
   mt_refuse "$branch ($tip) is already contained in $base: nothing to merge"
+fi
+
+# ── no AI attribution reaches main: the commits the merge brings in are checked as pre-push checks what a push publishes (a trailer that got in
+# through a merge was refused only at the push, and 223 commits had to be rebuilt by hand, 2026-11-29)
+mt_new="$(git rev-list "$tip" --not "$old")" || mt_refuse "git rev-list could not list the commits $branch would bring into $base, so their messages were not checked for AI attribution. Nothing was changed."
+mt_bad="$(attribution_offenders_in <<< "$mt_new")"
+if [ -n "$mt_bad" ]; then
+  mt_refuse "these commits of $branch carry AI attribution as a TRAILER (column 1), and pre-push would refuse them. Nothing was changed.
+$mt_bad
+Rebuild them on the branch without the trailer, keeping the trees:
+$(attribution_rebuild_recipe)
+Then merge again (an indented quotation is not refused: only column 1)."
 fi
 
 # ── the merge, computed from those two commits; a conflict is refused (--advance computes none: the tree is <new>'s) ───────

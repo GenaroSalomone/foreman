@@ -1,0 +1,44 @@
+#!/bin/sh
+# docker — the shim in front of the real docker on every PATH that has brain/bin. It adds ONE label, `hw.run=$HW_RUN`, to a
+# `docker run` / `docker create` (also `docker container run|create`) and to `docker volume create` / `docker network create` made
+# from an executor (HW_RUN set), so that `hw done` and `hw reap` can tell whose container, volume or network it is and remove it
+# when the task closes (core/docker_reap.go). A volume made implicitly by `docker run -v name:/x` carries no label, so it stays.
+# It refuses nothing and rewrites nothing else: every other command, and every command outside an executor, is the real
+# docker's own argv. `docker compose` is not labelled (compose labels its own); its containers are tied to the task by their
+# project's working directory. The first docker on PATH that is not this file is the real one.
+self="$0"
+real=""
+oldifs="$IFS"; IFS=:
+for d in $PATH; do
+  [ -n "$d" ] && [ -x "$d/docker" ] && ! [ "$d/docker" -ef "$self" ] && { real="$d/docker"; break; }
+done
+IFS="$oldifs"
+[ -n "$real" ] || { echo "docker: command not found" >&2; exit 127; }
+
+if [ -n "${HW_RUN:-}" ]; then
+  # the subcommand is the first word that is not an option or an option's value (global options that take one)
+  i=0 skip=0 sub="" pos=0
+  for a in "$@"; do
+    i=$((i + 1))
+    if [ "$skip" = 1 ]; then skip=0; continue; fi
+    if [ -n "$sub" ]; then
+      case "$a" in -*) ;; *) case "$sub:$a" in container:run|*:create) pos=$i ;; esac; break ;; esac
+      continue
+    fi
+    case "$a" in
+      -H|--host|-c|--context|-l|--log-level|--config|--tlscacert|--tlscert|--tlskey) skip=1 ;;
+      -*) ;;
+      run|create) pos=$i; break ;;
+      container|volume|network) sub=$a ;;
+      *) break ;;
+    esac
+  done
+  if [ "$pos" -gt 0 ]; then
+    n=$#; k=0
+    while [ "$k" -lt "$n" ]; do
+      set -- "$@" "$1"; shift; k=$((k + 1))
+      [ "$k" -eq "$pos" ] && set -- "$@" --label "hw.run=$HW_RUN"
+    done
+  fi
+fi
+exec "$real" "$@"

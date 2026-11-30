@@ -12,6 +12,7 @@
 #
 # Run alone while working on this subject:
 #     bash setup/tests/1272-herdr-cockpit-mod-reads-the-contract.sh
+# gate-when: ^herdr-app/mods/.*\.m?js$ — it runs every mod's *.test.mjs through a glob, so its text names none of the files it loads
 . "$(dirname "${BASH_SOURCE[0]}")/_common.sh"
 
 READER="$ROOT/herdr-app/mods/foreman-cockpit/state.js"

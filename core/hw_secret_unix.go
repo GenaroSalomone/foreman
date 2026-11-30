@@ -22,15 +22,15 @@ func hsLookPath(name string, env []string) string {
 		}
 		return ""
 	}
-	path := ""
+	path := "/usr/bin:/bin"
 	for _, kv := range env {
 		if strings.HasPrefix(kv, "PATH=") {
 			path = kv[5:]
 		}
 	}
 	for _, d := range strings.Split(path, ":") {
-		if d == "" {
-			d = "."
+		if d == "" { // never the current directory: a planted ./bw or ./security must not run with the vault's session
+			continue
 		}
 		p := d + "/" + name
 		if st, err := os.Stat(p); err == nil && st.Mode().IsRegular() && hsIsExec(p) {

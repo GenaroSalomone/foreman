@@ -330,59 +330,6 @@ func spCmpKey(a1 float64, n1 bool, x1, a2 float64, n2 bool, x2 float64) int {
 	return 0
 }
 
-// layoutEnvUnion is `jq -c '[ .. | objects | select(.type == "pane") | (.env // {}) ] | add // {}'`: the union
-// of every pane's env in a RENDERED document ("" where jq prints nothing).
-func (l *lch) layoutEnvUnion(doc string) string {
-	vals, _ := parseStream([]byte(doc))
-	var outs []string
-	for _, v := range vals {
-		var merged []member
-		bad := false
-		var walk func(n *jval)
-		walk = func(n *jval) {
-			if bad {
-				return
-			}
-			switch n.kind {
-			case vObj:
-				if t, _ := n.get("type"); t.kind == vStr && t.s == "pane" {
-					env, _ := n.get("env")
-					if env.truthy() {
-						if env.kind != vObj {
-							bad = true
-							return
-						}
-						for _, m := range env.obj {
-							set := false
-							for i := range merged {
-								if merged[i].k == m.k {
-									merged[i].v, set = m.v, true
-								}
-							}
-							if !set {
-								merged = append(merged, m)
-							}
-						}
-					}
-				}
-				for _, m := range n.obj {
-					walk(m.v)
-				}
-			case vArr:
-				for _, e := range n.arr {
-					walk(e)
-				}
-			}
-		}
-		walk(v)
-		if bad {
-			continue
-		}
-		outs = append(outs, (&jval{kind: vObj, obj: merged}).toJSON())
-	}
-	return bashSub(strings.Join(outs, "\n"))
-}
-
 // layoutFailedAdvice is what to close after a failed layout — ONLY what this task created. In tab mode the
 // workspace is the lane's and its brainer lives there.
 func (l *lch) layoutFailedAdvice() string {
@@ -443,15 +390,14 @@ func (l *lch) runID() string {
 // ── the layout ──────────────────────────────────────────────────────────────
 
 // layoutApply is `_layout_apply`: render the lane's document and hand it to herdr in ONE call. It returns the
-// reply and the status. The rendered document is returned too, but bash assigns LAYOUT_DOC inside the
-// `$(…)` that calls this, so the caller's LAYOUT_DOC stays "" (see buildSpace).
-func (l *lch) layoutApply(tpl string) (string, string, int) {
+// reply and the status.
+func (l *lch) layoutApply(tpl string) (string, int) {
 	doc, rc := l.renderLayout(tpl)
 	if rc != 0 { // # MUTATION-ANCHOR: 847-B1-05
-		return "", "", 1
+		return "", 1
 	}
 	out, rc := l.sh(cmdSpec{name: l.binDir() + "/herdr-rpc", args: []string{"layout-apply", "-"}, stdin: doc, mut: true, merge: true, synth: spLayoutSynth(doc)})
-	return bashSub(out), doc, rc
+	return bashSub(out), rc
 }
 
 // spLayoutSynth is the reply a read-only run answers for layout-apply: the panes of the document, by label, with
@@ -890,10 +836,8 @@ func (l *lch) buildSpace(tpl string) {
 	l.hwTab = tab
 	l.setEnv("HW_TAB", tab)
 
-	out, _, rc := l.layoutApply(tpl)
+	out, rc := l.layoutApply(tpl)
 	l.layoutOut = out
-	// bash assigns LAYOUT_DOC inside the `$(_layout_apply …)` subshell, so the parent's stays "" and the run env
-	// file below gets the empty union ('{}'). Reproduced as it is (see the report).
 	if rc != 0 { // # MUTATION-ANCHOR: 847-B1-15
 		// The space exists but has no layout: say so with its id, an empty space is recoverable by hand.
 		l.warn("layout.apply failed for " + tpl + ":")
@@ -920,7 +864,7 @@ func (l *lch) buildSpace(tpl string) {
 	}
 
 	// After the layout, not before: the file records what the panes were actually given.
-	l.writeRunEnv(wd, l.layoutEnvUnion(l.layoutDoc), l.invokerPane())
+	l.writeRunEnv(wd, l.invokerPane())
 	if l.tab {
 		l.ok("layout applied in one call (" + spBaseName(tpl) + ") — tab " + l.hwTab + " in " + l.ws + " (" + l.label + ")")
 	} else {
@@ -957,7 +901,7 @@ func (l *lch) runHere(cwd string) {
 
 	// Before the split, so the file is already there when the pane's shell starts: a --here pane is the one shape
 	// that carries HW_INVOKER_PANE, which a restored executor cannot obtain any other way.
-	l.writeRunEnv(cwd, "{}", l.invokerPane())
+	l.writeRunEnv(cwd, l.invokerPane())
 
 	l.step("space")
 	// Split the RIGHTMOST pane, not the brainer's. Falls back to the brainer's own pane when the layout cannot be

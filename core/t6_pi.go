@@ -70,11 +70,13 @@ const (
 	piSubagentOpus   = "opencode-go/deepseek-v4-pro"
 )
 
-// THE TWO NAMED ROSTERS. `go` is the paid one above, unchanged; `free` is opencode's free pair (operator, 2026-11-09:
+// THE TWO NAMED ROSTERS. `go` is the paid one above, unchanged; `free` is OpenRouter's free pair (operator, 2026-11-09:
 // the paid quota is spent and pi is used only to test pi itself). projects.json's top-level `pi_roster` picks one, and
 // returning to the paid roster is changing that word, no code. MEASURED 2026-11-09, one `pi -p` per level: both free
 // models accept off/minimal/low/medium/high/xhigh and run a `read` tool call; what pi clamps each level to was NOT
 // measured on them. iceman-contributor-free is out (400: it trains on request data). The free pair back each other up.
+// 2026-11-29: opencode-go's free models are dead (beam-free 403 needs a Go subscription, crouton-alpha-free 410), so the pair
+// is OpenRouter's, reached with OPENROUTER_API_KEY in pi's environment; each answered `pi -p` and a `read` tool call.
 // A lane's own pi_subagent_models rows name paid models, so they apply to `go` only.
 type piRoster struct {
 	name                                 string
@@ -87,15 +89,52 @@ type piRoster struct {
 }
 
 const (
-	piFreeCrouton = "opencode-go/crouton-alpha-free"
-	piFreeBeam    = "opencode-go/beam-free"
+	piFreePrimary = "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free"
+	piFreeBackup  = "openrouter/nvidia/nemotron-3.5-super-vl:free"
 )
+
+// piFreeKeyItem is the Bitwarden item (folder agents) holding the OpenRouter key the `free` roster's models need. It travels
+// as a resolver: the pi process is started under `hw secret run`, so the value is in its environment and nowhere else.
+const piFreeKeyItem = "openrouter-api-key"
+
+// piKeyItem is the item an executor's pi must be started with: piFreeKeyItem under the free roster, "" for any other
+// vendor or roster (go reads its key from pi's auth.json).
+func (t *table) piKeyItem(vendor string) string {
+	if vendor == "pi" && t.piRoster().name == "free" {
+		return piFreeKeyItem
+	}
+	return ""
+}
+
+// piKeyWords prefix the pi executable so its environment carries OPENROUTER_API_KEY; nil when item is "".
+func piKeyWords(item string) []string {
+	if item == "" {
+		return nil
+	}
+	return []string{"hw", "secret", "run", item, "--as", "OPENROUTER_API_KEY", "--"}
+}
+
+// piExe is the absolute path of pi: on path, else ~/.npm-global/bin/pi (where `npm -g` puts it, and bwPath's own fallback). The
+// wrapped launch needs it because `hw secret run` looks the command up on the PATH of the hc terminal, which is the launcher's
+// and need not carry npm's directory (MEASURED 2026-11-29: `hw secret: exec: pi: not found`). "" when neither has it.
+func piExe(path, home string) string {
+	if p := hsLookPath("pi", []string{"PATH=" + path}); p != "" {
+		return p
+	}
+	if p := home + "/.npm-global/bin/pi"; hsIsExec(p) {
+		return p
+	}
+	return ""
+}
+
+// piExeMissing is the loud refusal for a free-roster pi that hw cannot find.
+const piExeMissing = "pi on the free roster is started by absolute path under `hw secret run`, and `pi` is neither on the PATH hw runs with nor at ~/.npm-global/bin/pi. Install it (npm -g) or put its directory on PATH. NOTHING was built."
 
 var piRosters = map[string]piRoster{
 	"go": {"go", piModelDesign, piModelBuild, piModelReview, piModelCheap, piFallbackFlash, piFallbackPro, piExplorerModel,
 		piSubagentHaiku, piSubagentSonnet, piSubagentOpus, nil, "", true},
-	"free": {"free", piFreeCrouton, piFreeCrouton, piFreeBeam, piFreeCrouton, piFreeBeam, piFreeBeam, piFreeCrouton,
-		piFreeCrouton, piFreeBeam, piFreeCrouton, map[string]piTier{explorerName: {piFreeCrouton, "off"}}, piFreeCrouton, false},
+	"free": {"free", piFreePrimary, piFreePrimary, piFreeBackup, piFreePrimary, piFreeBackup, piFreeBackup, piFreePrimary,
+		piFreePrimary, piFreeBackup, piFreePrimary, map[string]piTier{explorerName: {piFreePrimary, "off"}}, piFreePrimary, false},
 }
 
 // piRosterName is the roster projects.json's `pi_roster` names; absent means `go`, what hw did before the key existed.
@@ -138,32 +177,6 @@ func (d *dsp) piSubagentProfile() map[string]piTier {
 		prof[k] = piTier{orDefaultStr(model, "inherit"), orDefaultStr(thinking, "inherit")}
 	}
 	return prof
-}
-
-// piSubagentResolve is the resolution order of 2026-11-04, per agent: the lane's entry for the agent's name, then the
-// entry for the alias its file names, then a pi id the file names itself, then the lane's `subagent_model` (the
-// default). ok=false means the specialist runs on the executor's model, and why names what had no pi mapping.
-func (d *dsp) piSubagentResolve(agent, fileModel string) (tier piTier, why string, ok bool) {
-	prof := d.piSubagentProfile()
-	if t, found := prof[agent]; found && agent != "" && !has(piTierNames, agent) {
-		return t, "the lane's pi_subagent_models entry for " + agent, t.Model != "" && t.Model != "inherit"
-	}
-	alias := strings.ToLower(strings.TrimSpace(fileModel))
-	if alias != "" {
-		if t, found := prof[alias]; found && has(piTierNames, alias) {
-			return t, "the file's model: " + alias, t.Model != "" && t.Model != "inherit"
-		}
-		if strings.Contains(alias, "/") && rePiID.MatchString(alias) {
-			return piTier{Model: alias, Thinking: "inherit"}, "the pi model the file names", true
-		}
-		return piTier{}, "the file's model: " + alias + " has no pi mapping", false
-	}
-	// no model: in the file — the lane's subagent default, Claude's CLAUDE_CODE_SUBAGENT_MODEL
-	sm := orDefaultStr(d.subagentModel, orDefaultStr(d.c.t.get(d.proj, "subagent_model"), "inherit"))
-	if t, found := prof[sm]; found && has(piTierNames, sm) {
-		return t, "the lane's subagent_model: " + sm, t.Model != "" && t.Model != "inherit"
-	}
-	return piTier{}, "the lane's subagent_model: " + sm + " has no pi mapping", false
 }
 
 // piSubagentModelsEnv is HW_PI_SUBAGENT_MODELS: the whole profile as `key=model|thinking` pairs plus `default=<tier>`
@@ -712,7 +725,7 @@ func (d *dsp) piTestingOnlyWarn() {
 	if d.c.t.piRoster().name != "free" || has(strings.Split(d.task, "-"), "test") || has(strings.Split(d.task, "-"), "probe") {
 		return
 	}
-	d.warn("pi runs on opencode's free models for testing only (roster free; the paid quota is spent): use it to test pi itself, not for real lane work")
+	d.warn("pi runs on OpenRouter's free models for testing only (roster free; the paid quota is spent): use it to test pi itself, not for real lane work")
 }
 
 // piBuildArgs is the `pi)` arm of _build_agent_args: the vendor's command line, as one string of words (with the leading
@@ -992,7 +1005,10 @@ func (d *dsp) piManifestLines(dir string) string {
 	}
 	roster := ""
 	if d.c.t.piRosterName != "" { // named only where projects.json sets it: a table without the key reads as before
-		roster = "\n  pi roster    " + d.c.t.piRosterName + "  (projects.json pi_roster: go = the paid opencode-go roster, free = opencode's free models; --model still overrides the primary)"
+		roster = "\n  pi roster    " + d.c.t.piRosterName + "  (projects.json pi_roster: go = the paid opencode-go roster, free = OpenRouter's free models; --model still overrides the primary)"
+	}
+	if k := d.c.t.piKeyItem(d.agent); k != "" {
+		roster += "\n  pi key       " + k + "  (Bitwarden folder agents; pi starts under `" + strings.Join(piKeyWords(k), " ") + " " + orDefaultStr(piExe(d.env("PATH"), d.env("HOME")), "pi") + "`, so the value is in its environment only)"
 	}
 	return roster + "\n  pi fallback  " + fbLine + usage + "\n  pi skills    " + skills + "  (-ns: discovery off; only what hw decides, not ~/.pi/agent/skills)\n  pi agent dir " + agentDir + "\n  pi subagents " + sub + "\n  pi specialists " + spec
 }

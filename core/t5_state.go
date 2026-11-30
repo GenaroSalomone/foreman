@@ -45,6 +45,7 @@ type dsp struct {
 	belowFloorWhy                                                string
 	topTierWhy, topTierLine                                      string // TOP_TIER_WHY, TOP_TIER_LINE (_check_top_tier_ceiling)
 	afterLine, ignoreAfterWhy                                    string // AFTER_LINE, IGNORE_AFTER_WHY (_check_after)
+	ignoreLoad, loadLine                                         string // --ignore-load's reason; the manifest row loadGate prints (t5_loadgate.go)
 	ignoreAfter                                                  bool   // IGNORE_AFTER
 	explorerLine                                                 string // EXPLORER_LINE (_explorer_resolve)
 	explorerInjected                                             bool

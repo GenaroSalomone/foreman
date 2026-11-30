@@ -15,8 +15,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
-
 )
 
 var reUUID = regexp.MustCompile(`^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$`)
@@ -271,65 +269,14 @@ func (b *brainRun) trustDir(dir, acctDir string) {
 	if !brFileExists(cfg) {
 		return
 	}
-	switch b.trustEdit(cfg, dir) {
+	bak := cfg + ".bak-brain-" + b.now().Format("20060102-150405")
+	switch trustClaudeJSON(&fsx{}, cfg, pyRealpath(dir), bak) {
 	case 0:
 		b.errf("brain: %s marked trusted in %s (Claude Code would otherwise open on its folder-trust question)\n", dir, cfg)
 	case 2:
 	default:
 		b.errf("brain: could not mark %s trusted in %s — the brainer may open on the folder-trust question\n", dir, cfg)
 	}
-}
-
-// trustEdit is the python3 heredoc of brain_trust_dir: 0 written, 2 already trusted, 1 anything else.
-func (b *brainRun) trustEdit(cfg, dir string) int {
-	d := pyRealpath(dir)
-	raw, err := os.ReadFile(cfg)
-	if err != nil || !utf8.Valid(raw) {
-		return 1
-	}
-	root, ok := ceParse(string(raw))
-	if !ok || root.kind != ceObj {
-		return 1
-	}
-	projects := root.member("projects")
-	if projects == nil {
-		projects = &ceNode{kind: ceObj}
-		root.set("projects", projects)
-	}
-	if projects.kind != ceObj {
-		return 1
-	}
-	p := projects.member(d)
-	if p == nil {
-		p = &ceNode{kind: ceObj}
-		projects.set(d, p)
-	}
-	if p.kind != ceObj {
-		return 1
-	}
-	if t := p.member("hasTrustDialogAccepted"); t != nil && t.kind == ceBool && t.b {
-		return 2
-	}
-	st, err := os.Stat(cfg)
-	if err != nil {
-		return 1
-	}
-	bak := cfg + ".bak-brain-" + b.now().Format("20060102-150405")
-	if err := os.WriteFile(bak, raw, st.Mode().Perm()); err != nil {
-		return 1
-	}
-	_ = os.Chtimes(bak, st.ModTime(), st.ModTime()) // shutil.copy2 keeps the times
-	p.set("hasTrustDialogAccepted", &ceNode{kind: ceBool, b: true})
-	var sb strings.Builder
-	root.dump(&sb, 0)
-	tmp := cfg + ".brain-tmp"
-	if err := os.WriteFile(tmp, []byte(sb.String()), 0o666); err != nil {
-		return 1
-	}
-	if err := os.Rename(tmp, cfg); err != nil {
-		return 1
-	}
-	return 0
 }
 
 // versionAtLeast is _version_at_least: dotted a >= b, three numeric parts.
@@ -381,9 +328,9 @@ func (b *brainRun) accountEnv(proj, kind string) (string, bool) {
 	if dir == "" {
 		return "", true
 	}
-	if kind != "claude" {
-		b.errf("brain: account %s is this lane's default but does NOT apply to a %s brainer — only Claude Code reads CLAUDE_CONFIG_DIR.\n", acct, kind)
-		return "", true
+	if kind == "pi" { // the pi brainer's guard reads the account's settings.json, where a Claude brainer's hooks are (setup/pi/hw-brainer.ts)
+		b.errf("brain: account %s → CLAUDE_CONFIG_DIR=%s (%s, the settings the pi brainer's guard reads)\n", acct, dir, source)
+		return "CLAUDE_CONFIG_DIR=" + dir, true
 	}
 	if !b.accountVerify(acct) {
 		b.errf("brain: account '%s' is this lane's default and its capability parity could not be established (see above).\n", acct)
@@ -517,8 +464,7 @@ func (b *brainRun) paneConfigDir(pane string) (string, bool) {
 
 func (b *brainRun) engramSrv() engramServe { return engramServe{getenv: b.getenv, home: b.home} }
 
-func (b *brainRun) engramURL() string      { return b.engramSrv().url() }
-func (b *brainRun) engramStoreDir() string { return b.engramSrv().storeDir() }
+func (b *brainRun) engramURL() string { return b.engramSrv().url() }
 
 func (b *brainRun) httpGet(u string, timeout time.Duration) (string, bool) {
 	cl := &http.Client{Timeout: timeout}

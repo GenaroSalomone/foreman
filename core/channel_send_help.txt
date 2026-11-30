@@ -1,3 +1,5 @@
+usage: channel-send [--require admitted|processed] [--id logical-id] [--allow-turn-ended] [--report|--ruling] [--report-state absolute-directory] [--reply-hold absolute-file] <claude|herdr|hc> <session-or-pane-or-directory> <endpoint|-> <message|->
+
 Deliver one message with the requested receiver-owned receipt, or use Herdr's gate.
 
 EXIT CODES, because callers branch on them:
@@ -12,10 +14,8 @@ EXIT CODES, because callers branch on them:
      keeps its hold so reconciliation/escalation can recover it; retrying can
      duplicate a response if the receiver consumes the already-submitted input.
 
-NOT AN EXIT CODE: `witness_wait` returns 6 of its own (a person is being
-waited on). That is internal to the gate and surfaces here as exit 1 with its
-own text — nothing was sent either way, so the caller's contract does not
-change. Do not read the two numberings across.
+NOT AN EXIT CODE: 6. channel-send never exits 6 (no step of it waits on a person);
+a caller that maps 6 maps a status of its own. Do not read the numberings across.
 
 BEING KILLED: SIGTERM and SIGINT are reported, not swallowed, in three
 states — nothing sent yet is exit 1 with a diagnosis naming the caller's own
@@ -30,9 +30,7 @@ text in. Use it for anything a shell would touch if it sat in a double-quoted
 argv word — backticks, `$`, embedded quotes, newlines — by writing it with a
 single-quoted heredoc, which the shell does not expand:
   channel-send claude "$PANE" - - <<'EOF'
-  the fix touches `deny-repo-writes.py`; cost is $0 either way
+  the fix touches `parse_args()`; cost is $0 either way
   EOF
-MEASURED 2026-09-11: a ruling containing backticked identifiers reached its
-receiver with every one of them missing, because the SENDER's shell expanded
-them as command substitution before this tool ever ran — quoting could not
-have prevented it; only not putting the text on argv can.
+The endpoint slot is always '-', so `channel-send claude "$PANE" -` (target, then one lone '-') reads the message from
+stdin the same way.

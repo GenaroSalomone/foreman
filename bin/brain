@@ -37,8 +37,7 @@
 # `hw-core brain` with the same argv, stdin and environment; the behaviour is core/brain*.go. hw-core is HW_CORE (a seam of the
 # suite, never rebuilt), else beside this file, else core/dist/<os>-<arch>/. A hw-core not built dies naming setup/build-core
 # --native; one older than core/'s sources is rebuilt (bin/core-rebuild) with a Go toolchain on PATH, else the old one runs
-# with one line. HW_IMPL, HW_IMPL_BRAIN and the switch file name a bash twin that 0.6.0 removed: bin/impl-retired.sh says so
-# once and Go runs.
+# with one line.
 set -euo pipefail
 
 # Resolve through the ~/bin symlink, the same way the invokers do: ${BASH_SOURCE}
@@ -61,7 +60,6 @@ case "$_src" in
   *)  _brain_root="$(cd "$(dirname "$_src")/.." && pwd)" ;;
 esac
 BRAIN="${HW_BRAIN_ROOT:-$_brain_root}"
-[ ! -r "$BRAIN_BIN/impl-retired.sh" ] || { . "$BRAIN_BIN/impl-retired.sh"; impl_retired_warn brain; }
 _brain_core=""
 if [ -n "${HW_CORE:-}" ]; then
   [ ! -x "$HW_CORE" ] || _brain_core="$HW_CORE"
