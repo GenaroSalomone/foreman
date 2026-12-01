@@ -203,7 +203,7 @@ func TestHwSecretRunRefusals(t *testing.T) {
 		{"ambiguous", "AMBIGUOUS: two items in the folder agents carry the name dup", []string{"dup"}, false},
 		{"empty", "empty-item.password is absent or empty", []string{"empty-item"}, false},
 		{"badfield", "github-token.nosuchfield is absent or empty", []string{"github-token.nosuchfield"}, false},
-		{"locked", "the vault is LOCKED or its session expired", []string{"github-token"}, true},
+		{"locked", "the vault is still locked (", []string{"github-token"}, true},
 	}
 	for _, c := range cases {
 		h := newHsT(t)
@@ -584,10 +584,32 @@ func TestHwSecretEnsureTriesOnce(t *testing.T) {
 	if rc := h.run("ensure"); rc != 1 || !strings.Contains(h.err.String(), "A person, once: secret-unlock --setup") || !strings.Contains(h.err.String(), "no hw-bw-master item in the Keychain") {
 		t.Fatalf("with no item ensure must fail naming the one-time step: rc=%d %q", rc, h.err)
 	}
+}
+
+// run and put make the same ONE auto try as check and ensure: a locked vault the Keychain can open no longer blocks a dispatch.
+func TestHwSecretRunAndPutTryAutoOnce(t *testing.T) {
+	h := newHsT(t)
+	os.WriteFile(filepath.Join(h.sec, "item"), []byte("MASTER-STUB-PW"), 0o644)
+	h.mustRC(0, "run", "github-token", "--as", "GH", "--", "c")
+	if n := strings.Count(h.bwCalls(), "unlock "); n != 1 || len(h.execs) != 1 {
+		t.Fatalf("run on a locked vault must make exactly one auto try and run the child: execs=%d calls=%q", len(h.execs), h.bwCalls())
+	}
+	if h.envOf(0)["GH"] != "S3CRET-GH" {
+		t.Fatalf("the child did not get the value after the auto unlock")
+	}
 	h = newHsT(t)
 	os.WriteFile(filepath.Join(h.sec, "item"), []byte("MASTER-STUB-PW"), 0o644)
-	if rc := h.run("run", "github-token", "--as", "GH", "--", "c"); rc != 1 || strings.Contains(h.bwCalls(), "unlock ") {
-		t.Fatalf("hw secret run unlocked the vault on its own (rc=%d, calls: %s)", rc, h.bwCalls())
+	if rc := h.put("NEW-VALUE", "fresh-item"); rc != 0 || strings.Count(h.bwCalls(), "unlock ") != 1 {
+		t.Fatalf("put on a locked vault must make exactly one auto try and store: rc=%d err=%q calls=%q", rc, h.err, h.bwCalls())
+	}
+	// a failed try still refuses, with ensure's reason, and runs / writes nothing
+	h = newHsT(t) // no Keychain item
+	if rc := h.run("run", "github-token", "--as", "GH", "--", "c"); rc != 1 || len(h.execs) != 0 || !strings.Contains(h.err.String(), "the vault is still locked (") || !strings.Contains(h.err.String(), "secret-unlock --setup") {
+		t.Fatalf("run after a failed try: rc=%d execs=%d err=%q", rc, len(h.execs), h.err)
+	}
+	h = newHsT(t)
+	if rc := h.put("v", "x"); rc != 1 || !strings.Contains(h.err.String(), "secret-unlock --setup") || strings.Contains(h.bwCalls(), "create item") {
+		t.Fatalf("put after a failed try: rc=%d err=%q", rc, h.err)
 	}
 }
 

@@ -898,13 +898,19 @@ export const AUTH_ERROR = /\b(?:401|403)\b|api key|unauthori[sz]ed|authenticat|f
 // key, so another Go model draws from the same cupo: a switch on a quota error only spends it faster. What a
 // fallback does help with is the model itself failing (an upstream error, a malformed stream) while the plan
 // is fine. Returns the model to switch to, or null.
+// THE ONE CROSS-PROVIDER PAIR: the free roster's NVIDIA primary and OpenRouter backup (2026-11-29). Their keys are separate and
+// each free, so one provider's outage or key does not touch the other's: a model error — and an auth error of the one key — of
+// either falls to the other. Any other provider pair stays refused.
+const FREE_PROVIDERS = new Set(["nvidia", "openrouter"]);
 export function modelErrorFallback(errorText: string, current: string, fallback: string | undefined): string | null {
   if (!fallback || !current || !errorText || current === fallback) return null;
   if (QUOTA_ERROR.test(errorText)) return null;  // # MUTATION-ANCHOR: 988-M03
+  const from = current.split("/")[0], to = fallback.split("/")[0];
+  if (from !== to && FREE_PROVIDERS.has(from) && FREE_PROVIDERS.has(to)) return fallback;  // # MUTATION-ANCHOR: 988-M06
   if (AUTH_ERROR.test(errorText)) return null;
   // The plan belongs to the provider: a fallback of another provider is not "the same plan's next
   // model" and is not taken on a guess.
-  return current.split("/")[0] === fallback.split("/")[0] ? fallback : null;  // # MUTATION-ANCHOR: 988-M04
+  return from === to ? fallback : null;  // # MUTATION-ANCHOR: 988-M04
 }
 // A spent quota ends the run with nobody told: the receipt row
 // is evidence, not a report, and the `outcome !== "completed"` return below skips executor-turn-end, so nothing reached

@@ -1,0 +1,9 @@
+# Subjects setup/commit-tree still runs for a NOTES-ONLY commit (every path a decisions.md, ledger.md or briefs/*.md). One subject NUMBER per line, then why.
+# A subject belongs here when it READS a live notes file as data, or when it already refused a notes-only commit (measured 2026-11-29 over 14 days of transcripts:
+# the 4 below refused one setup/decisions.md-only commit, for an hw-core that did not build; no other subject refused any notes-only commit).
+# Every other subject the selector names for such a path takes the notes as a fixture's input, so the commit cannot turn it red; the batch gate still runs them.
+# setup/tests/1436 holds this file honest: each number names exactly one subject.
+63   decisions-pointer-truncation: refused the 2026-11-29 notes-only commit
+113  reads the header of the live setup/decisions.md
+151  reads the live decisions index
+589  asserts entries exist in the live setup/decisions.md

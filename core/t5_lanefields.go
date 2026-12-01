@@ -69,7 +69,7 @@ func t5FillLaneFields(t *table, home string) {
 		set("suite_lock", str("suite_lock", ""))
 		set("account", str("account", "default"))
 		set("subagent_model", str("subagent_model", "inherit"))
-		set("artifacts", orDefault(field(v, "artifacts"), orDefault(field(v, "account"), "default")))
+		set("artifacts", str("artifacts", "deny"))
 		set("repoless", flag(v, "repoless"))
 		set("product_repo", flag(v, "product_repo"))
 		set("checkout", expandHome(str("checkout", ""), home))

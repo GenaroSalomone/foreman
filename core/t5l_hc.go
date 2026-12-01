@@ -33,13 +33,13 @@ func (d *dsp) hcRefusal() string {
 	if d.agent == agyVendor && !d.onHC() { // shortcut: the herdr TUI route is unmeasured for agy (no herdr server on the probe machine); measure it, then drop this
 		return agyTUIRefusal
 	}
-	if d.c.t.piKeyItem(d.agent) != "" && !d.onHC() {
+	if d.c.t.piKeyItems(d.agent) != nil && !d.onHC() {
 		return piFreeTUIRefusal
 	}
 	if !d.onHC() {
 		return ""
 	}
-	if d.c.t.piKeyItem(d.agent) != "" && piExe(d.env("PATH"), d.env("HOME")) == "" {
+	if d.c.t.piKeyItems(d.agent) != nil && piExe(d.env("PATH"), d.env("HOME")) == "" {
 		return piExeMissing
 	}
 	switch {
@@ -56,7 +56,7 @@ const agyTUIRefusal = "--agent antigravity runs on the herdr app (herdr-core, `h
 
 // piFreeTUIRefusal is hcRefusal's answer for pi on the free roster off the herdr app: a herdr TUI pane starts the vendor
 // itself, so there is no place to put `hw secret run` between hw and pi, and a pi with no key would answer 401.
-const piFreeTUIRefusal = "pi on the free roster (OpenRouter) needs OPENROUTER_API_KEY, which hw gives it by starting pi under `hw secret run`; a herdr TUI pane starts pi itself, so the key cannot reach it. Dispatch from the herdr app (herdr-core), or set pi_roster to go. NOTHING was built."
+const piFreeTUIRefusal = "pi on the free roster (NVIDIA, with OpenRouter as backup) needs NVIDIA_API_KEY and OPENROUTER_API_KEY, which hw gives it by starting pi under `hw secret run`; a herdr TUI pane starts pi itself, so the key cannot reach it. Dispatch from the herdr app (herdr-core), or set pi_roster to go. NOTHING was built."
 
 // hcLaneGate is the launch's second ask of hcRefusal, BEFORE anything is built: a refusal at buildSpace would come after the
 // worktree and the database exist.
@@ -173,8 +173,8 @@ func (l *lch) hcRunArgs(cwd string) []string {
 	args = append(args, l.hcEnvWords(cwd)...)
 	args = append(args, hcPathWord(l.binDir(), l.env("PATH")))
 	exe := vendorExe(l.agent)
-	if item := l.c.t.piKeyItem(l.agent); item != "" { // the wrapper looks pi up on the terminal's PATH: hand it the path hw found
-		args = append(args, piKeyWords(item)...)
+	if keys := l.c.t.piKeyItems(l.agent); keys != nil { // the wrapper looks pi up on the terminal's PATH: hand it the path hw found
+		args = append(args, piKeyWords(keys)...)
 		exe = piExe(l.env("PATH"), l.env("HOME")) // hcRefusal refused an unresolved pi before this
 	}
 	args = append(args, exe)

@@ -18,8 +18,8 @@ compaction, and the SessionStart hook (matchers startup|resume|clear|compact) pu
 
 `add order` is `standing` unless --expires is given; --expires is only for orders. `show` numbers the entries across the
 three sections and hides an expired order; `done <n>` removes entry n of that numbering. Every write drops expired
-orders, goes through a temp file and `mv`, and is refused (exit 1, nothing written) past 4096 bytes: finish an item
-with `done` first. A line a person hand-edited in (anything not `- `) is kept verbatim where it was, never dropped, and
+orders, goes through a temp file and `mv`, and warns on stderr past 4096 bytes (written all the same) and is refused (exit 1, nothing written) past
+8192: finish an item with `done` first. A line a person hand-edited in (anything not `- `) is kept verbatim where it was, never dropped, and
 `show` prints it unnumbered. `add` and `done` hold an flock on <lane>/.ledger.lock from load to write, so `hw done` and the
 brainer cannot lose each other's write. `add owed` of an item already in Owed adds nothing. The lane is --lane, else the
 first directory under the brain root that the cwd is in.
@@ -44,7 +44,8 @@ import os
 import re
 import sys
 
-CAP = 4096
+CAP = 4096  # soft: a write over it succeeds and warns
+HARD_CAP = 8192  # a write over it is refused
 SECTIONS = {"order": "Orders in force", "owed": "Owed", "fact": "Handed over"}
 ORDER_TAIL = re.compile(r"\((\d{4}-\d{2}-\d{2}); expires: (standing|\d{4}-\d{2}-\d{2})\)$")
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}$")
@@ -187,9 +188,13 @@ def write(path, lane, sections, now):
     text = render(sections, lane)
     while len(text.encode("utf-8")) > CAP and reclaim(sections):
         text = render(sections, lane)
-    if len(text.encode("utf-8")) > CAP:
+    size = len(text.encode("utf-8"))
+    if size > HARD_CAP:
         sys.exit("ledger: refused: %s would be %d bytes, over the %d-byte cap; `ledger done <n>` something first"
-                 % (os.path.basename(path), len(text.encode("utf-8")), CAP))
+                 % (os.path.basename(path), size, HARD_CAP))
+    if size > CAP:
+        print("ledger: warning: %s is %d bytes, %d over the %d-byte soft cap (refused at %d); `bin/ledger done <n>` something"
+              % (os.path.basename(path), size, size - CAP, CAP, HARD_CAP), file=sys.stderr)
     tmp = "%s.tmp.%d" % (path, os.getpid())
     try:
         with open(tmp, "w", encoding="utf-8") as f:

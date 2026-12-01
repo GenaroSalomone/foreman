@@ -70,7 +70,7 @@ const (
 	piSubagentOpus   = "opencode-go/deepseek-v4-pro"
 )
 
-// THE TWO NAMED ROSTERS. `go` is the paid one above, unchanged; `free` is OpenRouter's free pair (operator, 2026-11-09:
+// THE TWO NAMED ROSTERS. `go` is the paid one above, unchanged; `free` is the free pair (NVIDIA primary since 2026-11-29, OpenRouter's :free backup) (operator, 2026-11-09:
 // the paid quota is spent and pi is used only to test pi itself). projects.json's top-level `pi_roster` picks one, and
 // returning to the paid roster is changing that word, no code. MEASURED 2026-11-09, one `pi -p` per level: both free
 // models accept off/minimal/low/medium/high/xhigh and run a `read` tool call; what pi clamps each level to was NOT
@@ -88,30 +88,50 @@ type piRoster struct {
 	laneRows                             bool
 }
 
+// 2026-11-29 (free models benchmark, decisions.md): the build tier is NVIDIA's own endpoint — pi's built-in `nvidia` provider
+// (integrate.api.nvidia.com, NVIDIA_API_KEY; `pi --list-models` shows it when the key is set), so no models.json is written
+// — and OpenRouter's `:free` model is the backup it falls to on a model error. Free models only, on either key.
 const (
-	piFreePrimary = "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free"
+	piFreePrimary = "nvidia/nvidia/nemotron-3-ultra-550b-a55b"
 	piFreeBackup  = "openrouter/nvidia/nemotron-3.5-super-vl:free"
 )
 
-// piFreeKeyItem is the Bitwarden item (folder agents) holding the OpenRouter key the `free` roster's models need. It travels
-// as a resolver: the pi process is started under `hw secret run`, so the value is in its environment and nowhere else.
-const piFreeKeyItem = "openrouter-api-key"
+// piFreeKeys are the Bitwarden items (folder agents) holding the keys the `free` roster's providers need, and the variable
+// pi reads each from: NVIDIA for the primary, OpenRouter for the backup. They travel as resolvers: the pi process is started
+// under `hw secret run`, so the values are in its environment and nowhere else.
+var piFreeKeys = [][2]string{{"nvidia-api-key", "NVIDIA_API_KEY"}, {"openrouter-api-key", "OPENROUTER_API_KEY"}}
 
-// piKeyItem is the item an executor's pi must be started with: piFreeKeyItem under the free roster, "" for any other
+// piKeyItems are the items an executor's pi must be started with: piFreeKeys' under the free roster, nil for any other
 // vendor or roster (go reads its key from pi's auth.json).
-func (t *table) piKeyItem(vendor string) string {
+func (t *table) piKeyItems(vendor string) [][2]string {
 	if vendor == "pi" && t.piRoster().name == "free" {
-		return piFreeKeyItem
+		return piFreeKeys
 	}
-	return ""
+	return nil
 }
 
-// piKeyWords prefix the pi executable so its environment carries OPENROUTER_API_KEY; nil when item is "".
-func piKeyWords(item string) []string {
-	if item == "" {
+// piKeyWords prefix the pi executable so its environment carries each item's variable; nil when there are none.
+func piKeyWords(keys [][2]string) []string {
+	if len(keys) == 0 {
 		return nil
 	}
-	return []string{"hw", "secret", "run", item, "--as", "OPENROUTER_API_KEY", "--"}
+	w := []string{"hw", "secret", "run"}
+	for i, k := range keys {
+		if i > 0 {
+			w = append(w, "--item")
+		}
+		w = append(w, k[0], "--as", k[1])
+	}
+	return append(w, "--")
+}
+
+// piKeyNames are the items' names, ", "-joined.
+func piKeyNames(keys [][2]string) string {
+	n := make([]string, len(keys))
+	for i, k := range keys {
+		n[i] = k[0]
+	}
+	return strings.Join(n, ", ")
 }
 
 // piExe is the absolute path of pi: on path, else ~/.npm-global/bin/pi (where `npm -g` puts it, and bwPath's own fallback). The
@@ -725,7 +745,7 @@ func (d *dsp) piTestingOnlyWarn() {
 	if d.c.t.piRoster().name != "free" || has(strings.Split(d.task, "-"), "test") || has(strings.Split(d.task, "-"), "probe") {
 		return
 	}
-	d.warn("pi runs on OpenRouter's free models for testing only (roster free; the paid quota is spent): use it to test pi itself, not for real lane work")
+	d.warn("pi runs on free models for testing only (roster free; the paid quota is spent): use it to test pi itself, not for real lane work")
 }
 
 // piBuildArgs is the `pi)` arm of _build_agent_args: the vendor's command line, as one string of words (with the leading
@@ -1005,10 +1025,10 @@ func (d *dsp) piManifestLines(dir string) string {
 	}
 	roster := ""
 	if d.c.t.piRosterName != "" { // named only where projects.json sets it: a table without the key reads as before
-		roster = "\n  pi roster    " + d.c.t.piRosterName + "  (projects.json pi_roster: go = the paid opencode-go roster, free = OpenRouter's free models; --model still overrides the primary)"
+		roster = "\n  pi roster    " + d.c.t.piRosterName + "  (projects.json pi_roster: go = the paid opencode-go roster, free = NVIDIA's free nemotron, OpenRouter's :free as backup; --model still overrides the primary)"
 	}
-	if k := d.c.t.piKeyItem(d.agent); k != "" {
-		roster += "\n  pi key       " + k + "  (Bitwarden folder agents; pi starts under `" + strings.Join(piKeyWords(k), " ") + " " + orDefaultStr(piExe(d.env("PATH"), d.env("HOME")), "pi") + "`, so the value is in its environment only)"
+	if k := d.c.t.piKeyItems(d.agent); k != nil {
+		roster += "\n  pi key       " + piKeyNames(k) + "  (Bitwarden folder agents; pi starts under `" + strings.Join(piKeyWords(k), " ") + " " + orDefaultStr(piExe(d.env("PATH"), d.env("HOME")), "pi") + "`, so the value is in its environment only)"
 	}
 	return roster + "\n  pi fallback  " + fbLine + usage + "\n  pi skills    " + skills + "  (-ns: discovery off; only what hw decides, not ~/.pi/agent/skills)\n  pi agent dir " + agentDir + "\n  pi subagents " + sub + "\n  pi specialists " + spec
 }

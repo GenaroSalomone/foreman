@@ -1492,8 +1492,13 @@ func (d *dsp) checkSecrets() {
 		items = append(items, got...)
 	}
 	vault := items // what the vault must hold: the brief's items, and the key the free roster's pi starts with (checked, never granted)
-	if k := d.c.t.piKeyItem(d.agent); k != "" && !has(vault, k) {
-		vault = append(append([]string{}, vault...), k)
+	if keys := d.c.t.piKeyItems(d.agent); keys != nil {
+		vault = append([]string{}, vault...) // items is the brief's own list: append to a copy
+		for _, k := range keys {
+			if !has(vault, k[0]) {
+				vault = append(vault, k[0])
+			}
+		}
 	}
 	if len(vault) == 0 {
 		return

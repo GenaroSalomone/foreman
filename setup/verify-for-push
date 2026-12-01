@@ -125,6 +125,8 @@ for _a in "$@"; do
   esac
 done
 unset _a
+# THE CUT REFUSES A CACHE-ON FULL VERDICT (cold=0, 2026-11-20): say so before the run pays for it, not after the cut does (1.4.0 lost ~90 min, 2026-11-29).
+[ -z "$full_flag" ] || [ "${HW_TEST_NO_CACHE:-0}" != 0 ] || echo "verify-for-push: --full with the verdict cache on records cold=0: the release cut will refuse this verdict — for the pre-cut gate run HW_TEST_NO_CACHE=1 bash setup/verify-for-push --full" >&2
 
 # A DIRTY WORKING TREE CANNOT BE VERIFIED, on purpose. The cache is keyed by
 # an exact tree — HEAD's — and that identity is only meaningful if the

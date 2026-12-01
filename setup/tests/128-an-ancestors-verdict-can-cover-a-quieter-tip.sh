@@ -21,7 +21,8 @@
 # non-first parent this walk never inspects, so a merge in that span bails
 # out to the exact-tip check instead of guessing — narrower than the general
 # case, on purpose (see setup/hooks/pre-push's own comment on
-# ancestor_verdict_covers).
+# ancestor_verdict_covers). The one merge it does take is the TRIGGER commit itself:
+# its own tree is what the verdict names (C05, C06, verdict-cache-replay fix 1).
 #
 # Run alone while working on this subject:
 #     bash setup/tests/128-an-ancestors-verdict-can-cover-a-quieter-tip.sh
@@ -144,4 +145,33 @@ r="$(run_push "$d" backup "$sha2")"
 case "$r" in
   exit=1*"no cached full-suite verdict"*) pass "C04: the shortcut still refuses when the trigger commit it finds has no cached verdict of its own" ;;
   *) fail "C04: a push was accepted despite the trigger commit itself never having a cached verdict: $r" ;;
+esac
+
+# ── C05/C06 (verdict-cache-replay fix 1): the commit that carries the verdict is a MERGE (setup/merge-task makes one), and a green full gate's
+# subject-deps-refresh then commits setup/suite-data/subject-deps.txt on top. That path matches no part of SUITE_TRIGGER_PATTERN, so the tip is as covered as a
+# brief on top (C01); the walk used to bail on the merge before asking whether the merge itself held the verdict, and the push owed a full run again. ──────
+merge_verified() { # <dir> → verifies a --no-ff merge of a bin/ change; leaves HEAD on the verified merge
+  local d="$1" gg='env -u GIT_DIR -u GIT_INDEX_FILE -u GIT_WORK_TREE git -c user.email=t@t -c user.name=t'
+  commit_file "$d" "bin/hw" "echo hw" "feat: base"
+  ( cd "$d" && $gg checkout -qb feat )
+  commit_file "$d" "bin/hw" "echo hw v2" "feat: bin/hw v2"
+  ( cd "$d" && $gg checkout -q main )
+  commit_file "$d" "other.txt" "main moved" "main: other"
+  ( cd "$d" && $gg merge -q --no-ff feat -m "merge: feat into main" )
+  run_verify "$d"
+}
+d="$(mk_repo)"; stub_suite "$d" 0; merge_verified "$d"
+commit_file "$d" "setup/suite-data/subject-deps.txt" "SUBJECT	x.sh	abc" "chore(subject-deps): re-measure 1 stale row(s) the batch gate found"
+r="$(run_push "$d" backup "$(cd "$d" && git rev-parse HEAD)")"
+case "$r" in
+  exit=0*"ancestor"*"covers it"*) pass "C05: a subject-deps.txt refresh on top of a VERIFIED MERGE is covered by the merge's verdict" ;;
+  *) fail "C05: the refresh commit on top of a verified merge was refused (old: the walk bailed on the merge): $r" ;;
+esac
+d="$(mk_repo)"; stub_suite "$d" 0; merge_verified "$d"
+commit_file "$d" "setup/suite-data/subject-deps.txt" "SUBJECT	x.sh	abc" "chore: deps"
+commit_file "$d" "bin/other" "echo other" "feat: a code path, never verified"
+r="$(run_push "$d" backup "$(cd "$d" && git rev-parse HEAD)")"
+case "$r" in
+  exit=1*"no cached full-suite verdict"*) pass "C06: a code path beside the subject-deps.txt refresh is not covered by the merge's verdict" ;;
+  *) fail "C06: a code path on top of a verified merge was waved through: $r" ;;
 esac

@@ -309,20 +309,22 @@ ancestor_verdict_covers() {
     if ! parents="$(git rev-list --parents -n 1 "$c" 2>/dev/null)"; then
       return 1
     fi
-    # "$c parent1 [parent2 ...]" — more than one token after $c is a merge.
-    set -- $parents
-    shift
-    if [ "$#" -gt 1 ]; then
-      return 1   # a merge is in the way; do not guess through it
-    fi
     local changed
     if ! changed="$(git diff-tree --no-commit-id --name-only -r -m --root "$c" 2>/dev/null)"; then
       return 1
     fi
+    # THE TRIGGER COMMIT MAY ITSELF BE A MERGE (setup/merge-task makes one; verdict-cache-replay fix 1): its own tree is what the verdict names, so everything it
+    # brought in is verified, and what came after it is the linear, non-triggering walk above (a subject-deps.txt refresh, a brief). Checked BEFORE the merge bail.
     if grep -qE "$SUITE_TRIGGER_PATTERN" <<<"$changed"; then
       trigger_tree="$(git rev-parse "$c^{tree}" 2>/dev/null || true)"
       [ -n "$trigger_tree" ] && full_verdict "$cache_dir/$trigger_tree" "$trigger_tree"
       return
+    fi
+    # "$c parent1 [parent2 ...]" — more than one token after $c is a merge.
+    set -- $parents
+    shift
+    if [ "$#" -gt 1 ]; then
+      return 1   # a merge that is not the trigger commit is in the way; do not guess through it
     fi
   done <<EOF
 $chain

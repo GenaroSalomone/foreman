@@ -60,7 +60,7 @@ case "$out" in *"pi --effort must be one of: off minimal"*) pass "an effort pi d
 
 # ── the free roster (projects.json pi_roster = free): the free pair, the roster named, and the testing-only warning ──
 table_mutant "$TMP/pi-free-roster.json" 't["pi_roster"] = "free"'
-# the free roster's pi needs OPENROUTER_API_KEY from `hw secret run`, which only the herdr-core route can put in front of it
+# the free roster's pi needs NVIDIA_API_KEY and OPENROUTER_API_KEY from `hw secret run`, which only the herdr-core route can put in front of it
 tout="$(HW_PROJECTS_JSON="$TMP/pi-free-roster.json" launch pi-freetui --brief "$(brief build)")"
 case "$tout" in *"a herdr TUI pane starts pi itself, so the key cannot reach it"*) pass "free roster: a herdr TUI pane is refused, the key cannot reach it" ;; *) fail "free roster not refused off the app: $tout" ;; esac
 # hw names pi by absolute path under the wrapper (the terminal's PATH may lack npm's directory): a pi on PATH is that path, none is refused
@@ -68,10 +68,10 @@ mkdir -p "$TMP/pibin"; printf '#!/bin/sh\n' > "$TMP/pibin/pi"; chmod +x "$TMP/pi
 nout="$(HC_TERMINAL_ID=t7 HOME="$TMP/nohome" PATH="/usr/bin:/bin:/usr/local/bin:$(dirname "$SOURCE"):$(dirname "$(command -v herdr)")" HW_PROJECTS_JSON="$TMP/pi-free-roster.json" launch pi-freenopi --brief "$(brief build)")"
 case "$nout" in *"neither on the PATH hw runs with nor at ~/.npm-global/bin/pi"*) pass "free roster: a pi hw cannot find is refused, naming pi" ;; *) fail "free roster with no pi not refused: $nout" ;; esac
 fout="$(HC_TERMINAL_ID=t7 PATH="$TMP/pibin:$PATH" HW_PROJECTS_JSON="$TMP/pi-free-roster.json" launch pi-freecheck --brief "$(brief build)")"
-case "$fout" in *"model=openrouter/nvidia/nemotron-3-ultra-550b-a55b:free "*) pass "free roster: a build defaults to nemotron-3-ultra" ;; *) fail "free roster build model: $fout" ;; esac
-case "$fout" in *"pi key       openrouter-api-key"*"hw secret run openrouter-api-key --as OPENROUTER_API_KEY -- $TMP/pibin/pi"*) pass "free roster: the dry run shows the key's resolver and pi's absolute path (the item, never a value)" ;; *) fail "no pi key line under free: $fout" ;; esac
+case "$fout" in *"model=nvidia/nvidia/nemotron-3-ultra-550b-a55b "*) pass "free roster: a build defaults to nemotron-3-ultra on NVIDIA" ;; *) fail "free roster build model: $fout" ;; esac
+case "$fout" in *"pi key       nvidia-api-key, openrouter-api-key"*"hw secret run nvidia-api-key --as NVIDIA_API_KEY --item openrouter-api-key --as OPENROUTER_API_KEY -- $TMP/pibin/pi"*) pass "free roster: the dry run shows the key's resolver and pi's absolute path (the item, never a value)" ;; *) fail "no pi key line under free: $fout" ;; esac
 case "$fout" in *"pi roster    free"*) pass "free roster: the dry run names the active roster" ;; *) fail "free roster not named: $fout" ;; esac
-case "$fout" in *"pi runs on OpenRouter's free models for testing only"*) pass "free roster: a real dispatch is warned that pi is for testing only" ;; *) fail "no testing-only warning under free: $fout" ;; esac
+case "$fout" in *"pi runs on free models for testing only"*) pass "free roster: a real dispatch is warned that pi is for testing only" ;; *) fail "no testing-only warning under free: $fout" ;; esac
 gout="$(HW_PROJECTS_JSON="$TMP/pi-go-roster.json" launch pi-gocheck --brief "$(brief build)")"
 case "$gout" in *"pi key  "*) fail "go roster printed a pi key line" ;; *) pass "go roster: no pi key line" ;; esac
 case "$gout" in *"for testing only"*) fail "go roster printed the testing-only warning: $gout" ;; *) pass "go roster: no testing-only warning" ;; esac

@@ -69,7 +69,7 @@ func (d *dsp) vdLane(proj, name string) string {
 		}
 		return "1"
 	case "artifacts":
-		return orDefault(field(v, "artifacts"), orDefault(field(v, "account"), "default")) // # MUTATION-ANCHOR: 844-B06
+		return orDefault(field(v, "artifacts"), "deny") // # MUTATION-ANCHOR: 844-B06
 	}
 	return ""
 }
@@ -106,7 +106,7 @@ func (d *dsp) projectModelFloor(proj string) string { return d.vdLane(proj, "mod
 
 // projectArtifacts is project_artifacts.
 func (d *dsp) projectArtifacts(proj string) string {
-	return orDefaultStr(d.vdLane(proj, "artifacts"), "default")
+	return orDefaultStr(d.vdLane(proj, "artifacts"), "deny")
 }
 
 // modelPinFor is _model_pin_for for this dispatch's lane: the id the lane pins for an alias, or "".

@@ -786,8 +786,8 @@ func (w *hsWorld) cmdStatus() int {
 	return 0
 }
 
-// sessionOrAuto: a live session, or ONE `secret-unlock --auto` try (the Keychain's master password, no prompt). `ensure`
-// and `check` share it, so no verb refuses a locked vault the Keychain could have opened.
+// sessionOrAuto: a live session, or ONE `secret-unlock --auto` try (the Keychain's master password, no prompt). `ensure`,
+// `check`, `run` and `put` share it, so no verb refuses a locked vault the Keychain could have opened.
 func (w *hsWorld) sessionOrAuto(bw string) bool {
 	if w.sessionLoad(bw) {
 		return true
@@ -806,16 +806,21 @@ func (w *hsWorld) cmdEnsure() int {
 	if w.sessionOrAuto(bw) {
 		return 0
 	}
+	w.note(w.stillLocked())
+	return 1
+}
+
+// stillLocked: why a vault the one auto try did not open stays shut (the machine's fault vs the password's), shared by
+// `ensure`, `run` and `put`.
+func (w *hsWorld) stillLocked() string {
 	why, ok := w.statusReason()
 	if !ok {
 		why = "no reason recorded"
 	}
 	if w.autoKind == "machine" {
-		w.note("the vault is not usable right now (" + why + "). Not the master password: retyping it will not help; the machine's fix is in the reason")
-		return 1
+		return "the vault is not usable right now (" + why + "). Not the master password: retyping it will not help; the machine's fix is in the reason"
 	}
-	w.note("the vault is still locked (" + why + "). A person, once: secret-unlock --setup")
-	return 1
+	return "the vault is still locked (" + why + "). A person, once: secret-unlock --setup"
 }
 
 // ── hw secret run ───────────────────────────────────────────────────────────
@@ -906,8 +911,8 @@ func (w *hsWorld) cmdRun(args []string) int {
 		}
 	}
 	bw := w.needBw()
-	if !w.sessionLoad(bw) { // # MUTATION-ANCHOR: 1009-G09
-		w.die("the vault is LOCKED or its session expired: the brainer unlocks it (secret-unlock); report this blocked")
+	if !w.sessionOrAuto(bw) { // # MUTATION-ANCHOR: 1009-G09
+		w.die(w.stillLocked() + "; report this blocked")
 	}
 	for _, spec := range specs {
 		res, rc := w.resolve(bw, spec)
@@ -1037,8 +1042,8 @@ func (w *hsWorld) cmdPut(args []string) int {
 		w.die("that looks like a command, not a secret: copy the secret itself. Nothing was stored")
 	}
 	bw := w.needBw()
-	if !w.sessionLoad(bw) {
-		w.die("the vault is LOCKED or its session expired: the brainer unlocks it (secret-unlock); report this blocked")
+	if !w.sessionOrAuto(bw) {
+		w.die(w.stillLocked() + "; report this blocked")
 	}
 	folder := w.folderID(bw)
 	if folder == "" {

@@ -765,7 +765,7 @@ name and `{task}` the task name.
 | `pi_subagent_models` | object | A pi executor's profile: `haiku`, `sonnet` and `opus` map a Claude agent's `model:` to `{model: a pi provider/id, thinking: a pi level}`, and an entry keyed by an agent's name outranks what its file says (`default` is not a key: `subagent_model` decides it, and `model: inherit` takes no thinking). Explore agents read cheap at off/low, build and review agents run strong at medium/high; the receipt's `pi_specialists` row names what each runs. | the pi roster's model tiers in `core/t6_pi.go` |
 | `pi_roster` | string | Which models a pi executor runs: `go` (opencode-go, paid; the lanes' `pi_subagent_models` apply) or `free` (the free models; pi for testing only, and the dry run warns so). Switching back is changing the word. | `go` |
 | `account` | string | The Claude Code account the lane's sessions run under: `default`, or `personal`, the second account. | `default` |
-| `artifacts` | string | Where executors may publish claude.ai artifacts: `deny`, `default` or `personal`. | the lane's `account` |
+| `artifacts` | string | Where executors may publish claude.ai artifacts: `deny`, `default` or `personal` (an account opts the lane in). | `deny` |
 | `requested_by` | string | `required` refuses a dispatch whose brief cites no request; `warn` says so and launches. | off |
 | `brief_note` | string | Text `hw` appends to the preamble of every executor prompt of this lane. How to use it: [HOW-TO.md](HOW-TO.md#give-every-executor-of-a-lane-one-rule). | none |
 | `qa_target` | boolean | `true`: when `hw` allocates the executor a web port, its prompt (and `hw next`) names `http://localhost:<port>` as the QA target. | off |

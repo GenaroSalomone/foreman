@@ -5,6 +5,7 @@ package main
 // _engram_proxy_bin/_mcp_bin/_mcp_claude_file, _engram_proxy_args, _artifacts_verdict, _artifacts_args.
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -169,11 +170,25 @@ func (d *dsp) engramProxyArgs() {
 
 const vdArtifactTools = "Artifact,ArtifactComments,ArtifactData"
 
+// vdDeadTools are the harness tools no executor called in proc-context-cost's 809 sessions (SendFeedback: 2 calls) and whose
+// schemas every executor pays for on its first turn. They ride the same --disallowedTools as the Artifact tools, on every
+// claude executor of every lane, on a fresh launch and on a revive.
+const vdDeadTools = "AskUserQuestion,SendFeedback,ReportFindings,ShareOnboardingGuide"
+
+// vdDisallowed is the --disallowedTools value of a claude executor: the dead tools always, the Artifact tools unless the lane
+// opted in. One source for a fresh launch and a revive.
+func vdDisallowed(denyArtifacts bool) string {
+	if denyArtifacts {
+		return vdArtifactTools + "," + vdDeadTools
+	}
+	return vdDeadTools
+}
+
 // vdArtifactsVerdict is _artifacts_verdict: `allow`, or the reason for deny.
 func (d *dsp) vdArtifactsVerdict(lane, account string) string {
 	want := d.projectArtifacts(lane)
 	if want == "deny" { // # MUTATION-ANCHOR: 844-B81
-		return "the lane declares artifacts: deny"
+		return "the lane has not opted in: artifacts is deny or absent (an account in projects.json opts in)"
 	}
 	if want != account { // # MUTATION-ANCHOR: 844-B82
 		return "the lane publishes only to '" + want + "', and this executor runs under '" + account + "'"
@@ -188,12 +203,35 @@ func (d *dsp) artifactsArgs() {
 		return
 	}
 	v := d.vdArtifactsVerdict(d.proj, d.account)
+	tools := vdDisallowed(v != "allow")
 	if v == "allow" {
-		d.artifactsLine = "publish to '" + d.account + "' only (the account this executor runs under is the lane's)"
+		d.artifactsLine = "publish to '" + d.account + "' only (the account this executor runs under is the lane's); --disallowedTools " + tools
+	} else {
+		d.artifactsLine = "DENIED — --disallowedTools " + tools + " (" + v + ")"
+	}
+	d.agentArgs += " --disallowedTools " + tools
+}
+
+// brainRulesExclude is the `--settings` that keeps the brainer rules out of an executor whose workdir is a checkout of
+// <brain>: that worktree's root CLAUDE.md IS brain/CLAUDE.md (rules for dispatching executors, 3k tokens), which
+// `brain/CLAUDE.md` itself says executors do not load. "" for any other lane, or a path that cannot travel as one word.
+func brainRulesExclude(lane *jval, workdir string) string {
+	if c := field(lane, "checkout"); c == nil || c.tostring() != "{brain}" || vdSpace(workdir) {
+		return ""
+	}
+	b, _ := json.Marshal(map[string][]string{"claudeMdExcludes": {workdir + "/CLAUDE.md"}})
+	return "--settings " + string(b)
+}
+
+// brainRulesArgs adds it to a fresh claude launch in a worktree (a workdir with no worktree holds no CLAUDE.md).
+func (d *dsp) brainRulesArgs() {
+	if d.agent != "claude" || !d.wantWT {
 		return
 	}
-	d.agentArgs += " --disallowedTools " + vdArtifactTools
-	d.artifactsLine = "DENIED — --disallowedTools " + vdArtifactTools + " (" + v + ")"
+	if w := brainRulesExclude(d.vdLaneObj(d.proj), d.intendedWorkdir()); w != "" {
+		d.agentArgs = vdJoinArg(d.agentArgs, w)
+		d.info("brainer rules left out of this worktree's context: " + w)
+	}
 }
 
 // sddRemoved is the one warning for the removed spec-driven flow (setup/decisions.md, 2026-11-16); each surface (flag, brief

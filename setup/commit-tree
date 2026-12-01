@@ -575,6 +575,8 @@ fi
 # least 20 s), the whole check under a wall allowance (150 s), and a subject that times out is KILLED and listed as NOT RUN (frozen/timeout), never
 # counted as red; after the first timeout the rest are not started (the machine is frozen or slow, and another try would only wait again).
 # Subjects run from a scratch directory, so one that writes into its cwd leaves nothing in the worktree.
+CT_SUBJECT_JOBS=4       # how many subjects run side by side (setup/test-hw's own pool is 2..6 workers: the suite is written to be run in parallel)  # MUTATION-ANCHOR: 1436-M02
+CT_NOTES_RE='(^|/)(decisions|ledger)[.]md$|(^|/)briefs/[^/]+[.]md$'  # the paths of a NOTES-ONLY commit: prose a brainer writes, no code
 CT_SUBJECT_MAX_S=20     # a subject budgeted above this is listed, never run here
 CT_SUBJECT_ALLOW_S=180  # budgeted seconds this check may spend in one commit
 CT_SUBJECT_FLOOR_S="${COMMIT_TREE_SUBJECT_FLOOR_S:-20}"  # the wall limit of one subject is its budget, never less than this
@@ -593,6 +595,37 @@ with open(out, "wb") as f:
             except OSError: pass
         p.wait()
         sys.exit(124)' "$@"
+}
+# ct_run_pool <jobs> <wall s> <scratch> <<< "<i>\t<subject file>\t<limit s>" lines → "<i>\t<ran|timeout|nostart_timeout|nostart_wall>\t<exit>" per line, in order.
+# The subjects run up to <jobs> side by side, each in its own session and cwd ($scratch/cwd.<i>) with its output in $scratch/out.<i>, each killed at its own limit.
+# After the first timeout nothing new is started (the machine is frozen or slow); after <wall> s nothing new is started either. Those already running finish by their own limits.
+ct_run_pool() {
+  python3 -I -c '
+import os, signal, subprocess, sys, time
+jobs, wall, scratch = int(sys.argv[1]), float(sys.argv[2]), sys.argv[3]
+queue = [l.rstrip("\n").split("\t") for l in sys.stdin if l.strip()]
+order = [q[0] for q in queue]
+t0, res, run, frozen = time.time(), {}, {}, False
+while queue or run:
+    while queue and len(run) < jobs:
+        i, subj, lim = queue.pop(0)
+        if frozen: res[i] = ("nostart_timeout", 0); continue
+        if time.time() - t0 >= wall: res[i] = ("nostart_wall", 0); continue
+        os.makedirs("%s/cwd.%s" % (scratch, i), exist_ok=True)
+        with open("%s/out.%s" % (scratch, i), "wb") as f:
+            p = subprocess.Popen(["nice", "-n", "10", "bash", subj], cwd="%s/cwd.%s" % (scratch, i), stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT, start_new_session=True)
+        run[i] = (p, time.time() + float(lim))
+    for i, (p, deadline) in list(run.items()):
+        rc = p.poll()
+        if rc is None and time.time() >= deadline:
+            for sig in (signal.SIGCONT, signal.SIGKILL):
+                try: os.killpg(p.pid, sig)
+                except OSError: pass
+            p.wait(); rc = 124; frozen = True; res[i] = ("timeout", 124); del run[i]
+        elif rc is not None:
+            res[i] = ("ran", rc); del run[i]
+    if run: time.sleep(0.05)
+for i in order: print("%s\t%s\t%s" % ((i,) + res[i]))' "$@"
 }
 # ct_base_verdict <test-hw --base output> <subject file> <the first `not ok` line of the new tree's run> → red | green | none | unmeasured:<why>
 # `red` only when the base's own output (test-hw prints its tail as `    base| <line>`) holds THAT line: a base that is red for another reason — a clean clone
@@ -615,7 +648,7 @@ ct_base_verdict() {
 }
 ct_subjects_check() {
   [ -f "$root/setup/gate-select" ] && [ -f "$root/setup/suite-data/test-budgets.json" ] && [ -f "$root/setup/hooks/suite-trigger-pattern.sh" ] || return 0
-  local changed trigger sel tch names bsubj n secs plan run=() runsecs=() later=() red=() hard=() spent=0 out rc first i limit scratch t0 timedout=0 ran=0 left why bv rec cost brc line base_out
+  local keep kept results spec limits st changed trigger sel tch names bsubj n secs plan run=() runsecs=() later=() red=() hard=() spent=0 out rc first i scratch t0 ran=0 left why bv rec cost brc line base_out
   changed="$(mktemp "${TMPDIR:-/tmp}/commit-tree-changed.XXXXXX")" || return 0
   printf '%s\n' "${paths[@]}" > "$changed"
   trigger="$(bash -c '. "$1" && printf %s "$SUITE_TRIGGER_PATTERN"' _ "$root/setup/hooks/suite-trigger-pattern.sh" 2>/dev/null)" || trigger=""
@@ -629,6 +662,15 @@ ct_subjects_check() {
   names="$( { printf '%s\n' "$sel" | awk '$1 == "subject" { print $2 }'
               printf '%s\n' "$tch" | awk '$1 == "touched" || $1 == "touched-skipped" { print $2 }'; } | sort -u)"
   rm -f "$changed"
+  # A NOTES-ONLY COMMIT (decisions.md, ledger.md, briefs/*.md: prose, no code) runs only the subjects that READ a live notes file, listed in
+  # setup/suite-data/notes-commit-rows.txt: the rest take the file as a fixture's input, so a change to the notes cannot turn them red (retro 2026-11-29:
+  # a decisions.md commit ran 19 subjects for ~98 s). A repo with no such list (a fixture) runs everything, as before. The batch gate runs them all.
+  if [ -n "$names" ] && [ -f "$root/setup/suite-data/notes-commit-rows.txt" ] && printf '%s\n' "${paths[@]}" | awk -v re="$CT_NOTES_RE" '$0 !~ re { bad = 1 } END { exit bad }'; then  # MUTATION-ANCHOR: 1436-M01
+    keep="$(grep -vE '^[[:space:]]*(#|$)' "$root/setup/suite-data/notes-commit-rows.txt" | awk '{ print $1 }' | paste -sd'|' -)"
+    kept="$(printf '%s\n' "$names" | grep -E "^($keep)-" || true)"
+    left="$(printf '%s\n' "$names" | grep -c . || true)"; left=$((left - $(printf '%s' "$kept" | grep -c . || true))); names="$kept"
+    [ "$left" -eq 0 ] || printf 'commit-tree: notes-only commit: %s touched subject(s) not run here (none reads a notes file; setup/suite-data/notes-commit-rows.txt names the ones that do; the batch gate runs them)\n' "$left" >&2
+  fi
   [ -n "$names" ] || return 0
   plan="$(printf '%s\n' "$names" | python3 -I -c '
 import json, sys
@@ -647,22 +689,33 @@ for n in sorted((l.strip() for l in sys.stdin if l.strip()), key=lambda n: (b.ge
   done <<< "$plan"
   scratch="$(mktemp -d "${TMPDIR:-/tmp}/commit-tree-subjects.XXXXXX")" || return 0
   t0="$(date +%s)"
+  # THE SUBJECTS RUN SIDE BY SIDE (up to CT_SUBJECT_JOBS), not one after the other: 19 subjects of a decisions.md commit took ~98 s serially, and a commit
+  # waits on them. Each keeps its own limit; a red one is asked ONCE more, alone, because the budgets were measured on an uncontended run and a subject
+  # that only failed for sharing the machine is not this commit's red.
+  spec=""; limits=()
   i=-1
   while [ $((i += 1)) -lt "${#run[@]}" ]; do
-    n="${run[$i]}"
-    if [ "$timedout" = 1 ]; then later+=("$n (${runsecs[$i]} s, not started: an earlier subject timed out, the machine is frozen or slow)"); continue; fi
-    if [ $(( $(date +%s) - t0 )) -ge "$CT_SUBJECT_WALL_S" ]; then later+=("$n (${runsecs[$i]} s, not started: this check's ${CT_SUBJECT_WALL_S} s wall allowance is spent)"); continue; fi
-    limit="$(awk -v s="${runsecs[$i]}" -v f="$CT_SUBJECT_FLOOR_S" 'BEGIN { printf "%d", (s + 0 > f + 0 ? s : f) + 0.999 }')"
-    out="$scratch/out.$i"; mkdir -p "$scratch/cwd.$i"
-    rc=0; ct_run_bounded "$limit" "$scratch/cwd.$i" "$root/setup/tests/$n" "$out" || rc=$?
+    limits+=("$(awk -v s="${runsecs[$i]}" -v f="$CT_SUBJECT_FLOOR_S" 'BEGIN { printf "%d", (s + 0 > f + 0 ? s : f) + 0.999 }')")
+    spec+="$i"$'\t'"$root/setup/tests/${run[$i]}"$'\t'"${limits[$i]}"$'\n'
+  done
+  results="$(printf '%s' "$spec" | ct_run_pool "$CT_SUBJECT_JOBS" "$CT_SUBJECT_WALL_S" "$scratch")" || results=""
+  while IFS=$'\t' read -r i st rc; do
+    [ -n "$i" ] || continue
+    n="${run[$i]}"; out="$scratch/out.$i"
+    case "$st" in
+      nostart_timeout) later+=("$n (${runsecs[$i]} s, not started: an earlier subject timed out, the machine is frozen or slow)"); continue ;;
+      nostart_wall) later+=("$n (${runsecs[$i]} s, not started: this check's ${CT_SUBJECT_WALL_S} s wall allowance is spent)"); continue ;;
+    esac
     ran=$((ran + 1))
     if [ "$rc" -eq 124 ]; then  # MUTATION-ANCHOR: 1354-M03
-      timedout=1; later+=("$n (${runsecs[$i]} s, FROZEN/TIMEOUT: killed after ${limit} s)"); ran=$((ran - 1))
+      later+=("$n (${runsecs[$i]} s, FROZEN/TIMEOUT: killed after ${limits[$i]} s)"); ran=$((ran - 1))
     elif [ "$rc" -ne 0 ]; then  # MUTATION-ANCHOR: 1354-M01
-      first="$(grep -m1 '^not ok' "$out")"
-      red+=("$n"$'\t'"$rc"$'\t'"${runsecs[$i]}"$'\t'"$first")
+      if [ $(( $(date +%s) - t0 )) -lt "$CT_SUBJECT_WALL_S" ]; then  # MUTATION-ANCHOR: 1436-M03
+        mkdir -p "$scratch/cwd.again.$i"; rc=0; ct_run_bounded "${limits[$i]}" "$scratch/cwd.again.$i" "$root/setup/tests/$n" "$out" || rc=$?
+      fi
+      [ "$rc" -eq 0 ] || red+=("$n"$'\t'"$rc"$'\t'"${runsecs[$i]}"$'\t'"$(grep -m1 '^not ok' "$out")")
     fi
-  done
+  done <<< "$results"
   # A RED SUBJECT IS THIS COMMIT'S ONLY IF IT IS GREEN ON THE BASE (retro batch-2026-11, item 2B: 11 runs ended --blocked with finished work uncommitted over a
   # subject already red on main). ONE `setup/test-hw --base $old <every red subject>` (a fresh clone of the parent this commit uses, `env -i`, run inside the same
   # wall) answers for all of them; ct_base_verdict reads each one. Red on the base ON THE SAME not-ok LINE is printed and allowed; green or absent there refuses

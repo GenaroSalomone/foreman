@@ -97,9 +97,10 @@ MAX_CHAIN = int(os.environ.get("HW_VERDICT_MAX_CHAIN", "3"))
 HEX40 = re.compile(r"^[0-9a-f]{40}$")
 GUARD_JOBS = ("test-deny-repo-writes.mjs", "test-deny-repo-writes-filesystem.mjs",
               "mutate-deny-repo-writes.sh")
-# Named by the brief, in case the runner's own text stops naming them.
-EXTRA_SHARED = ("setup/verify-for-push", "setup/verdict-incremental", "setup/release/cut",
-                "guards.json", "bin/hw-test*")
+# Named by the brief, in case the runner's own text stops naming them. NOT setup/release/cut: the runner
+# only mentions it in comments and one message, loads none of it, and subject-deps maps the subjects that
+# read it (2026-11-30: a cut-only change paid the whole suite).
+EXTRA_SHARED = ("setup/verify-for-push", "setup/verdict-incremental", "guards.json", "bin/hw-test*")
 
 
 def git(root, *args, check=True):

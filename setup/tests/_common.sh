@@ -497,6 +497,8 @@ export HW_TEST_TMPROOT="${HW_TEST_TMPROOT:-${XDG_CACHE_HOME:-$HOME/.cache}/hw-te
 export HW_TEST_PRUNE_DONE=1
 export HOME="$TMP/home"
 mkdir -p "$HOME"
+# A git identity of its own: CI's Linux runner has none to derive (empty gecos), so a subject that commits went red only there.
+printf '[user]\n\tname = hw-test\n\temail = hw-test@example.invalid\n' > "$HOME/.gitconfig"
 export XDG_CONFIG_HOME="$HOME/.config"
 unset XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME CLAUDE_CONFIG_DIR 2>/dev/null || true
 # AND NO BYTECODE CACHE UNDER IT. Apple's /usr/bin/python3 cannot write

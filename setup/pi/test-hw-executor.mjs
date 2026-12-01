@@ -642,6 +642,13 @@ if (mode === "guard") {
   ok(q(boom, "opencode-go/glm-5.3-flash", F) === null, "the fallback itself failing is not switched to itself");
   ok(q(boom, "opencode-go/deepseek-v4-pro", undefined) === null, "no fallback declared: no switch");
   ok(q(boom, "openai-codex/gpt-5.6-sol", F) === null, "an error of ANOTHER provider is not this plan's: no switch");
+  // the free roster's pair: NVIDIA primary, OpenRouter backup, separate keys — the one cross-provider fallback
+  const NV = "nvidia/nvidia/nemotron-3-ultra-550b-a55b", OR = "openrouter/nvidia/nemotron-3.5-super-vl:free";
+  ok(q(boom, NV, OR) === OR && q(boom, OR, NV) === NV, "NVIDIA and OpenRouter fall to each other on a model error (separate keys, both free)");
+  ok(q("fetch failed: ENOTFOUND integrate.api.nvidia.com", NV, OR) === OR, "NVIDIA unreachable falls to OpenRouter");
+  ok(q("401: invalid api key", NV, OR) === OR, "one provider's key refused is not the other's: the pair still falls over");
+  ok(q(quota, NV, OR) === null, "a spent quota is still not switched, across the pair too");
+  ok(q(boom, NV, F) === null && q(boom, "openai-codex/gpt-5.6-sol", OR) === null, "the pair is the only cross-provider switch: another provider on either side is refused");
   // The whole path through the handlers: a message_end error, then the boundary.
   const dir = `${process.env.HW_WORKDIR}/.hw/${process.env.HW_RUN}`;
   const { readFileSync } = await import("node:fs");

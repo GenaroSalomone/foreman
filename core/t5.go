@@ -220,6 +220,7 @@ func (d *dsp) run(argv []string) {
 	if d.c.t.get(d.proj, "repoless") == "1" {
 		d.wantWT, d.wtSrc = false, "n/a (repo-less lane)"
 	}
+	d.brainRulesArgs()
 
 	d.dispatchRoute = "fresh"
 	if d.reusePane != "" {

@@ -111,11 +111,11 @@ func (a *app) reviveOnHC(st *reviveRunState, sid, vendor, cmdArgs string, envSho
 	args = append(args, envShown...)
 	args = append(args, hcPathWord(a.reviveBinDir(), a.getenv("PATH")))
 	exe := vendorExe(vendor)
-	if item := a.c.t.piKeyItem(vendor); item != "" { // the wrapper looks pi up on the terminal's PATH: hand it the path hw found
+	if keys := a.c.t.piKeyItems(vendor); keys != nil { // the wrapper looks pi up on the terminal's PATH: hand it the path hw found
 		if exe = piExe(a.getenv("PATH"), a.getenv("HOME")); exe == "" {
 			a.reviveDie(piExeMissing)
 		}
-		args = append(args, piKeyWords(item)...)
+		args = append(args, piKeyWords(keys)...)
 	}
 	args = append(args, exe)
 	if st.explorerArm { // an hc terminal has no shell to type the launch function into: the JSON is a word of the argv

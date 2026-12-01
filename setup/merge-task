@@ -13,6 +13,14 @@
 # `--advance <old> <new>` skips the merge: <new> must descend from <old> and <old> must still be what <b> holds, and everything
 # after that (the guarding, the measuring, the exits) is THE SAME CODE (hw train push keeps no measure or rollback of its own).
 #
+# MAIN STAYS GREEN. A merge computed here (not --advance: hw train push has already run the full verify-for-push on the tree it advances to)
+# is refused unless the merge TREE has a green verdict: the cached one (<git-common-dir>/hw-push-verified/<tree>, the file verify-for-push
+# writes), else setup/verify-for-push run in a detached worktree of the merge commit through setup/heavy (INCREMENTAL off the last full
+# record, minutes), whose red prints its `not ok` lines and moves nothing. It is skipped, saying so, when main has no setup/verify-for-push
+# (a scratch repo), when the merge changes no path, or when every path it changes is lane documentation the suite does not read
+# (docs_only_diff_covers, the rule pre-push and `hw done` share). No flag skips it. Measured: red full gates re-run whole were 20.3 h of
+# 29.2 h of gate time in 14 days (the 2026-11-29 retro).
+#
 # IT IS NOT ATOMIC, AND NO VERSION CAN BE: git writes the index and the worktree FIRST and the ref AFTER, so a ref lock, a signal
 # or a write failure in between leaves the checkout on the merge while main has not moved. The exit status is therefore never
 # derived from which step failed: after the attempt the script MEASURES the end state (where main is, what HEAD is, and whether the
@@ -30,7 +38,7 @@
 # merge modifies (git would put the file back without a word).
 #
 # Exit: 0 merged (the merge SHA on stdout; written/removed, and any deletion git could not apply, on stderr);
-#       1 refused, and measured: nothing was written and main is not the merge;
+#       1 refused, and measured: nothing was written and main is not the merge (a merge tree that is not green is this);
 #       2 usage;
 #       3 NOT CONSISTENT: the measured state and the command that reconciles it are printed (docs/internal-limitations.md, L35).
 # With --advance the success line on stdout is <new> and the stderr report says «advanced», not «merged».
@@ -127,6 +135,7 @@ mt_report_merged() {
   done <<< "$removed"
   gone_done="$(printf '%s' "$gone_done")"  # what is really gone: the report counts and lists only that
   report="$(
+    [ -z "$gate_note" ] || printf '%s\n' "$gate_note"
     printf 'merge-task: %s: %s written, %s removed\n' "$done_line" "$(mt_count "$written")" "$(mt_count "$gone_done")"
     if [ -n "$written" ]; then printf '%s\n' "$written" | sed 's/^/  wrote   /'; fi
     if [ -n "$gone_done" ]; then printf '%s\n' "$gone_done" | sed 's/^/  removed /'; fi
@@ -283,6 +292,56 @@ else
   new="$(git commit-tree "$tree" -p "$old" -p "$tip" -m "$msg")" || mt_refuse "git commit-tree failed. Nothing was changed."
   done_line="merged $branch into $base as $new"
 fi
+# ── main stays green: the merge tree must have a green verdict before main moves ──────────────────────────────────
+# gate_note: what the gate decided, printed with the final report (a stderr write before it would break the unwritable-stderr guarantee, G06)
+gate_note=""
+# mt_verdict_secs <tree> — the wall seconds of <tree>'s cached FULL verdict (verify-for-push's own file and its own acceptance: the tree, gate=full, a
+# TRACKED-only headline, Go implementation); fails when there is none
+mt_verdict_secs() {
+  local f
+  f="$(git rev-parse --git-common-dir)/hw-push-verified/$1"
+  grep -qxF "tree=$1" "$f" 2>/dev/null && grep -qxF "gate=full" "$f" && grep -q '^headline=[0-9][0-9]* tests passed  (TRACKED only' "$f" \
+    && { ! grep -q '^impl=' "$f" || grep -qxF impl=go "$f"; } || return 1
+  sed -n 's/^elapsed_seconds=//p' "$f" | head -n 1
+}
+mt_gate() {
+  local secs docs wt log rc started run nok err_ok
+  # the verifier is main's own: a repo that has none (a scratch one) has no suite to ask
+  git cat-file -e "$old:setup/verify-for-push" 2>/dev/null || { gate_note="merge-task: no setup/verify-for-push in $base: nothing to verify"; return 0; }
+  [ -n "$touched" ] || { gate_note="merge-task: the merge changes no path: nothing to verify"; return 0; }
+  if [ -f "$mt_here/hooks/suite-trigger-pattern.sh" ]; then
+    # shellcheck disable=SC1091
+    . "$mt_here/hooks/suite-trigger-pattern.sh"
+    docs_only_init "$root"
+    if docs="$(docs_only_diff_covers "$old" "$tree")"; then
+      gate_note="merge-task: only lane documentation the suite does not read changes ($docs): not verified"; return 0
+    fi
+  fi
+  if secs="$(mt_verdict_secs "$tree")"; then
+    gate_note="merge-task: tree $tree already has a green full verdict (${secs}s when measured): nothing to run"; return 0
+  fi
+  git cat-file -e "$new:setup/verify-for-push" 2>/dev/null || mt_refuse "the merge removes setup/verify-for-push, so it cannot be verified. Nothing was changed."
+  wt="$(mktemp -d "${TMPDIR:-/tmp}/merge-task-verify.XXXXXX")" && log="$(mktemp "${TMPDIR:-/tmp}/merge-task-verify-log.XXXXXX")" || mt_refuse "cannot make a scratch directory for the verification. Nothing was changed."
+  git worktree add -q --detach "$wt" "$new" || { rm -rf "$wt" "$log"; mt_refuse "cannot check the merge out in a detached worktree to verify it. Nothing was changed."; }
+  # the progress goes to stderr only when stderr takes a write (probed in a subshell: bash 3.2 keeps a failed `>&2` write in its own buffer and
+  # flushes it into the NEXT command substitution, so one progress line on an unwritable stderr turned a merge that moved main into exit 3)
+  err_ok=0; ( printf '\r' >&2 ) >/dev/null && err_ok=1
+  [ "$err_ok" = 0 ] || printf 'merge-task: tree %s has no green verdict: setup/verify-for-push on %s (incremental off the last full record when it can)\n' "$tree" "$new" >&2
+  started="$(date +%s)"
+  # a merge already inside a heavy slot (HW_HEAVY_RUNNING) does not queue behind itself
+  run=(bash setup/verify-for-push)
+  if [ "${HW_HEAVY_RUNNING:-}" != 1 ] && [ -x "$mt_here/heavy" ]; then run=("$mt_here/heavy" --tag setup-merge-task -- "${run[@]}"); fi
+  if [ "$err_ok" = 1 ]; then (cd -- "$wt" && "${run[@]}") 2>&1 | tee "$log" >&2; rc="${PIPESTATUS[0]}"; else (cd -- "$wt" && "${run[@]}") >"$log" 2>&1; rc=$?; fi
+  git worktree remove --force "$wt" >/dev/null 2>&1 || rm -rf "$wt"
+  nok="$(grep -E '^not ok|FAILED' "$log" | head -n 40)"; rm -f "$log"
+  if [ "$rc" -ne 0 ]; then
+    mt_refuse "the merge tree $tree is RED (verify-for-push exit $rc after $(( $(date +%s) - started ))s), so $base does not move. Nothing was changed.
+$nok"
+  fi
+  gate_note="merge-task: tree $tree verified green in $(( $(date +%s) - started ))s"
+}
+[ -n "$adv_old" ] || mt_gate
+
 pre_old="$(mt_differ "$old")"  # MUTATION-ANCHOR: 1383-M25
 pre_untracked="$(mt_untracked)"
 trap mt_on_signal INT TERM HUP  # MUTATION-ANCHOR: 1383-M12

@@ -384,7 +384,7 @@ func jsonLaneEnv(brain string, out, errw io.Writer, getenv func(string) string) 
 			{"review_default", joinStrs(field(v, "review_default"), ",")}, {"review_post", str(v, "review_post", "none")},
 			{"ui_paths", joinStrs(field(v, "ui_paths"), ",")},
 			{"account", str(v, "account", "default")},
-			{"artifacts", orDefault(field(v, "artifacts"), str(v, "account", "default"))},
+			{"artifacts", str(v, "artifacts", "deny")},
 			{"repoless", flag(v, "repoless")}, {"product_repo", flag(v, "product_repo")},
 			{"checkout", path(v, "checkout")}, {"checkout_var", str(v, "checkout_var", "")},
 			{"base", str(v, "base", "")}, {"base_ref_prefix", str(v, "base_ref_prefix", "origin/")},

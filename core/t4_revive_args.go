@@ -297,10 +297,16 @@ func (a *app) reviveFrameworkArgs(st *reviveRunState, vendor, cmdArgs, rundir st
 			}
 		}
 		_, want, _ := a.reviveLaneFields(st.proj)
+		tools := vdDisallowed(false)
 		if want == "deny" || want != acct { // # MUTATION-ANCHOR: 863-G13
-			if !reviveHasWord(args, "--disallowedTools Artifact,ArtifactComments,ArtifactData") {
-				args += " --disallowedTools Artifact,ArtifactComments,ArtifactData"
-			}
+			tools = vdDisallowed(true)
+		}
+		if !reviveHasWord(args, "--disallowedTools") {
+			args += " --disallowedTools " + tools
+		}
+		// and the brainer rules a setup worktree's root CLAUDE.md would load
+		if w := brainRulesExclude(a.reviveLaneObj(st.proj), st.cwd); w != "" && !reviveHasWord(args, "--settings") {
+			args += " " + w
 		}
 		// And its cheap explorer: policy too, the recorded `--resume` never carried it. It goes to the revived run's own
 		// directory by file and function (reviveAgentStart), not by argument; a recorded line that already carries --agents
@@ -331,22 +337,30 @@ func (a *app) reviveEnvValue(rundir, key string) string {
 	return ""
 }
 
-// reviveLaneFields reads the three fields of a lane the lane table of hw-core does not keep, from the table the
-// way lane_config_load emits them: `space` (tostring), `artifacts` (artifacts // account // "default") and
-// `brain_guard` (off only when the table says false).
-func (a *app) reviveLaneFields(proj string) (space, artifacts string, guard bool) {
-	guard = true
+// reviveLaneObj is the lane's object in the table file, nil when the file or the lane is missing.
+func (a *app) reviveLaneObj(proj string) *jval {
 	data, err := os.ReadFile(a.c.t.file)
 	if err != nil {
-		return
+		return nil
 	}
 	vals, _ := parseStream(data)
 	if len(vals) == 0 {
+		return nil
+	}
+	return field(field(vals[0], "lanes"), proj)
+}
+
+// reviveLaneFields reads the three fields of a lane the lane table of hw-core does not keep, from the table the
+// way lane_config_load emits them: `space` (tostring), `artifacts` (artifacts // "deny") and
+// `brain_guard` (off only when the table says false).
+func (a *app) reviveLaneFields(proj string) (space, artifacts string, guard bool) {
+	guard = true
+	v := a.reviveLaneObj(proj)
+	if v == nil {
 		return
 	}
-	v := field(field(vals[0], "lanes"), proj)
 	space = orDefault(field(v, "space"), "")
-	artifacts = orDefault(field(v, "artifacts"), orDefault(field(v, "account"), "default"))
+	artifacts = orDefault(field(v, "artifacts"), "deny")
 	if g := field(v, "brain_guard"); g != nil && g.kind == vBool && !g.b {
 		guard = false
 	}

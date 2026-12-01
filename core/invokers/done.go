@@ -2,6 +2,7 @@ package invokers
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"io/fs"
 	"os"
@@ -195,79 +196,89 @@ loop:
 
 	// What --check prints when every gate accepted: one line per gate it actually ran, so the rehearsal says what it proved.
 	var preflight []string
+	// Every gate below is judged before any refusal is returned: an executor that fixes one and re-runs to meet the next
+	// spent a call (and a turn) per gate (retro 2026-11-30: 12 refusals in 7 runs, 4 in 3 minutes). One refusal lists them all.
+	var refusals []error
+	refuse := func(err error) {
+		if err != nil {
+			refusals = append(refusals, err)
+		}
+	}
 	if n := utf8.RuneCountInString(summary); n > doneMaxChars {
-		return die("summary is %d chars, limit is %d. This is a pointer, not the report — mem_save the report and name its id here.", n, doneMaxChars)
+		refuse(die("summary is %d chars, limit is %d. This is a pointer, not the report — mem_save the report and name its id here.", n, doneMaxChars))
 	} else {
 		preflight = append(preflight, sprintf("summary: %d characters, limit %d", n, doneMaxChars))
 	}
 	if strings.Contains(summary, "```") {
-		return die("no code fences. The findings belong in engram, not in this message.")
+		refuse(die("no code fences. The findings belong in engram, not in this message."))
 	}
 
 	receipt := c.runDir() + "/receipt.jsonl"
-	if err := c.draftPRGate(receipt, status, project, workdir, &preflight); err != nil { // C4: a build owing the review closes with a draft PR
-		return err
-	}
+	refuse(c.draftPRGate(receipt, status, project, workdir, &preflight)) // C4: a build owing the review closes with a draft PR
 	// -- a completion names an observation that exists, under this lane
 	if status == "done" {
-		if sess := receiptValue(receipt, "engram_session"); strings.HasPrefix(sess, "hw-") {
-			label := c.get("ENGRAM_PROJECT")
-			if label == "" {
-				label = c.laneEngram(c.get("HW_PROJECT"))
-			}
-			if label == "" {
-				label = project
-			}
-			var ids []string
-			seen := map[string]bool{}
-			for _, m := range engramIDRe.FindAllString(summary, -1) {
-				id := m[1:]
-				if !seen[id] {
-					seen[id] = true
-					ids = append(ids, id)
+		refuse(func() error {
+			if sess := receiptValue(receipt, "engram_session"); strings.HasPrefix(sess, "hw-") {
+				label := c.get("ENGRAM_PROJECT")
+				if label == "" {
+					label = c.laneEngram(c.get("HW_PROJECT"))
 				}
-			}
-			if len(ids) == 0 {
-				return die("the summary names no engram observation. Name each one as #<id> (the id mem_save returned, saved with project: %s and session_id: %s). If every save was refused, that is a blocker: report it with --blocked and quote the refusal. NOTHING was sent or marked.", label, sess)
-			}
-			url := c.engramServeURL()
-			verdict, vrc := c.engramVerdict(url)
-			if vrc != 0 {
-				return die("cannot verify the observations you named: %s. A report whose engram ids cannot be checked is not accepted as done — report it with --blocked, naming this line. NOTHING was sent or marked.", verdict)
-			}
-			ok := false
-			seenNote := ""
-			for _, id := range ids {
-				proj := c.engramObservationProject(id, url)
-				if proj == label {
-					ok = true
-					break
+				if label == "" {
+					label = project
 				}
-				if proj == "" {
-					proj = "missing"
+				var ids []string
+				seen := map[string]bool{}
+				for _, m := range engramIDRe.FindAllString(summary, -1) {
+					id := m[1:]
+					if !seen[id] {
+						seen[id] = true
+						ids = append(ids, id)
+					}
 				}
-				seenNote += " #" + id + "=" + proj
+				if len(ids) == 0 {
+					return die("the summary names no engram observation. Name each one as #<id> (the id mem_save returned, saved with project: %s and session_id: %s). If every save was refused, that is a blocker: report it with --blocked and quote the refusal. NOTHING was sent or marked.", label, sess)
+				}
+				url := c.engramServeURL()
+				verdict, vrc := c.engramVerdict(url)
+				if vrc != 0 {
+					return die("cannot verify the observations you named: %s. A report whose engram ids cannot be checked is not accepted as done — report it with --blocked, naming this line. NOTHING was sent or marked.", verdict)
+				}
+				ok := false
+				seenNote := ""
+				for _, id := range ids {
+					proj := c.engramObservationProject(id, url)
+					if proj == label {
+						ok = true
+						break
+					}
+					if proj == "" {
+						proj = "missing"
+					}
+					seenNote += " #" + id + "=" + proj
+				}
+				if !ok {
+					return die("none of the observations you named exists under project %s:%s. A save that landed elsewhere (manual-save-*, another project) is not this lane's report. Save again with project: %s and session_id: %s, name the returned id as #<id>, and re-run. NOTHING was sent or marked.", label, seenNote, label, sess)
+				}
+				shown := ""
+				for _, id := range ids {
+					shown += " #" + id
+				}
+				preflight = append(preflight, sprintf("engram:%s exists under project %s", shown, label))
+			} else {
+				preflight = append(preflight, "engram: this run has no hw- session, so no observation id is owed")
 			}
-			if !ok {
-				return die("none of the observations you named exists under project %s:%s. A save that landed elsewhere (manual-save-*, another project) is not this lane's report. Save again with project: %s and session_id: %s, name the returned id as #<id>, and re-run. NOTHING was sent or marked.", label, seenNote, label, sess)
-			}
-			shown := ""
-			for _, id := range ids {
-				shown += " #" + id
-			}
-			preflight = append(preflight, sprintf("engram:%s exists under project %s", shown, label))
-		} else {
-			preflight = append(preflight, "engram: this run has no hw- session, so no observation id is owed")
-		}
+			return nil
+		}())
 	}
 
 	// -- a task whose brief declared a boundary closes on an approved design
 	if status == "done" {
 		if boundary := receiptValue(receipt, "design_boundary_t"+c.taskSeq()); boundary != "" {
 			if err := DesignGate(artifacts, boundary); err != nil {
-				return err
+				refuse(err)
+			} else {
+				preflight = append(preflight, "design: judged APPROVED for boundary "+boundary)
 			}
-			preflight = append(preflight, "design: judged APPROVED for boundary "+boundary)
 		}
 	}
 	reviewOf := receiptValue(receipt, "review_of_t"+c.taskSeq()) // an independent reviewer: <lane>:<task>@<sha>
@@ -276,11 +287,11 @@ loop:
 	if status == "done" { // 818-M05
 		if ck := receiptValue(receipt, "checks_required_t"+c.taskSeq()); ck != "" && reviewOf == "" { // 818-M04; a reviewer owes no rows, whatever an older receipt of it says
 			n, err := ChecksGate(artifacts)
-			if err != nil {
-				return err
+			refuse(err)
+			if err == nil {
+				checksNote = n
+				preflight = append(preflight, "checks.md: "+strings.TrimPrefix(strings.TrimSpace(n), "checks.md:")+" (it has rows, every verdict is pass, fail or unresolved, and none is fail: a fail row closes --blocked, not done)")
 			}
-			checksNote = n
-			preflight = append(preflight, "checks.md: "+strings.TrimPrefix(strings.TrimSpace(n), "checks.md:")+" (it has rows, every verdict is pass, fail or unresolved, and none is fail: a fail row closes --blocked, not done)")
 		} else {
 			preflight = append(preflight, "checks.md: not owed by this task's brief")
 		}
@@ -289,18 +300,18 @@ loop:
 	// -- an independent review closes on a review.md bound to the SHA it judged, and on its function table
 	if status == "done" && reviewOf != "" {
 		note, err := c.ReviewerGate(reviewOf, artifacts, workdir)
-		if err != nil {
-			return err
+		refuse(err)
+		if err == nil {
+			checksNote += "\n" + note
+			preflight = append(preflight, note)
 		}
-		checksNote += "\n" + note
-		preflight = append(preflight, note)
 		if receiptValue(receipt, "review_jd_t"+c.taskSeq()) != "" { // it ran Judgment Day: its counters are owed
 			jd, err := ReviewerJDLine(artifacts)
-			if err != nil {
-				return err
+			refuse(err)
+			if err == nil {
+				checksNote += "\n" + jd
+				preflight = append(preflight, jd)
 			}
-			checksNote += "\n" + jd
-			preflight = append(preflight, jd)
 		}
 	}
 
@@ -308,10 +319,10 @@ loop:
 	if status == "done" {
 		if raw := receiptValue(receipt, "release_t"+c.taskSeq()); raw != "" {
 			note, err := c.ReleaseGate(raw, artifacts)
-			if err != nil {
-				return err
+			refuse(err)
+			if err == nil {
+				preflight = append(preflight, note)
 			}
-			preflight = append(preflight, note)
 		}
 	}
 
@@ -319,25 +330,22 @@ loop:
 	if status == "done" {
 		if skills := receiptValue(receipt, "plugin_review_t"+c.taskSeq()); skills != "" { // # MUTATION-ANCHOR: 1150-G04
 			key := "plugin_review_t" + c.taskSeq()
-			if err := PluginSkipGate(skills, summary, c.pluginVendored(receipt)); err != nil { // # MUTATION-ANCHOR: 1150-G19
-				return err
-			}
+			refused := len(refusals)
+			refuse(PluginSkipGate(skills, summary, c.pluginVendored(receipt))) // # MUTATION-ANCHOR: 1150-G19
 			proof, why := c.ReadTranscriptProof(receipt, receiptAt(receipt, key))
 			note, err := PluginReviewGate(skills, summary, proof, why)
-			if err != nil {
-				return err
-			}
+			refuse(err)
 			checksNote += note
 			if reviewOf == "" { // a reviewer's pieces are proved by its transcript alone: it leaves no checks.md row per piece
-				if err := PluginEvidenceGate(skills, summary, artifacts); err != nil {
-					return err
+				refuse(PluginEvidenceGate(skills, summary, artifacts))
+			}
+			if len(refusals) == refused {
+				unverified := ""
+				if proof == nil {
+					unverified = " (unverified: no transcript reachable, so the report must name each skill)"
 				}
+				preflight = append(preflight, "plugin review: "+skills+" proved"+unverified)
 			}
-			unverified := ""
-			if proof == nil {
-				unverified = " (unverified: no transcript reachable, so the report must name each skill)"
-			}
-			preflight = append(preflight, "plugin review: "+skills+" proved"+unverified)
 		} else {
 			preflight = append(preflight, "plugin review: none owed by this task's closing")
 		}
@@ -349,14 +357,10 @@ loop:
 			key := "jd_agents_t" + c.taskSeq()
 			proof, why := c.ReadTranscriptProof(receipt, receiptAt(receipt, key))
 			note, err := JudgmentDayGate(judges, summary, proof, why)
-			if err != nil {
-				return err
-			}
+			refuse(err)
 			checksNote += note
 			pnote, perr := JudgmentDayProtocolGate(proof, summary) // the budget and the frozen ledger, off the same transcript
-			if perr != nil {
-				return perr
-			}
+			refuse(perr)
 			if strings.Contains(pnote, "accepted because") { // a breach let through by an ESCALATED report is said in the report itself
 				checksNote += pnote
 			} else if pnote != "" { // only a rehearsal (--check) prints it: a close that read nothing to hold is not a different close
@@ -367,6 +371,10 @@ loop:
 				checksNote += "\njudgment day: WARNING — " + w
 			}
 		}
+	}
+
+	if err := joinRefusals(refusals); err != nil {
+		return err
 	}
 
 	// -- an isolated herdr instance this run started and left alive: a warning, never a refusal (herdr-app-isolated)
@@ -744,4 +752,26 @@ func (c *Ctx) tellBrainerHeld(stateDir, project, task, herdrPane string) {
 		return
 	}
 	os.WriteFile(marker, nil, 0o666)
+}
+
+// joinRefusals is the one refusal for every gate that refused: nil for none, the gate's own error for one (its text, its code),
+// and for several a numbered list under the code of the first.
+func joinRefusals(refusals []error) error {
+	switch len(refusals) {
+	case 0:
+		return nil
+	case 1:
+		return refusals[0]
+	}
+	code := 1
+	var d *Die
+	if errors.As(refusals[0], &d) {
+		code = d.Code
+	}
+	var b strings.Builder
+	b.WriteString(sprintf("%d gates refused this call; fix them all, then run it again:", len(refusals)))
+	for i, err := range refusals {
+		b.WriteString(sprintf("\n  %d. %s", i+1, err.Error()))
+	}
+	return &Die{Msg: b.String(), Code: code}
 }

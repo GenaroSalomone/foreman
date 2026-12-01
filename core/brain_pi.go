@@ -72,7 +72,7 @@ func (b *brainRun) piBrainerArgs() ([]string, int) {
 		b.errf("brain: pi is neither on PATH nor at ~/.npm-global/bin/pi. Install it (npm -g). Nothing was started.\n")
 		return nil, 1
 	}
-	b.piProgram = append(piKeyWords(b.tab.piKeyItem("pi")), exe)
+	b.piProgram = append(piKeyWords(b.tab.piKeyItems("pi")), exe)
 	args := []string{"--", "-ne", "-na", "-e", "builtin:mcp", "-e", "builtin:codemode", "-e", "builtin:tool-search"}
 	if ext := b.piAgentDir() + "/extensions/herdr-agent-state.ts"; brFileExists(ext) {
 		args = append(args, "-e", ext)
