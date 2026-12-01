@@ -71,7 +71,7 @@ import sys
 SUBJECT = re.compile(r"^setup/tests/[0-9][0-9]*-[^/]*\.sh$")
 # The runner and everything it loads: a change here can move any verdict.
 RUNNER = re.compile(
-    r"^setup/(test-hw|test-hw-snapshot\.py|fast-gate-budget\.sh|suite-data/test-budgets\.json"
+    r"^setup/(test-hw|test-hw-snapshot\.py|fast-gate-budget\.sh"
     r"|mutation/mutation-coverage|gate-select|suite-data/retired-subjects\.txt|go-test-core\.sh)$|^setup/tests/")
 GUARD = re.compile(
     r"^setup/guards/|^([^/]+/)?\.claude/hooks/deny-repo-writes\.py$")
@@ -86,7 +86,9 @@ COMMENT = re.compile(r"^\s*(#(?!!)|//).*$", re.M)
 # mutant "names" it through the helper body, and an edit to one row selected 12 slow subjects (2285 s, no red of the branch's,
 # retro-fixes-1111b). 540 judges the table (each id once in its file, each marker registered, each id used); a subject answers for a
 # table only when its OWN text spells it, never through a helper.
-TABLES = ("setup/mutation/mutation-anchors.tsv",)
+# setup/suite-data/test-budgets.json is one too: the runner reads it for timings, not for verdicts, and a new subject's row alone is not
+# a reason to run the whole gate (the subjects that spell it answer; `all` on every new-test diff sent each one to exit 75).
+TABLES = ("setup/mutation/mutation-anchors.tsv", "setup/suite-data/test-budgets.json")
 
 
 def own_names(root, pool, path):

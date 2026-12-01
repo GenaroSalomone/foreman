@@ -241,10 +241,10 @@ func (d *doneRun) reviewVerdictCheck(g *mergeGate, proj, task, main, head, base,
 	return deny(verdict, reviewShort(sha), "the latest review.md is "+art+"/review.md")
 }
 
-// reviewCarry is an approval at sha, which is not the head. It carries (true) when sha is an ancestor of the head and the delta since,
-// measured as `hw review` measures it, has 0 code-only lines. When the delta has code it fills g with the refusal and names the delta's
-// command, and --accept-review is not an exit (noAccept): the code in it is the code no reviewer read. false with no words is every
-// other case (a rebased head, a delta that cannot be measured): the ordinary denial, and its exits.
+// reviewCarry is an approval at sha, which is not the head. It carries (true) when the delta since sha, measured by tree as `hw review`
+// measures it (a head rebased onto a moved base included: T is sha with the base merged in), has 0 code-only lines. When the delta has
+// code it fills g with the refusal and names the delta's command, and --accept-review is not an exit (noAccept): the code in it is the
+// code no reviewer read. false with no words is every other case (a delta that cannot be measured): the ordinary denial, and its exits.
 func (d *doneRun) reviewCarry(g *mergeGate, proj, task, rtask, main, head, base, sha, measured string) bool {
 	a := d.app
 	out, ok := gitRun(main, nil, "rev-parse", "--verify", "--quiet", sha+"^{commit}")

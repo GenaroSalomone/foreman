@@ -31,7 +31,8 @@ Two things differ from the readers above:
 
 - **`HW_CORE_READONLY=1` and `HW_CORE_PLAN=<file>` record instead of writing.** Every write goes through `fsx` (`t3.go`),
   which records it (path, bytes, mode) instead of doing it. This was the shim's `shadow` mode, retired in 0.6.0 (`bin/hw`
-  no longer drives it); the recorder stays for the lane tests (`t3_test.go`, `readonly_test.go`).
+  no longer drives it); the recorder stays for the lane tests (`t3_test.go`, `readonly_test.go`). `reap` does not go through
+  `fsx`: its dry run still writes the `.hw-reap-<lane>` cache and the ledger of the databases a worktree's runs recorded.
 - **Some of what the bash does stays an exec.** `holdfacts` (the validity of an `ask-invoker` hold), `cockpit-state` and
   `channel-send` are Python/bash helpers on `HW_CORE_BIN_DIR`; hw-core runs them as bash did and does not port them.
   The herdr metadata publish, the engram session renewal and the pane witness are native.

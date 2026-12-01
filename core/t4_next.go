@@ -147,9 +147,7 @@ loop:
 
 	a.nextRoundGate(s.brief, s.rundir)
 	s.reopenedMarker = nextReopenedMarker(s.rundir)
-	if isFile(s.reopenedMarker) && isFile(nextDoneMarker(s.rundir)) {
-		s.reopened = true
-	}
+	s.reopened = isFile(s.reopenedMarker) // hw revive takes the done marker away with the reopen, so the marker alone says it
 
 	s.wtdir = nextDirname(nextDirname(s.rundir))
 	if !isDir(s.wtdir) {
@@ -196,7 +194,7 @@ loop:
 	s.marker = nextDoneMarker(s.rundir)
 
 	// An unreported task is not a finished one (_report_evidence: the marker, or the pane's done tokens).
-	if !isFile(s.marker) && !s.force { // # MUTATION-ANCHOR: 862-G07
+	if !isFile(s.marker) && !s.reopened && !s.force { // # MUTATION-ANCHOR: 862-G07
 		ev := a.nextReportEvidence(s.pane, s.rundir)
 		if strings.HasPrefix(ev, "token") {
 			a.nextReportEvidenceExplain(s.pane, ev, s.marker)

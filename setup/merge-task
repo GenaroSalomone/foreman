@@ -18,7 +18,9 @@
 # writes), else setup/verify-for-push run in a detached worktree of the merge commit through setup/heavy (INCREMENTAL off the last full
 # record, minutes), whose red prints its `not ok` lines and moves nothing. It is skipped, saying so, when main has no setup/verify-for-push
 # (a scratch repo), when the merge changes no path, or when every path it changes is lane documentation the suite does not read
-# (docs_only_diff_covers, the rule pre-push and `hw done` share). No flag skips it. Measured: red full gates re-run whole were 20.3 h of
+# (docs_only_diff_covers, the rule pre-push and `hw done` share), or when a green FULL verdict exists for a tree that differs from the merge tree only
+# in such documentation (a brief committed to main while the merge verified). A main that moved by lane documentation alone while the merge was
+# computed re-runs the merge once (MT_RETRIED=1) instead of refusing. No flag skips it. Measured: red full gates re-run whole were 20.3 h of
 # 29.2 h of gate time in 14 days (the 2026-11-29 retro).
 #
 # IT IS NOT ATOMIC, AND NO VERSION CAN BE: git writes the index and the worktree FIRST and the ref AFTER, so a ref lock, a signal
@@ -51,6 +53,7 @@ unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_NAMESPACE GIT_COMMON_DIR GIT_OBJE
 
 # the one definition of "AI attribution in a commit message", beside this script (not under the repo it runs in: the checkout may be a scratch one)
 mt_here="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)" || { printf 'merge-task: cannot resolve its own directory\n' >&2; exit 1; }
+mt_self="$mt_here/$(basename "${BASH_SOURCE[0]}")"
 . "$mt_here/hooks/attribution-pattern.sh"
 command -v attribution_offenders_in >/dev/null 2>&1 && command -v attribution_rebuild_recipe >/dev/null 2>&1 || { printf 'merge-task: %s/hooks/attribution-pattern.sh defines no attribution_offenders_in or attribution_rebuild_recipe\n' "$mt_here" >&2; exit 1; }
 
@@ -164,6 +167,11 @@ mt_settle() {
   # nothing was written by this run and main is not the merge: a refusal, and the measurement says so
   if [ "$ck" = old ] && [ "$main_at" != new ] && [ "$head_now" = "refs/heads/$base" ]; then  # MUTATION-ANCHOR: 1383-M17
     if [ "$main_at" = other ]; then
+      # main moved by lane documentation only (every dispatch commits a brief to it): the verified merge tree still covers the new merge,
+      # so one more run lands it with no second verification (mt_verdict_covers); any other move is the caller's to re-run
+      if [ -z "${MT_RETRIED:-}" ] && [ -z "$adv_old" ] && declare -F docs_only_diff_covers >/dev/null && docs_only_diff_covers "$old" "$cur" >/dev/null; then
+        MT_RETRIED=1 exec bash "$mt_self" "${mt_args[@]}"
+      fi
       mt_refuse "$base moved while the merge was computed (it was $old, it is at $cur), so the merge is no fast-forward. Nothing was written; run it again."
     fi
     mt_refuse "git cannot move this checkout to the merge ($(printf '%s' "$why" | tr '\n' ' ')). Nothing was written and $base did not move: move or commit what it names."
@@ -186,6 +194,7 @@ mt_settle() {
   exit 3
 }
 
+mt_args=("$@")
 branch=""; msg=""; base=main; adv_old=""; adv_new=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -304,8 +313,24 @@ mt_verdict_secs() {
     && { ! grep -q '^impl=' "$f" || grep -qxF impl=go "$f"; } || return 1
   sed -n 's/^elapsed_seconds=//p' "$f" | head -n 1
 }
+# mt_verdict_covers <tree> — prints the tree of a green FULL verdict that differs from <tree> only in lane documentation the suite does not
+# read (the cover pre-push's docs_only_verdict_covers gives a push); fails when there is none or the rule is not sourced
+mt_verdict_covers() {
+  local f vtree
+  declare -F docs_only_diff_covers >/dev/null || return 1
+  for f in "$(git rev-parse --git-common-dir)"/hw-push-verified/*; do
+    vtree="$(basename "$f")"
+    case "$vtree" in *[!0-9a-f]*|'') continue ;; esac  # a .tmp.<pid> mid-write, or anything not a tree name
+    [ "${#vtree}" -eq 40 ] || continue
+    mt_verdict_secs "$vtree" >/dev/null || continue
+    git cat-file -e "$vtree^{tree}" 2>/dev/null || continue
+    docs_only_diff_covers "$vtree" "$1" >/dev/null || continue
+    printf '%s' "$vtree"; return 0
+  done
+  return 1
+}
 mt_gate() {
-  local secs docs wt log rc started run nok err_ok
+  local secs docs wt log rc started run nok err_ok covering
   # the verifier is main's own: a repo that has none (a scratch one) has no suite to ask
   git cat-file -e "$old:setup/verify-for-push" 2>/dev/null || { gate_note="merge-task: no setup/verify-for-push in $base: nothing to verify"; return 0; }
   [ -n "$touched" ] || { gate_note="merge-task: the merge changes no path: nothing to verify"; return 0; }
@@ -319,6 +344,9 @@ mt_gate() {
   fi
   if secs="$(mt_verdict_secs "$tree")"; then
     gate_note="merge-task: tree $tree already has a green full verdict (${secs}s when measured): nothing to run"; return 0
+  fi
+  if covering="$(mt_verdict_covers "$tree")"; then
+    gate_note="merge-task: tree $tree differs from tree $covering, which has a green full verdict, only in lane documentation the suite does not read: nothing to run"; return 0
   fi
   git cat-file -e "$new:setup/verify-for-push" 2>/dev/null || mt_refuse "the merge removes setup/verify-for-push, so it cannot be verified. Nothing was changed."
   wt="$(mktemp -d "${TMPDIR:-/tmp}/merge-task-verify.XXXXXX")" && log="$(mktemp "${TMPDIR:-/tmp}/merge-task-verify-log.XXXXXX")" || mt_refuse "cannot make a scratch directory for the verification. Nothing was changed."

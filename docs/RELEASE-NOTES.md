@@ -1,6 +1,6 @@
-# foreman 1.5.0-rc.1
+# foreman 1.5.0-rc.2
 
-foreman 1.5.0 is an efficiency release: less waiting on gates, fewer tokens per executor, and a main branch that stays green.
+foreman 1.5.0-rc.2 keeps the efficiency release moving: fewer repeated reviews and verifications, quieter gates, and real docs.
 
 ```sh
 foreman-setup upgrade --brain DIR
@@ -8,42 +8,32 @@ foreman-setup upgrade --brain DIR
 
 ## Highlights
 
-- **Main stays green.** `setup/merge-task` gates the merge tree before it moves main, and a red tree leaves main untouched.
-- **Gates wait less.** Commits run their touched tests four at a time, notes-only commits run only the tests that read notes, and the verdict cache replays unchanged jobs after a full gate.
-- **Executors start lighter.** A claude executor skips tool schemas it never calls and, where a lane does not use them, the Artifact tools: up to about 17k tokens off each first turn.
-- **Closings take one pass.** `done-invoker` lists every refusing gate in a single message.
-- **pi's free roster is sturdier.** The build tier runs on NVIDIA's free model, with OpenRouter as the backup.
+- **Re-reviews after a rebase are smaller.** A re-review measures only what the fix changed, and an approval carries across a rebase that changed no line of the build.
+- **Merges stop re-verifying for docs.** `setup/merge-task` lands a merge when only lane documentation moved `main` while it was verified, instead of running the whole gate again.
+- **Nothing gets lost after a build.** A failed `hw review` dispatch reaches the brainer, or the ledger as an owed item, and `hw next` can re-task a run that `hw revive` reopened.
+- **New tests do not send the gate to the whole suite.** A diff that adds a test's budget row runs only the subjects it touches.
+- **A real docs site.** Getting started, one how-to per task, concepts and a generated reference, with search and dark mode.
 
 ## What changed
 
-20 changes since 1.4.0.
+8 changes since 1.5.0-rc.1.
 
 ### Changed
-- `setup/commit-tree` runs a commit's touched subjects four at a time, not one after another, and asks a red one once more alone before it refuses.
-- A notes-only commit (`decisions.md`, `ledger.md`, `briefs/*.md`) runs only the subjects in `setup/suite-data/notes-commit-rows.txt`, which read a live notes file, and says how many it left to the batch gate.
-- A claude executor no longer loads the schemas of four tools no executor has called (`AskUserQuestion`, `SendFeedback`, `ReportFindings`, `ShareOnboardingGuide`), on every lane, on a fresh launch and on `hw revive`: about 4.7k tokens off each first turn.
-- A lane with no `artifacts` now loses the claude.ai Artifact tools (about 12.5k tokens); `"artifacts": "default"` or `"personal"` in `projects.json` opts back in. Brainers are not touched.
-- A setup executor no longer loads the brainer rules: `hw` passes `--settings` with `claudeMdExcludes` for its worktree's root `CLAUDE.md`, fresh and on revive.
-- `setup/verify-for-push --full` with the verdict cache on now prints one stderr line: the release cut will refuse that verdict, run it with `HW_TEST_NO_CACHE=1`. The release standard names the batch gate (plain `verify-for-push`) and the pre-cut gate (`HW_TEST_NO_CACHE=1 … --full`).
-- `setup/merge-task` refuses to move main to a merge tree without a green verdict: it uses the cached one or runs `setup/verify-for-push` first, and a red tree leaves main untouched.
-- The `free` pi roster runs its build tier on NVIDIA's free `nemotron-3-ultra-550b`, with OpenRouter's `:free` model as the backup on a model error.
-- `bin/ledger` warns past 4096 bytes (and still writes, naming `bin/ledger done <n>`) and refuses only past 8192; `golden-bless` lists every unmatched line (first 40, then "+N more") with the anchored pattern that would match it.
-- A release cut that ends on a red public CI names the failing job and the first `not ok` line of its log, and `--publish --dry-run` lists that step.
+- A re-review after a rebase measures only what the fix changed (the base merged into the last reviewed head is the starting point), and an approval carries across a rebase that changed no line of the build.
+- The website's docs are a real docs site: getting started, one how-to per task, concepts with a glossary, a reference generated from `hw help`, with search, dark mode and no links out to GitHub.
 
 ### Fixed
-- `setup/test-hw`: a green whole full gate now starts `subject-deps-refresh` for its stale rows, as a fast gate did; before, 0 of 603 jobs replayed from the verdict cache.
-- `setup/test-hw`: an executor's touched form over the Go budget runs its bash subjects and prints the Go left as `NOT RUN (batch gate)`; it exits 75 only then, with bash green. Before, it exited 75 with nothing run.
-- `setup/release/cut`: a full verdict still covers main after the refresh a full gate starts commits `setup/suite-data/subject-deps.txt`; with a code path beside it, the cut refuses as before.
-- `setup/hooks/pre-push`: a push whose tip is a subject-deps.txt refresh commit on top of a verified merge commit is covered by the merge's full verdict; before, the walk bailed on the merge and a full run was owed again.
-- `done-invoker` lists every gate that refuses in one message, so a closing is fixed in one pass instead of one refusal per call.
-- A `--publish` cut no longer goes red right after the push with an untracked `.wrangler/` in the checkout, so it reaches its CI wait.
-- A change to the release cut script alone no longer reruns the whole suite at merge: only the subjects that read it run.
-- The gate after a merge now replays the jobs whose inputs did not change; the re-measure of stale subject rows waits for main to reach the merged commit instead of giving up.
-- `hw secret run` and `put` now make the one auto-unlock try that `check` and `ensure` make, so a locked vault the Keychain can open no longer blocks them; a failed try gives `ensure`'s reason.
-- The foreman herdr-app layout has no vertical terminal padding, so the empty band under a terminal's last row is only the app's sub-row remainder (39px → about 20px).
+- A failed `hw review` dispatch after a build reports reaches the brainer, or the lane ledger as an owed item, instead of staying in a pane nobody reads.
+- `hw next` accepts a run that `hw revive` reopened and that has no done file, which `hw revive` had promised it could re-task.
+- `setup/merge-task` lands a merge when only lane documentation moved `main` while it was verified, instead of verifying the whole tree again.
+- The release cut prints a red public CI's reason once, and says "first failed log line" when the log has no `not ok`.
+- A diff that only adds a test's budget row no longer sends the fast gate to the whole suite.
+- The docs-site prep refuses a `--flag` that is only the start of another, and never deletes a work directory it did not make.
+
+1 internal change not listed ([compare](https://github.com/GenaroSalomone/foreman/compare/v1.5.0-rc.1...v1.5.0-rc.2)).
 
 Every limit: [`KNOWN-LIMITATIONS.md`](https://github.com/GenaroSalomone/foreman/blob/main/docs/KNOWN-LIMITATIONS.md).
 
 ---
 
-[Full changelog](https://github.com/GenaroSalomone/foreman/blob/main/CHANGELOG.md#150-rc1--2026-11-30) · [Compare v1.4.0…v1.5.0-rc.1](https://github.com/GenaroSalomone/foreman/compare/v1.4.0...v1.5.0-rc.1) · [Install and upgrade](https://github.com/GenaroSalomone/foreman/blob/main/docs/INSTALL.md)
+[Full changelog](https://github.com/GenaroSalomone/foreman/blob/main/CHANGELOG.md#150-rc2--2026-12-01) · [Compare v1.5.0-rc.1…v1.5.0-rc.2](https://github.com/GenaroSalomone/foreman/compare/v1.5.0-rc.1...v1.5.0-rc.2) · [Install and upgrade](https://github.com/GenaroSalomone/foreman/blob/main/docs/INSTALL.md)

@@ -3,6 +3,9 @@ package invokers
 import (
 	"bytes"
 	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 )
 
@@ -10,7 +13,8 @@ import (
 //   - draftPRGate, before the gates: a build that owes the review, on a product lane, does not close while its PR is ready for
 //     review. The PR is opened as a draft and `hw done` prints `gh pr ready` only for an approved head.
 //   - reviewAfterDelivery, after the report is delivered: `hw review <lane> <task>` dispatches the reviewer, and a failure prints
-//     the command for the brainer (review_owed=1 stands in the receipt, so nothing reads the failure as «nothing owed»).
+//     the command for the brainer and sends it to the brainer, or owes it in the lane ledger (review_owed=1 stands in the receipt, so
+//     nothing reads the failure as «nothing owed»).
 
 // productLane is the lane's `product_repo` in the lane table.
 func (c *Ctx) productLane(project string) bool {
@@ -118,7 +122,22 @@ func (c *Ctx) reviewAfterDelivery(hwBin, receipt, status, project, task string) 
 	review := "hw " + strings.Join(args, " ")
 	if rc := c.run(runOpts{stdout: c.Stdout, stderr: c.Stderr, env: env}, hwBin, args...); rc != 0 {
 		c.printf(c.Stdout, "THE REPORT IS DELIVERED AND SAFE, but the independent review was NOT dispatched (hw review exit %d; review_owed=1 stands in the receipt). Brainer: run `%s` once the cause above is fixed.\n", rc, review)
+		c.tellReviewNotDispatched(project, review, rc)
 		return
 	}
 	c.printf(c.Stdout, "independent review dispatched by `%s`.\n", review)
+}
+
+// tellReviewNotDispatched puts the failed dispatch where the brainer will see it: the line above goes to this executor's stdout, in a
+// pane nobody reads, after the report is already delivered. One line goes to the brainer; when that delivery fails too, the lane's
+// ledger (bin/ledger, re-injected at start, resume and compaction) owes it.
+func (c *Ctx) tellReviewNotDispatched(lane, review string, rc int) {
+	if c.deliver(sprintf("%s: the independent review was NOT dispatched (hw review exit %d): run `%s`", lane, rc, review), "") == 0 {
+		return
+	}
+	cmd := exec.Command(c.BinDir+"/ledger", "--lane", lane, "add", "owed", sprintf("run %s (exit %d)", review, rc))
+	cmd.Env = append(os.Environ(), "HW_BRAIN_ROOT="+filepath.Dir(filepath.Clean(c.BinDir)))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		c.errf("done-invoker: warning: the brainer could not be told, and the %s ledger could not be marked (%s): run `%s`\n", lane, strings.TrimSpace(string(out)), review)
+	}
 }

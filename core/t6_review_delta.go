@@ -3,8 +3,9 @@ package main
 // review-delta-recheck (setup/evidence/review-delta-recheck-2026-11-19.md): a re-check after a fix round reviews only what the
 // fix changed. `hw review` finds V, the last reviewed head of the build, whatever its verdict; the diff it measures, tiers and
 // hands the reviewer runs from T to the head, where T is V itself, or V with the base merged in when main was merged into the
-// branch since (so main's commits are not the fix's). It is a full re-check only when V is not an ancestor of the head, when the
-// merge of the base into V conflicts, or when there is no V. The reviewer is the kept pane of the last review when it can be
+// branch since (so main's commits are not the fix's). A rebase is the same case: V does not contain the new base, so T is V with the
+// base merged in, and the diff by tree is the fix alone. It is a full re-check only when the merge of the base into V conflicts
+// (a conflict resolved in the rebase shows as code), or when there is no V. The reviewer is the kept pane of the last review when it can be
 // re-tasked (`hw next`), a fresh one otherwise. `hw done` reads the same V: an approval at an ancestor carries when the delta is
 // prose, and is refused otherwise with the delta's own command.
 
@@ -25,18 +26,15 @@ type reviewDelta struct {
 }
 
 // reviewDeltaOf is T for a re-check of v..head: v itself when the head's merge-base with the base (mb) is already in v, else the tree
-// `git merge-tree --write-tree v mb` (v with the base's newer commits in it), so a main merge is not counted as the fix. ok is false,
-// and how says why, when the re-check must be a full one: v is the head or not an ancestor of it (a rebase or force-push), there is
-// no base, or merging the base into v conflicts.
+// `git merge-tree --write-tree v mb` (v with the base's newer commits in it), so a main merge or a rebase onto a moved base is not
+// counted as the fix. v need not be an ancestor of head: the diff is by tree. ok is false, and how says why, when the re-check must
+// be a full one: v is the head, there is no base, or merging the base into v conflicts.
 func (a *app) reviewDeltaOf(checkout, v, head, mb string) (t, how string, ok bool) {
 	switch {
 	case v == "" || v == head:
 		return "", "there is no earlier head: nothing to measure a delta from", false
 	case mb == "":
 		return "", "the head has no merge-base with the base", false
-	}
-	if _, anc := gitRun(checkout, nil, "merge-base", "--is-ancestor", v, head); !anc {
-		return "", "the last reviewed head " + reviewShort(v) + " is not an ancestor of " + reviewShort(head) + " (rebase or force-push)", false
 	}
 	if _, anc := gitRun(checkout, nil, "merge-base", "--is-ancestor", mb, v); anc {
 		return v, "the last reviewed head " + reviewShort(v) + ", the base had not moved into the branch since", true

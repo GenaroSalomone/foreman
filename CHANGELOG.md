@@ -4,6 +4,26 @@ All notable changes to this project are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/) with pre-release labels.
 
+## [1.5.0-rc.2] — 2026-12-01
+
+### Changed
+- A re-review after a rebase measures only what the fix changed (the base merged into the last reviewed head is the starting point), and an approval carries across a rebase that changed no line of the build.
+- The website's docs are a real docs site: getting started, one how-to per task, concepts with a glossary, a reference generated from `hw help`, with search, dark mode and no links out to GitHub.
+
+### Fixed
+- A failed `hw review` dispatch after a build reports reaches the brainer, or the lane ledger as an owed item, instead of staying in a pane nobody reads.
+- `hw next` accepts a run that `hw revive` reopened and that has no done file, which `hw revive` had promised it could re-task.
+- `setup/merge-task` lands a merge when only lane documentation moved `main` while it was verified, instead of verifying the whole tree again.
+- The release cut prints a red public CI's reason once, and says "first failed log line" when the log has no `not ok`.
+- A diff that only adds a test's budget row no longer sends the fast gate to the whole suite.
+- The docs-site prep refuses a `--flag` that is only the start of another, and never deletes a work directory it did not make.
+
+1 internal change not listed ([compare](https://github.com/GenaroSalomone/foreman/compare/v1.5.0-rc.1...v1.5.0-rc.2)).
+
+<!-- internal changes (counted, not listed):
+  - The release cut builds the website's docs with pinned Astro Starlight and deploys them; a fast-gate check refuses a shipped doc or section with no page, and any GitHub doc link.
+-->
+
 ## [1.5.0-rc.1] — 2026-11-30
 
 ### Changed
@@ -3852,5 +3872,6 @@ by the suite but not yet on a live herdr and agent, and WSL2 is the proven way
 on Windows; Codex is not set up by the installer and
 its write tool is unguarded; OpenCode background subagents are experimental.
 
+[1.5.0-rc.2]: https://github.com/GenaroSalomone/foreman/compare/v1.5.0-rc.1...v1.5.0-rc.2
 [1.5.0-rc.1]: https://github.com/GenaroSalomone/foreman/compare/v1.4.0...v1.5.0-rc.1
 [1.4.0]: https://github.com/GenaroSalomone/foreman/compare/v1.3.0...v1.4.0

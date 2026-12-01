@@ -38,7 +38,7 @@ history, prior attempts, the engram #ids to read first.>
 
 ## Findings
 <A fix round only (`round_of:`): one row per prior review row, `id | disposition | what was done, or why not`. `disposition` is
-exactly accepted, declined or deferred; the re-check reviewer reads it from this brief.>
+exactly accepted, declined or deferred; the re-check reviewer is told to copy it into its report (REVIEW-DELTA-BRIEF.md), no gate reads it.>
 
 ## Limits
 - <What THIS task must not touch or do, and why: who owns it, what breaks.>
