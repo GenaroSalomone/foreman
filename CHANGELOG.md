@@ -4,6 +4,19 @@ All notable changes to this project are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/) with pre-release labels.
 
+## [1.5.0] — 2026-12-02
+
+foreman 1.5.0 is an efficiency release: less waiting on gates, fewer tokens per executor, and a main branch that stays green.
+
+- **Main stays green.** `setup/merge-task` gates the merge tree before it moves main, and a red tree leaves main untouched.
+- **Gates wait less.** Commits run only the tests they touch, docs-only merges skip the full gate, re-reviews measure only what a fix changed, and a full gate takes a worker back after a bounded wait beside executors' fast gates.
+- **Executors start lighter.** A claude executor skips tool schemas it never calls: up to about 17k tokens off each first turn.
+- **Deferred tests say how to run them.** The gate lists each subject it did not run with its budget and a ready command.
+- **Secrets handed to a run never show in `ps`.** `hw secret give` passes the value on stdin to a pinned helper.
+- **A real docs site.** Getting started, how-tos, concepts and a generated reference, with search.
+
+The release candidate 1.5.0-rc.3, promoted with no change.
+
 ## [1.5.0-rc.3] — 2026-12-02
 
 ### Added
@@ -3905,6 +3918,7 @@ by the suite but not yet on a live herdr and agent, and WSL2 is the proven way
 on Windows; Codex is not set up by the installer and
 its write tool is unguarded; OpenCode background subagents are experimental.
 
+[1.5.0]: https://github.com/GenaroSalomone/foreman/compare/v1.4.0...v1.5.0
 [1.5.0-rc.3]: https://github.com/GenaroSalomone/foreman/compare/v1.5.0-rc.2...v1.5.0-rc.3
 [1.5.0-rc.2]: https://github.com/GenaroSalomone/foreman/compare/v1.5.0-rc.1...v1.5.0-rc.2
 [1.5.0-rc.1]: https://github.com/GenaroSalomone/foreman/compare/v1.4.0...v1.5.0-rc.1

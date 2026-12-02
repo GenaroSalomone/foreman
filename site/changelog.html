@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="foreman-source" content="CHANGELOG.md sha256:cabe93cb7a3d89c23ef133b5126eb26a3e71fcc7de686177aab0bb428c67495f">
+<meta name="foreman-source" content="CHANGELOG.md sha256:f03c212056ecb591e54d5f54904a9f5b657199c87e07c45c61d5543cd8c80c1b">
 <title>Changelog — foreman</title>
 <link rel="canonical" href="https://foremanhq.genarosalomone.workers.dev/changelog.html">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
@@ -21,11 +21,15 @@
 </header>
 <main id="top" class="wrap page doc">
 <header><h1>Changelog</h1><p class="src">From <code>CHANGELOG.md</code> of this release.</p></header>
-<details class="toc"><summary>On this page</summary><ul><li class="h2"><a href="#150-rc3--2026-12-02">[1.5.0-rc.3] — 2026-12-02</a></li><li class="h2"><a href="#150-rc2--2026-12-01">[1.5.0-rc.2] — 2026-12-01</a></li><li class="h2"><a href="#150-rc1--2026-11-30">[1.5.0-rc.1] — 2026-11-30</a></li><li class="h2"><a href="#140--2026-11-30">[1.4.0] — 2026-11-30</a></li><li class="h2"><a href="#130--2026-11-25">[1.3.0] — 2026-11-25</a></li><li class="h2"><a href="#130-rc1--2026-11-25">[1.3.0-rc.1] — 2026-11-25</a></li><li class="h2"><a href="#120--2026-11-20">[1.2.0] — 2026-11-20</a></li><li class="h2"><a href="#120-rc2--2026-11-20">[1.2.0-rc.2] — 2026-11-20</a></li><li class="h2"><a href="#120-rc1--2026-11-20">[1.2.0-rc.1] — 2026-11-20</a></li><li class="h2"><a href="#110--2026-11-19">[1.1.0] — 2026-11-19</a></li><li class="h2"><a href="#110-rc1--2026-11-19">[1.1.0-rc.1] — 2026-11-19</a></li><li class="h2"><a href="#100--2026-11-18">[1.0.0] — 2026-11-18</a></li><li class="h2"><a href="#100-rc4--2026-11-18">[1.0.0-rc.4] — 2026-11-18</a></li><li class="h2"><a href="#100-rc3--2026-11-18">[1.0.0-rc.3] — 2026-11-18</a></li><li class="h2"><a href="#100-rc2--2026-11-16">[1.0.0-rc.2] — 2026-11-16</a></li><li class="h2"><a href="#100-rc1--2026-11-11">[1.0.0-rc.1] — 2026-11-11</a></li><li class="h2"><a href="#before-1-0">Before 1.0</a></li></ul></details>
+<details class="toc"><summary>On this page</summary><ul><li class="h2"><a href="#150--2026-12-02">[1.5.0] — 2026-12-02</a></li><li class="h2"><a href="#150-rc3--2026-12-02">[1.5.0-rc.3] — 2026-12-02</a></li><li class="h2"><a href="#150-rc2--2026-12-01">[1.5.0-rc.2] — 2026-12-01</a></li><li class="h2"><a href="#150-rc1--2026-11-30">[1.5.0-rc.1] — 2026-11-30</a></li><li class="h2"><a href="#140--2026-11-30">[1.4.0] — 2026-11-30</a></li><li class="h2"><a href="#130--2026-11-25">[1.3.0] — 2026-11-25</a></li><li class="h2"><a href="#130-rc1--2026-11-25">[1.3.0-rc.1] — 2026-11-25</a></li><li class="h2"><a href="#120--2026-11-20">[1.2.0] — 2026-11-20</a></li><li class="h2"><a href="#120-rc2--2026-11-20">[1.2.0-rc.2] — 2026-11-20</a></li><li class="h2"><a href="#120-rc1--2026-11-20">[1.2.0-rc.1] — 2026-11-20</a></li><li class="h2"><a href="#110--2026-11-19">[1.1.0] — 2026-11-19</a></li><li class="h2"><a href="#110-rc1--2026-11-19">[1.1.0-rc.1] — 2026-11-19</a></li><li class="h2"><a href="#100--2026-11-18">[1.0.0] — 2026-11-18</a></li><li class="h2"><a href="#100-rc4--2026-11-18">[1.0.0-rc.4] — 2026-11-18</a></li><li class="h2"><a href="#100-rc3--2026-11-18">[1.0.0-rc.3] — 2026-11-18</a></li><li class="h2"><a href="#100-rc2--2026-11-16">[1.0.0-rc.2] — 2026-11-16</a></li><li class="h2"><a href="#100-rc1--2026-11-11">[1.0.0-rc.1] — 2026-11-11</a></li><li class="h2"><a href="#before-1-0">Before 1.0</a></li></ul></details>
 <article>
 <p>All notable changes to this project are recorded here. The format follows
 <a href="https://keepachangelog.com/en/1.1.0/">Keep a Changelog</a>, and versions follow
 <a href="https://semver.org/">Semantic Versioning</a> with pre-release labels.</p>
+<h2 id="150--2026-12-02">[1.5.0] — 2026-12-02</h2>
+<p>foreman 1.5.0 is an efficiency release: less waiting on gates, fewer tokens per executor, and a main branch that stays green.</p>
+<ul><li><strong>Main stays green.</strong> <code>setup/merge-task</code> gates the merge tree before it moves main, and a red tree leaves main untouched.</li><li><strong>Gates wait less.</strong> Commits run only the tests they touch, docs-only merges skip the full gate, re-reviews measure only what a fix changed, and a full gate takes a worker back after a bounded wait beside executors' fast gates.</li><li><strong>Executors start lighter.</strong> A claude executor skips tool schemas it never calls: up to about 17k tokens off each first turn.</li><li><strong>Deferred tests say how to run them.</strong> The gate lists each subject it did not run with its budget and a ready command.</li><li><strong>Secrets handed to a run never show in <code>ps</code>.</strong> <code>hw secret give</code> passes the value on stdin to a pinned helper.</li><li><strong>A real docs site.</strong> Getting started, how-tos, concepts and a generated reference, with search.</li></ul>
+<p>The release candidate 1.5.0-rc.3, promoted with no change.</p>
 <h2 id="150-rc3--2026-12-02">[1.5.0-rc.3] — 2026-12-02</h2>
 <h3 id="added">Added</h3>
 <ul><li><code>hw help epic</code>: the playbook for work that needs more than one executor (phases, parallel paths, review, merge), one line in the brainer rules pointing to it.</li><li>The org chief: one brainer over all the lanes of an organisation, for cross-lane status, transcripts and orders. It reads and routes, never dispatches. (<a href="docs/how-to.html#add-an-org-chief">HOW-TO</a>)</li><li><code>hw secret give &lt;project&gt;/&lt;task&gt; &lt;name&gt;</code> lets a person type a value for one task; its <code>hw secret run</code> receives it before Bitwarden, and <code>hw done</code> deletes it or says FAILED. The value never appears in any argv.</li></ul>
@@ -2411,7 +2415,8 @@ this fits you: herdr only; Linux and native Windows (Git Bash) are measured
 by the suite but not yet on a live herdr and agent, and WSL2 is the proven way
 on Windows; Codex is not set up by the installer and
 its write tool is unguarded; OpenCode background subagents are experimental.</p>
-<p>[1.5.0-rc.3]: <a href="https://github.com/GenaroSalomone/foreman/compare/v1.5.0-rc.2...v1.5.0-rc.3">https://github.com/GenaroSalomone/foreman/compare/v1.5.0-rc.2...v1.5.0-rc.3</a>
+<p>[1.5.0]: <a href="https://github.com/GenaroSalomone/foreman/compare/v1.4.0...v1.5.0">https://github.com/GenaroSalomone/foreman/compare/v1.4.0...v1.5.0</a>
+[1.5.0-rc.3]: <a href="https://github.com/GenaroSalomone/foreman/compare/v1.5.0-rc.2...v1.5.0-rc.3">https://github.com/GenaroSalomone/foreman/compare/v1.5.0-rc.2...v1.5.0-rc.3</a>
 [1.5.0-rc.2]: <a href="https://github.com/GenaroSalomone/foreman/compare/v1.5.0-rc.1...v1.5.0-rc.2">https://github.com/GenaroSalomone/foreman/compare/v1.5.0-rc.1...v1.5.0-rc.2</a>
 [1.5.0-rc.1]: <a href="https://github.com/GenaroSalomone/foreman/compare/v1.4.0...v1.5.0-rc.1">https://github.com/GenaroSalomone/foreman/compare/v1.4.0...v1.5.0-rc.1</a>
 [1.4.0]: <a href="https://github.com/GenaroSalomone/foreman/compare/v1.3.0...v1.4.0">https://github.com/GenaroSalomone/foreman/compare/v1.3.0...v1.4.0</a></p></details>
