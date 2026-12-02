@@ -635,7 +635,7 @@ ct_base_verdict() {
   local f="$1" n="$2" first="$3" sec v
   grep -q 'build-core failed' "$f" 2>/dev/null && { echo "unmeasured:hw-core did not build at the base"; return 0; }
   sec="$(awk -v h="test-hw: --base setup/tests/$n" '$0 == h { on = 1; next } /^test-hw: --base / { on = 0 } on' "$f" 2>/dev/null)"
-  v="$(printf '%s\n' "$sec" | sed -nE 's/^  [^ ]+ \([0-9a-f]+\): (red|green|none)$/\1/p' | head -n 1)"
+  v="$(printf '%s\n' "$sec" | sed -nE 's/^  [^ ]+ \([0-9a-f]+\): (red|green|none)( \([0-9]+s\))?$/\1/p' | head -n 1)"
   case "$v" in
     green|none) echo "$v"; return 0 ;;
     red) ;;

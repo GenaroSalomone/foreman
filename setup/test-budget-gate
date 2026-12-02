@@ -8,7 +8,7 @@ Red (exit 1, naming the subject and the cheapest split) when, in setup/suite-dat
       suite however many workers there are (860 alone was 6600 s of a 26854 s suite, 2026-10-14);
   (b) the FULL gate's estimated wall-clock exceeds WALL_MAX (45 min): max(longest job, seconds / SLOTS), where the seconds are
       the subjects that run (not the ones setup/suite-data/retired-subjects.txt retires) plus the Go partitions of
-      setup/suite-data/go-test-partitions.txt (its seconds column), over the pool of 6 workers;
+      setup/suite-data/go-test-partitions.txt (its seconds column) that the gate queues (not its RELEASE= ones: the cut runs them), over the pool of 6 workers;
   (c) the FAST gate's worst-case wall (a diff that reaches core/: HW_TEST_NO_TOUCHED=1, every partition queued) exceeds its SUITE
       ceiling: the fast subjects one at a time (seconds <= fast_gate_threshold_seconds), then the partitions as one batch,
       longest first, GO_CAP at once (GO_CAP: the cap the seconds were measured at, 7, whatever the host).
@@ -89,23 +89,23 @@ def main(budgets_path, ceilings_path):
     for name in sorted(ceil):
         if name not in files or float(files[name]["seconds"]) <= JOB_MAX:
             bad.append("%s is listed in %s but is not over %.0fs any more: remove the line" % (name, ceilings_path, JOB_MAX))
+    # NO GATE QUEUES A RELEASE PARTITION (the table's RELEASE= line: the m* mutation partitions run in setup/release/cut since 2026-11-11, and the
+    # full run left them to the cut from 1.5.0), so the full-suite estimate and the fast gate's worst case both leave them out.
+    rel = release_partitions(os.path.join(data, "go-test-partitions.txt"))
+    fast_parts = [p for p in parts if not (rel and rel.search(p[0]))]  # MUTATION-ANCHOR: 965-M02
     jobs = {n: float(v["seconds"]) for n, v in files.items()}
-    jobs.update(("go-test-core.sh " + n, s) for n, s in parts)
+    jobs.update(("go-test-core.sh " + n, s) for n, s in fast_parts)
     total = sum(jobs.values())
     wall = max(max(jobs.values()), total / SLOTS)
     if wall > WALL_MAX:
         top = sorted(jobs, key=lambda n: -jobs[n])[:3]
         bad.append("estimated full-suite wall-clock %.0fs (%.0f seconds of %d subjects and %d partitions / %d workers) is over %.0fs; the largest: %s"
-                   % (wall, total, len(files), len(parts), SLOTS, WALL_MAX, ", ".join(top)))
+                   % (wall, total, len(files), len(fast_parts), SLOTS, WALL_MAX, ", ".join(top)))
     elif suite_ceil is not None and suite_ceil > WALL_MAX:
         bad.append("SUITE ceiling %.0fs is over %.0fs and the full-suite estimate (%.0fs) is under it: lower or remove the line" % (suite_ceil, WALL_MAX, wall))
     threshold = float(budgets.get("fast_gate_threshold_seconds", 0))
     fast_s = sum(s for n, s in jobs.items() if n in files and s <= threshold)
     cap = GO_CAP
-    # THE FAST GATE QUEUES NO RELEASE PARTITION (the table's RELEASE= line: the m* mutation partitions run in setup/release/cut, brainer's ruling
-    # 2026-11-11), so the worst case of the fast gate leaves them out. The full-suite estimate above still counts them: the full run queues them.
-    rel = release_partitions(os.path.join(data, "go-test-partitions.txt"))
-    fast_parts = [p for p in parts if not (rel and rel.search(p[0]))]  # MUTATION-ANCHOR: 965-M02
     fast = fast_s + batch_wall([s for _, s in fast_parts], cap)
     if suite_ceil is not None and fast > suite_ceil:
         top = sorted(fast_parts, key=lambda p: -p[1])[:3]

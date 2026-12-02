@@ -110,7 +110,7 @@ func (l *lch) receiptWorktree(wt string) {
 		// A --base other than the lane's is written where the status line reads it with one git call (bin/statusline-seg),
 		// since no lane lookup can know it; without --base the lane's own base is the answer and nothing is recorded.
 		if l.baseOverride != "" {
-			l.sh(cmdSpec{name: "git", args: []string{"-C", wt, "config", "branch." + br + ".hw-base", l.laneBaseRefPrefix() + l.taskBase()}, mut: true, quiet: true})
+			l.sh(cmdSpec{name: "git", args: []string{"-C", wt, "config", "branch." + br + ".hw-base", l.baseRef()}, mut: true, quiet: true})
 		}
 	}
 	// LOCKED WHILE THE EXECUTOR LIVES: a live executor has no process with its cwd in the worktree, so lsof

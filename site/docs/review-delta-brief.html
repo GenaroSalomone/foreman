@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="foreman-source" content="docs/REVIEW-DELTA-BRIEF.md sha256:24f4dcd0ec5f2a1e4f511f40a0e6429ef07fd3678d639c8ff300eac17d6071fa">
+<meta name="foreman-source" content="docs/REVIEW-DELTA-BRIEF.md sha256:bc8e90b5c76c1d9a9d1572230325c853e029dec44fbfa32a88b5c832a03f1995">
 <title>REVIEW-DELTA-BRIEF — foreman</title>
 <link rel="canonical" href="https://foremanhq.genarosalomone.workers.dev/docs/review-delta-brief.html">
 <link rel="icon" href="../favicon.svg" type="image/svg+xml">
@@ -43,6 +43,8 @@ round. Judge the bytes at `{{head}}`; change nothing and post nothing to GitHub.
 - Branch head: `{{head}}` (check `git rev-parse HEAD` in your worktree: it must print exactly that, or close `--blocked`).
 - Delta: `git diff {{delta_from}} {{head}}` — {{code_lines}} code-only line(s), review tier **{{tier}}**: {{delta_how}}. Review this
   diff, not the whole build; `hw review-range` prints an empty range here, because this worktree is cut at the reviewed SHA.
+  `{{delta_from}}` can be a tree, not a commit (the prior head with the base merged in), and `git worktree add` refuses a tree: to build
+  the OLD side, `git commit-tree {{delta_from}} -m old` prints a commit you can add.
 - The prior review: `{{prior_review}}`. Read it before the diff. For **each of its rows** write one line in `review.md`, under a
   `## Prior rows` heading, **with no `|` in it** (review.md's finding rows are the only lines that carry one):
   `&lt;id&gt;: resolved — &lt;file:line at the head, what now holds&gt;` or `&lt;id&gt;: open — &lt;why it still stands&gt;`. A prior `blocker` that is

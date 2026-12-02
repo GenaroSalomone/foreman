@@ -125,8 +125,11 @@ for _a in "$@"; do
   esac
 done
 unset _a
+# A COLD VERDICT IS A RUN THAT READ NO CACHE, NOT ONE THAT HAPPENED TO HIT NONE: the Go mutant runners replay per-anchor verdicts from the same store, which a job count does not see.
+# HW_TEST_NO_CACHE=0 is cache-on, here as in setup/test-hw and the Go mutant runners.
+case "${HW_TEST_NO_CACHE:-0}" in 0) _cold=0 ;; *) _cold=1 ;; esac
 # THE CUT REFUSES A CACHE-ON FULL VERDICT (cold=0, 2026-11-20): say so before the run pays for it, not after the cut does (1.4.0 lost ~90 min, 2026-11-29).
-[ -z "$full_flag" ] || [ "${HW_TEST_NO_CACHE:-0}" != 0 ] || echo "verify-for-push: --full with the verdict cache on records cold=0: the release cut will refuse this verdict — for the pre-cut gate run HW_TEST_NO_CACHE=1 bash setup/verify-for-push --full" >&2
+[ -z "$full_flag" ] || [ "$_cold" = 1 ] || echo "verify-for-push: --full with the verdict cache on records cold=0: the release cut will refuse this verdict — for the pre-cut gate run HW_TEST_NO_CACHE=1 bash setup/verify-for-push --full" >&2
 
 # A DIRTY WORKING TREE CANNOT BE VERIFIED, on purpose. The cache is keyed by
 # an exact tree — HEAD's — and that identity is only meaningful if the
@@ -331,7 +334,5 @@ if [ -n "$only_file" ]; then
 else
   headline="$(printf '%s\n' "$out" | grep -E '^[0-9]+ tests passed' | tail -1 || true)"
 fi
-# A COLD VERDICT IS A RUN THAT READ NO CACHE, NOT ONE THAT HAPPENED TO HIT NONE: the Go mutant runners replay per-anchor verdicts from the same store, which a job count does not see.
-case "${HW_TEST_NO_CACHE:-0}" in 0) _cold=0 ;; *) _cold=1 ;; esac
 write_verdict "$commit" "$tree" "$elapsed" "$headline" "$base_tree" "${_jobs:-}" "$chain_depth" "" "$_cold"
 echo "verify-for-push: PASSED${only_file:+ (INCREMENTAL on $base_tree)} in ${elapsed}s — cached for tree $tree. setup/hooks/pre-push will now let this exact tree through instantly." >&2

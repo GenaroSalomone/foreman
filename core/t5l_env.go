@@ -141,7 +141,7 @@ func (l *lch) reviewBaseRef(wd string) string {
 	if base == "" {
 		return ""
 	}
-	ref := l.laneBaseRefPrefix() + base
+	ref := l.baseRef()
 	if _, rc := l.git(false, wd, "rev-parse", "--verify", "--quiet", ref+"^{commit}"); rc != 0 { // # MUTATION-ANCHOR: 847-A1-04
 		return ""
 	}
@@ -286,7 +286,7 @@ func (l *lch) exportHwEnv(cwd string) {
 	ref := l.reviewBaseRef(l.hwWorkdir)
 	if ref != "" {
 		l.setEnv("HW_REVIEW_BASE_REF", ref)
-		l.setEnv("HW_REVIEW_BASE_BRANCH", l.laneBaseRefPrefix()+l.taskBase())
+		l.setEnv("HW_REVIEW_BASE_BRANCH", l.baseRef())
 	} else {
 		l.unsetEnv("HW_REVIEW_BASE_REF", "HW_REVIEW_BASE_BRANCH")
 	}

@@ -132,7 +132,12 @@ func (r *reapApplyRun) workdirDisposition(proj, dir string) {
 		r.wdSet("held", "held by "+strings.ReplaceAll(occ.list, "\n", " "))
 		return
 	}
-	if lr, ok := r.leasedRundirFor(dir); ok { // # MUTATION-ANCHOR: 865-G37
+	lr, ok, lrc := r.leasedRundirFor(dir)
+	if lrc != 0 {
+		r.wdSet("undetermined", leaseListFailed(dir, lrc))
+		return
+	}
+	if ok { // # MUTATION-ANCHOR: 865-G37
 		r.wdSet("leased", "preview leased until "+reapApplyLeaseField(lr, "until_h")+" — "+reapApplyLeaseField(lr, "why"))
 		return
 	}

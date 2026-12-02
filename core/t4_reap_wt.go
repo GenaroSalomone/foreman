@@ -63,7 +63,12 @@ func (r *wtEngine) disposition(main, wt, branch, base string) {
 		r.set("held", "held by "+strings.ReplaceAll(occ.list, "\n", " "))
 		return
 	}
-	if lr, ok := r.leasedRundirFor(wt); ok { // # MUTATION-ANCHOR: 865-G09
+	lr, ok, lrc := r.leasedRundirFor(wt)
+	if lrc != 0 {
+		r.set("undetermined", leaseListFailed(wt, lrc))
+		return
+	}
+	if ok { // # MUTATION-ANCHOR: 865-G09
 		r.set("leased", "preview leased until "+reapApplyLeaseField(lr, "until_h")+" — "+reapApplyLeaseField(lr, "why"))
 		return
 	}
@@ -437,16 +442,23 @@ func (r *wtEngine) leaseState(rundir string) int {
 	return 2
 }
 
-// leasedRundirFor is _leased_rundir_for: the run of a worktree that holds a live preview lease.
-func (r *wtEngine) leasedRundirFor(wt string) (string, bool) {
+// leaseListFailed is the reason a worktree is undetermined when fd could not list its runs.
+func leaseListFailed(wt string, rc int) string {
+	return "could not list the runs under " + wt + "/.hw — fd exited " + itoa(rc) + ". An unreadable directory is not one without a live preview lease"
+}
+
+// leasedRundirFor is _leased_rundir_for: the run of a worktree that holds a live preview lease. -I: .hw is
+// gitignored in the product repos, and a lease the ignore rules hide is a lease never seen. rc is fd's exit: non-zero
+// means the listing is unknown, which is not "no lease".
+func (r *wtEngine) leasedRundirFor(wt string) (string, bool, int) {
 	if !isDir(wt + "/.hw") {
-		return "", false
+		return "", false, 0
 	}
-	listed, _ := reapApplyFd("-H", "-t", "d", "-d", "1", `^2[0-9]{7}-[0-9]{6}-[0-9]+$`, wt+"/.hw")
+	listed, rc := reapApplyFd("-H", "-I", "-t", "d", "-d", "1", `^2[0-9]{7}-[0-9]{6}-[0-9]+$`, wt+"/.hw")
 	for _, rd := range reapApplyLines(reapApplySort(listed, "-r")) {
 		if r.leaseState(rd) == 0 {
-			return rd, true
+			return rd, true, 0
 		}
 	}
-	return "", false
+	return "", false, rc
 }

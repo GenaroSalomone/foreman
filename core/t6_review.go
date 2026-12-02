@@ -508,14 +508,24 @@ func (a *app) cmdReview() int {
 // directory holding several reviews, so its directories and briefs would undercount; the build's own receipt does not. A fix task
 // is a build of its own, so the cap is the chain's: the reviews of the task and of every parent its `round_of:` names, each once.
 func (a *app) reviewRoundsOf(p *reviewPlan) int {
-	n := 0
+	var seen []string // one brief is one round, however many times, in however many runs, it was dispatched
+	dead := map[string]bool{} // a reviewer's liveness is probed (a subprocess) once per count
 	for _, t := range a.reviewChainOf(p.lane, p.task) {
 		wt := a.workTree(p.lane, t) // a parent whose worktree is gone has no receipt left to count
 		for _, r := range runsNewestFirst(wt + "/.hw") {
-			n += len(receiptValues(wt+"/.hw/"+r, "review_run"))
+			for _, v := range receiptValues(wt+"/.hw/"+r, "review_run") {
+				// a reviewer that ended without a report is no round: its re-dispatch is the same one
+				rt := strings.TrimSuffix(doneBasename(v), ".md")
+				if _, known := dead[rt]; !known && !has(seen, v) {
+					dead[rt] = a.reviewerEndedUnreported(p.lane, rt, "")
+				}
+				if !has(seen, v) && !dead[rt] {
+					seen = append(seen, v)
+				}
+			}
 		}
 	}
-	return n
+	return len(seen)
 }
 
 // reviewChainOf is the task and the parents its brief's `round_of:` chain names, nearest first, each once (a cycle ends the walk).

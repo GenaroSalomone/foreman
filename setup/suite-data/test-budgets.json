@@ -179,7 +179,7 @@
     },
     "680-actualizar-es-un-comando.sh": {
       "exit": 0,
-      "seconds": 90.0
+      "seconds": 79.4
     },
     "72-blocked-with-no-reason.sh": {
       "exit": 0,

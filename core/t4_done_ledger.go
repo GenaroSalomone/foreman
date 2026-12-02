@@ -69,6 +69,12 @@ func (d *doneRun) ledgerCall(proj string, args ...string) bool {
 	out, code := doneTool("", append(os.Environ(), "HW_BRAIN_ROOT="+d.app.c.brain), d.binDir+"/ledger", append([]string{"--lane", proj}, args...)...)
 	if code != 0 {
 		d.app.warn("could not write the " + proj + " ledger (" + strings.TrimSpace(out) + "): `bin/ledger --lane " + proj + " " + strings.Join(args, " ") + "`")
+		return false
 	}
-	return code == 0
+	for _, l := range strings.Split(out, "\n") { // a write retires old facts for good: the one who triggered it is told, not only the brainer's own add
+		if strings.HasPrefix(l, "ledger: retired ") {
+			d.app.info(l)
+		}
+	}
+	return true
 }

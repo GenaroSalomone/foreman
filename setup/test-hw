@@ -112,9 +112,13 @@ if [ -n "$BASE_REF" ]; then
     _b_rel="setup/tests/$(basename "$_b_s")"
     [ -f "$_b_root/$_b_rel" ] || { printf 'not ok - test-hw: --base: %s is no subject of this tree (setup/tests/<n>-*.sh)\n' "$_b_s" >&2; exit 2; }
     _b_i=$((_b_i + 1))
+    # EACH SIDE'S SECONDS ARE SAID: two trees cost twice the subject, so under `setup/heavy --short` (120 s cap) anything over ~60 s dies half-way (retro-gate-ux)
+    _b_t=$SECONDS
     _b_base="$(_b_one "$_b_tree/wt" "$_b_rel" "b$_b_i")"  # MUTATION-ANCHOR: 1355-M02
+    _b_tb=$((SECONDS - _b_t)); _b_t=$SECONDS
     _b_here="$(_b_one "$_b_root" "$_b_rel" "h$_b_i")"
-    printf 'test-hw: --base %s\n  %s (%s): %s\n  this tree: %s\n' "$_b_rel" "$BASE_REF" "$(printf '%s' "$_b_sha" | cut -c1-9)" "$_b_base" "$_b_here" >&2
+    _b_th=$((SECONDS - _b_t))
+    printf 'test-hw: --base %s\n  %s (%s): %s (%ss)\n  this tree: %s (%ss)\n' "$_b_rel" "$BASE_REF" "$(printf '%s' "$_b_sha" | cut -c1-9)" "$_b_base" "$_b_tb" "$_b_here" "$_b_th" >&2
     [ "$_b_base" != red ] || tail -n 12 "$_b_tree/b$_b_i.out" | sed 's/^/    base| /' >&2
     [ "$_b_here" != red ] || { tail -n 12 "$_b_tree/h$_b_i.out" | sed 's/^/    this| /' >&2; _b_rc=1; }
   done
@@ -377,30 +381,77 @@ _exec_precommit() { [ -n "${HW_TASK:-}" ] && [ "${GATE_SELECTED:-0}" = 1 ] && ! 
 # A SLOW SUBJECT THAT NAMES THE DIFF AND DID NOT RUN IS NAMED AT THE END (suite-15-first-try; Judgment Day found it CRITICAL): the selected form runs only
 # the fast subjects and the pinned references, the touched form cuts the slow ones over its budget, and the closing lines said "the rest are deferred" without
 # saying WHICH, so 1283 and the layouts went unrun by an executor who believed the gate had covered his diff. One line each, copy-pasteable.
+# EACH LINE NAMES ITS COST AND THE COMMAND THAT RUNS IT (retro-gate-ux: the retros of 15 executors lost tens of minutes each to a bare `bash setup/tests/<n>`
+# with no budget, then to guessing whether it fits the short lane): the budget is the table's (setup/suite-data/test-budgets.json), the short lane is for a
+# budget within its cap (setup/heavy's SHORT_CAP, read from there), anything longer takes `setup/heavy --`.
 DEFERRED_LINES=""; DEFERRED_N=0; DEFERRED_CAP=12; DEFERRED_REL=""; DEFERRED_GO=""; GO_NOT_RUN=0
 TOUCHED_SKIPPED_LINES=""   # the touched-skipped lines of the run, repeated in the last lines: they were read in a `tail` of retro status-names-archivable-briefs and 812 was missed
+_SHORT_CAP=""; _BUDGET_TAB=""   # both read once, on first use
+_budget_secs() { # <subject file name> → the table's seconds, rounded up; nothing when the table has no row
+  [ -n "${BUDGETS:-}" ] || return 0
+  if [ -z "$_BUDGET_TAB" ]; then   # one python call for the whole table: "\n<name>\t<seconds>" per row
+    _BUDGET_TAB="$(python3 -I -c 'import json,math,sys
+try:
+    for k, v in json.load(open(sys.argv[1]))["files"].items(): print("\n%s\t%d" % (k, math.ceil(v["seconds"])), end="")
+except Exception: pass' "$BUDGETS" 2>/dev/null || true)"
+    _BUDGET_TAB="${_BUDGET_TAB:-$'\n'}"
+  fi
+  local rest="${_BUDGET_TAB#*$'\n'"$1"$'\t'}"
+  [ "$rest" = "$_BUDGET_TAB" ] || printf '%s' "${rest%%$'\n'*}"
+}
+_fits_short() { # <seconds or empty>: the budget is a number within the short lane's cap (setup/heavy's SHORT_CAP, read from there)
+  if [ -z "$_SHORT_CAP" ]; then
+    _SHORT_CAP="$(sed -n 's/^SHORT_CAP=\([0-9][0-9]*\).*/\1/p' "$HERE/heavy" 2>/dev/null | head -n 1)" || true
+    _SHORT_CAP="${_SHORT_CAP:-120}"
+  fi
+  case "$1" in ''|*[!0-9]*) return 1 ;; esac
+  [ "$1" -le "$_SHORT_CAP" ]
+}
+_heavy_cmd() { # <subject file name> <seconds or empty> → the command that runs it
+  local lane=""
+  ! _fits_short "$2" || lane="--short "  # MUTATION-ANCHOR: 1350-M16
+  printf 'setup/heavy %s-- bash setup/tests/%s' "$lane" "$1"
+}
+_run_hint() { # <subject file name> → "(budget Ns) run: <command>"
+  local sec b; sec="$(_budget_secs "$1")"; b="${sec:+${sec}s}"
+  printf '(budget %s) run: %s' "${b:-unknown}" "$(_heavy_cmd "$1" "$sec")"
+}
 _defer_add() { # <subject file name>
   local n="$1"
-  case "$DEFERRED_LINES" in *"-> bash setup/tests/$n"*) return 0 ;; esac   # two subjects can share a number (1040): the file name is the key
+  case "$DEFERRED_LINES" in *"-> bash setup/tests/$n "*) return 0 ;; esac   # two subjects can share a number (1040): the file name is the key
   DEFERRED_N=$((DEFERRED_N + 1))
-  [ "$DEFERRED_N" -gt "$DEFERRED_CAP" ] \
-    || DEFERRED_LINES="$DEFERRED_LINES
-DEFERRED, names your diff: ${n%%-*} -> bash setup/tests/$n"
+  DEFERRED_LINES="$DEFERRED_LINES
+DEFERRED, names your diff: ${n%%-*} -> bash setup/tests/$n  $(_run_hint "$n")"
 }
 _skipped_collect() { # <gate-select touched output>: the touched-skipped lines, uncapped (DEFERRED is cut at DEFERRED_CAP)
-  TOUCHED_SKIPPED_LINES="$(printf '%s\n' "$1" | sed -n 's/^touched-skipped \([^ ]*\) \([^ ]*\) \(.*\)/SKIPPED, names your diff and was NOT run: \1 (\2s, over touched_budget_seconds)  <- \3/p')"
+  local k n sec rest
+  TOUCHED_SKIPPED_LINES=""
+  while read -r k n sec rest; do
+    [ "$k" = touched-skipped ] || continue
+    TOUCHED_SKIPPED_LINES="$TOUCHED_SKIPPED_LINES
+SKIPPED, names your diff and was NOT run: $n (${sec}s, over touched_budget_seconds)  <- $rest  run: $(_heavy_cmd "$n" "${sec%.*}")"
+  done <<< "$1"
 }
-_defer_print() { # on stdout, in the last lines of the run
-  [ -z "$TOUCHED_SKIPPED_LINES" ] || printf '%s\n' "${TOUCHED_SKIPPED_LINES#
-}"
-  [ -z "$DEFERRED_REL" ] || printf '%s\n' "$DEFERRED_REL"   # the mutation partitions the diff reaches (the release gate's)
-  [ -z "$DEFERRED_GO" ] || printf '%s\n' "$DEFERRED_GO"   # the Go partitions an executor's pre-commit left to the brainer's batch gate
-  [ "$DEFERRED_N" -gt 0 ] || return 0
-  printf '%s\n' "${DEFERRED_LINES#
-}"
+_defer_print() { # on stdout, in the last lines of the run; the whole list, uncut, in $HW_ARTIFACTS/deferred.txt
+  local all=""
+  [ -z "$TOUCHED_SKIPPED_LINES" ] || { printf '%s\n' "${TOUCHED_SKIPPED_LINES#
+}"; all="${TOUCHED_SKIPPED_LINES#
+}"; }
+  [ -z "$DEFERRED_REL" ] || { printf '%s\n' "$DEFERRED_REL"; all="$all
+$DEFERRED_REL"; }   # the mutation partitions the diff reaches (the release gate's)
+  [ -z "$DEFERRED_GO" ] || { printf '%s\n' "$DEFERRED_GO"; all="$all
+$DEFERRED_GO"; }   # the Go partitions an executor's pre-commit left to the brainer's batch gate
+  if [ "$DEFERRED_N" -gt 0 ]; then
+    printf '%s\n' "${DEFERRED_LINES#
+}" | head -n "$DEFERRED_CAP"
+    all="$all$DEFERRED_LINES"
+  fi
+  local df=""; [ -z "${HW_ARTIFACTS:-}" ] || [ ! -d "$HW_ARTIFACTS" ] || df="$HW_ARTIFACTS/deferred.txt"
+  [ -z "$all" ] || [ -z "$df" ] || printf '%s\n' "${all#
+}" > "$df" 2>/dev/null || true
   [ "$DEFERRED_N" -le "$DEFERRED_CAP" ] \
-    || printf 'DEFERRED, names your diff: and %s more (the list is cut at %s): python3 setup/gate-select "$PWD" <paths file> "$SUITE_TRIGGER_PATTERN" touched\n' \
-         "$((DEFERRED_N - $DEFERRED_CAP))" "$DEFERRED_CAP"
+    || printf 'DEFERRED, names your diff: and %s more (the list is cut at %s)%s: python3 setup/gate-select "$PWD" <paths file> "$SUITE_TRIGGER_PATTERN" touched\n' \
+         "$((DEFERRED_N - $DEFERRED_CAP))" "$DEFERRED_CAP" "${df:+, all of them in $df}"
 }
 GATE_SELECTED=0; GATE_GUARDS=0; GATE_CHANGED=""
 GO_TALLY=""   # "go partitions Q of N" once the in-process suite is queued (the job table); empty where there is none
@@ -437,10 +488,14 @@ if [ "$HW_TEST_GATE" = fast ] && [ -n "${HW_TEST_CHANGED:-}" ]; then
      && _exec_touched_form; then  # MUTATION-ANCHOR: 1294-M01
     printf 'not ok - runner: the touched form would run the WHOLE fast gate — %s. That gate is the brainer'"'"'s, once per batch on the merge tree (setup/CLAUDE.md), so an executor gets exit 75 here and nothing ran. Run what the change reaches, one at a time: the subjects that name it (`rg -l <path> setup/tests`), each as `bash setup/tests/<n>.sh` (`setup/heavy --short --` when longer than seconds); the Go partitions with `bash setup/go-test-core.sh --affected %s --run`. A slow subject gate-select names runs by hand too:\n' \
       "$_gs_why" "$HW_TEST_CHANGED" >&2
-    printf '%s\n' "${_gs_out:-}" | sed -n 's/^reference \([^ ]*\) \(.*\)/    reference  bash setup\/tests\/\1  <- \2/p' >&2
+    # each reference names its budget and the command that runs it (retro-gate-ux)
+    while read -r _gs_k _gs_n _gs_r; do
+      if [ "$_gs_k" = reference ]; then printf '    reference  bash setup/tests/%s  %s  <- %s\n' "$_gs_n" "$(_run_hint "$_gs_n")" "$_gs_r" >&2; fi
+    done <<< "${_gs_out:-}"
     # THE REFERENCE SUBJECTS COME WITH A LINE TO PASTE (suite-15-first-try): the list above named them and left the loop to the executor.
     _gs_refs="$(printf '%s\n' "${_gs_out:-}" | sed -n 's/^reference \([^ ]*\) .*/\1/p' | paste -sd' ' -)"  # MUTATION-ANCHOR: 1350-M04
-    [ -z "$_gs_refs" ] || printf '    run them: for t in %s; do setup/heavy --short -- bash setup/tests/$t || break; done\n' "$_gs_refs" >&2
+    _gs_lane="--short "; for _gs_n in $_gs_refs; do _fits_short "$(_budget_secs "$_gs_n")" || _gs_lane=""; done  # the short lane only when every one fits its cap
+    [ -z "$_gs_refs" ] || printf '    run them: for t in %s; do setup/heavy %s-- bash setup/tests/$t || break; done\n' "$_gs_refs" "$_gs_lane" >&2
     exit 75
   fi
   if [ -n "$_gs_why" ]; then
@@ -898,6 +953,7 @@ POOL_ROOT="${TEST_HW_LIVE_ROOT:-$SOURCE_ROOT}"
 POOL_ON=0
 POOL_EXCL_MINE=0     # this runner holds $POOL_DIR/exclusive
 POOL_WAITING=0       # this runner has $POOL_DIR/wait.$$ on disk
+POOL_WAIT_KIND=""    # what its line 2 says
 POOL_SAID=""         # the last wait announced, so it is said once per change
 POOL_BACKOFF=0       # poll ticks to skip after a failed claim
 if [ -z "${TEST_HW_NESTED:-}" ]; then
@@ -1001,7 +1057,7 @@ _pool_say() { # <signature> <message>
 # THE COST IS STATED RATHER THAN HIDDEN: while fast gates keep arriving, a full
 # run's timing subjects wait (R2) and its pooled work trickles (R1). That is the
 # trade the brief asked for — an executor's pre-commit outranks the brainer's
-# long run. tests/964-las-compuertas-rapidas-no-esperan-una-corrida-completa
+# long run — FOR A WHILE: the wait is capped by an allowance (R4, below). tests/964-las-compuertas-rapidas-no-esperan-una-corrida-completa
 # drives it with two real runners and a mutant per rule.
 POOL_MODE="${HW_TEST_GATE:-full}"
 POOL_FASTWAIT=0      # this runner has $POOL_DIR/fastwait.$$ on disk
@@ -1029,9 +1085,49 @@ _pool_fast_waiting() { # [quiet]
   done
   return 1
 }
+# ── THE YIELD HAS AN ALLOWANCE (cold-gate-starvation, 2026-12-01) ────────────
+#
+# MEASURED 2026-12-01, rc.3 cold gate #3: 5874 s against 42-50 min quiet, 65 "a fast gate needs a worker" and 47 "the
+# machine is draining" lines, 14 jobs finished in its first 1 h 23 min while 3-4 executors verified beside it. R1 and R2
+# said "a full run waits for as long as a fast gate does", and executors never stop: the wait was UNBOUNDED. The wait
+# the fast gates caused was ~3000 s of that run (5874 s minus its quiet 2500-3000 s); POOL_YIELD_MAX_DEFAULT=900 s is
+# a third of it, about one long fast gate (the log shows runs of 17 min), and keeps the cold gate within ~quiet + 15 min
+# of waiting. A fast gate still goes first, for those 900 s. THEN the full run takes back one worker:
+#   * pooled work: it yields to a fast waiter only while it already RUNS a job; with none, it takes a slot, and says
+#     so with a wait file (line 2 `full-due`, which R3 does not exempt) so that fast gates start nothing new until it has;
+#   * the timing subjects: no yield to a fast waiter, the same wait file makes the machine drain for them.
+# Nothing is killed; a fast gate waits only for what is already running, as always. What counts is the time a fast
+# waiter was seen while this run wanted a start (an "episode"), summed; a start ends the episode.
+POOL_YIELD_MAX="${HW_TEST_YIELD_MAX:-900}"
+POOL_YIELD_TOTAL=0   # seconds of finished episodes
+POOL_YIELD_FROM=""   # $SECONDS when the open episode began
+POOL_YIELD_SAID=0
+_pool_yield_end() {
+  [ -z "$POOL_YIELD_FROM" ] || { POOL_YIELD_TOTAL=$((POOL_YIELD_TOTAL + SECONDS - POOL_YIELD_FROM)); POOL_YIELD_FROM=""; }
+}
+_pool_yield_spent() { # 0 when the allowance is used up
+  local open=0
+  [ -z "$POOL_YIELD_FROM" ] || open=$((SECONDS - POOL_YIELD_FROM))
+  [ $((POOL_YIELD_TOTAL + open)) -ge "$POOL_YIELD_MAX" ]  # MUTATION-ANCHOR: 964-M07
+}
+# 0 = this FULL run steps aside for a waiting fast gate now. [quiet] says nothing.
+_pool_yields_to_fast() {
+  [ "$POOL_MODE" = full ] || return 1
+  if _pool_yield_spent && [ "$RUNNING" -eq 0 ]; then
+    if [ "$POOL_YIELD_SAID" != 1 ]; then
+      POOL_YIELD_SAID=1
+      printf 'runner: this full run has yielded %ss to fast gates, its allowance (HW_TEST_YIELD_MAX) — it takes a worker back now; fast gates start nothing new until it has one. Nothing is being killed.\n' "$POOL_YIELD_MAX" >&2
+    fi
+    _pool_wait_file
+    return 1
+  fi
+  if ! _pool_fast_waiting "$@"; then _pool_yield_end; return 1; fi
+  [ -n "$POOL_YIELD_FROM" ] || POOL_YIELD_FROM=$SECONDS
+  return 0
+}
 # R1, in one place: a FULL run yields every new subject to a fast waiter, before it looks at the slots and
-# again once it has claimed one.
-_pool_full_yields() { [ "$POOL_MODE" = full ] && _pool_fast_waiting; }  # MUTATION-ANCHOR: 964-M01
+# again once it has claimed one — until its allowance is spent (above).
+_pool_full_yields() { _pool_yields_to_fast; }  # MUTATION-ANCHOR: 964-M01
 _pool_reclaim() { # <dir> <what>
   printf 'runner: reclaiming an ORPHANED %s — %s is not running any more\n' "$2" "$(_pool_holder_line "$1")" >&2
   rm -rf "$1" 2>/dev/null || true
@@ -1055,7 +1151,11 @@ _pool_blocked() {
     if _pool_waiter_alive "$w"; then
       # R3: a fast run is not held up by a full run that only WANTS the machine alone.
       [ "$POOL_MODE" = fast ] && [ "$(sed -n 2p "$w" 2>/dev/null || true)" = full ] && continue  # MUTATION-ANCHOR: 964-M03
-      _pool_say "w:${w##*.}" "WAITING — pid ${w##*.} is waiting to run a timing subject alone, so this run starts nothing new until it has. Nothing is being killed."
+      if [ "$(sed -n 2p "$w" 2>/dev/null || true)" = full-due ]; then
+        _pool_say "w:${w##*.}" "WAITING — a full run (pid ${w##*.}) has used its yield allowance and takes a worker back, so this run starts nothing new until it has. Nothing is being killed."
+      else
+        _pool_say "w:${w##*.}" "WAITING — pid ${w##*.} is waiting to run a timing subject alone, so this run starts nothing new until it has. Nothing is being killed."
+      fi
       return 0
     fi
     rm -f "$w" 2>/dev/null || true
@@ -1081,6 +1181,8 @@ _pool_take_slot() {
       JOB_SLOT[$idx]="$d"
       POOL_SAID=""
       _pool_fast_unregister
+      _pool_yield_end
+      [ "$POOL_MODE" != full ] || _pool_excl_release   # a slot taken back after the allowance: its wait file has done its work
       return 0
     fi
     if [ "$reclaimed" -lt "$MACHINE_JOBS" ] && ! _pool_dir_alive "$d"; then
@@ -1101,18 +1203,20 @@ _pool_release_slot() { # <idx>
 }
 # _pool_excl_step <idx> — 0 when the exclusive subject may start NOW: this
 # runner holds the exclusive and every slot on the machine is empty.
-_pool_wait_file() { # this runner's wait file: line 1 its start time, line 2 the gate that wrote it (R3)
-  [ "$POOL_WAITING" != 1 ] || return 0
-  { _pool_proc_start "$$"; printf '%s\n' "$POOL_MODE"; } > "$POOL_DIR/wait.$$.part" 2>/dev/null || true
+_pool_wait_file() { # this runner's wait file: line 1 its start time, line 2 the gate that wrote it (R3) — `full-due` for a full run past its yield allowance, which R3 does not exempt
+  local kind="$POOL_MODE"
+  [ "$POOL_MODE" != full ] || ! _pool_yield_spent || kind=full-due
+  [ "$POOL_WAITING" != 1 ] || [ "$POOL_WAIT_KIND" != "$kind" ] || return 0
+  { _pool_proc_start "$$"; printf '%s\n' "$kind"; } > "$POOL_DIR/wait.$$.part" 2>/dev/null || true
   mv -f "$POOL_DIR/wait.$$.part" "$POOL_DIR/wait.$$" 2>/dev/null || true
-  POOL_WAITING=1
+  POOL_WAITING=1; POOL_WAIT_KIND="$kind"
 }
 # _pool_excl_step_full <idx> — a FULL run's timing subject (R2, R3). Not held while a fast waiter
 # exists, and the exclusive is taken only AFTER the drain, then checked once more: a fast job that
 # claimed a slot in between has been seen, and the exclusive goes back.
 _pool_excl_step_full() {
   local idx="$1" d busy=""
-  if _pool_fast_waiting; then _pool_excl_release; return 1; fi  # MUTATION-ANCHOR: 964-M02
+  if _pool_yields_to_fast; then _pool_excl_release; return 1; fi  # MUTATION-ANCHOR: 964-M02
   _pool_wait_file
   if [ "$POOL_EXCL_MINE" != 1 ]; then
     for d in "$POOL_DIR"/slot.*; do
@@ -1150,6 +1254,7 @@ _pool_excl_step_full() {
   fi
   printf '%s\n' "$(basename "${JOB_PATH[$idx]}")" > "$POOL_DIR/exclusive/owner.job" 2>/dev/null || true
   POOL_SAID=""
+  _pool_yield_end
   return 0
 }
 _pool_excl_step() {
@@ -1616,7 +1721,7 @@ done
 # the Go module of hw-core, through setup/go-test-core.sh with the shared GOCACHE, cut into the partitions of
 # setup/suite-data/go-test-partitions.txt (a contract shard, a corpus' mutants...) so they run in parallel in the pool, each its own
 # job. They take the place of the retired corpora, so a red `go test` or a SKIPPED in-process test fails the gate like any
-# subject, and a list of retired subjects with no such jobs to replace them is refused. The full run queues every partition;
+# subject, and a list of retired subjects with no such jobs to replace them is refused. The full run queues every partition but the release's (below);
 # the fast and touched gates queue only those the changed paths can reach (go-test-core.sh --affected), and ALL of them when
 # no changed paths are known. A fixture runner that carries no core/ has no such jobs.
 if [ -f "$HERE/go-test-core.sh" ] && [ -f "$SOURCE_ROOT/core/go.mod" ]; then
@@ -1654,9 +1759,10 @@ if [ -f "$HERE/go-test-core.sh" ] && [ -f "$SOURCE_ROOT/core/go.mod" ]; then
   fi
   # THE MUTATION PARTITIONS ARE THE RELEASE GATE'S, NOT THE BATCH'S (the brainer's call of 2026-11-11, setup/decisions.md "mutation partitions run at the release
   # gate, not per batch"): the m* partitions were 3789 of the 7762 s of Go work every batch gate paid, a Go batch work-bound at 1109 s against a 900 s goal.
-  # The table's RELEASE= names them (`go-test-core.sh --release`); the fast gate in EVERY form (whole, touched, pre-commit, executor) leaves them out and says
-  # which the diff reaches, and setup/release/cut runs them before a cut and refuses it when one is red, so no claim is dropped. The full run queues them.
-  if [ "$HW_TEST_GATE" = fast ]; then
+  # The table's RELEASE= names them (`go-test-core.sh --release`); EVERY gate leaves them out (whole, touched, pre-commit, executor, and the full run: the cut ran
+  # them again after a full gate that had, 2727 s at load 16 in 1.5.0-rc.2) and says which the diff reaches; setup/release/cut runs them before a cut and refuses
+  # it when one is red, so no claim is dropped.
+  if [ -n "$_gt_pick" ]; then
     _gt_rel="$(bash "$HERE/go-test-core.sh" --release 2>/dev/null)" || _gt_rel=""
     if [ -n "$_gt_rel" ]; then
       _gt_left=""; _gt_rcut=""
@@ -1690,7 +1796,7 @@ if [ -f "$HERE/go-test-core.sh" ] && [ -f "$SOURCE_ROOT/core/go.mod" ]; then
         # nothing run, then hand-looped the subjects). Exit 75 comes at the END, only when these Go partitions are all that is left and the bash subjects were green.
         printf 'runner: the touched form does not queue %s: that batch is the brainer'"'"'s, once per merge tree (setup/CLAUDE.md); the bash subjects run, then the exit is 75 for the Go left over. The one focused test the change reaches: setup/heavy --short -- sh -c '"'"'cd core && go test -count=1 -timeout 5m -run <TestName> .'"'"' (from the repo root, in the background, never piped to tail); `bash setup/go-test-core.sh --affected %s` names the partitions the paths reach, and `--affected %s --run` prints the case slices of each.\n' \
           "$_gt_over" "$HW_TEST_CHANGED" "$HW_TEST_CHANGED" >&2
-        DEFERRED_GO="NOT RUN (batch gate), names your diff: Go partitions $_gt_defer -> bash setup/go-test-core.sh +$_gt_defer  (exit 75: the brainer's batch gate runs them)"
+        DEFERRED_GO="NOT RUN (batch gate), names your diff: Go partitions $_gt_defer -> bash setup/go-test-core.sh +$_gt_defer  (exit 75: the brainer's batch gate runs them)  est ${_gt_est}s, run it yourself: setup/heavy -- bash setup/go-test-core.sh --affected $HW_TEST_CHANGED --run"
         GO_NOT_RUN=1
       else
         printf 'runner: the pre-commit of an executor does not queue %s: that batch is the brainer'"'"'s, once per merge tree (setup/CLAUDE.md); the bash subjects still run, and the focused `go test -run` of the Go you touched is yours\n' "$_gt_over" >&2
@@ -1881,8 +1987,12 @@ JOB_GOCACHE="${GOCACHE:-}"
 [ -n "$JOB_GOCACHE" ] || ! type gocache_default >/dev/null 2>&1 || JOB_GOCACHE="$(gocache_default)"
 # Only the OUTERMOST runner prunes: a subject (tests/_common.sh) and a runner started under one carry HW_TEST_PRUNE_DONE, so the nested runner of
 # 440 and 131 never prunes the real root (R1 of the 2026-11-19 review).
+# A DISK UNDER HW_TEST_DISK_LOW_GB FREE is trimmed first, with a shorter memory (setup/gocache.sh, disk_trim_low; MEASURED 2026-12-01: 100% full,
+# go-build 31 GB, hw-test 20 GB): that call IS the prune, at 3 h instead of 24 h, so the usual one runs only when there was room.
 if [ -z "${HW_TEST_PRUNE_DONE:-}" ] && [ -x "$HERE/hw-test-prune" ]; then
-  bash "$HERE/hw-test-prune" ${HW_ARTIFACTS:+--list "$HW_ARTIFACTS/hw-test-pruned.txt"} || true
+  _disk_roomy=1
+  { type disk_trim_low >/dev/null 2>&1 && disk_trim_low "$HERE/hw-test-prune" ${HW_ARTIFACTS:+--list "$HW_ARTIFACTS/hw-test-pruned.txt"}; } && _disk_roomy=0   # MUTATION-ANCHOR: 1004-M19
+  [ "$_disk_roomy" = 0 ] || bash "$HERE/hw-test-prune" ${HW_ARTIFACTS:+--list "$HW_ARTIFACTS/hw-test-pruned.txt"} || true
   export HW_TEST_PRUNE_DONE=1
 fi
 
@@ -2340,7 +2450,7 @@ NONEXCL_LEFT=$((JOB_TOTAL - EXCLUSIVE_OWED))
 # this tree's inputs already earned: its stored log becomes the job's output and its status is written HERE, so the job never takes a
 # worker, never waits for the timing lane and spawns nothing; it is counted and printed like any job (the tally reads its `ok -`
 # lines). A MISS runs as always and, once the loop below has judged it green, stores its log (never a red; the entry is renamed in).
-# `# cache: never` in a subject's header always runs it. HW_TEST_NO_CACHE=1 runs everything cold. A nested runner (a fixture run
+# `# cache: never` in a subject's header always runs it. HW_TEST_NO_CACHE=1 (anything but unset or 0) runs everything cold. A nested runner (a fixture run
 # inside a subject) and a runner with no setup/verdict-cache beside it use none.
 #
 # THE COVERAGE THIS TRADES AWAY is named in KNOWN-LIMITATIONS: a subject's reads are MEASURED (setup/measure/subject-deps.py; a row whose
@@ -2348,7 +2458,7 @@ NONEXCL_LEFT=$((JOB_TOTAL - EXCLUSIVE_OWED))
 # and a mutant whose anchor, test, cases and golden did not change is not re-judged (core/mutant_verdict_test.go).
 # A change elsewhere that would let an old mutant survive is unseen until a cold run (HW_TEST_NO_CACHE=1).
 CACHE_ON=0; JOB_CKEY=(); JOB_CHIT=(); CACHE_STORED=""
-if [ -x "$HERE/verdict-cache" ] && [ -z "${_RUNNER_STARTED_NESTED:-}" ] && [ -z "${HW_TEST_NO_CACHE:-}" ] && [ "${HW_VERDICT_CACHE:-}" != off ] \
+if [ -x "$HERE/verdict-cache" ] && [ -z "${_RUNNER_STARTED_NESTED:-}" ] && [ "${HW_TEST_NO_CACHE:-0}" = 0 ] && [ "${HW_VERDICT_CACHE:-}" != off ] \
    && [ "$JOB_TOTAL" -gt 0 ] && command -v python3 >/dev/null 2>&1; then
   CACHE_ON=1
   # the Go mutant runners (core/mutant_verdict_test.go) keep their per-anchor verdicts in the same store
@@ -2473,7 +2583,7 @@ _reap() {
         EXCLUSIVE_OWED=$((EXCLUSIVE_OWED - 1))
         # The machine is handed back once this run's LAST timing subject is
         # done; between two of them it is kept, so they run back to back.
-        if [ "$POOL_ON" = 1 ] && { [ "$EXCLUSIVE_OWED" -eq 0 ] || { [ "$POOL_MODE" = full ] && _pool_fast_waiting quiet; }; }; then _pool_excl_release; fi
+        if [ "$POOL_ON" = 1 ] && { [ "$EXCLUSIVE_OWED" -eq 0 ] || _pool_yields_to_fast quiet; }; then _pool_excl_release; fi
       fi
       if [ "$POOL_ON" = 1 ]; then _pool_release_slot "$idx"; fi
       any=0

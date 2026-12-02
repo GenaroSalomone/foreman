@@ -45,6 +45,8 @@ type hsWorld struct {
 	// execChild replaces the process (it returns only when it could not): the exit status to die with, and why.
 	execChild func(argv, env []string) (rc int, why string)
 	tty       bool // stdin is a terminal: the password prompts switch the echo off
+	// typeIn is `hw secret give`'s seam: the value a person typed (ok false: no terminal). nil reads /dev/tty with the echo off.
+	typeIn func(prompt string, multiline bool) (value string, ok bool)
 
 	// What the last cmdAuto concluded, for the callers that decide what a failure means (vaultAlert, ensure, --setup).
 	// autoKind: "" nothing failed; "person" a real rejection, no Keychain item or bw not logged in (only a person fixes it);
@@ -910,17 +912,34 @@ func (w *hsWorld) cmdRun(args []string) int {
 			}
 		}
 	}
-	bw := w.needBw()
-	if !w.sessionOrAuto(bw) { // # MUTATION-ANCHOR: 1009-G09
-		w.die(w.stillLocked() + "; report this blocked")
+	// An item the task was GIVEN resolves in the channel (the Keychain) first, and needs no vault.
+	given := make([]string, len(specs))
+	inChannel := w.getenv("HW_PROJECT") != "" && w.getenv("HW_TASK") != ""
+	var bw string
+	for i, spec := range specs {
+		if v, ok := w.chanGet(spec); ok {
+			given[i] = v
+		} else if bw == "" {
+			bw = w.needBw()
+			if !w.sessionOrAuto(bw) { // # MUTATION-ANCHOR: 1009-G09
+				w.die(w.stillLocked() + "; report this blocked")
+			}
+		}
 	}
-	for _, spec := range specs {
+	for i, spec := range specs {
+		if given[i] != "" {
+			values = append(values, given[i])
+			continue
+		}
 		res, rc := w.resolve(bw, spec)
 		switch rc {
 		case 0:
 		case 3:
 			w.die("AMBIGUOUS: two items in the folder " + hsAgentsFolder + " carry the name " + spec)
 		default:
+			if inChannel {
+				w.die("absent: " + spec + " (not in the channel, not in Bitwarden)")
+			}
 			w.die(spec + " is not in the Bitwarden folder " + hsAgentsFolder)
 		}
 		v := w.fieldValue(bw, res.id, res.field)
@@ -1176,6 +1195,8 @@ func runHwSecret(args []string, w *hsWorld) (rc int) {
 		return w.cmdPut(args)
 	case "run":
 		return w.cmdRun(args)
+	case "give":
+		return w.cmdGive(args)
 	case "check":
 		return w.cmdCheck(args)
 	case "status":

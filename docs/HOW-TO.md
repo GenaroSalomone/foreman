@@ -320,6 +320,22 @@ You want another line of work with its own brainer.
 
 Running it again with another `--lane` and `--repo` adds a [lane](CONCEPTS.md#lane); running the same command twice changes nothing. In a terminal a new lane is asked three things (`--operator`, `--min-model`, `--requested-by`): [What it asks](INSTALL.md#what-it-asks). A lane that has no repository is `repoless`: it has no checkout and no worktree. Every other setting of a lane is one row of [the lane table](REFERENCE.md#customizing-a-lane-projectsjson), and `hw`, `brain` and the invokers read the file once per process.
 
+## Add an org chief
+
+You have several lanes for one organisation and want one brainer over them. Read [the org chief role](#org-chief-role) first, then do not add one unless an order regularly crosses lanes: an order for one lane goes straight to its brainer.
+
+Add a repoless lane whose `org` is the organisation's key in `orgs`, the same `org` as the lanes it covers, and write its `CLAUDE.md`:
+
+```json
+"acme": {"org": "acme", "repoless": true, "space": "acme-chief", "engram": "brain", "account": "default"}
+```
+
+The `CLAUDE.md` says that the chief reads each lane through `ledger --lane X show`, `hw reports X --no-repair` and engram; sends orders with `channel-send claude <brain>/<lane> - "<message>"` carrying the person's exact words and the date; and never writes another lane's files, dispatches an executor or launches a brainer. Derive its lane set from `projects.json` (`org` equal to its own, minus itself); never list lanes by hand. This is a convention, not a guard: nothing stops it breaking those rules, so the file has to say them.
+
+### Org chief role
+
+An org chief is a brainer, not a third role. It gives you three things: a status across the lanes of one org from one question, a meeting transcript split so each lane receives only its items, and one paste for an order that crosses lanes. It does not dispatch, because a brief is the contract of one lane and that lane's brainer writes it; the chief routes your words and the lane decides what to build. The receiving brainer records the order in its own ledger; the chief keeps it as owed until that ledger shows it. `channel-send` exit 1 may be retried, exits 4 and 5 never.
+
 ## Give every executor of a lane one rule
 
 A rule holds for every task of a lane, such as a pull request template, and you do not want it copied into each brief and forgotten in one of them.

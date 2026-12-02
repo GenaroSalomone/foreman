@@ -299,6 +299,7 @@ func (r *reapApplyRun) cmdReap() int {
 						}
 						a.reapBrowsersOfDir(wd) // a browser of a run in this directory dies with it, whatever profile its launcher picked
 						a.dockerReapTask(wd, true)
+						a.reapChannel(proj, reapApplyBasename(wd))
 						if removeWithRunTmps(a.getenv, wd, r.archiveRoot()+"/"+proj+"/"+reapApplyBasename(wd), a.warn, a.info, func() bool { return r.rmWorkdir(wd) }) {
 							totalRemoved++
 							if r.wdRetAge != "" {

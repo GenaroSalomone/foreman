@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="foreman-source" content="CHANGELOG.md sha256:875f788af0c2cbef95ec4a9a4003994949ef2e9dbf525e2ade623139f0890752">
+<meta name="foreman-source" content="CHANGELOG.md sha256:cabe93cb7a3d89c23ef133b5126eb26a3e71fcc7de686177aab0bb428c67495f">
 <title>Changelog — foreman</title>
 <link rel="canonical" href="https://foremanhq.genarosalomone.workers.dev/changelog.html">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
@@ -21,40 +21,47 @@
 </header>
 <main id="top" class="wrap page doc">
 <header><h1>Changelog</h1><p class="src">From <code>CHANGELOG.md</code> of this release.</p></header>
-<details class="toc"><summary>On this page</summary><ul><li class="h2"><a href="#150-rc2--2026-12-01">[1.5.0-rc.2] — 2026-12-01</a></li><li class="h2"><a href="#150-rc1--2026-11-30">[1.5.0-rc.1] — 2026-11-30</a></li><li class="h2"><a href="#140--2026-11-30">[1.4.0] — 2026-11-30</a></li><li class="h2"><a href="#130--2026-11-25">[1.3.0] — 2026-11-25</a></li><li class="h2"><a href="#130-rc1--2026-11-25">[1.3.0-rc.1] — 2026-11-25</a></li><li class="h2"><a href="#120--2026-11-20">[1.2.0] — 2026-11-20</a></li><li class="h2"><a href="#120-rc2--2026-11-20">[1.2.0-rc.2] — 2026-11-20</a></li><li class="h2"><a href="#120-rc1--2026-11-20">[1.2.0-rc.1] — 2026-11-20</a></li><li class="h2"><a href="#110--2026-11-19">[1.1.0] — 2026-11-19</a></li><li class="h2"><a href="#110-rc1--2026-11-19">[1.1.0-rc.1] — 2026-11-19</a></li><li class="h2"><a href="#100--2026-11-18">[1.0.0] — 2026-11-18</a></li><li class="h2"><a href="#100-rc4--2026-11-18">[1.0.0-rc.4] — 2026-11-18</a></li><li class="h2"><a href="#100-rc3--2026-11-18">[1.0.0-rc.3] — 2026-11-18</a></li><li class="h2"><a href="#100-rc2--2026-11-16">[1.0.0-rc.2] — 2026-11-16</a></li><li class="h2"><a href="#100-rc1--2026-11-11">[1.0.0-rc.1] — 2026-11-11</a></li><li class="h2"><a href="#before-1-0">Before 1.0</a></li></ul></details>
+<details class="toc"><summary>On this page</summary><ul><li class="h2"><a href="#150-rc3--2026-12-02">[1.5.0-rc.3] — 2026-12-02</a></li><li class="h2"><a href="#150-rc2--2026-12-01">[1.5.0-rc.2] — 2026-12-01</a></li><li class="h2"><a href="#150-rc1--2026-11-30">[1.5.0-rc.1] — 2026-11-30</a></li><li class="h2"><a href="#140--2026-11-30">[1.4.0] — 2026-11-30</a></li><li class="h2"><a href="#130--2026-11-25">[1.3.0] — 2026-11-25</a></li><li class="h2"><a href="#130-rc1--2026-11-25">[1.3.0-rc.1] — 2026-11-25</a></li><li class="h2"><a href="#120--2026-11-20">[1.2.0] — 2026-11-20</a></li><li class="h2"><a href="#120-rc2--2026-11-20">[1.2.0-rc.2] — 2026-11-20</a></li><li class="h2"><a href="#120-rc1--2026-11-20">[1.2.0-rc.1] — 2026-11-20</a></li><li class="h2"><a href="#110--2026-11-19">[1.1.0] — 2026-11-19</a></li><li class="h2"><a href="#110-rc1--2026-11-19">[1.1.0-rc.1] — 2026-11-19</a></li><li class="h2"><a href="#100--2026-11-18">[1.0.0] — 2026-11-18</a></li><li class="h2"><a href="#100-rc4--2026-11-18">[1.0.0-rc.4] — 2026-11-18</a></li><li class="h2"><a href="#100-rc3--2026-11-18">[1.0.0-rc.3] — 2026-11-18</a></li><li class="h2"><a href="#100-rc2--2026-11-16">[1.0.0-rc.2] — 2026-11-16</a></li><li class="h2"><a href="#100-rc1--2026-11-11">[1.0.0-rc.1] — 2026-11-11</a></li><li class="h2"><a href="#before-1-0">Before 1.0</a></li></ul></details>
 <article>
 <p>All notable changes to this project are recorded here. The format follows
 <a href="https://keepachangelog.com/en/1.1.0/">Keep a Changelog</a>, and versions follow
 <a href="https://semver.org/">Semantic Versioning</a> with pre-release labels.</p>
-<h2 id="150-rc2--2026-12-01">[1.5.0-rc.2] — 2026-12-01</h2>
+<h2 id="150-rc3--2026-12-02">[1.5.0-rc.3] — 2026-12-02</h2>
+<h3 id="added">Added</h3>
+<ul><li><code>hw help epic</code>: the playbook for work that needs more than one executor (phases, parallel paths, review, merge), one line in the brainer rules pointing to it.</li><li>The org chief: one brainer over all the lanes of an organisation, for cross-lane status, transcripts and orders. It reads and routes, never dispatches. (<a href="docs/how-to.html#add-an-org-chief">HOW-TO</a>)</li><li><code>hw secret give &lt;project&gt;/&lt;task&gt; &lt;name&gt;</code> lets a person type a value for one task; its <code>hw secret run</code> receives it before Bitwarden, and <code>hw done</code> deletes it or says FAILED. The value never appears in any argv.</li></ul>
 <h3 id="changed">Changed</h3>
-<ul><li>A re-review after a rebase measures only what the fix changed (the base merged into the last reviewed head is the starting point), and an approval carries across a rebase that changed no line of the build.</li><li>The website's docs are a real docs site: getting started, one how-to per task, concepts with a glossary, a reference generated from <code>hw help</code>, with search, dark mode and no links out to GitHub.</li></ul>
+<ul><li>Setup executors dispatch on the default account (<code>lanes.setup.account</code> is <code>default</code>); the lane goldens that expected <code>personal</code> for setup follow.</li><li>The in-process suite's longest job is cut into three parts, so a cold gate ends sooner.</li><li>The full test gate no longer queues the mutation partitions: the release cut runs them once, so a full gate is about 630 s shorter.</li><li><code>release/cut</code> states the mutation step's estimate and the heavy slot holders before it runs, and refuses up front when the estimate exceeds the cap left.</li></ul>
 <h3 id="fixed">Fixed</h3>
+<ul><li><code>hw review</code> counts a brief re-dispatched from a newer run once, and keeps a round whose reviewer lives in a herdr pane.</li><li><code>bin/ledger</code> prints <code>retired N</code> only after the write landed and hides facts older than 7 days from <code>show</code> and the hook; <code>hw done</code> reports what its ledger write retires.</li><li>The delta review brief says how to build the OLD side when its base is a tree.</li><li>A full gate no longer waits forever behind executors' fast gates: after 900 s of yielding (<code>HW_TEST_YIELD_MAX</code>) it takes a worker back and keeps progressing.</li><li>A gate that starts on a nearly full disk (under 30 GB free) first trims stale Go build cache, old per-run temp directories and temp-root entries, and prints what it freed.</li><li><code>hw review</code> dispatches again when the reviewer of a head ended without a report, in the same round, instead of refusing "already owns".</li><li>A <code>simplest:</code> line with a backticked <code>&lt;x&gt;</code> is no longer refused as an unfilled placeholder.</li><li><code>hw review --at &lt;full sha&gt;</code> reviews that commit instead of looking for <code>origin/&lt;sha&gt;</code>.</li><li><code>requires: [a, b]</code> in a brief reads as two requirements.</li><li><code>ledger</code> finds its lane from the project directory when the shell has wandered out of it, and retires handed-over facts older than 7 days on write instead of refusing at the byte cap.</li><li>The touched gate's deferred, SKIPPED and NOT RUN lines name each subject's budget and the <code>setup/heavy</code> command that runs it; the whole list goes to <code>$HW_ARTIFACTS/deferred.txt</code>.</li><li><code>test-hw --base</code> and <code>go-test-core.sh --base</code> print each side's seconds; the docs send a subject over ~60 s a side to <code>setup/heavy --</code>, not <code>--short</code>.</li><li>The sleep-poll guard quotes the backgrounding <code>&amp;</code> segment, not the heredoc body, when a heredoc precedes it.</li><li>The in-process T4 contract (partition <code>t4-2</code>) no longer goes red on a loaded machine: its stubs are waited for, not timed at 3 s or 5 s.</li><li><code>hw reap</code> no longer reaps a worktree whose live preview lease sits under a gitignored <code>.hw</code>; a failed listing of its runs is undetermined, not "no lease".</li><li>The <code>hw done</code> review refusal no longer calls the approved commit an ancestor of the head, which a rebase makes false.</li><li><code>release/cut</code> reuses a full verdict that sits on the second parent of a merge, so a merge made by <code>merge-task</code> no longer forces a second cold gate.</li><li><code>HW_TEST_NO_CACHE=0</code> leaves the verdict cache on in the test runner, as it already did in <code>verify-for-push</code>.</li></ul>
+<h2 id="150-rc2--2026-12-01">[1.5.0-rc.2] — 2026-12-01</h2>
+<h3 id="changed-1">Changed</h3>
+<ul><li>A re-review after a rebase measures only what the fix changed (the base merged into the last reviewed head is the starting point), and an approval carries across a rebase that changed no line of the build.</li><li>The website's docs are a real docs site: getting started, one how-to per task, concepts with a glossary, a reference generated from <code>hw help</code>, with search, dark mode and no links out to GitHub.</li></ul>
+<h3 id="fixed-1">Fixed</h3>
 <ul><li>A failed <code>hw review</code> dispatch after a build reports reaches the brainer, or the lane ledger as an owed item, instead of staying in a pane nobody reads.</li><li><code>hw next</code> accepts a run that <code>hw revive</code> reopened and that has no done file, which <code>hw revive</code> had promised it could re-task.</li><li><code>setup/merge-task</code> lands a merge when only lane documentation moved <code>main</code> while it was verified, instead of verifying the whole tree again.</li><li>The release cut prints a red public CI's reason once, and says "first failed log line" when the log has no <code>not ok</code>.</li><li>A diff that only adds a test's budget row no longer sends the fast gate to the whole suite.</li><li>The docs-site prep refuses a <code>--flag</code> that is only the start of another, and never deletes a work directory it did not make.</li></ul>
 <p>1 internal change not listed (<a href="https://github.com/GenaroSalomone/foreman/compare/v1.5.0-rc.1...v1.5.0-rc.2">compare</a>).</p>
 <p>&lt;!-- internal changes (counted, not listed):</p>
 <ul><li>The release cut builds the website's docs with pinned Astro Starlight and deploys them; a fast-gate check refuses a shipped doc or section with no page, and any GitHub doc link.</li></ul>
 <p>--&gt;</p>
 <h2 id="150-rc1--2026-11-30">[1.5.0-rc.1] — 2026-11-30</h2>
-<h3 id="changed-1">Changed</h3>
+<h3 id="changed-2">Changed</h3>
 <ul><li><code>setup/commit-tree</code> runs a commit's touched subjects four at a time, not one after another, and asks a red one once more alone before it refuses.</li><li>A notes-only commit (<code>decisions.md</code>, <code>ledger.md</code>, <code>briefs/*.md</code>) runs only the subjects in <code>setup/suite-data/notes-commit-rows.txt</code>, which read a live notes file, and says how many it left to the batch gate.</li><li>A claude executor no longer loads the schemas of four tools no executor has called (<code>AskUserQuestion</code>, <code>SendFeedback</code>, <code>ReportFindings</code>, <code>ShareOnboardingGuide</code>), on every lane, on a fresh launch and on <code>hw revive</code>: about 4.7k tokens off each first turn.</li><li>A lane with no <code>artifacts</code> now loses the claude.ai Artifact tools (about 12.5k tokens); <code>&quot;artifacts&quot;: &quot;default&quot;</code> or <code>&quot;personal&quot;</code> in <code>projects.json</code> opts back in. Brainers are not touched.</li><li>A setup executor no longer loads the brainer rules: <code>hw</code> passes <code>--settings</code> with <code>claudeMdExcludes</code> for its worktree's root <code>CLAUDE.md</code>, fresh and on revive.</li><li><code>setup/verify-for-push --full</code> with the verdict cache on now prints one stderr line: the release cut will refuse that verdict, run it with <code>HW_TEST_NO_CACHE=1</code>. The release standard names the batch gate (plain <code>verify-for-push</code>) and the pre-cut gate (<code>HW_TEST_NO_CACHE=1 … --full</code>).</li><li><code>setup/merge-task</code> refuses to move main to a merge tree without a green verdict: it uses the cached one or runs <code>setup/verify-for-push</code> first, and a red tree leaves main untouched.</li><li>The <code>free</code> pi roster runs its build tier on NVIDIA's free <code>nemotron-3-ultra-550b</code>, with OpenRouter's <code>:free</code> model as the backup on a model error.</li><li><code>bin/ledger</code> warns past 4096 bytes (and still writes, naming <code>bin/ledger done &lt;n&gt;</code>) and refuses only past 8192; <code>golden-bless</code> lists every unmatched line (first 40, then "+N more") with the anchored pattern that would match it.</li><li>A release cut that ends on a red public CI names the failing job and the first <code>not ok</code> line of its log, and <code>--publish --dry-run</code> lists that step.</li></ul>
-<h3 id="fixed-1">Fixed</h3>
+<h3 id="fixed-2">Fixed</h3>
 <ul><li><code>setup/test-hw</code>: a green whole full gate now starts <code>subject-deps-refresh</code> for its stale rows, as a fast gate did; before, 0 of 603 jobs replayed from the verdict cache.</li><li><code>setup/test-hw</code>: an executor's touched form over the Go budget runs its bash subjects and prints the Go left as <code>NOT RUN (batch gate)</code>; it exits 75 only then, with bash green. Before, it exited 75 with nothing run.</li><li><code>setup/release/cut</code>: a full verdict still covers main after the refresh a full gate starts commits <code>setup/suite-data/subject-deps.txt</code>; with a code path beside it, the cut refuses as before.</li><li><code>setup/hooks/pre-push</code>: a push whose tip is a subject-deps.txt refresh commit on top of a verified merge commit is covered by the merge's full verdict; before, the walk bailed on the merge and a full run was owed again.</li><li><code>done-invoker</code> lists every gate that refuses in one message, so a closing is fixed in one pass instead of one refusal per call.</li><li>A <code>--publish</code> cut no longer goes red right after the push with an untracked <code>.wrangler/</code> in the checkout, so it reaches its CI wait.</li><li>A change to the release cut script alone no longer reruns the whole suite at merge: only the subjects that read it run.</li><li>The gate after a merge now replays the jobs whose inputs did not change; the re-measure of stale subject rows waits for main to reach the merged commit instead of giving up.</li><li><code>hw secret run</code> and <code>put</code> now make the one auto-unlock try that <code>check</code> and <code>ensure</code> make, so a locked vault the Keychain can open no longer blocks them; a failed try gives <code>ensure</code>'s reason.</li><li>The foreman herdr-app layout has no vertical terminal padding, so the empty band under a terminal's last row is only the app's sub-row remainder (39px → about 20px).</li></ul>
 <h2 id="140--2026-11-30">[1.4.0] — 2026-11-30</h2>
 <p>foreman 1.4.0 adds a third executor, and cleanup that no longer loses work or leaves containers behind.</p>
 <ul><li><strong>Antigravity runs as an executor.</strong> <code>--agent antigravity</code> starts the Antigravity CLI beside Claude Code and pi; <a href="docs/known-limitations.html">KNOWN-LIMITATIONS L4</a> lists what it does not support.</li><li><strong>A task's Docker containers end with it.</strong> <code>hw done</code> and <code>hw reap --apply</code> remove the containers, volumes and networks a task created, and <code>hw status</code> names the ones left over.</li><li><strong>Cleanup never deletes what it cannot see.</strong> <code>hw reap</code> keeps directories it could not read, and its dry run lists exactly what <code>--apply</code> removes.</li><li><strong>Messages arrive once.</strong> <code>hw next</code>, <code>hw ruling</code> and the invokers no longer resend a task or report that already arrived.</li><li><strong>The guards catch more spellings.</strong> Wrapped and scripted commands no longer slip past the repository-write and process guards.</li></ul>
 <h3 id="upgrade-notes">Upgrade notes</h3>
 <ul><li>Replace <code>--no-reuse-check</code> with <code>--fresh</code>; the old spelling is now refused as an unknown option.</li><li>Replace <code>review: rdd</code> in briefs with <code>review: judgment-day</code>; a brief naming <code>rdd</code> is now refused.</li><li>Drop <code>--run &lt;id&gt;</code> from <code>hw next</code>; it re-tasks the pane's newest run, and <code>--run</code> is refused as an unknown option.</li><li>Delete any <code>HW_IMPL</code>, <code>HW_IMPL_&lt;TOOL&gt;</code> or <code>~/.config/hw/impl</code> setting: nothing reads it now, and it no longer prints a reminder.</li></ul>
-<h3 id="added">Added</h3>
+<h3 id="added-1">Added</h3>
 <ul><li><code>--agent antigravity</code> runs the Antigravity CLI (<code>agy</code>) as a third executor, with the same guards and rules as Claude Code (see KNOWN-LIMITATIONS L4).</li><li><code>install.sh</code> registers engram for Antigravity, and <code>install.sh --check</code> reports its version and registration.</li><li>A <code>kind: build</code> brief now needs a <code>simplest:</code> line, <code>as ordered</code> or the simpler option it rejected, or <code>hw</code> refuses to dispatch it.</li><li>A fresh dispatch is refused when the machine is over its cap: load1 above 40 or 10 live executors. <code>--ignore-load &quot;&lt;why&gt;&quot;</code> overrides and the manifest records the reason; <code>--dry-run</code> prints the row. Re-tasking a pane (<code>hw next</code>) is not held.</li><li><code>hw done</code> and <code>hw reap --apply</code> remove the Docker containers, volumes and networks a task created; ones it only used are kept.</li><li><code>hw status</code> lists Docker containers whose task is gone; <code>hw reap --apply</code> removes them.</li><li><code>bin/docker</code> labels every container, volume and network an executor creates with its run (<code>hw.run=&lt;run&gt;</code>), so cleanup can find them.</li><li><code>hw help internal</code> lists the commands that hooks and tools call (<code>hw wait</code>, <code>hw output</code>, <code>hw stage</code>, <code>hw cockpit-state</code>, <code>hw retro-done</code>, <code>hw human-boundary</code>), and <code>hw help all</code> prints it last.</li><li>The help carries <code>hw preflight</code>, <code>--dry-run=full</code>, <code>hw review --lift-cap</code>, and <code>brain --reset --self</code> and <code>--force</code>.</li><li><code>ask-invoker --help</code> states its budgets and <code>HW_INVOKER_WAIT_MS</code>, and <code>ask-invoker --help</code> and <code>done-invoker --help</code> list their exit codes.</li><li><code>ledger --help</code> prints its usage and exits 0 outside a lane.</li><li><code>channel-send --help</code> prints its usage line.</li><li>A tutorial, a how-to guide and a concepts page: your first task step by step, one goal per section, and a glossary that
 defines each word once (<a href="docs/tutorial.html">TUTORIAL</a>, <a href="docs/how-to.html">HOW-TO</a>, <a href="docs/concepts.html#glossary">CONCEPTS</a>).</li><li>Known limitations L5 to L8: one brain per user, no ignored files in a worktree, first-run screens matched by text, and
 your repository's own hooks (<a href="docs/known-limitations.html">KNOWN-LIMITATIONS</a>).</li><li>The release notes carry a "Measured" table of the process metrics that moved since the cycle's baseline, when both runs are saved.</li><li>A website: a landing page, getting started, the concepts and a FAQ.</li><li><code>setup/heavy</code> writes <code>frozen=SECONDS</code> at the end of each <code>heavy.log</code> line: the total time the memory guard kept that run frozen (0 when never).</li><li><code>brain &lt;lane&gt; --agent pi</code> opens a pi brainer on the herdr app, under the lane's Claude guards, ledger and handback refusal; <code>--resume</code> and <code>brain relaunch</code> resume it. <code>--agent antigravity</code> is refused: no brainer measured on agy yet.</li><li>The website has a page for every doc, the changelog and the brief templates included, so nothing on it sends you to GitHub to read one. Each release renders them from its own Markdown.</li></ul>
-<h3 id="changed-2">Changed</h3>
+<h3 id="changed-3">Changed</h3>
 <ul><li><code>install.sh --check</code>, <code>init</code> and <code>--with-recommended</code> need herdr, git and one supported agent (Claude Code, pi or Antigravity), not Claude Code; the Claude account steps run only with Claude Code installed (<a href="docs/install.html">INSTALL</a>).</li><li><code>hw --report-to</code> is refused when an agent session runs it (an executor, or a brainer pane): it is a human's override of where reports go, and nothing is built.</li><li>A brief's <code>model:</code> is now the model <code>hw</code> launches when <code>--model</code> is not typed (the manifest shows <code>(brief)</code>), instead of only being checked against whatever <code>hw</code> resolved. A lane floor still applies and <code>--model</code> still wins.</li><li>The consultant default (<code>kind: design</code> + <code>asked: investigate</code>, no model named) is now opus, not fable. <code>hw</code> never picks fable by itself: it runs only when <code>--model fable</code> is typed or the brief declares <code>model: fable</code>.</li><li>The help uses one word per meaning: <code>YOUR LANES</code>, <code>RESULTS</code> for what <code>hw wait</code> reports, "review tier" and "top model tier". <code>hw review</code> is listed with the other commands, and <code>--agent</code> takes a <code>&lt;name&gt;</code>.</li><li><code>hw review --dry-run</code> prints its row as <code>review tier</code>.</li><li>The installation guide covers installation only: usage moved to the how-to guide, and its upgrade text has its own
 heading (<a href="docs/install.html#upgrading">INSTALL</a>).</li><li>The demo brief uses the template's headings, Goal and Limits.</li><li>The reference lists every command, flag and exit code exactly as the help prints it, plus tables of brief fields, environment variables and what an executor's environment holds. (<a href="docs/reference.html#commands">REFERENCE</a>)</li><li>A brief's <code>effort:</code> is now the level <code>hw</code> launches when <code>--effort</code> is not typed (the manifest shows <code>(brief)</code>); a <code>--effort</code> that differs is still refused (<a href="docs/reference.html#brief-fields">REFERENCE</a>).</li><li><code>--agent antigravity</code> with no <code>--model</code> now runs the cheapest model, <code>gemini-3.8-flash-low</code>, instead of <code>gemini-4-hydrogen-high</code>; an explicit <code>--model</code> still wins.</li><li>When a brief forbids the only source a question needs, the executor asks <code>ask-invoker --challenge</code>, then reports "unanswered" instead of "absent".</li><li>The release notes open with the upgrade command and <code>## Highlights</code> (it was <code>## In short</code>), then <code>## Upgrade notes</code>; a group over 10 entries folds into <code>&lt;details&gt;</code>.</li><li><code>### Internal</code> entries are counted on one line with a compare link, never listed; the release notes link <code>KNOWN-LIMITATIONS.md</code> and show <code>## New limits</code> only when the release adds some.</li><li>A stable's CHANGELOG section opens with its summary and highlights, then "Includes everything in" its release candidate; compare links sit at the bottom.</li><li>The release notes use absolute links, so they work in the GitHub release body; a late fragment keeps the prose a person added, and a rerun counts <code>### Internal</code> entries once.</li><li><code>hw done</code> owes no retro for review runs, and at 10 owed retros starts one read-only batch retro whose close clears them and logs its proposed fixes in the ledger.</li><li><code>hw reap</code> without <code>--apply</code> lists exactly what <code>--apply</code> would remove, and <code>hw done</code> decides with the same rules.</li><li><code>hw reap --apply</code> and <code>hw done</code> keep the build output (<code>.next</code>, <code>.turbo</code>) of a worktree they keep; the idle window (<code>build_output_days</code>) frees it.</li><li><code>hw secret put &lt;item&gt;</code> in a terminal asks for the value at a hidden prompt, and refuses a value that looks like a copied command.</li><li>The tutorial's steps 5 to 11 now show what a live run prints: the dry run's rows, the executor's four stages, the review that <code>done-invoker</code> opens by itself, and what <code>hw reap</code> removes.</li><li>The website uses its live address, and the README links it from its header.</li></ul>
 <h3 id="removed">Removed</h3>
 <ul><li><code>hw help all</code> no longer lists <code>hw consent</code> or its verdict codes: the command never existed.</li><li><code>hw shadow</code> no longer has its own "removed in 0.6.0" refusal; it is handled like any other unknown word.</li><li>The "Frameworks" sections of REFERENCE and INSTALL are deleted: they described features that are gone.</li><li><code>done-invoker --done</code>, which did nothing.</li><li><code>HW_IMPL</code>, <code>HW_IMPL_&lt;TOOL&gt;</code> and <code>~/.config/hw/impl</code> are no longer read; a stray <code>HW_IMPL=bash</code> no longer refuses a push or a cut.</li></ul>
-<h3 id="fixed-2">Fixed</h3>
+<h3 id="fixed-3">Fixed</h3>
 <ul><li><code>channel-send &lt;vendor&gt; &lt;target&gt; -</code> reads the message from stdin; it no longer needs the second <code>-</code>.</li><li><code>ledger add order</code> no longer writes a second <code>(date; expires: …)</code> tail on text that already has one, and a doubled tail in the file collapses on the next write, keeping the first.</li><li>An executor whose every exit is refused no longer loops forever: after five consecutive refused turn ends the turn is let end and the brainer gets one alert.</li><li>A stalled executor's alert reaches its brainer once: two watchers of one stall can no longer both claim it when the machine is loaded.</li><li>The README's example brief dispatches without a warning, and the README says what <code>hw</code>'s flags and the brief's <code>model:</code> choose.</li><li><code>setup/merge-task</code> refuses a branch whose new commits carry an AI trailer at column 1, naming the commit and the fix; before, it reached main and was refused only at the push.</li><li>The full gate gives one verdict however it is launched or cached: subject 1401 no longer reads an inherited ignored SIGINT as a defect, and subject 1012 no longer needs a go-test job to have built <code>core/dist</code>.</li><li>A pi executor now runs every Bash hook the Claude settings declare (Bitwarden, <code>sd</code>, PR attribution, headless Chrome and the lane's own), not only the Keychain and kill rules.</li><li>An antigravity executor now gets the lane's specialists as native agents of its run plugin, instead of silently losing them (antigravity-vendor).</li><li>The antigravity brain-guard line, <code>requires: subagents</code> on antigravity and <code>requires-agents</code> on pi no longer report a gap that does not exist.</li><li>A finished executor held by its own <code>--blocked</code> now tells its brainer once, with the <code>hw ruling</code> command that resumes it, instead of being refused in silence.</li><li>The repo-write guard's "names a protected root" refusal now shows the word in the command that carries the root.</li><li>The sleep-poll guard logs the shape of every refusal (tool name, payload keys, field types, no values) to <code>~/.cache/hw/guard-deny.log</code>.</li><li><code>setup/merge-task</code>'s attribution refusal now prints a rebuild recipe that filters with the check's own case-insensitive pattern, so a rebuilt commit is no longer refused again, and says later commits must be rebuilt too.</li><li><code>brain &lt;lane&gt; --agent pi</code> (or <code>--agent claude</code>) with the lane's brainer open on the other agent is refused, naming the pane, instead of printing <code>focused … (t5, pi)</code> and starting nothing.</li><li>The handback refusal reads the operator's words from a pi session file too, so <code>Ambiguous:</code> on pi must quote what the operator wrote.</li><li>The pi <code>free</code> roster runs on OpenRouter's free models, because opencode-go's free pair no longer answers (403 and 410).</li><li>A pi on that roster starts under <code>hw secret run</code>, so the key is never a file; a locked vault stops the dispatch and names the item.</li><li>That pi is started by its absolute path (the PATH, else <code>~/.npm-global/bin/pi</code>), because the terminal's PATH may not carry npm's directory; if hw cannot find pi, the dispatch stops and says so.</li><li>The rebuild recipe that <code>git push</code> and <code>setup/merge-task</code> print for a commit with an AI trailer is now one text, matches any letter case, and says later commits must be rebuilt too.</li><li>The tutorial now says the reviewer's report is free-form and the verdict is the first line of <code>review.md</code>, and explains why step 11 fast-forwards where <code>hw done</code> printed <code>--no-ff</code> (<a href="docs/tutorial.html#11-merge-and-clean-up">TUTORIAL</a>).</li><li><code>setup/release/notes</code> now writes each link relative to the file it lands in (<code>CHANGELOG.md</code> at the root, <code>RELEASE-NOTES.md</code> in <code>docs/</code>) and leaves a link to a file the export does not carry as plain text.</li><li><code>done-invoker</code> finds a plugin review's transcript when the receipt names no vendor, instead of refusing the close.</li><li>A report whose delivery is uncertain stays visible to <code>hw done</code> and <code>hw status</code>, and a second copy is refused.</li><li><code>done-invoker</code> no longer rejects a reviewer's <code>review.md</code> for a prose line that contains <code>|</code>; only lines opening with a finding id are read as rows.</li><li>The push gate now runs the export check, so a changelog fragment over the word limit is refused before it reaches main.</li><li>The contract page cites code by symbol instead of line number, so an unrelated merge no longer turns its check red.</li><li>The executor prompt says what to run when the touched-subjects gate exits 75, instead of leaving it with nothing run.</li><li>A review.md with a blocker row whose id is not the usual shape can no longer approve: the row is refused, not skipped.</li><li><code>hw reap</code> and <code>hw done</code> no longer delete ignored directories whose name has a space or an accent (<code>notes dir/</code>, <code>café/</code>).</li><li><code>hw reap</code> reports a task directory it cannot read, or whose worktree was pruned, as <code>undetermined</code> instead of removing it.</li><li><code>hw reap --apply</code> keeps a worktree whose task was reopened while it ran.</li><li><code>hw reap</code> and <code>hw done</code> keep a database's record when Postgres does not answer, instead of reading it as already gone.</li><li><code>hw done --keep-preview</code> keeps the pane open when it cannot write the lease.</li><li><code>hw done</code> releases only its own lock, and only on a worktree it removes.</li><li><code>hw secret</code> no longer says "unlocked" when it could not save the session.</li><li><code>hw secret</code> setup reports a Keychain that refused the master password, and refuses <code>--hours 00</code>.</li><li><code>hw secret put &lt; /dev/null</code> is refused as "not a pipe", not as a terminal.</li><li><code>hw review</code> reviews code under a <code>decisions/</code>, <code>briefs/</code> or <code>changelog/</code> directory as code, and stops when it cannot read the diff.</li><li><code>hw briefs archive|restore|unarchive</code> refuses instead of committing when its safety check cannot run.</li><li>The specialist list skips an agent file that is not UTF-8 instead of crashing.</li><li><code>hw next</code>, <code>hw ruling</code>, <code>hw outbox flush</code> and the invokers no longer resend a task or report that was already delivered.</li><li><code>channel-send</code> no longer says "NOTHING WAS SENT" for a message that may have arrived; it says not to retry.</li><li><code>done-invoker --retask</code> advances the task only once the report reached the brainer; <code>done-invoker --check</code> refuses what the real call refuses.</li><li><code>hw done --keep-preview</code> refuses a bad duration before closing anything.</li><li><code>hw done</code> cancels a task's chaining-lease timers when its run directory is given with a trailing slash.</li><li><code>hw ruling</code> no longer queues into another task's run.</li><li><code>hw next</code> takes the run's lock like the invokers do, and refuses when the task counter moved while it waited.</li><li><code>hw next</code> no longer spins at 100% CPU on a stale lock, and an invoker can no longer claim a task <code>hw next</code> is sending.</li><li><code>hw next</code> no longer counts a task whose executor never received it.</li><li><code>channel-send</code> interrupted while its sender starts says the message may have arrived, not that nothing was sent.</li><li><code>gh-attach</code> tells you how to store a missing cookie.</li><li><code>brainer-metrics</code> counts each typed message once, and no longer prints <code>nan%</code>.</li><li><code>hw status</code> no longer calls every finished run an orphan when herdr is unreachable, or a directory with only a legacy <code>.hw/done</code> marker a finished task.</li><li><code>decisions check</code> accepts a <code>Reverses</code> that points at an archived entry, and exits 2 on an unterminated code fence.</li><li><code>decisions</code> keeps <code>decisions.md</code>'s file mode on a rewrite, and exits 4, not 1, when it crashes.</li><li><code>statusline-look apply</code> reports a failed write instead of printing "applied.".</li><li><code>hw review</code> leaves exactly one <code>## Review</code> section in the pull request body.</li><li>Docs pages render unusual Markdown correctly: a <code>#L&lt;n&gt;</code> citation lands on its own heading, a quote in an image's alt
 text or a link address stays inside its attribute, and <code>&lt;https://…&gt;</code> is one link, not a link in a link.</li><li>Two docs that would share one page are refused naming both, not blamed on an overlay file.</li><li>A new task in a lane with an <code>origin/</code> base now starts from the fetched base, not from a local <code>main</code> that nobody updates.</li><li>A leftover branch of the same task name is cut again at the base when it holds nothing of its own; one with commits is kept and the dispatch says so.</li><li>The automatic review after a fix round's report is dispatched when the fix was pushed to the pull request's branch.</li><li>A stall alert is no longer lost when a crashed watcher left its claim file behind; the claim leaves no temp files.</li><li>The status line's <code>+N -M</code> counts against the branch's real base (the <code>hw --base</code> it recorded, else its lane's base in
 <code>projects.json</code>, else <code>main</code>), not always a local <code>main</code>: a lane on <code>origin/develop</code> showed +233622 for a real +360.</li><li><code>install.sh</code> now copies <code>deny_executor_repo_writes.py</code>, the guard the <code>brain-guard</code> plugin runs before every executor Bash and Write call. Without it the first tutorial executor could run nothing.</li><li>The changelog's link to the known limitations opens that page instead of a missing file.</li><li>The FAQ says what KNOWN-LIMITATIONS L4 says of Antigravity, and no more.</li></ul>
@@ -65,14 +72,14 @@ text or a link address stays inside its attribute, and <code>&lt;https://…&gt;
 <ul><li>The export check refuses a changelog entry over 40 words, a fenced block or a <code>$</code> line; <code>Upgrade</code> and <code>Internal</code> are accepted sections.</li><li>A fast-gate check keeps the reference's help blocks equal to the help and refuses a link to a heading that does not exist.</li><li>The <code>--effort</code> help test now probes antigravity too, so a vendor added to <code>--agent</code> without a probe stays red.</li><li>The setup heavy runner's short lane refuses a Go test with no <code>-run</code> and any Go build, telling you to drop <code>--short</code>.</li><li>The Go test runner's <code>--affected</code> mode maps a deleted path to no partition and warns, instead of queuing every partition.</li><li>A commit touching <code>core/</code> or <code>docs/</code> now runs the contract-citation check and a mutant-table age check.</li><li>Contract goldens, mutants and test 785 for the removed flags are deleted or rewritten.</li><li><code>setup/commit-tree</code> always measures the base of a red subject, bounded by the wall clock alone.</li><li>The export gate refuses GitHub tokens, <code>sk-…</code> keys, AWS access key ids and PEM private-key headers.</li><li>The commit sweep check covers every lane of <code>projects.json</code> except <code>setup</code>, and refuses before the fast gate runs.</li><li>A release's <code>authorizes:</code> line must name the SSH host and each app uuid as whole words; its remote calls give up after 60 s.</li><li><code>setup/commit-tree</code> says <code>SKIPPED</code> when its subject selector fails, instead of committing in silence.</li><li><code>setup/mutation/safe-mutate</code> exits non-zero when interrupted, terminated or hung up, and restores the file on a hangup.</li><li><code>setup/heavy</code> ends its command and frees its slot on a hangup.</li><li>The test runner's verdict cache keys a file by its executable bit, and <code>setup/test-hw</code> with no fast subjects no longer dies on bash 3.2.</li><li><code>setup/e2e-cheap-executors</code> no longer takes <code>--impl</code>, and test verdicts always say <code>impl=go</code>.</li><li>Unused maintainer tools and helper functions are deleted.</li><li><code>cut --publish</code> also deploys the release's site and fails when the live <code>/version.txt</code> is not that version; <code>site-check</code> asks it any time.</li><li>A test checks the site's line citations on the generated export, not on the private repository.</li></ul>
 <p>--&gt;</p>
 <h2 id="130--2026-11-25">[1.3.0] — 2026-11-25</h2>
-<h3 id="fixed-3">Fixed</h3>
+<h3 id="fixed-4">Fixed</h3>
 <ul><li><code>KNOWN-LIMITATIONS.md</code> L2 no longer names a Bitwarden guard or a Claude Code Keychain guard, which foreman does not ship.</li></ul>
 <h2 id="130-rc1--2026-11-25">[1.3.0-rc.1] — 2026-11-25</h2>
-<h3 id="added-1">Added</h3>
+<h3 id="added-2">Added</h3>
 <ul><li>A <code>CODE_OF_CONDUCT.md</code>.</li><li><code>setup/export/check</code> refuses a shipped doc that links a page or names a path the export does not carry.</li><li>In the herdr app, a Ctrl/Cmd-click on a <code>file:///abs/path</code> link in a terminal opens that file in the Files panel, drawn as Files
 draws it (markdown rendered, code in the editor, an image drawn); a link to a file that does not exist shows a message. Other
 links keep their opener. Needs herdr-app 0.1.17 or newer.</li></ul>
-<h3 id="changed-3">Changed</h3>
+<h3 id="changed-4">Changed</h3>
 <ul><li><code>hw</code> (dispatch, <code>--dry-run</code> and <code>hw next --brief</code>) warns when a brief body names the removed <code>--sdd</code> / <code>sdd:</code> outside a fenced block, with the line number and "delete it from the brief". One table, <code>retiredBodyTokens</code>, holds the retired body tokens; the next removal adds a row.</li><li><code>statusline-look apply</code> now keeps any other key under <code>statusLine</code> (it replaced the whole object before).</li><li>One word, <code>lane</code>, in every help page and message: <code>hw help</code> and every usage line say <code>&lt;lane&gt;</code>, and an unknown lane is named
 as that. <code>hw</code> used to say <code>unknown project</code> (or a missing-brief error when no brief was given), and <code>brain</code> said
 <code>unknown brainer</code>. Now, for a lane that does not exist (here a brain with only the <code>demo</code> lane):
@@ -107,7 +114,7 @@ installer reads its own JSON with python3. <code>install.sh --check</code> stops
 depends on it, and <code>hw</code>, <code>hw revive</code> and <code>hw preview</code> stop refusing a machine without it. The zsh completion
 (<code>shell/_hw</code>) still uses jq when it is there and offers the fixed words when it is not.</li><li><code>fd</code>, <code>rg</code> and <code>sd</code> are no longer requirements: hw lists directories itself, so <code>install.sh --check</code>, <code>init</code>, the
 Homebrew formula and the README stop asking for them. <code>rg</code> stays a soft WARN; <code>engram</code> is optional in <code>lib/hw/deps.conf</code>.</li><li>Spec-driven development is gone for good: <code>hw &lt;lane&gt; &lt;task&gt; --sdd &lt;value&gt;</code>, <code>hw next --sdd &lt;value&gt;</code> and a brief's <code>sdd:</code> key are no longer read. Each prints ONE line saying spec-driven development was removed and the flag or key is ignored, never a refusal, so older briefs that still carry <code>sdd:</code> dispatch as before. The <code>--sdd</code> help rows, the zsh completion entries, the <code>sdd</code> field of the run receipt, and the <code>--sdd</code> sections of INSTALL and REFERENCE are removed.</li></ul>
-<h3 id="fixed-4">Fixed</h3>
+<h3 id="fixed-5">Fixed</h3>
 <ul><li>An executor that reported <code>--blocked</code>, was resumed by <code>hw ruling</code>, and had reported <code>--blocked</code> a second time while the ruling was being sent (the stop hook nudges it, because the resume sets its <code>done</code> aside before the send) can now close with <code>done-invoker</code>: the ruling consumes that report's <code>done</code> and <code>blocked-waiting</code> as well, instead of leaving the executor refused with "no ruling has resumed this task" until the brainer sent an empty second ruling. A task nobody has answered is still refused.</li><li><code>brain relaunch</code>, <code>brain &lt;lane&gt; --resume ID</code> and <code>brain restore</code> resume a conversation under the account
 that holds its transcript, whatever the lane declares, so a lane declared <code>default</code> whose session lives in
 the personal account no longer comes back "No conversation found". A plain-shell <code>brain relaunch --all</code>
@@ -129,7 +136,7 @@ instead of one run-on paragraph.</li><li>The status line draws again in a sessio
 <h2 id="120--2026-11-20">[1.2.0] — 2026-11-20</h2>
 <p>The release candidate 1.2.0-rc.2, promoted with no change.</p>
 <h2 id="120-rc2--2026-11-20">[1.2.0-rc.2] — 2026-11-20</h2>
-<h3 id="added-2">Added</h3>
+<h3 id="added-3">Added</h3>
 <ul><li><code>hw reap --apply</code> removes what it used to keep, so leftover worktrees stop piling up: a worktree whose hw lock outlived its
 dead executor (no pane in it), a detached tree under the cache (a gate, a cut, a triage base) once it is over a day old,
 and the dirty or unmerged worktree of a task that reported over a day ago. Before a dirty or unmerged tree goes, its
@@ -150,7 +157,7 @@ call UI. A build whose diff touches it gets <code>qa</code> by default in a lane
 replay &lt; 50%, review rounds &gt; 2, fix rounds &gt; 1). The measurement is <code>setup/measure/throughput.py</code>: read-only over
 the last 24 h of transcripts, the one-test guard's log and the runner's <code>verdict cache</code> lines; <code>hw status</code> starts it
 in the background (<code>nice</code>) when the last report is over a day old and never waits for it.</li></ul>
-<h3 id="changed-4">Changed</h3>
+<h3 id="changed-5">Changed</h3>
 <ul><li>A reported task's artifacts are removed after 14 days instead of 30 (<code>retention.artifact_retention_days</code>; backups keep 60).</li><li>The release's full-suite verdict is the one cold run. <code>setup/verify-for-push</code> records <code>cold=1</code> in the full verdict it
 caches when <code>HW_TEST_NO_CACHE</code> was in force for the whole run and <code>cold=0</code> otherwise, and <code>setup/release/cut</code>'s <code>test-hw</code>
 gate refuses a <code>cold=0</code> verdict, or an incremental one whose base is <code>cold=0</code>, naming the command that records the cold
@@ -163,7 +170,7 @@ so a subject reruns only when something it read changed. Until now the file was 
 <code>setup/measure/subject-deps-refresh</code> detached, which measures them under <code>setup/heavy</code> and commits only
 <code>subject-deps.txt</code> on main (<code>setup/commit-tree --onto main</code>; a refused commit retries once). The gate does not wait,
 and an executor never re-measures: it only falls back to the whole-tree key.</li></ul>
-<h3 id="fixed-5">Fixed</h3>
+<h3 id="fixed-6">Fixed</h3>
 <ul><li><code>bin/statusline-usage-tee</code> no longer fills <code>~/.cache/hw/statusline-tail</code>: a copy cut off by the status line's next refresh
 left a <code>.&lt;key&gt;.&lt;pid&gt;</code> file for good (404 files, 1.9 GB measured); a trap removes it, and a refresh no longer rewrites the
 tail of a transcript that did not move (or grew under 256 KB).</li><li><code>setup/test-hw</code> removes the detached merge-base worktree of its label pass when the runner is interrupted or killed inside
@@ -179,7 +186,7 @@ stamp it was measured at (the subject plus every library it visibly sources: <co
 stamp moves, <code>setup/verdict-cache</code> keys that subject to the whole tree instead of its old read set, so an edit that
 makes a subject or its <code>_common.sh</code> read a new file reruns it when that file changes. <code>verdict-cache stale</code> lists them.</li></ul>
 <h2 id="120-rc1--2026-11-20">[1.2.0-rc.1] — 2026-11-20</h2>
-<h3 id="added-3">Added</h3>
+<h3 id="added-4">Added</h3>
 <ul><li><code>bin/ledger</code>: one small file per lane (<code>&lt;lane&gt;/ledger.md</code>: orders in force, items owed, facts handed over)
 that a brainer writes with <code>ledger add|done|show</code>. A SessionStart hook (startup, resume, compact) puts it
 back into the brainer's context after compaction; executors never see it.</li><li><code>hw done</code> on a task whose brief says <code>asked: investigate</code> and whose run reported done adds
@@ -195,7 +202,7 @@ joined after the build brief's own <code>review:</code> list, each piece once.
 for the reviewer; it is launched report-only, in the foreground or the
 background.</li><li><code>review_post: pr-description</code> (<code>projects.json</code>) has the reviewer write its
 findings into one <code>## Review</code> section of the PR body, never a comment.</li></ul>
-<h3 id="changed-5">Changed</h3>
+<h3 id="changed-6">Changed</h3>
 <ul><li><code>docs/BRIEF-TEMPLATE.md</code> is a short fill-in form (goal, context with premises, limits, done when,
 verification fence, mechanism) with the used keys only; <code>hw help flags</code> owns what a key means.</li><li>The executor prompt now carries three rules the template could not deliver: a dropped item is a
 <code>pass</code> row with <code>dropped: &lt;proof&gt;</code>, the smallest change that meets Done when, and (setup builds)
@@ -235,7 +242,7 @@ review-system eval) nor the <code>nit</code> severity (427 rows nobody read). <c
 holds only the function table. <code>hw review</code> stops writing <code>checks_required</code> for a reviewer, and <code>done-invoker</code> no longer asks a
 reviewer for a row per piece: each piece is still proved from its transcript.</li><li>The delta re-check no longer asks for new <code>should</code> and <code>follow-up</code> rows: it reports a <code>blocker</code> its delta caused, or approves; a <code>should</code>
 it sees is one line under <code>## Backlog</code>.</li></ul>
-<h3 id="fixed-6">Fixed</h3>
+<h3 id="fixed-7">Fixed</h3>
 <ul><li><code>channel-send claude &lt;target&gt; --reply-hold &lt;file&gt;</code> now works when the target is an
 hc terminal: the target is turned into an hc target before the hold is checked, so
 every flag the hc route takes works through <code>claude</code> too.</li><li><code>channel-send claude &lt;target&gt;</code> now reaches a claude session that lives in an hc
@@ -271,36 +278,36 @@ newer commits (ledger-writers-fix2 counted 162 files, tier L, for a 30-line fix)
 <h2 id="110--2026-11-19">[1.1.0] — 2026-11-19</h2>
 <p>The release candidate 1.1.0-rc.1, promoted with no change.</p>
 <h2 id="110-rc1--2026-11-19">[1.1.0-rc.1] — 2026-11-19</h2>
-<h3 id="added-4">Added</h3>
+<h3 id="added-5">Added</h3>
 <ul><li><code>browser-close --run &lt;run-id&gt;</code> closes every browser a run started, found by the run's own marker (<code>HW_RUN</code> or its per-run
 <code>TMPDIR</code>) in the process environment, so a lane script that picked its own profile and namespace no longer escapes. It lists
 what it closed by pid and profile, and signals nothing while the run still has a live process of its own (exit 3).</li><li><code>hw status</code> names a browser that is still alive for a run that is already closed ("browsers alive for closed runs").</li></ul>
-<h3 id="changed-6">Changed</h3>
+<h3 id="changed-7">Changed</h3>
 <ul><li>The release cut now checks a FULL-suite verdict recorded outside it instead of running a suite of its own: a <code>gate=full</code> verdict (macOS from <code>setup/verify-for-push</code> or Linux from <code>run-suite.sh full</code>, any platform) for the exact tree, its docs-only cover, or the release-notes cover of an ancestor's. Covered, the cut skips the fast gate (a full run contains it) and says so; not covered, <code>test-hw</code> goes red (<code>REFUSED: no FULL-suite verdict</code>) naming the subjects no green verdict vouches for. Before, the cut passed on the fast gate alone, which runs only the subjects of 1.7 s or less, so the 1.0.0 cut shipped with 816, 821 and 842 red. The cut's fast-gate reuse, notes-over-<code>.fast</code> cover, Linux incremental run and own fast run are gone.</li><li><code>setup/release-standard.md</code> and the cut checklist say the new rule: the full run is the brainer's, once per merged batch (<code>setup/verify-for-push</code>), and a release needs it on the merge tree first.</li></ul>
-<h3 id="fixed-7">Fixed</h3>
+<h3 id="fixed-8">Fixed</h3>
 <ul><li><code>hw done</code>, the close <code>done-invoker</code> starts and <code>hw reap --apply</code> now take the run's browsers with them. Before, the headed
 Chrome for Testing windows of a lane's QA script outlived their executor for days.</li><li>Subjects 816 and 821 (the contract and anchors of receipt/log/handle/help) were retired and ran in no gate, so their drift went unseen; they run in the full suite again.</li><li>An ambient <code>HW_TEST_ONLY</code>, <code>HW_TEST_RESULTS</code> or <code>HW_TEST_CHANGED</code> can no longer turn the export's fast gate (the cut's one suite) into a partial run.</li><li><code>hw review</code> no longer refuses the brief it just wrote when the reviewed task's name contains "verification" (for example <code>hw-done-900s-verification</code>). The generated title <code># Independent review of &lt;lane&gt;:&lt;task&gt; @ &lt;sha&gt;</code> was read as a Verification section with no runnable command; the dispatch check now skips a level-1 document title. A <code>## Verification</code> heading still counts, first or not.</li><li><code>hw done</code>'s verification timeout now says what it waited for: the command, its last output line, and why <code>setup/test-hw</code> with no changed paths (an empty <code>git diff</code>, a merged branch) runs the whole fast gate, 8-12 minutes, rather than a hang.</li><li>A branch merged into the lane's own base ref (<code>base_ref_prefix</code> + <code>base</code>, not a hard-coded <code>origin/</code>) is still skipped by <code>hw done</code>'s verification, and one merged only into a local base of a lane that reads <code>origin/</code> is verified.</li><li><code>hw review</code> skips front matter before looking for the brief's title, so a comment line there no longer hides the title from the Verification check.</li><li><code>hw done</code> no longer spends its whole 900 s verification ceiling on a task that has nothing left to verify. A clean checkout whose HEAD is already an ancestor of the lane's base (merged by <code>setup/merge-task</code> or a PR) is receipted <code>verify_run skipped — merged</code>, and a task with no checkout of its own (reaped) is receipted <code>not run — … holds no checkout of this task</code> instead of running the gate against the lane's main checkout. An unmerged branch is still verified.</li><li>A build that reports <code>done-invoker --blocked</code> while its pane is kept (chaining lease or legacy keep) is now marked waiting for a ruling, so <code>hw ruling</code> resumes it as the executor prompt promises; the lease only decides how long the pane lives. The blocked report names whichever clock fires first (the lease's expiry or <code>hw reap</code>).</li><li>A chaining lease that expires and closes the pane of a blocked task now ends the wait (<code>blocked-waiting</code> becomes <code>blocked-closed</code>) the way <code>hw done</code> does, so <code>hw status</code> and the cockpit stop offering a ruling to a closed pane.</li><li>The top-tier refusal on explore/audit/design now names the real source of the model when a lane floor or a lane default chose it («&lt;lane&gt;'s floor is opus» / «&lt;lane&gt;'s lane default is opus») instead of saying the task «is declared» top tier, and for a floor it points at <code>decision:</code> / <code>--model-why</code> or <code>--model sonnet</code> with <code>--below-floor-why</code>, never a bare <code>--model sonnet</code> the floor would refuse.</li><li><code>hw review</code> now dispatches the reviewer with <code>--worktree new</code> (not under <code>--here</code>). The reviewer's brief says <code>asked: investigate</code>, which since the investigate default means <code>worktree none</code>: the reviewer got no checkout, so its <code>git rev-parse HEAD</code> check could not pass and <code>done-invoker</code>'s head gate read the workdir HEAD as <code>&lt;unreadable&gt;</code> and refused the close.</li><li>The suite's temp root (<code>~/.cache/hw-test-&lt;uid&gt;</code>) no longer fills up: <code>setup/test-hw</code> gives each job its own <code>TMPDIR</code> and removes it after the job, whatever its exit (a KILLed subject, or one whose own <code>trap … EXIT</code> drops <code>$TMP</code>, leaves nothing); a contract world is removed when its case gets TERM or INT; the pi driver and the test-built <code>hw-core</code> remove their scratch directories.</li><li>New <code>setup/hw-test-prune</code>, run by <code>setup/test-hw</code> at the start of a run: removes entries older than 24 h that no live process holds (versioned <code>*.vN</code> caches are kept) and says how many.</li></ul>
 <h2 id="100--2026-11-18">[1.0.0] — 2026-11-18</h2>
 <p>The release candidate 1.0.0-rc.4, promoted with no change.</p>
 <h2 id="100-rc4--2026-11-18">[1.0.0-rc.4] — 2026-11-18</h2>
-<h3 id="added-5">Added</h3>
+<h3 id="added-6">Added</h3>
 <ul><li>The consultant is a standard hw holds: <code>kind: design</code> + <code>asked: investigate</code> +
 <code>decision:</code>. It defaults to fable at effort low (<code>effort:</code> in the brief raises
 it) and its prompt carries the delivery format (verdict first, facts with
 file:line, one recommendation, steps as one brief each, UNESTABLISHED marked).</li></ul>
-<h3 id="changed-7">Changed</h3>
+<h3 id="changed-8">Changed</h3>
 <ul><li><code>asked: investigate</code> defaults to <code>worktree: none</code> unless <code>requires:</code> names <code>repo</code> or <code>database</code>; <code>--worktree new</code> still wins
 and the manifest says which one decided.</li><li>Opus or fable on <code>kind: explore</code>, <code>audit</code> or <code>design</code> is refused unless the
 brief has a <code>decision:</code> line or the dispatch has <code>--model-why</code> (<code>review</code> is
 exempt). A model hw cannot rank is not top tier.</li><li><code>kind: design</code> with <code>asked: build</code> goes through the build ceiling: opus needs
 <code>top_tier_why</code>. <code>design</code> + build keeps opus as its default.</li><li><code>fable</code> is ranked beside <code>opus</code>, so the manifest's suggestion note reads it.</li></ul>
 <h2 id="100-rc3--2026-11-18">[1.0.0-rc.3] — 2026-11-18</h2>
-<h3 id="added-6">Added</h3>
+<h3 id="added-7">Added</h3>
 <ul><li><code>hw review &lt;lane&gt; &lt;task&gt; --account &lt;name&gt;</code> runs the reviewer on that account.
 The flag goes to the reviewer's dispatch as it is, so the same parity check,
 refusal and <code>account</code> manifest line apply (<code>--dry-run</code> shows it). Without it
 the reviewer keeps the lane's default account.</li></ul>
-<h3 id="changed-8">Changed</h3>
+<h3 id="changed-9">Changed</h3>
 <ul><li>The guard's verb finder and builtin check read one table of precommand words. hw-core's "brain guard present" checks (dispatch, revive, <code>hw done</code>'s leak scan) read one list, which also requires the two modules the guard imports, <code>setup/guards/deny_brain_writes_shell.py</code> and <code>setup/guards/deny_repo_writes.py</code> (without either it fails closed on every call).</li><li>Fail-closed costs, measured on 5426 product-executor commands (KNOWN-LIMITATIONS L2): 154 refused (the last round 127). Among the 27 more, a brain-naming command that reads an assignment while its text holds a <code>(</code> even inside quotes (<code>MSG=&quot;done (x)&quot;; done-invoker &quot;$MSG&quot;</code>), and a heredoc fed to <code>python3</code> in a command that names brain. Write such a value where it is used, and such a script to a file.</li><li>Fail-closed cost, measured on 5426 product-executor commands (KNOWN-LIMITATIONS L2): 162 refused (the last round 154). The 8 more are a <code>cat &gt; file &lt;&lt;&#x27;EOF&#x27;</code> in the same command as a brain program called with a <code>(</code> in a quoted argument (<code>done-invoker &quot;done (x)&quot;</code>): run the heredoc in a command of its own.</li><li>Fail-closed cost, measured on 5426 product-executor commands (KNOWN-LIMITATIONS L2): 169 refused (the last round 162). The 7 more are a <code>cat &gt; file &lt;&lt;&#x27;EOF&#x27;</code> in a command that also holds a <code>|</code> and names brain: run the heredoc in a command of its own.</li><li>An unknown word that is only data is allowed again (round 15 refused it anywhere in a writing command): <code>make test; echo &quot;rc=$?&quot; &gt;&gt; &quot;$HW_ARTIFACTS/x&quot;</code>, <code>cmd | tail -5; echo &quot;exit=$?&quot;</code>, <code>ls -la ${TMPDIR:-/tmp}/x.* | head</code>, <code>ps &gt; /tmp/ps.$$</code>. Still refused, fail closed: an unknown word as an operand of a writing command even where it cannot reach brain (<code>cp &quot;$f&quot; &quot;${f%.txt}.bak&quot;</code>, <code>gh … ${PR:-1}</code>), and an unknown word in a command with a rename, <code>exec</code>, a function or a pipe into <code>tee</code>. Spell the word literally.</li><li>Docs: the README is a short tour (what foreman is, install, the first dispatch, links); the herdr app, the tools table and the comparison with similar tools moved to REFERENCE.md. The docs no longer describe Codex, OpenCode, the Spec Kit flow or <code>hw unstick</code>.</li><li><code>hw wait</code> and <code>hw next</code> judge a blocked pane by its screen alone: the "settled" verdict and
 <code>hw wait</code> exit 5 came from an OpenCode endpoint and are gone, and the
 <code>hw unstick</code> advice with them (<code>channel-send</code> keeps its own exit 5, an unconfirmed
@@ -326,7 +333,7 @@ with one message before anything is built (a dispatch that asked for confinement
 accepted and ignored. <code>bin/hw-sandbox</code>, its outbox broker, the arming on <code>hc</code> and on <code>hw revive</code>, and the <code>HW_SANDBOX</code> branch of
 <code>done-invoker</code> and <code>ask-invoker</code> are gone. The docs that offered it (README, THREAT-MODEL, REFERENCE, INSTALL, BRIEF-TEMPLATE,
 pi-vendor, <code>hw help flags</code>) say so no more. Containment is the operating system's job; the guards stay a tripwire.</li></ul>
-<h3 id="fixed-8">Fixed</h3>
+<h3 id="fixed-9">Fixed</h3>
 <ul><li>The brainer's batch gate under <code>setup/heavy</code> (no <code>HW_TASK</code>) now waits up to 3600 s for the Go test batch lock instead of dying at 300 s behind an executor's <code>--bless</code>; executors keep 300 s.</li><li>The brain guard no longer lets an expanded or quoted value of <code>env -u</code>/<code>-C</code>/<code>--unset</code>, <code>nice -n</code> or <code>timeout</code> replace the verb after it: <code>env -u &#x27;HW_TASK&#x27; hw reap setup --apply</code> and <code>env -u &quot;$X&quot; secret-unlock --auto</code> are denied again, and a quoted literal (<code>env -u &quot;HOME&quot; rg x &lt;brain path&gt;</code>) is a literal. A wrapper word that may split into several (dash-led <code>-$(…)</code>, attached <code>-u$(…)</code>, an option word or an assignment such as <code>A=$(…)</code>) is also judged as the verb, so <code>env -u -$(echo X tee) cat &lt;brain path&gt;</code> is denied instead of running <code>tee</code> over the file.</li><li>The brain guard no longer tries to recognise which expanded values may split into a verb (the list missed <code>&quot;${@:1}&quot;</code>, zsh <code>&quot;$arr[@]&quot;</code>, a quote inside <code>$(…)</code>, and a 33-candidate cap let a late one through: each truncated a file in real bash/zsh). A wrapper's option, value or assignment (<code>env</code>, <code>nice</code>, <code>timeout</code>, <code>command</code>, <code>setup/heavy</code>, <code>hw secret run</code>) is skipped only when it is provably one plain word: bare <code>[A-Za-z0-9_.,:/@%+=-]</code>, <code>&#x27;…&#x27;</code>, or <code>&quot;…&quot;</code> with no <code>$</code> (other than <code>$NAME</code>/<code>${NAME}</code>), backtick, backslash or <code>[</code>. Any other leaves the verb undetermined, and a command that names a brain path is refused whatever follows, a reader included.</li><li>Over-refusal that comes with it: <code>env PATH=$PATH rg x &lt;brain path&gt;</code> and <code>env -u X\ Y rg x &lt;brain path&gt;</code> are now refused. The refusal says why and names the spelling that passes: <code>env PATH=&quot;$PATH&quot; rg …</code>, <code>env -u &#x27;X Y&#x27; …</code>. A command that names no brain path is unaffected (<code>env -u $X rg x /tmp/f</code>).</li><li>The brain guard judges the WHOLE command once its verb is undetermined, not only the words after the verb: <code>env -u $V &lt;brain&gt;/setup/heavy -- …</code>, <code>nice -n $N &lt;brain&gt;/bin/hw secret run …</code>, <code>timeout $D &lt;brain&gt;/setup/heavy -- …</code> and <code>env PATH=&lt;brain&gt;/bin:$PATH nice -n $N …</code> were allowed and truncated brain's own files in real bash/zsh. The refusal now also names single quotes (<code>env -u &#x27;X Y&#x27;</code>).</li><li>Refused beside it, each shape measured (the classes they belong to stayed open until the next entry, <code>task-brain-guard-env-unset-fix4</code>), each a way to run a brain program or write brain that the guard allowed: <code>timeout -s SIG</code> / <code>--signal</code> / <code>-k</code> values were read as the verb (<code>timeout -s KILL 5 hw reap setup --apply</code>); <code>exec -a NAME</code> and GNU <code>time -f FMT</code> / <code>-o FILE</code> likewise; a word that expands and spells a program of brain's <code>bin/</code> (<code>env -u {X,hw} reap …</code>, <code>$(echo hw) reap …</code>); a verb that expands to nothing (<code>E=; $E tee &lt;brain&gt;/x</code>); a reader's writing flag behind an expanded argument (<code>sort $O &lt;brain&gt;/x</code>, <code>rg $X</code>, <code>fd $X</code>, <code>find … $X</code>); a pipe from a brain read into an undetermined verb (<code>… | env -u $V cat</code>); and a variable changed by <code>export A=x</code>, <code>read A</code>, <code>printf -v A</code>, <code>A+=x</code>, <code>eval</code>, a nameref (<code>$A</code> after one is a guess, so a wrapper word or verb made of it is undetermined).</li><li>Over-refusal that comes with it: <code>env PATH=&lt;brain&gt;/bin:$PATH rg x /tmp/q</code> and a reader with a writing flag (<code>sort</code>, <code>rg</code>, <code>fd</code>, <code>find</code>, <code>sed</code>, <code>tree</code>, <code>uniq</code>) given an unreadable argument alongside a brain path are refused. <code>exec -a NAME cat &lt;brain path&gt;</code> and <code>timeout -s KILL 5 rg x &lt;brain path&gt;</code> are now allowed (the option's value is no longer read as the verb).</li><li>The brain guard skips the value of an <code>env</code> option (<code>-u</code>, <code>-C</code>, <code>--unset</code>, <code>--chdir</code>, …) only when it is a literal word: a shell-expanded one (<code>{X,tee}</code>, <code>$V</code>, <code>$(…)</code>) is judged as the verb, so <code>env -u {X,tee} cat &lt;brain path&gt;</code> is denied instead of running <code>tee</code> over the file.</li><li>The brain guard's flat rule admits the two shapes executors use to call a brain program: a heredoc whose delimiter is quoted (<code>cat &gt; &quot;$HW_ARTIFACTS/checks.md&quot; &lt;&lt;&#x27;EOF&#x27; … EOF</code>, then <code>&lt;brain&gt;/bin/done-invoker …</code>) and an unconditional literal assignment (<code>MSG=&quot;…&quot;; done-invoker &quot;$MSG&quot;</code>, <code>B=&lt;brain&gt;/bin; $B/hw secret check x</code>), which has exactly one value. Measured on 5426 product-executor commands with the brain at today's root: main refuses 58, the round before last 91, the last round 210, this guard 127 (the 42 above the round before last were each a glob, <code>$(…)</code>, unquoted heredoc, block, subshell or brace in a command that names brain).</li><li>Refused now, each allowed by the last round and each a truncation of a brain file or a run of <code>hw reap --apply</code> in real bash or zsh: <code>${X:?$(…)}</code> and <code>${X?</code>…<code>}</code> with X unset, a brace holding a quoted or escaped blank (<code>sort {-o,&#x27;&lt;brain&gt;/x/a b&#x27;} /dev/null</code>), a subshell after a reserved word (<code>! (…)</code>, <code>if (…); then</code>), an assignment chain five deep or after 64 earlier values (<code>A=&lt;agents&gt;; B=$A; … cat &gt; $E/brain/x</code>), and zsh <code>noglob</code>/<code>nocorrect</code>/<code>-</code> and bash <code>jobs -x</code> before <code>hw reap setup --apply</code>.</li><li><code>S=&lt;path&gt;; $S &quot;$(cat f)&quot;</code> is no longer refused (S has one value), and when a verb may expand to nothing the refusal names that variable.</li><li>The brain guard's two admissions are textual whitelists that fail closed (<code>setup/export/overlay/docs/KNOWN-LIMITATIONS.md</code> L2). A heredoc is data only behind exactly <code>&#x27;WORD&#x27;</code> or <code>&quot;WORD&quot;</code> and fed to no interpreter in its command or pipeline (<code>bash</code>, <code>python*</code>, <code>xargs</code> … one table); any other delimiter spelling (<code>&lt;&lt;\EOF</code>, <code>&lt;&lt;&#x27;EOF&#x27;x</code>, <code>&lt;&lt;&#x27;-EOF&#x27;</code>) refuses the command whole, since the guard cannot tell where its body ends. An assignment has one value only in a command whose text holds no <code>(</code>, backtick, <code>{</code> (but <code>${</code>), <code>[[</code>, background <code>&amp;</code> or reserved word, with no <code>~</code>/<code>=</code> at its value's start or after a <code>:</code>.</li><li>Refused now, each allowed by the last round and each a truncation of a brain file or a run of <code>hw reap setup --apply</code> in real bash or zsh: a heredoc after <code>&lt;&lt;\EOF</code>, <code>&lt;&lt;E\OF</code>, <code>&lt;&lt;&#x27;E&#x27;OF</code>, <code>&lt;&lt;&#x27;EOF&#x27;x</code> or <code>&lt;&lt;&#x27;-EOF&#x27;</code>; <code>A=~/…/brain/x/f</code> and <code>A=~/agents; cd $A</code> (also <code>export</code>, after a <code>:</code>, zsh <code>A==hw</code>); an assignment after <code>||</code> holding <code>$(:;)</code>; an assignment inside <code>if …; end; …; fi</code> or <code>time -p while</code>; <code>jobs -rx</code>/<code>-r -x</code>/<code>-xr hw reap setup --apply</code>; <code>bash &lt;&lt;&#x27;EOF&#x27;</code>, <code>cat &lt;&lt;&#x27;EOF&#x27; | bash</code>, <code>python3 - &lt;&lt;&#x27;EOF&#x27;</code> and <code>xargs rm &lt;&lt;&#x27;EOF&#x27;</code> with a relative brain path; <code>patch &lt;&lt;&#x27;EOF&#x27;</code> naming one; <code>A=&quot;-o ../brain/x/f&quot;; sort $A</code>.</li><li>The brain guard's last denylists are allowlists that fail closed (<code>setup/export/overlay/docs/KNOWN-LIMITATIONS.md</code> L2). A quoted heredoc is data only for a data consumer (<code>cat</code>, <code>tee</code>, <code>jq</code>, <code>git commit</code>, <code>gh pr</code>, <code>done-invoker</code>, <code>ask-invoker</code>, <code>hw</code>) alone in its pipeline, in a command whose text has no <code>(</code>, <code>{</code>, backtick or descriptor past 2; any other heredoc is code, and the interpreter table no longer decides it. A variable the command assigns is read flat only as <code>$NAME</code> or <code>${NAME}</code>; any other read of it (<code>${A:-}</code>, <code>${A#…}</code>, <code>${!A}</code>) is not flat and is read with every value it may give, empty and a literal default included. A heredoc body of more than 512 paths names brain instead of being cut at 512.</li><li>Refused now, each allowed by the last round and each a truncation of a brain file or a run of <code>hw reap setup --apply</code> in real bash 3.2, zsh 5.9 or bash 5.3: <code>false &amp;&amp; A=x; cp /dev/null ${A:-}../../../brain/x/f</code> (and <code>${A#…}</code>, <code>&quot;${A-}&quot;</code>, <code>sort -o</code>, <code>${A:-&lt;brain path&gt;}</code>); <code>cat &lt;&lt;&#x27;EOF&#x27; |</code> with the interpreter on the line after the body, <code>| (bash)</code>, <code>| { …; bash; }</code>, <code>| tee … | bash</code>, <code>&gt; &gt;(bash)</code>, <code>exec 3&lt;&lt;&#x27;EOF&#x27; … bash &lt;&amp;3</code>, <code>bash -c &quot;$(cat &lt;&lt;&#x27;EOF&#x27; …)&quot;</code>, <code>| awk &#x27;{system($0)}&#x27;</code>, <code>ed &lt;&lt;&#x27;EOF&#x27;</code>, a <code>patch</code> body padded past 512 paths; a <code>&lt;&lt;\EOF</code> heredoc inside a backtick; bash 5.3's <code>${ cmd; }</code> and <code>${| cmd; }</code>, read now as command lists.</li><li>The brain guard no longer takes a brain program for a heredoc's data consumer: <code>hw secret run item --as V -- bash &lt;&lt;&#x27;EOF&#x27;</code> execs bash on the body, and was allowed. A quoted heredoc is data only for <code>cat</code>, <code>tee</code>, <code>jq</code>, <code>git commit</code> or <code>gh pr &lt;verb&gt;</code>, written as the bare name or a path in <code>/bin</code>, <code>/usr/bin</code>, <code>/usr/local/bin</code> or <code>/opt/homebrew/bin</code>, with no assignment before it and its subcommand as the next word (<code>git -c alias.zz=&#x27;!bash -s&#x27; zz commit</code>, <code>./cat</code>, <code>PATH=/tmp/d cat</code> are code). The command around it may hold no <code>|</code>, <code>&amp;</code>, reserved word (<code>for … done | bash</code>, <code>case … esac | bash</code>, <code>coproc bash</code>), no descriptor the guard cannot read (<code>&gt;&amp;p</code>, <code>&gt;&amp;&quot;$FD&quot;</code>), no <code>alias</code>, <code>hash</code> or other builtin outside the flat ones, and no PATH or array-element assignment (<code>setup/export/overlay/docs/KNOWN-LIMITATIONS.md</code> L2).</li><li>A read of a variable that is not a plain <code>$NAME</code>/<code>${NAME}</code> keeps its unknown piece, so the known start before it still names brain (<code>../../../${A:+brain}/x/f</code>, <code>${A/x/brain}</code>, <code>${A%Z}</code>, <code>${!B}</code>), and is read with what its form may give: a default's or alternate's text (<code>${A:+../../..}</code>, <code>${HOME:+…}</code>, a quoted default), every part of a cut or substring, a replacement.</li><li>An unknown piece of a word may be empty: <code>cat /dev/null &gt; $UNSET../../../brain/x/f</code> (a flat command) is refused.</li><li>bash 5.3's <code>${ cmd; }</code> inside an unquoted heredoc body, a <code>${…}</code> or an arithmetic is read as a command list.</li><li>The brain guard no longer reads a heredoc fed to <code>git commit</code> or <code>gh pr</code> as data: each runs the editor that <code>GIT_EDITOR</code>, <code>EDITOR</code>, <code>core.editor</code>, <code>GIT_CONFIG_*</code> or <code>GH_EDITOR</code> names on the body (<code>export GIT_EDITOR=&#x27;bash -s&#x27;; git commit &lt;&lt;&#x27;EOF&#x27;</code> ran the body). A quoted heredoc is data only for <code>cat</code>, <code>tee</code> or <code>jq</code>, in a command that exports nothing to it: no <code>export</code>, no assignment of <code>PATH</code> or of a name the environment holds (<code>setup/export/overlay/docs/KNOWN-LIMITATIONS.md</code> L2).</li><li>A command the guard cannot finish reading is denied: past 5 seconds of its own work it denies naming the timeout (and the kernel ends it past twice that of CPU), and both of the brain guard's Claude Code hooks carry <code>&quot;onFailure&quot;: &quot;block&quot;</code>, so a hook that fails or times out blocks the call. <code>echo ${PATH//*a*a*a*a*a*a*a*a*Q/x}; …</code> kept the last guard busy past Claude Code's 60-second hook timeout, which let the command run.</li><li><code>$PWD</code>, <code>${PWD}</code> and <code>~+</code> before any <code>cd</code> are the payload's cwd again: <code>cat /dev/null &gt; &quot;$PWD/../../../brain/x/f&quot;</code> is refused, as on main.</li><li>The brain guard refuses a path it cannot know instead of reading its text: a word, redirect or here-string that starts with a read the guard does not expand (<code>${A/x/}</code>, <code>${A%…}</code>, <code>${A:-…}</code> of an assigned name, <code>${!A}</code>, zsh's <code>${~A}</code>, <code>$~A</code>, <code>$A[…]</code>, <code>$A:s/…/</code>, <code>$_</code>, <code>$PWD</code> after a <code>cd</code> it cannot follow), or holds two, is refused with "spell the path literally". <code>A=&lt;agents&gt;/bxrain; cat /dev/null &gt; ${A/x/}/x/f</code> and <code>&gt; ${PWD%/work*}/b?ain/x/f</code> wrote into brain. A reader's argument (<code>echo ${PWD##*/}</code>) is still allowed when no pipe, subshell or substitution takes its output on.</li><li>One cwd model: <code>cd</code>, <code>chdir</code> and <code>pushd</code> are followed where they surely run, <code>&amp;&amp;</code> runs what follows them in their target, and a <code>cd</code> that may fail or not run (<code>cd x 2&gt;/dev/null; …</code>, <code>false &amp;&amp; cd /tmp; …</code>), one in a subshell, a pipeline or a function, <code>cd -</code>, <code>popd</code> and <code>eval</code> leave the cwd unknown. <code>$PWD</code>, <code>${PWD}</code>, <code>~+</code>, <code>$OLDPWD</code> and <code>~-</code> are that cwd. <code>cd ../../..; cat /dev/null &gt; $PWD/brain/x/f</code>, <code>chdir ../../..; … &gt; brain/x/f</code> (zsh) and <code>(cd /tmp); … &gt; ../../../brain/x/f</code> wrote into brain.</li><li>No cap on the length of the cwd the guard follows: past 256 characters it stopped resolving relative paths, so a symlink to the agents directory under a long cwd reached brain.</li><li>A brace after a <code>&quot;\&quot;&quot;</code> in the same command is read again: <code>echo {a&quot;\&quot;&quot;; env -u {X,hw} reap setup --apply</code> ran <code>hw reap --apply</code>.</li><li>An array's elements are its values: <code>A=(../../../brain/x/f); cat /dev/null &gt; $A</code> is refused, as on main.</li><li>The brain guard is never weaker than main's: main's guard, frozen as <code>setup/guards/deny_brain_writes_main.py</code>, judges every call first, in the same process and deadline, and its refusal is the verdict, with its message. <code>true &amp;&amp; cd ../../..; cat /dev/null &gt; brain/x/f</code>, <code>cat /dev/null &gt; l/brain/x/f; for i in 1; do cd /tmp; done</code> (<code>l</code> a symlink to the agents directory) and <code>A=(&#x27;../../../brain/x/f&#x27;); cat /dev/null &gt; $A</code> wrote into brain; main refused each.</li><li>A word the guard cannot resolve to a literal is unknown, and an unknown word in a path position is refused (an output redirect target, an operand of a command that may write, a <code>cd</code> target before a write), and an assignment of one makes each later read of its name unknown: a <code>${…}</code> but <code>${NAME}</code> (any operator: <code>:-</code>, <code>/</code>, <code>%</code>, <code>#</code>, <code>@</code>, <code>^</code>, <code>,</code>, a substring, a length, an indirection), <code>$&#x27;…&#x27;</code>, a positional or special parameter (<code>$1</code>, <code>$@</code>, <code>$*</code>, <code>${1%x}</code>; not <code>$?</code>, <code>$#</code>, <code>$$</code>, <code>$!</code>, digits only), <code>$_</code>, <code>$PWD</code> after a <code>cd</code> it cannot follow. Ten rounds of resolvers each missed a spelling that wrote into brain: <code>A=x; cat /dev/null &gt; d/${A:+../../../..}/brain/x/f</code>, <code>${PWD%/work*}/b?ain/x/f</code>, <code>${A:-l}/b?ain/x/f</code> (<code>l</code> a symlink to the agents directory), <code>${HW_TASK/t/l}/b?ain/x/f</code>, <code>${A:-$&#x27;&lt;agents&gt;/\x62rain&#x27;}/x/f</code>, <code>set -- &lt;agents&gt;/braix; &gt; ${1%x}n/x/f</code>, <code>${@:-l}/b?ain/x/f</code>, <code>A=braix; B=${A%x}n; cd ../../..; &gt; $B/x/f</code>. A reader whose output stays on screen may still print one.</li><li>A reader's argument is data only where what it prints cannot come back as a path or code: no rename, <code>exec</code>, function definition or <code>printf -v</code> (nor an option word that is not a known literal), no pipe into a non-reader, never inside a substitution, and once a reader or a block wrote to a file, no input redirect, heredoc, substitution, interpreter, <code>xargs</code>, <code>parallel</code>, <code>source</code>, <code>.</code> or <code>eval</code> after it (anywhere in a loop). <code>f() { echo ${A%x}/x/f; }; f | xargs cp /dev/null</code>, <code>echo … | xargs cp /dev/null $(true)</code>, <code>echo ${A%x}/x/f &gt; l; xargs cp /dev/null &lt; l</code>, a bare <code>exec &gt; l</code> before the reader, and <code>printf &quot;-v&quot; P …</code>, <code>printf \-v P …</code>, <code>F=-v; printf $F P …</code> wrote into brain.</li><li>A command with any compound word reads every <code>cd</code> in it as uncertain again: a <code>case</code> pattern on its own line named <code>done</code> was counted as the end of a loop, and the <code>cd /tmp</code> behind it was taken as certain.</li><li>The two leak scans of a push (main's guard's and this one's) run side by side, each within its own 40 s: a push waits for the slower scan, not for both in turn, and both fit the hook's 60 s.</li><li>A reader's argument is never exempt after a rename in the same command: <code>hash -p /bin/rm cat; cat ${A%x}/x/f</code> (bash), <code>hash cat=/usr/bin/tee; cat …</code> (zsh) and <code>alias cat=tee</code> wrote into or deleted from brain through a "reader".</li><li>A <code>cd</code> target is resolved as bash and zsh resolve it, logically (<code>..</code> cancels the name before it), and physically only under <code>cd -P</code>, <code>set -P</code>, <code>set -o physical</code> or zsh's <code>chase_links</code>; a start that leads toward brain either way counts. <code>cd s/../../../../brai$(printf n) &amp;&amp; cat /dev/null &gt; x/f</code> (<code>s</code> a symlink to <code>/var/empty</code>) wrote into brain: the guard resolved the symlink first.</li><li>The brain guard judges a command that names a brain path only when it is flat — simple commands of known words (literal text, quotes, <code>~</code>, the executor's environment variables) joined by <code>;</code>, <code>&amp;&amp;</code>, <code>||</code>, <code>|</code>, with redirections and here-strings — and refuses any other, naming the construct and the flat spelling that passes (<code>setup/export/overlay/docs/KNOWN-LIMITATIONS.md</code> L2). It replaces the assignment tracker of the previous round, whose bookkeeping let six more spellings truncate a brain file in real bash/zsh (<code>A=tee; false &amp;&amp;⏎export A=cat⏎&quot;$A&quot; &lt;brain&gt;/x</code>, <code>&quot;&quot; &lt;brain&gt;/x</code> after a heredoc <code>${A:=tee}</code>, <code>[[ 1 ]]&amp;&amp;true; cat /dev/null &gt; &lt;brain&gt;/x</code>, <code>printf -v A tee; &quot;${A:-cat}&quot; &lt;brain&gt;/x</code>, <code>set -o braceccl; env -u {Xt}ee cat &lt;brain&gt;/x</code>, <code>sort $(echo D/*) &lt;brain&gt;/x</code>). Also refused now, each allowed before: zsh <code>{ :; } always { A=tee; }</code>, <code>if [[ … ]] { … }</code>, <code>time -p A=tee</code>, <code>HOME=&lt;brain&gt;/x; … &gt; ~/f</code>, <code>… | dash</code> fed a brain path, <code>timeout .5 hw reap setup --apply</code>, zsh <code>=hw reap setup --apply</code>.</li><li><code>B=&lt;brain&gt;/bin; $B/hw …</code> is refused, and the refusal spells the call that passes: <code>&lt;brain&gt;/bin/hw …</code>. So are a heredoc, a glob, <code>$(…)</code>, a loop or <code>if</code> in a command that names a brain path: write them in a command of their own.</li><li>Measured on 5426 product-executor commands: main refuses 5, the previous round 34, this guard 38; of the 12 it newly refuses beside the previous round, 11 name brain and are not flat, 1 (<code>S=x; $S &quot;$(cat f)&quot;</code>) names none. No flat call of <code>hw</code>, <code>setup/heavy</code>, <code>done-invoker</code> or another <code>bin/</code> program is newly refused. <code>env PATH=$PATH rg x &lt;brain path&gt;</code> (blank-free PATH), <code>env -u X\ Y …</code> and <code>env -u &quot;a\b&quot; …</code> stay allowed.</li><li>The reuse check and manifest, <code>hw reap --apply</code>'s report test and <code>hw-reconcile</code> pick the newest run through the one <code>RunIDs</code> instead of three private copies of it.</li><li><code>setup/tests/37-chaining-lease.sh</code>: the fixture panes and the sweep root follow the move to <code>~/agents</code>, so the subject runs past C01 again (C18a, C21 live).</li><li><code>hw next</code> no longer refuses with "has no chaining authority" a reviewer whose report was delivered. A second dispatch of a task whose terminal is already live launches nothing, and its run directory is now moved into the executor's own run (<code>.hw/&lt;run&gt;/reuse/&lt;this run&gt;</code>) instead of staying beside it as the newest run. Every reader of "the run" (<code>hw next</code>, <code>hw done</code>, <code>hw status</code>, <code>hw review</code>, the cockpit witness, the never-reported lists, the invoker's env fallback, reap, the brief archiver) therefore reads the run that holds the done marker and the lease, with no check of its own; the per-run <code>TMPDIR</code> of the reuse dispatch is removed.</li><li>A reuse dispatch trusts the terminal's <code>hw_run</code> label only when it is a run id.</li><li>A refused <code>hw next</code> ("NOTHING was sent or touched") no longer leaves an empty <code>t&lt;N&gt;/</code> directory in the run.</li><li>Upgrade: a run directory already marked <code>reused-live-run</code> by the interim builds of 2026-11-16 is an ordinary run directory now; it stays the newest run of its task until that task is closed with <code>hw done</code>.</li><li>Test 1241 asked the setup brain guard about the old root's brain, a path that stopped being brain when the agents root moved to <code>~/agents</code>; it now derives the <code>~</code> spelling from <code>guards.json</code>. The guard was right.</li><li>Test 1391 now runs when a lane shim (<code>&lt;lane&gt;/.claude/hooks/deny-repo-writes.py</code>) or <code>.claude/settings.json</code> changes.</li><li>The reviewer <code>hw review</code> dispatches is always a fresh executor (<code>--fresh</code>).
 Before, a kept pane of the lane on another account was picked for reuse and
 the dispatch refused with a <code>--fresh</code> remedy <code>hw review</code> does not accept; the
@@ -354,7 +361,7 @@ edit advances again. <code>setup/merge-task</code> no longer forks per pair when
 case-insensitive volume: the added path that is the same file as a removed one is not counted as untracked.</li><li>Test sandboxes no longer leak processes: a contract world (<code>setup/tests/contract-hw/world-t3.sh</code>) now stops every process whose command line holds its path, and their descendants, so the <code>stall-watch</code> an <code>executor-turn-end</code> case starts (and the <code>bin/core-rebuild</code> / <code>setup/heavy</code> waiter a stale <code>hw-core</code> puts behind it) no longer outlives the case orphaned to pid 1. Test 1352 stops the <code>setup/heavy</code> waiters under its killed jobs too, not only their subshells.</li><li><code>bin/core-rebuild</code>: a builder refused by <code>setup/heavy</code> (exit 75) is now reported as "refused, not broken", not as a failed build; the next call still tries again.</li><li>Test 164's fixture no longer copies the gitignored <code>core/dist</code> (82 MB of release binaries in a main checkout). Test 1387 does not fail on a user whose hard process limit is under 3500; it says it did not exercise those two cases.</li><li>The runner snapshot (<code>setup/test-hw-snapshot.py</code>) removes a read-only directory its first capture copied, so the retry after a changed input no longer dies with <code>File exists</code>.</li><li><code>go-test-core.sh</code>: FORK FAILED says "most likely" the machine ran out of processes (a partition killed by a signal leaves no result either).</li><li><code>hw help launch</code> named only Codex and OpenCode as unsupported vendors, so a lane with any other vendor (<code>gemini</code>) read
 "no flag needed" while the dispatch refused it; both now share one predicate and one sentence.</li><li><code>hw next --brief</code> with <code>sdd: speckit</code> is refused like the launch refuses it, instead of delivering the brief.</li><li>The Agents list's drop line for a group moved down now sits under the last row's unfolded sub-rows, not between that row and them.</li><li>The Agents list's drop line no longer draws twice for a pinned sub-agent, and a row dragged down onto a row with sub-rows now puts the line under them.</li></ul>
 <h2 id="100-rc2--2026-11-16">[1.0.0-rc.2] — 2026-11-16</h2>
-<h3 id="added-7">Added</h3>
+<h3 id="added-8">Added</h3>
 <ul><li>The Agents list in the herdr app can be reordered by dragging a row, as the Spaces list can: inside its group
 (a space, or Pinned), never the brainer, and the order is kept across restarts. The priority sort keeps its
 urgency order and has no drag.</li><li><code>brain restore [&lt;lane&gt;…] [--dry-run]</code>: after a reboot, one command resumes every
@@ -376,7 +383,7 @@ answers on its port.</li><li>A product lane's worktree (the one with local-only 
 symlinks, so an executor can load <code>testing</code>, <code>impeccable</code>, <code>agent-browser</code> and the rest without absolute paths.
 Tracked or already-present entries are never touched; <code>prod-*</code> skills stay out, as <code>.env.prod.local</code> does.</li><li>Brief field <code>skills: [name, …]</code>: each name must resolve for the executor (worktree <code>.claude/skills/&lt;name&gt;/SKILL.md</code>
 after replication, or the account's user-level skills dir) or <code>hw</code> refuses the dispatch before building anything.</li></ul>
-<h3 id="changed-9">Changed</h3>
+<h3 id="changed-10">Changed</h3>
 <ul><li>The Agents list in the herdr app (Grouped by space) now drags whole spaces: drop a row, the brainer included, on a row of another
 group and its space moves there, with the same <code>space.move</code> the Spaces list sends, so both lists agree and the order is kept like
 any space's. The groups are drawn in the Spaces list's order. Dropping on a row of its own group still reorders it (the brainer stays
@@ -392,7 +399,7 @@ nothing changes.</li><li><code>hw status</code>, <code>hw done</code> and <code>
 repo: <code>&lt;repo&gt;/.claude/settings.local.json</code>, Claude Code's own per-user permission file, so a brainer can remove a stale
 «always allow» rule from it. Only that exact file, only while git does not track it, and never through a symlink or a
 hard link; <code>.claude/settings.json</code>, any other file under <code>.claude/</code> and a tracked <code>settings.local.json</code> stay shut.</li><li><code>hw train push</code> moves the checked-out base with <code>setup/merge-task --base &lt;b&gt; --advance &lt;old&gt; &lt;new&gt;</code>, the one guarded update <code>setup/merge-task</code> already uses, instead of a second implementation of it. The end state is measured from git (the ref, HEAD, the index and the disk over every touched path, modified, deleted and added ones alike) and the exit follows it: a write that fails half-way (a read-only directory, a full disk) is reported as NOT CONSISTENT with the one <code>git read-tree</code> that reconciles it, never as «the checkout is unchanged». It attempts no rollback, so it can no longer overwrite ignored data, write a carried edit over a half-written checkout, or roll back under a HEAD that left the base (another branch, a detached HEAD): those are measured and named. A local edit the train also changes is restored when nothing was written, written back when the advance succeeded, and left in <code>&lt;git common dir&gt;/hw-train/advance-bak-&lt;pid&gt;/</code> (named in the message) when the checkout is not consistent.</li><li><code>setup/merge-task</code> takes <code>--base &lt;branch&gt;</code> (another branch than main, which must be what HEAD holds) and <code>--advance &lt;old&gt; &lt;new&gt;</code> (a fast-forward the caller built; <code>&lt;old&gt;</code> must still be what the base holds).</li></ul>
-<h3 id="fixed-9">Fixed</h3>
+<h3 id="fixed-10">Fixed</h3>
 <ul><li>The brain guard skips a <code>nice -n</code> value or a <code>timeout</code> duration only when it is a literal number: a shell-expanded word there (<code>{10,tee}</code>, <code>$(…)</code>, <code>$V</code>) is judged as the verb, so it can no longer hide a write into brain.</li><li>The brain guard sees through <code>nice</code> with its options: <code>nice -n 10 rg x &lt;brain path&gt;</code> (and <code>-n10</code>, <code>-10</code>,
 <code>--adjustment=10</code>, <code>--adjustment 10</code>) is judged as the bare <code>rg</code>, so a read stays allowed; before, it took <code>10</code>
 for the verb and refused the very form <code>brain/CLAUDE.md</code> tells executors to use. A write behind <code>nice</code> stays refused.</li><li><code>channel-send</code>/<code>done-invoker</code> to a brainer in an herdr-core terminal no longer exit 5 (delivery
@@ -440,7 +447,7 @@ nothing is deleted. A directory with a <code>.git</code> is never touched, and n
 checkout with git's own guarded fast-forward, which refuses (nothing moves, local edits put back) when ignored or
 untracked data is in the way of what the train adds.</li></ul>
 <h2 id="100-rc1--2026-11-11">[1.0.0-rc.1] — 2026-11-11</h2>
-<h3 id="added-8">Added</h3>
+<h3 id="added-9">Added</h3>
 <ul><li>In the herdr app's Agents list, each row's icon tells a brainer from an executor: a brain for a brainer
 (a terminal named <code>brain-&lt;lane&gt;</code> with no <code>hw_task</code>), a hard hat for an executor (one carrying <code>hw_task</code>, and no
 <code>hw_role</code>); every other terminal keeps its program icon. It is <code>herdr-app/mods/foreman-agents</code>, a clone of the app's
@@ -489,7 +496,7 @@ skill (plugin <code>tests</code>), whose pass criterion is a test that fails on 
 OLD/NEW output pasted. The close is held to it like any review plugin: a Skill call in the transcript and
 a <code>test-review</code> row in <code>checks.md</code>, and no <code>review-skip:</code> for it. Pages for Go, vitest with Testing
 Library and pytest with FastAPI are picked by the diff's file types.</li><li><code>webguide</code>, a vendored plugin: Chrome's Modern Web Guidance (<code>GoogleChrome/modern-web-guidance</code>, Apache-2.0, pinned at <code>4dd9683</code>). A brief that touches UI loads it with <code>plugins: [webguide]</code> after <code>setup/vendor/plugins/install</code>; it is not a review piece, and the lane's <code>CLAUDE.md</code> wins when its guidance disagrees.</li></ul>
-<h3 id="changed-10">Changed</h3>
+<h3 id="changed-11">Changed</h3>
 <ul><li>The herdr app's Files panel shows a file the way the file viewer does: markdown is rendered
 (headings, bold, tables, code blocks), code and plain text keep their syntax colors and wrap
 long lines, and a local image is drawn. The three foreman layouts place <code>foreman-files</code>, a
@@ -546,7 +553,7 @@ can be removed without a major version.</li></ul>
 <ul><li>The Cockpit's <strong>Dispatch…</strong> control and its <code>cockpit/dispatch-verbs.txt</code>. A brief is dispatched from its
 brainer with <code>hw &lt;lane&gt; &lt;task&gt;</code>.</li><li>The herdr app's <strong>Artifacts</strong> panel (<code>foreman-artifacts</code>): its mod, its entry in the right column's switch
 and stack in the three looks (C, D, G), its tests and its README sections.</li></ul>
-<h3 id="fixed-10">Fixed</h3>
+<h3 id="fixed-11">Fixed</h3>
 <ul><li><code>herdr-app/mods/foreman-cockpit/looks.test.mjs</code> (run by test 1272) no longer asserts QA-recipe strings that the README
 moved into <code>bin/herdr-isolated</code>.</li><li>In the herdr app (the <code>hc</code> route, where a brainer and an executor are core terminals, not herdr panes), the Cockpit now
 offers <strong>Reply</strong> and <strong>Rule</strong>: the state file's <code>ask</code> carries the hold's <code>route</code> (<code>herdr</code> or <code>hc</code>, null with
@@ -597,7 +604,7 @@ the release notes and the removed fragments reuses that verdict, and the gate li
 tree was seen stopped (the memory guard's freeze), is run once more instead of turning a frozen machine into
 a red cut.</li><li><code>bin/statusline-usage-tee</code> hands the status line command the last 8 MB of a long transcript (<code>HW_STATUSLINE_TAIL_MB</code>, 0 turns it off) instead of the whole file: ccstatusline read a 473 MB transcript on every refresh, at 2.8 GB RSS and 4.3 s each; now 178 MB and 0.56 s, same output.</li></ul>
 <details id="before-1-0"><summary>Before 1.0 — 46 versions</summary><h2 id="090-rc1--2026-11-11">[0.9.0-rc.1] — 2026-11-11</h2>
-<h3 id="added-9">Added</h3>
+<h3 id="added-10">Added</h3>
 <ul><li>Herdr app: a <strong>Ports</strong> panel in the right column lists every live executor with its ports (listening or not), the CPU and memory of its process tree, and the machine's load, executors and free memory against the load cap.</li><li>The herdr app's Cockpit shows each Claude account's 5-hour and 7-day usage at the top,
 one line per account, amber from 80% and red from 95%, dimmed with its age when no session
 has refreshed it for 15 minutes. It reads what <code>bin/statusline-usage-tee</code> keeps from Claude
@@ -618,7 +625,7 @@ protected path is itself refused by the live guard, so a guard could not be driv
 byte-identical to the last (a stale frame). The OSC 7501 payload that registers an agent state is documented in <code>herdr-app/README.md</code>.</li><li>Issues panel: saved views (filter and display kept apart; "Ready to dispatch" and "In flight" offered), a chip per issue for the executor working on it and its pull request, and "Hand to brainer", which delivers the issue to its lane's brainer through <code>channel-send</code>.</li><li><code>hw &lt;lane&gt; &lt;task&gt;</code> from a herdr app terminal now builds the lanes that have dev servers or a database as it does from a
 TUI pane: the worktree, ports and per-worktree database, and each dev server as an <code>hc run</code> terminal of its own
 (labelled with the task, plus <code>hw_role</code>), which <code>hw done</code> and <code>hw reap</code> end with the executor.</li></ul>
-<h3 id="changed-11">Changed</h3>
+<h3 id="changed-12">Changed</h3>
 <ul><li><code>bin/stall-watch</code> is a shim now: the stall timer runs as <code>hw-core stall-watch</code>.
 Same arguments, same alert, same marker and log.</li><li><code>hw status</code> reads the machine-wide suite-slots line itself instead of
 running <code>bin/suite-gate</code>; the line is byte-for-byte the same.</li><li><code>done-invoker</code> and <code>ask-invoker</code> read the lane table themselves (the
@@ -673,7 +680,7 @@ check the turn end and <code>brain</code> already ran). The receipt line for a
 registration that failed names the POST, not a <code>curl</code>. <code>done-invoker</code> no
 longer refuses a <code>bin/</code> that lacks the file.</li><li>The README no longer repeats, under "How it compares", what the Why table and
 the Features list already say.</li></ul>
-<h3 id="fixed-11">Fixed</h3>
+<h3 id="fixed-12">Fixed</h3>
 <ul><li>The Artifacts panel in the Herdr app shows an artifact's page from the top, at the panel's
 width, with no empty block above it. The picture's box was as tall as the PNG with the page
 centred inside it, so a tall page floated hundreds of pixels down; the panel now sizes the box
@@ -720,14 +727,14 @@ databases need <code>hc run</code> terminals of their own" after the dry run sai
 <h2 id="080--2026-11-10">[0.8.0] — 2026-11-10</h2>
 <p>The release candidate 0.8.0-rc.2, promoted with no change.</p>
 <h2 id="080-rc2--2026-11-10">[0.8.0-rc.2] — 2026-11-10</h2>
-<h3 id="added-10">Added</h3>
+<h3 id="added-11">Added</h3>
 <ul><li><code>hw wait</code>, <code>hw unstick</code>, <code>brain &lt;lane&gt; --reset</code>, <code>--resume &lt;id&gt;</code> and <code>brain relaunch</code> work on an app terminal
 (herdr-core), through <code>hc</code>.</li><li><code>release: prod</code> briefs: hw diffs the staging and prod env at dispatch and at close (app env names plus container booleans),
 refuses an unruled or stale <code>env-diff:</code> ruling, requires <code>screens:</code> PNGs and a <code>qa:</code> run reported before the close, and
 refuses a rehearsal on an env that differs from the release target.</li></ul>
-<h3 id="changed-12">Changed</h3>
+<h3 id="changed-13">Changed</h3>
 <ul><li>L29 now says what the fifth live-cycle QA measured (real claude, isolated app), and the README says the Agents list's space-name rows are the app's own mod.</li></ul>
-<h3 id="fixed-12">Fixed</h3>
+<h3 id="fixed-13">Fixed</h3>
 <ul><li><code>hw wait</code>, <code>hw wait-one</code> and <code>hw outbox flush --to</code> refuse an app terminal address (<code>t3</code>, <code>machine/t3</code>) named from a
 process that is not an app terminal, and <code>hw revive</code> refuses an app run from one, instead of asking the default
 herdr or core (the person's own). One gate in the dispatch, so a new verb that names an address is covered by listing it.</li><li><code>brain &lt;lane&gt;</code> on the herdr app opens on the first try: a failed <code>agent.focus</code> is retried
@@ -752,7 +759,7 @@ after its last verdict.</li><li>The brainer's cockpit writer removes the state f
 address, and <code>brain</code> re-points the lane's runs whose invoker terminal is gone.</li><li><code>hw done --blocked</code> is no longer refused for the turn that queued the report itself.</li><li><code>channel-send --reply-hold</code> waits up to <code>HW_HC_PROOF_MS</code> for the ask's delivery proof instead of refusing a reply sent too early.</li><li>The cockpit raises no herdr alarm on an hc-only brainer, a writer removes its file when it leaves, and the plugin finds its
 state by <code>HC_TERMINAL_ID</code>.</li><li><code>hw done</code> cancels every chaining-lease timer of the run, not only the newest.</li></ul>
 <h2 id="080-rc1--2026-11-09">[0.8.0-rc.1] — 2026-11-09</h2>
-<h3 id="added-11">Added</h3>
+<h3 id="added-12">Added</h3>
 <ul><li><code>setup/heavy</code> keeps the Mac awake while a job runs: <code>caffeinate -i -w &lt;job pid&gt;</code>, a user process that
 ends with the job (even if heavy is killed), no <code>pmset</code> or system setting.</li><li><code>hw help next</code> answers, and says how to re-task or reopen an executor: <code>hw next</code> for a live reported
 one, <code>hw revive</code> then <code>hw next</code> for a closed one, and that a hand-written <code>channel-send</code> opens no task.</li><li><code>setup/next-test-number [N]</code> prints the next free <code>setup/tests/NNNN-*.sh</code> number, reading main, HEAD, the working tree and every live local <code>task/*</code> branch (a collision renumbers the subject the colliding branch introduces, never another's; <code>docs/BRIEF-TEMPLATE.md</code> says so).</li><li><code>done-invoker</code> now also requires, for each review plugin the closing named, a row in <code>$HW_ARTIFACTS/checks.md</code> that names the skill with a verdict (pass, fail or unresolved) and its findings or "no findings" — loading a skill is not applying it. A <code>review-skip:</code> line still releases a skill.</li><li>The Herdr app's Artifacts panel (<code>herdr-app/mods/foreman-artifacts</code>): the
@@ -786,7 +793,7 @@ quota is spent; going back is changing that word, no code. Absent means <code>go
 on free models for testing only. Nothing is refused. The lanes' <code>pi_subagent_models</code> rows name paid models and apply
 to <code>go</code> only.</li><li><code>hw</code> prints the opencode-go usage (rolling, weekly, monthly) as a <code>pi usage</code> line in the dispatch manifest and in
 <code>--dry-run</code>, with a WARNING at 70% or more of any window or a status other than <code>ok</code>. It never blocks and fails open.</li><li><code>deny_setup_brain_writes.py</code> also allows a <code>python3 - &lt;&lt;EOF</code> whose body only quotes the brain path as text (<code>write</code>, <code>replace</code>, <code>format</code>); <code>open()</code>, <code>os.*</code>, an assignment, an f-string or an unparseable body stay refused.</li><li><code>setup/commit-tree</code> warns, never refuses, when a new <code>setup/tests/N-*.sh</code> takes a number main or a local <code>task/*</code> branch already owns.</li><li>The export's "exported tests with no measured budget" error prints the entries ready to paste into <code>setup/suite-data/test-budgets.json</code> (<code>setup/export/narrow_budgets.py</code>).</li><li><code>setup/test-hw</code> fails on a repeated test number not in <code>setup/suite-data/test-number-dups.txt</code> (<code>setup/test-number-check</code>). The cockpit subject is now 1272 and the pi plugin-agents subject 1273.</li><li><code>setup/tests/contract-hw/regen-grep.sh &#x27;&lt;text&gt;&#x27;</code> runs the <code>--grep</code> regeneration over t3, t4, t5 and t5l.</li><li><code>setup/pi/test-hw-executor.mjs</code> with no arguments prints its usage and exits 2.</li><li>A Claude executor whose turn dies on an API error or a spent quota (StopFailure, which fires instead of Stop) now publishes <code>turn_state=ended_api_error</code> and clears <code>children_running</code>, so <code>channel-send --ruling</code> and <code>hw ruling</code> stop reading the pane as awaiting a child. <code>install.sh</code> registers <code>hooks.StopFailure</code> beside <code>hooks.Stop</code>; run it again to pick it up.</li><li><code>hw ruling</code> against a pane that says <code>ended_awaiting_child</code> with a <code>turn_ended_at</code> more than 10 minutes old warns "probablemente obsoleto" and names the plain <code>channel-send</code> that delivers. The ruling is queued all the same.</li><li>The setup brain guard's python-heredoc exemption applies only to a quoted delimiter.</li><li><code>setup/heavy --status</code> shows <code>[setup]</code> or <code>[product]</code> on every holder and queued job, and queued jobs in the order they are served.</li><li>A guard (<code>setup/guards/deny-headless-chrome-keychain.py</code>, installed by <code>setup/install/install-headless-chrome-guard.sh</code>) refuses a <code>--headless</code> Chrome/Chromium launch without <code>--use-mock-keychain</code> and <code>--user-data-dir</code>: without them macOS pops a Keychain dialog. It reads the command line only; a launch from inside node code is not seen.</li><li><code>setup/heavy --short</code> warns when it is asked to run a <code>go test</code> with no <code>-run</code>, pointing at <code>setup/go-test-core.sh --affected</code>.</li></ul>
-<h3 id="changed-13">Changed</h3>
+<h3 id="changed-14">Changed</h3>
 <ul><li>A brief that declares Judgment Day and carries <code>## Goal</code> and <code>## Done when</code> has the close tell the executor to hand both
 sections, verbatim, to each judge beside the diff; each judge answers per Done-when rule: held / broken (file:line) /
 not judgeable from the diff, and the report lists every "not judgeable" rule. A brief without both sections gets the
@@ -841,7 +848,7 @@ and start longest first. A partition measured 0.5-0.7 cpu of wall, so four at on
 partitions do. The SUITE ceiling now bounds the worst-case fast gate (a diff that reaches core/, every partition
 queued), not the full suite.</li><li>A green Go partition's line names its wall: <code>partition &lt;name&gt; green (...) in &lt;N&gt;s</code>.</li><li><code>go-test-core.sh --affected</code> names, on stderr, each changed path that queues every partition, and why:
 the deps file does not list it, or every in-process test reads it.</li><li>The full-suite budget estimate is back under its ceiling: 863 (<code>las-anclas-de-revive</code>) was budgeted at a flat 600 s and measures 178.69 s, so the estimate falls 2933 s -&gt; 2862 s and the SUITE ceiling is lowered 2931 -&gt; 2870.</li></ul>
-<h3 id="fixed-13">Fixed</h3>
+<h3 id="fixed-14">Fixed</h3>
 <ul><li><code>setup/tests/510</code>: three mutant needles no longer matched the selector or the runner, so the subject died before its
 last mutants ran.</li><li><code>cockpit-state</code> publishes <code>model: null</code> when hw could not read the model (the receipt's <code>model_running</code> of <code>none — &lt;why&gt;</code>); the diagnostic stays in <code>hw receipt</code> instead of being drawn as the card's model.</li><li><code>setup/heavy</code> no longer reclaims, as "had reported", a job that started after its run's report:
 an executor reopened by a hand-written <code>channel-send</code> keeps its gate instead of being killed (143).</li><li><code>hw done</code>'s pinned verification is killed whole at <code>HW_VERIFY_TIMEOUT_SECONDS</code>: the process group and
@@ -881,7 +888,7 @@ still finds it.</li><li>Seven core files had no line in <code>setup/suite-data/g
 They are now listed as read by every partition, the conservative choice until they can be measured.</li><li>The suite budget estimate (2870 s) counted 60 retired subjects (10344 s) that no gate runs, and none of the
 Go partitions that every gate reaching core/ runs.</li></ul>
 <h2 id="073--2026-11-06">[0.7.3] — 2026-11-06</h2>
-<h3 id="added-12">Added</h3>
+<h3 id="added-13">Added</h3>
 <ul><li>A pi executor has <code>monitor</code> (a long command's matching output lines are events, batched into one wake per
 second, with a mandatory timeout and an event cap) and <code>job_list</code>, beside <code>bash_background</code> and <code>job_stop</code>.
 They keep the write, secret and sleep-poll guards and the output filter.</li><li>Judgment Day is enforced in code when a brief declares it, on pi and Claude: <code>done-invoker</code> reads the judges'
@@ -895,24 +902,24 @@ pinned gh-image (v1.4.1, sha256 checked on every run) with the session cookie on
 Bitwarden item <code>github-user-session</code>, resolved by <code>hw secret run</code>; the tool gets an
 environment of its own and is never started without the token.</li><li><code>setup/install/install-gh-image.sh</code> installs that build under <code>~/.local/share/hw/tools/gh-image</code>
 and refuses a checksum that is not the pin's.</li></ul>
-<h3 id="changed-14">Changed</h3>
+<h3 id="changed-15">Changed</h3>
 <ul><li>A review is opt-in: a brief with no <code>review:</code> closes with none, and <code>review: none</code> needs no <code>review-skip:</code> line on
 any <code>kind</code> (a declared review is enforced as before).</li><li>The sleep-poll rule is narrower, on Claude and pi alike: a foreground poll loop is allowed under <code>timeout</code>
 up to 120 s, and a standalone <code>sleep</code> is refused while background work is in flight (a state pi reports; Claude's
 hook cannot see it).</li></ul>
-<h3 id="fixed-14">Fixed</h3>
+<h3 id="fixed-15">Fixed</h3>
 <ul><li>The archive copy of a pi run's transcript no longer depends on the worktree sitting at <code>work/&lt;lane&gt;/&lt;task&gt;</code>:
 it lands beside the task's archived artifacts, takes the session the run recorded instead of the newest one on the
 machine, and the close says where it went. A <code>session_file</code> is copied only when it is a <code>.jsonl</code> under a pi session root.</li></ul>
 <h2 id="072--2026-11-05">[0.7.2] — 2026-11-05</h2>
-<h3 id="fixed-15">Fixed</h3>
+<h3 id="fixed-16">Fixed</h3>
 <ul><li><code>secret-unlock --auto</code> no longer calls every <code>bw unlock</code> failure a rejected master password. Only bw's own
 "Invalid master password." is one; a broken node/bw, a migration error, a server or network error and a timeout
 are reported as what they are, keep a live session and retry on the next run, and page the setup brainer only when
 the session has under 60 minutes left (or none), naming the machine's fix instead of asking for the password.
 <code>secret-unlock --setup</code> keeps the stored password when bw could not judge it.</li><li><code>hw secret status</code> runs a no-vault <code>bw --version</code> and reports a bw that cannot start.</li></ul>
 <h2 id="071--2026-11-05">[0.7.1] — 2026-11-05</h2>
-<h3 id="added-13">Added</h3>
+<h3 id="added-14">Added</h3>
 <ul><li>A pi executor's declared Judgment Day is proved, not assumed: the dispatch writes <code>jd_agents_t&lt;N&gt;</code>, and
 <code>done-invoker</code> refuses the close unless the session records a call to <code>jd-judge-a</code> and another to
 <code>jd-judge-b</code> (agent, task, <code>async:false</code>). The builtin <code>reviewer</code> no longer stands in for a registered judge.</li><li>The extension a plugin's child discovers: a plugin dispatch's private pi agent directory carries
@@ -950,7 +957,7 @@ command. Measured 2026-11-04: a run whose branch had gained the sleep-poll guard
 the adapter loads at session start and from the lane root. The pi prompt sample sat at exactly its 5000 B ceiling, so
 its budget moves to 5300 for this rule, with the reason in <code>core/t5l_prompt_sample_test.go</code>, and nothing else moves.</li><li><code>~/.cache/hw/bw-unlock.log</code> is a timestamped line per <code>--auto</code> outcome (<code>ensure</code>, <code>check</code>);
 a rejection carries bw's own error text with passwords, session tokens and <code>BW_*</code> values redacted.</li></ul>
-<h3 id="changed-15">Changed</h3>
+<h3 id="changed-16">Changed</h3>
 <ul><li>The shared Go build cache is capped at 12 GB instead of 4 GB, so parallel
 worktrees no longer evict each other's builds and recompile on every gate.</li><li>pi's two Judgment Day judges travel in ONE <code>subagent({workflow:&quot;parallel&quot;,…,async:false})</code> call, the shape
 pi-subagents' parallel resource takes, because a second <code>subagent</code> call in the same turn is refused; the
@@ -982,7 +989,7 @@ before refusing.</li></ul>
 <code>hw wait</code> and close-FAILED announcements, and the release cut's macOS
 notification. What they said is still where it was — the brainer's report,
 the pane's metadata, <code>hw status</code> and <code>close.log</code>.</li></ul>
-<h3 id="fixed-16">Fixed</h3>
+<h3 id="fixed-17">Fixed</h3>
 <ul><li><code>hw help flags</code> described <code>--effort</code> as «claude and codex only», while the
 code carries it for all four vendors: claude's <code>--effort</code>, codex's
 <code>-c model_reasoning_effort=</code>, pi's <code>--thinking</code>, and opencode's
@@ -1077,7 +1084,7 @@ headers and requires zero flags.</li><li>1130Ai: the cut's cap is 40 s, not 20 s
 <ul><li>The export's term list refuses the names of the installer and of the memory guard this
 release stopped pointing at, so a cut that leaks either name again fails the fast gate.</li></ul>
 <h2 id="070--2026-11-01">[0.7.0] — 2026-11-01</h2>
-<h3 id="added-14">Added</h3>
+<h3 id="added-15">Added</h3>
 <ul><li><code>setup/mutation/l26-inventory.md</code>: the 90 retired mutation claims of 0.6.0's deleted bash bodies, classified row by row — 20 now
 mutation-held (12 in 0.7.0, 8 more here), 36 guard branches still owed (each naming the fixture it needs), 22 held by a golden a
 mutant would move with it, 16 bash-only or n/a.</li><li>Go mutants <code>go-806-M01..M10</code> (brain relaunch, panic exits and the resume's EXIT trap), <code>go-67-M06</code> (chaining default) and
@@ -1102,7 +1109,7 @@ TestC870) outside <code>setup/go-test-core.sh</code> without their shard cut, an
 <code>--append-system-prompt &lt;file&gt;</code> on the pi launch line and on <code>hw revive</code>. The dispatch manifest and the receipt print
 one <code>lane_rules</code> line naming that route, or <code>NOT APPLIED — &lt;vendor&gt; …</code> for opencode and codex.</li><li>The lane's <code>.claude/agents</code>, <code>.claude/skills</code> and <code>.claude/CLAUDE.md</code> are linked in a lane with no product repo; their
 paths are named once in the checkout's <code>.git/info/exclude</code>, with no lane-specific exclusion code.</li></ul>
-<h3 id="changed-16">Changed</h3>
+<h3 id="changed-17">Changed</h3>
 <ul><li>The eight small tools run Go with no switch: the Stop hook, <code>hw secret</code>, <code>hw-sandbox</code>, <code>browser-close</code>,
 <code>brain-archive</code>, <code>secret-unlock</code>, <code>opencode-auto</code> and <code>codex-channel-session-hook.sh</code> are now shims that exec their
 <code>hw-core</code> verb, like <code>channel-send</code> since 0.6.0. <code>HW_IMPL_&lt;TOOL&gt;=bash</code> or a <code>&lt;tool&gt;=bash</code> line is read only to say
@@ -1193,7 +1200,7 @@ half no longer resolves <code>/usr/...</code> through <code>HW_MSYS_ROOT</code>.
 <code>HW_CORE_PATH_RULES=windows|posix</code> and the guard's spelling folding that subject 208 forces with
 <code>DENY_REPO_WRITES_AS_NATIVE_WINDOWS=1</code>. The fast-gate ceiling's own Windows branch also stays, and
 subject 609 forces it with a simulated <code>win32</code>; it is process control, not a path model.</li></ul>
-<h3 id="fixed-17">Fixed</h3>
+<h3 id="fixed-18">Fixed</h3>
 <ul><li><code>hw secret put</code> fails closed: when it cannot read the existing item from the vault it stops
 with an error instead of storing the new value over it.</li><li><code>brain relaunch</code> carries the lane's account: a brainer whose lane declares <code>account: personal</code>
 is resumed with the lane's <code>CLAUDE_CONFIG_DIR</code> and finds its conversation, even when its pane
@@ -1283,7 +1290,7 @@ re-anchored on the code that now carries its claim. <code>setup/commit-tree</cod
 a row with an empty reason, or <code>*</code> where an arm id belongs, exempts nothing. Both shapes were lost with the
 removed native-Windows exemption list, though the shared <code>exempt_arms()</code> kept the rule.</li></ul>
 <h2 id="063--2026-10-30">[0.6.3] — 2026-10-30</h2>
-<h3 id="added-15">Added</h3>
+<h3 id="added-16">Added</h3>
 <ul><li>A claude executor can no longer write into a product repo it is not working in, whatever its lane's shape (a lane with
 no repo of its own included). The brain-guard plugin <code>hw</code> already passes to every claude executor now also runs
 <code>setup/guards/deny_executor_repo_writes.py</code>: every <code>product_repos</code> root of <code>guards.json</code> is refused, in Bash and in the
@@ -1295,7 +1302,7 @@ minutes idle and what it waits on, and <code>hw status</code> shows the row as <
 daemon, no LaunchAgent); a new turn, the report or a gone pane ends it silently, and it alerts once per stall.</li><li>An executor of a lane with no product repo now gets the lane's specialists: <code>hw</code> links
 <code>brain/&lt;lane&gt;/.claude/agents</code> and <code>skills</code> into its work directory at dispatch, so the prompt lists them
 (a lane's <code>settings.json</code> and <code>hooks</code> are never linked).</li></ul>
-<h3 id="changed-17">Changed</h3>
+<h3 id="changed-18">Changed</h3>
 <ul><li>A <code>--agent pi</code> executor can now delegate to the lane's specialists. pi-subagents
 reads no <code>.claude/agents</code>, so <code>hw</code> names the worktree's directory and the pi
 adapter registers each file with it at session start, translating in memory
@@ -1325,7 +1332,7 @@ and the <code>done-invoker</code> proof read the same list.</li><li><code>commen
 takes the same verdict. A Linux full verdict still opens both when one exists, but nothing requires it.</li><li>The fast-gate verdict names the implementation it measured (<code>impl=go|bash</code>), as a full one does, and a verdict of
 one is never read for the other.</li><li>Linux is best effort: it works, it is not verified per release. <code>setup/linux/run-suite.sh full</code> stays as a tool to
 run when the machine is idle; its reds become fixes in the next release.</li></ul>
-<h3 id="fixed-18">Fixed</h3>
+<h3 id="fixed-19">Fixed</h3>
 <ul><li>The executor sleep-poll guard no longer lets a <code>while/until … sleep</code> loop through in the background
 without a bound: wrapped in <code>timeout N</code>/<code>gtimeout N</code>, or carrying a counter or a <code>$SECONDS</code>/<code>date</code>
 deadline. The refusal names that shape. (A foreground refusal used to push an unbounded
@@ -1345,7 +1352,7 @@ worktree a second time and refusing "no run directory".</li><li>The release cut'
 efficiency cores, which cost about 3.5x the CPU time for the same work (subject 103: 3.2 s of CPU at <code>nice</code>, 10.8 s at
 <code>-b</code>), so seven subjects read over their time budgets with nothing slower in them. The Linux step keeps <code>taskpolicy -b</code>.</li></ul>
 <h2 id="062--2026-10-30">[0.6.2] — 2026-10-30</h2>
-<h3 id="added-16">Added</h3>
+<h3 id="added-17">Added</h3>
 <ul><li><code>setup/mutation/safe-mutate &lt;file&gt;... -- &lt;command&gt;</code> runs a mutation with a safety net that needs no hook:
 the dirty tree is pinned as a ref (<code>git stash create</code>, never the shared stash stack) and every file is
 restored byte for byte on exit, uncommitted work included.</li><li>A <code>foreman-guide</code> skill for brainers: one index of «how do I X in foreman / why is Y this way»
@@ -1361,7 +1368,7 @@ reviewing PRs in one detached checkout each.</li><li>A guard refuses AI attribut
 the sha it will cut from, or says the base may be STALE; the worktree's own config gets the same rewrite.</li><li><code>review:</code> takes one list, e.g. <code>review: [judgment-day, thermo, ponytail, pstack]</code>: hw loads each
 plugin item itself, the closing names every item, and <code>done-invoker</code> wants evidence per item.
 <code>plugins:</code> stays for non-review plugins; the scalar <code>review:</code> values keep their meaning.</li></ul>
-<h3 id="changed-18">Changed</h3>
+<h3 id="changed-19">Changed</h3>
 <ul><li>A red pre-commit gate keeps its whole output in <code>&lt;git-common-dir&gt;/hw-precommit-last.out</code>, repeats its
 <code>not ok</code> lines as the last lines of its diagnosis with that path, and says to run the gate with
 <code>--keep-going</code> first so every red shows in one pass.</li><li>The pre-commit hook warns (never refuses) when a new <code>setup/tests/N-*</code> number, or a <code>MUTATION-ANCHOR</code>
@@ -1369,7 +1376,7 @@ prefix, is already taken on <code>main</code> by another file.</li><li><code>set
 starting <code>None:</code> (or <code>Ninguno</code>, <code>N/A</code>) in the section keeps it legal.</li><li>A build whose brief declares <code>review: judgment-day</code> and <code>plugins:</code> with review skills now closes
 naming both: each plugin review skill runs over the committed range before Judgment Day, and
 the manifest and receipt say so. <code>review: plugins</code> and <code>review: none</code> are unchanged.</li></ul>
-<h3 id="fixed-19">Fixed</h3>
+<h3 id="fixed-20">Fixed</h3>
 <ul><li><code>setup/release/cut</code> started inside <code>setup/heavy</code> now refuses at once instead of waiting
 for the heavy slot its own parent holds until its time cap.</li><li>The fast gate no longer goes red when a subject overruns its wall-clock budget only under load:
 it is re-run once, alone, at the end of the run, and passes with a printed warning when it fits.</li><li>A slow engram serve is no longer read as a dead one: <code>done-invoker</code>, <code>brain</code>, the turn-end session
@@ -1386,7 +1393,7 @@ token, and the report it sends says <code>unverified: transcript not reachable</
 asked for, unless it carries a <code>review-skip: &lt;skill&gt; — &lt;why&gt;</code> line.</li><li><code>hw revive</code> gives a revived claude executor the brief's <code>plugins:</code> again (<code>--plugin-dir</code>), as it
 already did for brain-guard.</li></ul>
 <h2 id="061--2026-10-27">[0.6.1] — 2026-10-27</h2>
-<h3 id="changed-19">Changed</h3>
+<h3 id="changed-20">Changed</h3>
 <ul><li>A release cut of a small change no longer pays the whole Linux suite. When no verdict covers the candidate's exact
 tree but a first-parent ancestor has a Linux full verdict, the cut runs only the jobs the diff reaches, in the same
 container, and records a one-hop incremental Linux verdict. The full suite runs once per merged batch instead.</li><li>The Linux suite and the release cut's Linux step run under <code>setup/heavy</code> at background priority (<code>taskpolicy -b</code> on
@@ -1400,17 +1407,17 @@ GitHub shows do not change. <code>foreman-sh init</code> and <code>install.sh --
 an upgrade to or from a release that still has the notes at the root reads them from either place.</li><li>Pushing <code>main</code> takes the same Linux full verdict the release cut takes: one Linux run (<code>setup/linux/run-suite.sh full</code>,
 in Docker) covers both, and a macOS full verdict still works. The refusal now names both ways in. A <code>gate=fast</code>
 verdict never opens <code>main</code>.</li></ul>
-<h3 id="fixed-20">Fixed</h3>
+<h3 id="fixed-21">Fixed</h3>
 <ul><li>CI's macOS fast gate is green again: the runner installs Go before the suite,
 since <code>hw</code>, <code>brain</code> and the invokers are <code>hw-core</code> from 0.6.0 on and
 <code>macos-latest</code> ships no Go.</li></ul>
 <h2 id="060--2026-10-24">[0.6.0] — 2026-10-24</h2>
-<h3 id="added-17">Added</h3>
+<h3 id="added-18">Added</h3>
 <ul><li><code>install.sh</code> reads an existing <code>~/.config/hw/impl</code> and says, line by line, which lines mean nothing
 since 0.6.0 (a <code>default=</code>, a bare word, or a line for <code>hw</code>, <code>brain</code>, <code>channel-send</code> or the invokers
 set to <code>bash</code>) and which <code>&lt;tool&gt;=bash</code> lines for the eight small tools still run that tool on its
 bash through 0.6.x. The file is left as it is.</li></ul>
-<h3 id="changed-20">Changed</h3>
+<h3 id="changed-21">Changed</h3>
 <ul><li>The release cut runs every cheap suite (channel-send, the clean install and
 the export's fast gate) before the Linux full suite, so a red
 cheap gate stops the cut in minutes instead of after the 42-49 minute Linux run.</li><li>The release cut stops itself when its wall clock passes <code>HW_CUT_MAX_MINUTES</code>
@@ -1491,7 +1498,7 @@ carried (89 rows of <code>setup/mutation/mutation-anchors.tsv</code>) is retired
 and <code>bin/done-invoker</code>, with <code>bin/invoker-go.sh</code> and <code>lib/hw/core-t6.sh</code>.</li><li>The <code>test-bash-rollback</code> gate of the cut, and its line in the release checklist.</li><li><code>lib/hw/status.sh</code>, <code>done.sh</code>, <code>next.sh</code>, <code>reap.sh</code>, <code>briefs.sh</code>, <code>ledger.sh</code> and <code>explorer.sh</code>, and
 every <code>cmd_*</code> body of <code>bin/hw</code>. <code>lib/hw/deps.sh</code> and <code>deps.conf</code> stay.</li><li>The internal seam <code>HW_BASH_BODY=1</code> no longer does anything for <code>hw</code> (hw-core stopped setting it). It
 remains for <code>brain</code>, <code>channel-send</code>, <code>ask-invoker</code> and <code>done-invoker</code> until their bash is deleted.</li></ul>
-<h3 id="fixed-21">Fixed</h3>
+<h3 id="fixed-22">Fixed</h3>
 <ul><li>The Go Stop hook ran the turn end in a second <code>hw</code> process unless a switch said otherwise: an unset
 switch read as a pin to bash, so the hook cost what the bash hook costs. It now always runs the turn end
 in process.</li><li><code>setup/test-hw</code> no longer waits forever for a job that died without writing its
@@ -1502,21 +1509,21 @@ suite on main had spun 73 minutes on one such job.</li></ul>
 <h2 id="050--2026-10-22">[0.5.0] — 2026-10-22</h2>
 <p>The release candidate 0.5.0-rc.2, promoted with no change.</p>
 <h2 id="050-rc2--2026-10-22">[0.5.0-rc.2] — 2026-10-22</h2>
-<h3 id="added-18">Added</h3>
+<h3 id="added-19">Added</h3>
 <ul><li>A suite job runs only when what it reads changed: a content-keyed verdict cache replays a green job
 whose inputs are unchanged, and a mutant already killed is not run again until its code moves.
 <code>HW_TEST_NO_CACHE=1</code> runs everything cold.</li><li><code>setup/heavy --short</code> runs a short job beside the one heavy run instead of queueing behind it.</li></ul>
-<h3 id="changed-21">Changed</h3>
+<h3 id="changed-22">Changed</h3>
 <ul><li>Each mutant corpus compiles one shared test binary that switches mutants at run time, instead of one
 compile per mutant; an anchor that cannot be switched keeps its own compile.</li><li>A merge commit skips the fast gate and the lane sweep at pre-commit; the Python guard vectors are
 decided in one process.</li></ul>
-<h3 id="fixed-22">Fixed</h3>
+<h3 id="fixed-23">Fixed</h3>
 <ul><li>The in-process tests build a fresh <code>hw-core</code> when the checkout has none, so a clean checkout no longer
 reads the "hw-core is not built" warning as a contract difference.</li><li>The mutant-binary cache trims to its cap on Linux too: it sums file sizes instead of <code>du</code>, which counts
 the directory's own block there.</li><li><code>go test</code> with the in-process switch and no partition marker is refused, so a bare run cannot skip
 the partitions.</li></ul>
 <h2 id="050-rc1--2026-10-20">[0.5.0-rc.1] — 2026-10-20</h2>
-<h3 id="added-19">Added</h3>
+<h3 id="added-20">Added</h3>
 <ul><li><code>setup/e2e-cheap-executors</code> takes <code>--impl go|bash</code> (default <code>go</code>), pins every
 switch inside its run, builds hw-core and the invokers fresh and says per tool,
 one <code>IMPL</code> line each, which implementation answered; it also runs a real <code>brain</code>
@@ -1563,7 +1570,7 @@ anchors are mutated and killed in process (<code>setup/tests/1031</code>). KNOWN
 line. The default stays bash (the file's default line does not reach it), and the
 bash is the rollback. Same words, streams, exit status and files as the bash, and no
 <code>jq</code> needed. See KNOWN-LIMITATIONS L16.</li></ul>
-<h3 id="changed-22">Changed</h3>
+<h3 id="changed-23">Changed</h3>
 <ul><li>The docs say what 0.5.0 does. README, INSTALL.md and KNOWN-LIMITATIONS L16 state that <code>hw</code>, <code>brain</code>,
 <code>channel-send</code>, <code>ask-invoker</code> and <code>done-invoker</code> run in Go by default (<code>--agent pi</code> dispatches included),
 that <code>HW_IMPL=bash</code>, <code>HW_IMPL_&lt;TOOL&gt;=bash</code> or <code>default=bash</code> in <code>~/.config/hw/impl</code> is the way back, that
@@ -1594,7 +1601,7 @@ no gate refuses or degrades when that file is missing from <code>brain/bin</code
 needs it). The Go witness answers the same verdict, detail and exit code as the bash for every
 state the bash distinguishes, held by a differential test over one set of stubbed readers.
 KNOWN-LIMITATIONS L16.</li></ul>
-<h3 id="fixed-23">Fixed</h3>
+<h3 id="fixed-24">Fixed</h3>
 <ul><li>The Go <code>hw executor-turn-end</code> ignores the turn end of a pi-subagents child
 session (a payload naming another session than the registered one), as the
 bash verb does: it no longer counts it or hands the parent's task back.</li><li>Under <code>HW_IMPL=go</code>, a brief's <code>secrets:</code> are checked, shown in the dispatch manifest and named in the
@@ -1605,7 +1612,7 @@ is the way in, and it names no <code>bw</code> verb in the agent's command.</li>
 <h2 id="040--2026-10-18">[0.4.0] — 2026-10-18</h2>
 <p>The release candidate 0.4.0-rc.5, promoted with no change.</p>
 <h2 id="040-rc5--2026-10-17">[0.4.0-rc.5] — 2026-10-17</h2>
-<h3 id="added-20">Added</h3>
+<h3 id="added-21">Added</h3>
 <ul><li>Time is a gate at commit: a subject budgeted over 10 minutes, or a suite estimated over its
 ceiling, makes the commit red and names the subject to split.</li><li>Secrets from Bitwarden (folder <code>agents</code>). A brief names its items in <code>secrets: [item, …]</code>; <code>hw</code>
 checks the vault and each item before building anything. A value reaches a command only through
@@ -1619,7 +1626,7 @@ Any other value refuses the dispatch, naming the three. The dry run prints a <co
 run's receipt records it (<code>review</code>, and <code>review_t&lt;N&gt;</code> for a <code>hw next</code>). Before this, <code>hw</code> ordered
 Judgment Day at the close of every build and ignored a brief's <code>review:</code> outside <code>--sdd gentle</code>.</li><li>INSTALL.md has a Secrets section: the <code>secrets:</code> brief field, <code>hw secret run|check|status</code>,
 <code>secret-unlock</code>, what you set up (<code>bw</code>, the folder <code>agents</code>) and what this release does not ship.</li></ul>
-<h3 id="changed-23">Changed</h3>
+<h3 id="changed-24">Changed</h3>
 <ul><li>An executor's fast gate never waits behind a full run: while one waits, a full run starts no new
 test, and the subjects that need the machine alone run last.</li><li>The push trusts the last green full run plus the subjects a change can reach; it runs the whole
 suite again only when the test runner itself changed, not because a change is large.</li><li>One gate no longer takes the whole machine: the in-process partitions run a third of the cpus at a
@@ -1641,7 +1648,7 @@ spellings stay as aliases that warn and fall back: <code>--sdd gentle</code> and
 <code>--sdd none</code>, and <code>review: rdd</code> runs <code>judgment-day</code>. <code>install.sh</code> no longer installs
 <code>deny-gentle-real-home.py</code>. A <code>projects.json</code> that still carries <code>sdd_modes</code> fails to load,
 naming the field: delete the key.</li></ul>
-<h3 id="fixed-24">Fixed</h3>
+<h3 id="fixed-25">Fixed</h3>
 <ul><li>The Go build cache used by the tests no longer grows without bound: mutants build in a throwaway
 clone of it, and a full run caps what is left at 4096 MB.</li><li><code>hw reap --apply</code> archives and removes a safe product-lane worktree that holds an absolute symlink or the
 <code>AGENTS.md</code> block the toolchain injects, instead of reporting it unsafe; <code>hw done</code>'s Go path verifies
@@ -1662,7 +1669,7 @@ name by <code>hw</code> (GNU <code>tr</code> maps bytes: <code>é</code> became 
 name now maps characters in both, as macOS's <code>tr</code> did.</li><li>On Linux, <code>done-invoker</code> refused a <code>checks.md</code> that is not valid UTF-8 with another message than on macOS
 and than its Go port (GNU awk read on where macOS's awk stops). Such a file is now "no rows" everywhere.</li></ul>
 <h2 id="040-rc4--2026-10-15">[0.4.0-rc.4] — 2026-10-15</h2>
-<h3 id="added-21">Added</h3>
+<h3 id="added-22">Added</h3>
 <ul><li>Every executor is handed a read-only <code>cheap-explorer</code> subagent on its vendor's cheapest tier
 (Claude Code <code>--agents</code> on haiku, OpenCode an <code>OPENCODE_CONFIG_CONTENT</code> agent on luna, codex
 <code>-c agents.*</code> on luna, pi <code>PI_SUBAGENT_EXTRA_AGENT_DIRS</code> on deepseek-v4.1-flash), and the prompt <code>hw</code>
@@ -1681,16 +1688,16 @@ default: <code>install.sh --with-review-plugins</code> (also <code>init.sh</code
 in a checkout) verifies the copies against their manifests and puts them in <code>&lt;brain&gt;/plugins</code>;
 a name that is not installed refuses the dispatch, naming that command. The export does not
 ship the copies (KNOWN-LIMITATIONS L22).</li></ul>
-<h3 id="fixed-25">Fixed</h3>
+<h3 id="fixed-26">Fixed</h3>
 <ul><li>The fast gate runs on Windows again: the hardware snapshot no longer reaches
 for <code>signal.SIGHUP</code>, which Windows does not have.</li><li>The contract tests no longer go red only under load: a case's world reuses
 executables the machine has already run, and two timing races are closed.</li></ul>
 <h2 id="040-rc3--2026-10-14">[0.4.0-rc.3] — 2026-10-14</h2>
-<h3 id="added-22">Added</h3>
+<h3 id="added-23">Added</h3>
 <ul><li>The suite's time budget is a gate: <code>setup/test-budget-gate</code> fails when a subject's budget passes
 600 s or the suite's estimate passes 45 minutes, and names the subject to split. A known debt carries
 a ceiling with the split that pays it; a ceiling only goes down.</li></ul>
-<h3 id="changed-24">Changed</h3>
+<h3 id="changed-25">Changed</h3>
 <ul><li><code>brain relaunch</code> no longer refuses a brainer that has background tasks: it answers Claude Code's exit dialog with
 «Move to background and exit» (selection read back before Enter), so the tasks keep running and the conversation
 resumes in the same pane. <code>--all</code> no longer skips such panes; a pane mid-turn is still skipped.</li><li>A fast gate no longer waits behind a full suite: while a fast gate waits for a worker, a full run starts
@@ -1699,7 +1706,7 @@ push (at most 3 hops), so a push runs only the tests its change can reach.</li><
 parallel slots, with the same case lists as before.</li><li>A contract case's world is one clonefile(2) of the whole tree instead of a copy per file (3 clones:
 0.67 s instead of 31.7 s).</li><li>The golden regen scripts take <code>--grep</code>: only the cases naming that string are regenerated.</li><li>The pre-commit hook runs the export check (about 2 s) before the gate, so an export leak fails before
 the minutes-long wait.</li></ul>
-<h3 id="fixed-26">Fixed</h3>
+<h3 id="fixed-27">Fixed</h3>
 <ul><li>A brainer no longer shows another lane's concurrent edits as its own Bash diff: Claude Code snapshots
 the whole git repo of the cwd around every Bash call, and every brainer shares one repo.
 <code>brain</code> and <code>hw</code> now launch <code>claude</code> with <code>CLAUDE_CODE_BASH_EDIT_DIFF=0</code>. A session already running keeps
@@ -1713,10 +1720,10 @@ read-back proves them.</li><li>The exit-status advice that <code>done-invoker</c
 is piped no longer tells zsh users to read <code>${PIPESTATUS[0]}</code> (bash-only, empty under zsh); it
 offers <code>&lt;verb&gt; … ; echo rc=$?</code>, which reads the same in bash and zsh.</li></ul>
 <h2 id="040-rc2--2026-10-14">[0.4.0-rc.2] — 2026-10-14</h2>
-<h3 id="changed-25">Changed</h3>
+<h3 id="changed-26">Changed</h3>
 <ul><li>The pre-commit hook says once, before it runs, that a commit with no verdict for its tree runs
 the gate now and takes minutes, and that an agent should run it in the background.</li></ul>
-<h3 id="fixed-27">Fixed</h3>
+<h3 id="fixed-28">Fixed</h3>
 <ul><li>On a Mac without the Command Line Tools, <code>/usr/bin/git</code> and <code>/usr/bin/python3</code> are shims that
 exit 1; <code>--check</code> printed <code>ok git</code> and <code>ok python3</code> for them and <code>init</code> died on an empty
 <code>--brain</code>. A <code>git</code> or <code>python3</code> that does not run is now MISSING, with <code>xcode-select --install</code>.</li><li><code>foreman-sh init</code> passes on install.sh's <code>NOTE</code> line when <code>hw-core</code> is not built (no Go, Go older
@@ -1728,7 +1735,7 @@ worktrees under <code>.claude/worktrees</code> the selection took 243 s; it take
 83 tests on a normal tree.</li><li>A contract subject's fan-out fits the share of the machine its slot holds, instead of 18 workers
 on 14 CPUs when five subjects ran in six slots.</li><li>The release-copy tests copy the tracked tree, not whatever the checkout carries untracked.</li></ul>
 <h2 id="040-rc1--2026-10-12">[0.4.0-rc.1] — 2026-10-12</h2>
-<h3 id="added-23">Added</h3>
+<h3 id="added-24">Added</h3>
 <ul><li>pi is a native executor vendor: <code>hw &lt;lane&gt; &lt;task&gt; --agent pi --model &lt;provider/id&gt;
 --sdd none</code> launches it with the same return channel, subagents, processed-proof
 delivery, <code>--sandbox</code> and write guard as a Claude Code executor. Its limits are in
@@ -1741,7 +1748,7 @@ one <code>--skill</code> directory, a tracked <code>.pi/agents</code> directory 
 <code>--sdd gentle</code> is refused with its measured reason instead of a generic one.</li><li>The Go core ships. <code>install.sh</code> builds <code>hw-core</code> with <code>setup/build-core</code> when Go 1.22 or newer is on PATH
 (<code>--no-core</code> or <code>FOREMAN_SH_NO_CORE=1</code> skips it) and writes <code>~/.config/hw/impl</code> with <code>go</code> when you have none,
 so <code>hw</code>'s ported verbs run in Go. <code>HW_IMPL=bash</code>, or <code>HW_IMPL_&lt;VERB&gt;=bash</code> for one verb, goes back.</li></ul>
-<h3 id="changed-26">Changed</h3>
+<h3 id="changed-27">Changed</h3>
 <ul><li>The cockpit card shows how a task is going instead of hw's internals: the task and its
 brief's title with its state and age, the model and context, the branch's commits over its
 base with the last one's age and the suite running for it, and a <code>⚠</code> line only when something
@@ -1750,7 +1757,7 @@ needs you. An action <code>hw</code> would refuse is no longer drawn, and neithe
 <code>--with-recommended</code> and back. Without the answer, the stop prints one line to copy:
 <code>foreman-sh --with-recommended &amp;&amp; foreman-sh init</code>.</li><li><code>--sandbox</code> also runs a pi executor (it was Claude Code only).</li><li>Without Go, or with one older than 1.22, <code>install.sh</code> builds nothing, says so in one line and exits 0; <code>hw</code> runs its
 bash implementation, which answers the same. <code>--agent pi</code> dispatches stay on bash and say so.</li><li>The README no longer calls foreman-sh a shell harness: it is bash with a Go core.</li></ul>
-<h3 id="fixed-28">Fixed</h3>
+<h3 id="fixed-29">Fixed</h3>
 <ul><li>The cockpit's 40-row draw test measures seven real draws: each one reads and parses the state
 file again, where the six after the first reused the parsed state.</li><li>INSTALL.md and the README say <code>brain</code> needs herdr's server running (measured on a clean
 VM: without it, <code>brain demo</code> refuses with <code>server_not_running</code>).</li><li><code>--with-recommended</code> and <code>init</code> install Claude Code as the <code>claude-code@latest</code> cask. The
@@ -1767,7 +1774,7 @@ longer offers Homebrew or prints a <code>--with-recommended</code> line that can
 worktrees (it skipped the lane policy before), with its own worktree left open. The check
 is string-level (KNOWN-LIMITATIONS L3b).</li></ul>
 <h2 id="0313--2026-10-08">[0.3.13] — 2026-10-08</h2>
-<h3 id="added-24">Added</h3>
+<h3 id="added-25">Added</h3>
 <ul><li>The cockpit card of a working executor says how long it has been at it and how
 long its current turn has run (<code>working 3h12m · turn 41m</code>), and marks <code>no
 progress 47m</code>, in the attention colour, when nothing has moved for 30 minutes:
@@ -1785,14 +1792,14 @@ over as <code>CLAUDE_CODE_SUBAGENT_MODEL</code> (Claude Code only; opencode and 
 <code>NOT APPLIED</code>). The dry run prints it as chosen or defaulted; the receipt, the
 run env and the dispatch ledger record it. An agent that pins its own <code>model:</code>
 keeps it.</li></ul>
-<h3 id="changed-27">Changed</h3>
+<h3 id="changed-28">Changed</h3>
 <ul><li>A brief whose frontmatter has a key <code>hw</code> does not know still dispatches, with a
 warning; the warning now suggests the nearest known key (<code>requieres:</code> →
 <code>requires</code>) and its list of known keys is the parser's own, so it includes
 <code>review</code>, which it used to leave out.</li><li>The floors that were fixed in <code>brain</code> (Claude Code, for the cockpit), <code>hw</code> (gentle-ai) and
 <code>install.sh</code> (OpenCode, Node, jq) are read from that manifest; their behaviour is the same.
 <code>install.sh --check</code> now also reports herdr, Claude Code and engram against their floors.</li></ul>
-<h3 id="fixed-29">Fixed</h3>
+<h3 id="fixed-30">Fixed</h3>
 <ul><li>The cockpit card's context use is what the pane's own statusline says (tokens and
 percent of the window Claude Code really has), read with <code>herdr agent read</code> and cached
 for 10 s per pane. It showed <code>ctx 100%</code> on a 1M-window model whose statusline said 41%,
@@ -1801,27 +1808,27 @@ executors with no turn end yet. The fallbacks (turn-end value, transcript) now g
 tokens and a percent only when the model id names its window (<code>[1m]</code>); a card that knows
 the tokens and not the window shows <code>ctx 237.5k</code>.</li></ul>
 <h2 id="0312--2026-10-08">[0.3.12] — 2026-10-08</h2>
-<h3 id="fixed-30">Fixed</h3>
+<h3 id="fixed-31">Fixed</h3>
 <ul><li>INSTALL.md and the README's Quickstart now start, on macOS, with Homebrew's own
 installer (which also brings the Command Line Tools): a clean machine had no <code>brew</code>
 and the docs never said so.</li><li>The documented <code>hw … --dry-run</code> (README, INSTALL.md, the demo) carries <code>--no-report</code>
 and says why: outside a herdr pane that <code>brain</code> opened it exited 1 with
 <code>HW_INVOKER_PANE UNRESOLVED</code>. <code>hw</code> itself is unchanged.</li></ul>
 <h2 id="0311--2026-10-08">[0.3.11] — 2026-10-08</h2>
-<h3 id="fixed-31">Fixed</h3>
+<h3 id="fixed-32">Fixed</h3>
 <ul><li><code>brain &lt;lane&gt; --resume &lt;id&gt;</code> on a pane left as a bare shell (after a reboot)
 starts the brainer under the lane's account; it used to look for the
 conversation in the default account and say "No conversation found".</li></ul>
 <h2 id="0310--2026-10-08">[0.3.10] — 2026-10-08</h2>
-<h3 id="changed-28">Changed</h3>
+<h3 id="changed-29">Changed</h3>
 <ul><li><code>hw status</code> runs in about 1 second instead of about 20 with 15 live panes, and <code>hw status
 &lt;lane&gt;</code> in under 1 second. The outbox scan no longer walks every task tree, and the closing
 sections run in parallel but print in the same order. The output is byte-identical, and
 <code>HW_STATUS_SERIAL=1</code> runs them one after another.</li></ul>
-<h3 id="fixed-32">Fixed</h3>
+<h3 id="fixed-33">Fixed</h3>
 <ul><li><code>hw status</code> no longer crashes on a receipt line that is a JSON list.</li></ul>
 <h2 id="039--2026-10-07">[0.3.9] — 2026-10-07</h2>
-<h3 id="added-25">Added</h3>
+<h3 id="added-26">Added</h3>
 <ul><li><code>foreman-sh init</code> (<code>./install.sh init</code>): from a fresh install to a first dispatch in one
 command. It checks git, jq, python3, herdr, claude, rg, fd and sd (naming a missing one with
 its install command, never installing it), builds the brain and a <code>demo</code> lane over a toy
@@ -1829,7 +1836,7 @@ repository with a sample brief, checks the Claude account and engram, and ends w
 dispatch of that brief. A second run changes nothing and says so; <code>--yes</code> answers its
 questions and <code>--dry-run</code> prints the plan.</li></ul>
 <h2 id="038--2026-10-07">[0.3.8] — 2026-10-07</h2>
-<h3 id="added-26">Added</h3>
+<h3 id="added-27">Added</h3>
 <ul><li><code>hw briefs archive &lt;lane&gt; [--apply]</code> moves a lane's finished briefs (<code>hw ledger</code>
 says done, or a run reported, with no live worktree) to
 <code>briefs/archive/&lt;yyyy-mm&gt;/</code> in one commit, with a <code>MANIFEST.tsv</code> per month.
@@ -1839,10 +1846,10 @@ dispatched, <code>_</code>-prefixed, untracked or modified stay where they are.<
 of the brief's Proof and Verification, with a verdict and its evidence.
 <code>done-invoker</code> refuses a done report when the file is missing, has no rows or
 has a row with no verdict, and the report names the counts.</li></ul>
-<h3 id="changed-29">Changed</h3>
+<h3 id="changed-30">Changed</h3>
 <ul><li><code>hw &lt;lane&gt; &lt;task&gt;</code> for an archived task refuses, naming the archived path and
 the restore command; <code>--no-brief</code> does not override it, <code>--brief &lt;path&gt;</code> runs it.</li><li><code>hw ledger</code> lists archived briefs too (<code>archived: true</code>) and adds <code>done_at</code>.</li></ul>
-<h3 id="fixed-33">Fixed</h3>
+<h3 id="fixed-34">Fixed</h3>
 <ul><li>A re-task (<code>hw next</code>) records the pane's own model, effort and vendor in the
 ledger, not the defaults of a launch that did not happen.</li><li><code>install.sh</code> installs <code>deny-gentle-real-home.py</code>, the guard <code>hw</code> copies into
 the gentle home. Before this, a clean install that dispatched <code>--sdd gentle</code>
@@ -1851,7 +1858,7 @@ failed at that copy.</li><li>A Claude Code session that <code>brain</code> or <c
 Claude session. The "Transcript saving is off" warning is gone, and the session
 keeps its transcript, so <code>--resume</code> and <code>brain relaunch</code> have a conversation to resume.</li></ul>
 <h2 id="037--2026-10-07">[0.3.7] — 2026-10-07</h2>
-<h3 id="added-27">Added</h3>
+<h3 id="added-28">Added</h3>
 <ul><li><code>brain relaunch [--all | &lt;lane|pane&gt;...] [--dry-run]</code> relaunches every open,
 idle Claude Code brainer in place with the cockpit mod, resuming its own
 conversation (same pane, same account, writer loop and work root restored).
@@ -1860,7 +1867,7 @@ without the mod and says so. Executors are not relaunched.</li><li><code>brain &
 durable ledger <code>hw</code> now writes at every real dispatch (brief and its sha,
 run, account, model, effort, vendor, base, pane). A dry run writes nothing.</li><li>A dispatch commits its brief, and only that file, when the brain checkout is
 on main and the brief is untracked or modified.</li></ul>
-<h3 id="changed-30">Changed</h3>
+<h3 id="changed-31">Changed</h3>
 <ul><li>The cockpit pane draws one rounded card per executor, with a coloured
 state badge, a context bar and aligned buttons, and a totals header of
 chips; a stale or dead state gets a boxed, coloured banner.</li><li><code>hw done</code> moved out of <code>bin/hw</code> into <code>lib/hw/done.sh</code>, the third module of
@@ -1868,7 +1875,7 @@ the split of <code>bin/hw</code> by command. Behaviour is unchanged.</li><li><co
 the split of <code>bin/hw</code> by command. Behaviour is unchanged.</li><li><code>hw &lt;lane&gt; &lt;task&gt;</code> with no brief now refuses, naming the path it looked for and
 the nearest names. <code>--no-brief</code> keeps the old launch, with a one-line warning.</li><li>The task picker shows each brief's title instead of the frontmatter's <code>---</code>,
 skips <code>_</code>-prefixed files, and reads every brief in one pass.</li></ul>
-<h3 id="fixed-34">Fixed</h3>
+<h3 id="fixed-35">Fixed</h3>
 <ul><li><code>brain relaunch</code> keeps each pane's own account: the folder-trust and first-run
 checks read the pane's <code>CLAUDE_CONFIG_DIR</code>, not the caller's.</li><li><code>brain relaunch</code> finds a brainer whose directory is spelt through a symlink or
 another case, instead of skipping it.</li><li>A <code>brain &lt;lane&gt; --resume</code> whose start failed says <code>FAILED resuming</code> and exits
@@ -1877,7 +1884,7 @@ pane as <code>FAILED</code> (not <code>skipped</code>) and exits non-zero.</li><
 review: its prompt no longer also asks for Judgment Day, and carries a line
 saying not to run it. Without <code>review:</code>, Judgment Day is unchanged.</li></ul>
 <h2 id="036--2026-10-06">[0.3.6] — 2026-10-06</h2>
-<h3 id="added-28">Added</h3>
+<h3 id="added-29">Added</h3>
 <ul><li>The brainer cockpit's contract is frozen under <code>cockpit/</code>: the state file
 and <code>hw preflight --json</code> schemas, the allowlist of verbs a panel button may
 start, and one example fixture per state class. Nothing loads it yet.</li><li><code>hw cockpit-state</code> writes the file the brainer's cockpit panel reads: one
@@ -1906,21 +1913,21 @@ gets an input that sends the typed answer to it. The text travels on stdin,
 never in a command line.</li><li><code>hw next &lt;pane&gt; --run &lt;id&gt;</code> gives a run that <code>hw revive</code> reopened its next task: the counter
 advances and the new task has its own <code>done-invoker</code>, with no <code>--retask</code>. A reported run that
 was not revived is refused, naming <code>hw revive</code>.</li></ul>
-<h3 id="changed-31">Changed</h3>
+<h3 id="changed-32">Changed</h3>
 <ul><li>The refusals of <code>hw done</code>, <code>hw ruling</code> and <code>hw receipt</code> live in one module,
 <code>bin/hw-actions</code>, that the verbs and the state writer both call, so a panel
 button is disabled exactly where the verb would refuse, with the verb's own
 words. The refusal texts are unchanged.</li><li><code>cockpit/schema.json</code> states that <code>herdr.server_started_ms</code> is always null
 and that the <code>gone</code> attention class is reserved, in this version.</li></ul>
-<h3 id="fixed-35">Fixed</h3>
+<h3 id="fixed-36">Fixed</h3>
 <ul><li>A cockpit refresh that names a brainer it cannot resolve now writes nothing
 and leaves a line in <code>.cockpit/skipped-kicks.log</code>; before, it wrote a state
 file for the pane it was running in.</li><li><code>hw next --run &lt;id&gt;</code> no longer refuses a revived run that re-reported while its chaining lease is
 live: it refuses only a reported run with no reopened marker and no live lease.</li></ul>
 <h2 id="035--2026-10-06">[0.3.5] — 2026-10-06</h2>
-<h3 id="added-29">Added</h3>
+<h3 id="added-30">Added</h3>
 <ul><li><code>hw revive &lt;project&gt; &lt;task&gt; --run &lt;id&gt;</code> revives that run instead of the latest; an unknown id names the runs that exist, a run whose session is live in a pane is refused naming the pane, and the dry run says which run was chosen or defaulted.</li></ul>
-<h3 id="changed-32">Changed</h3>
+<h3 id="changed-33">Changed</h3>
 <ul><li><code>--keep-pane</code> is accepted under <code>--sdd gentle</code>. <code>hw next</code> re-tasks a gentle
 pane with ODD's per-task block built from the new brief (delivery, the RDD
 bullet, the deployed check) and records <code>deployed_check_t&lt;N&gt;</code> for it;
@@ -1932,21 +1939,21 @@ opencode-only <code>OPENCODE_EXPERIMENTAL_BACKGROUND_SUBAGENTS</code> warning.</
 the executor with the lane note "QA is staging-only" as the last word: the
 prompt adds that the brief overrides it. Every lane, launch and <code>hw next</code>.</li><li><code>review: rdd</code> is native. gentle-ai 4.0.0 runs its own tool-free reviewer in process on every <code>review capture-result --agent</code>, so the executor runs each returned operation unchanged: no lens subagent, no <code>--input</code>, no candidate bytes through a file. The relay plugin, <code>rdd-settings.json</code> and the SubagentStop log are gone.</li><li><code>gentle-ai-task</code> gives that reviewer the login it needs under a private HOME (claude on PATH, <code>CLAUDE_CONFIG_DIR</code>, <code>USER</code>, a link to the login keychain) and writes <code>rdd-log.jsonl</code> from each capture's own answer. A home provisioned before this change fails <code>hw gentle-home --check</code>: re-provision it.</li><li><code>hw status</code> moved out of <code>bin/hw</code> into <code>lib/hw/status.sh</code>, the second module of
 the split of <code>bin/hw</code> by command. Behaviour is unchanged.</li><li>The native reviewer's login reaches it through one link: the login keychain file alone, inside a real Keychains directory, removed as soon as each <code>review capture-result</code> ends (success, failure or signal). The whole Keychains directory is no longer linked.</li></ul>
-<h3 id="fixed-36">Fixed</h3>
+<h3 id="fixed-37">Fixed</h3>
 <ul><li><code>hw revive</code> of a <code>--sdd gentle</code> run keeps ODD: the system prompt, both
 plugins and both settings files are rebuilt from the current gentle-home
 (with the RDD half for <code>review: rdd</code>), and an incomplete home refuses,
 pointing at <code>hw gentle-home --check</code>.</li><li>A <code>--sdd gentle</code> brief with <code>review: rdd</code> is no longer described as
 "RDD off" by the manifest or the launch info line: both say "RDD on (native)".</li><li>A 118 KB lens-context no longer has to be relayed by hand into a subagent prompt, which an API safeguard cut twice without leaving a receipt.</li><li>The keychain link of a task's private home survives concurrent captures: a reviewer group (four at once) shares one home, so the link is reference-counted by live capture pid under a <code>mkdir</code> lock, created on 0 to 1 and removed on 1 to 0, and a capture killed with <code>-9</code> is pruned by the next one instead of stranding the link.</li><li><code>hw gentle-home</code> refreshes the guard copy inside an already-complete home when <code>setup/guards/deny-gentle-real-home.py</code> changed, instead of reporting "nothing changed".</li></ul>
 <h2 id="034--2026-10-06">[0.3.4] — 2026-10-06</h2>
-<h3 id="added-30">Added</h3>
+<h3 id="added-31">Added</h3>
 <ul><li><code>--sdd gentle</code> is available in a second lane (<code>sdd_modes</code> in <code>projects.json</code>),
 on the same terms as in the first: Claude only, its own worktree, no <code>--keep-pane</code>.</li><li><code>review: rdd</code> in a <code>--sdd gentle</code> brief opts into native RDD, run against a local
 clone because gentle-ai keeps its review store inside the repository's <code>.git</code>.
 The reviewer roles ride as a plugin with their models pinned (judgment roles on
 opus, readability on sonnet), and a local SubagentStop hook appends one line per
 role run to <code>$HW_ARTIFACTS/rdd-log.jsonl</code>; telemetry stays off.</li></ul>
-<h3 id="changed-33">Changed</h3>
+<h3 id="changed-34">Changed</h3>
 <ul><li><code>hw done</code>'s cached close also covers <code>bash setup/verify-for-push</code> (a full
 verdict for the exact tree is a hit; a fast verdict never satisfies a full
 pin) and a tree that differs from a full-verdict tree only in lane
@@ -1968,27 +1975,27 @@ wrapper's environment, and gives gentle-ai a private engram port and data dir.</
 <code>lib/hw/reap.sh</code>, the first module of a split of <code>bin/hw</code> by command. Behaviour
 is unchanged. The installer now mirrors <code>lib/</code> beside <code>bin/</code>, and <code>lib</code> is a
 reserved lane name.</li></ul>
-<h3 id="fixed-37">Fixed</h3>
+<h3 id="fixed-38">Fixed</h3>
 <ul><li><code>setup/hooks/pre-push</code> no longer dies (exit 127) in a worktree whose
 <code>suite-trigger-pattern.sh</code> predates <code>docs_only_init</code>: the lane-doc cover is
 then off (fail closed, the push needs its own verdict) and one stderr line
 says why. <code>hw</code>'s <code>_verify_docs_cover</code> treats such a lib as a miss.</li><li><code>hw gentle-home</code> copies its two guards into <code>&lt;home&gt;/guards/</code> and the settings run them from there. Provisioned from a task worktree, the settings named that worktree's <code>setup/guards/</code>, so the hooks dangled once it was removed.</li></ul>
 <h2 id="033--2026-10-06">[0.3.3] — 2026-10-06</h2>
-<h3 id="added-31">Added</h3>
+<h3 id="added-32">Added</h3>
 <ul><li>An executor's prompt on the web lane now names its own QA target
 (<code>http://localhost:&lt;HW_PORT_WEB&gt;</code>), also after <code>hw next</code>, so QA no longer
 falls back to staging or to another worktree's server on :3001.</li><li><code>hw reap</code> frees <code>.next</code>/<code>.turbo</code> of kept worktrees idle past
 <code>retention.build_output_days</code>; it logs what it removes before removing it.</li></ul>
-<h3 id="changed-34">Changed</h3>
+<h3 id="changed-35">Changed</h3>
 <ul><li>The release cut retries the e2e gate once and names both logs when it
 stays red.</li></ul>
-<h3 id="fixed-38">Fixed</h3>
+<h3 id="fixed-39">Fixed</h3>
 <ul><li><code>hw reap</code> dumps a database with the <code>pg_dump</code> of the server's major
 version, names the open connections that block a drop, and counts a
 database that is already gone as dropped.</li><li>A <code>HW_PORT_WEB</code> inherited from the caller's environment no longer leaks
 into a <code>--here</code> launch.</li></ul>
 <h2 id="032--2026-10-05">[0.3.2] — 2026-10-05</h2>
-<h3 id="added-32">Added</h3>
+<h3 id="added-33">Added</h3>
 <ul><li>The OpenCode blocked-reason adapter reads <code>HW_RPC_TIMEOUT_MS</code> (default 2000) as how
 long it waits for one <code>herdr-rpc</code> call, so a loaded machine can be given more time
 without the adapter ever blocking a turn.</li><li>Heavy runs take turns. The setup suite, the verification inside <code>hw done</code>,
@@ -2006,7 +2013,7 @@ never reported, or has a live pane, is kept at any age. The dry run says
 <code>retention.backup_retention_days</code> in <code>projects.json</code> (0 disables a window).
 Every removal by retention appends a line to <code>.hw-reap-retention.log</code> under
 the brain: time, lane, path, task, age, size, reason.</li></ul>
-<h3 id="changed-35">Changed</h3>
+<h3 id="changed-36">Changed</h3>
 <ul><li>An executor whose lane has no specialists is told so: "no specialists in this lane;
 ops-investigator / qa-tester are not available here". The line used to be omitted.</li><li>The pre-commit test run now also runs a slow test that declares itself a golden
 (<code># gate-reference:</code>) when a staged file is one it names. Until now such a
@@ -2014,7 +2021,7 @@ golden (the dispatch output, the installer comparison) stayed stale until the
 full run after the merge; the executor's own verify already ran them.</li><li><code>setup/test-hw</code> lowers its parallel jobs, and says so, when the 1-minute load
 average starts above twice the cpu count (never below one; an explicit
 <code>HW_TEST_JOBS</code> is left alone).</li></ul>
-<h3 id="fixed-39">Fixed</h3>
+<h3 id="fixed-40">Fixed</h3>
 <ul><li><code>hw status</code> reads a task closed by hand with <code>hw done</code> as <code>closed-unreported</code> even when it
 never ended a turn; it used to read <code>DIED-BEFORE-FIRST-TURN</code>, a death.</li><li>A brief key written with capitals (<code>Kind: design</code>, <code>Boundary:</code>, <code>Deployed_Check:</code>) is
 now read by every reader of the frontmatter, not only the contract check. <code>Kind: design</code>
@@ -2035,7 +2042,7 @@ now runs opus like <code>kind: design</code>.</li><li><code>HW_RPC_TIMEOUT_MS</c
 runtime accepts; a fractional or huge value used to drop the publish silently.</li><li><code>setup/release/notes --refold</code> no longer dies with a traceback on a
 CHANGELOG whose last line is the version's heading with no final newline.</li></ul>
 <h2 id="031--2026-10-05">[0.3.1] — 2026-10-05</h2>
-<h3 id="added-33">Added</h3>
+<h3 id="added-34">Added</h3>
 <ul><li><code>hw status</code> prints one line per lane past its worktree count, its disk use or
 the <code>.next</code>/<code>.turbo</code> the last <code>hw reap</code> summed (<code>reap.max_worktrees</code>,
 <code>reap.max_disk_pct</code>, <code>reap.max_build_gb</code>; defaults 40, 85%, 30 GB), naming
@@ -2070,7 +2077,7 @@ nothing offline or in a brain with no record.</li><li><code>hw status</code> sho
 fresh executor over <code>hw next</code> or a ruling once it passes 150k tokens, and
 the number of queued rulings with the age of the oldest. <code>hw receipt</code> shows
 the same context line for an open run.</li></ul>
-<h3 id="changed-36">Changed</h3>
+<h3 id="changed-37">Changed</h3>
 <ul><li>A Claude executor launched without <code>--model</code> now runs sonnet, and a brief
 declaring <code>kind: design</code> runs opus; <code>--model</code> still wins. The manifest says
 where the model came from.</li><li>The README's "Upgrading" section, INSTALL.md, the Homebrew caveats and each
@@ -2078,7 +2085,7 @@ release's "Upgrading from" notes say <code>foreman-sh upgrade</code> instead of 
 install.sh again with the same flags".</li><li>Release notes open with a person-written "In short" summary
 (<code>setup/releases/highlights/VERSION.md</code>), which is what <code>upgrade</code> prints.</li><li>The context read behind <code>hw next</code> and <code>hw status</code> is bounded in time, so a
 stuck pane cannot hang either command.</li></ul>
-<h3 id="fixed-40">Fixed</h3>
+<h3 id="fixed-41">Fixed</h3>
 <ul><li>A branch squash-merged through a GitHub PR, whose paths the base changed
 again since, read <code>unmerged</code> for good. A PR merged into the lane's base whose
 head contains the branch tip is now merge evidence; an open PR, a PR merged
@@ -2086,18 +2093,18 @@ elsewhere, a failing or missing <code>gh</code>, or a non-GitHub origin is none.
 branch is deleted with its worktree.</li><li>The receipt of a re-tasked executor no longer copies the previous task's
 <code>report_*</code> tokens as if they were the current task's.</li></ul>
 <h2 id="030--2026-10-05">[0.3.0] — 2026-10-05</h2>
-<h3 id="added-34">Added</h3>
+<h3 id="added-35">Added</h3>
 <ul><li>A brainer can now ask about an order that reads two ways: a turn ending in
 <code>Ambiguous: «&lt;the operator&#x27;s words&gt;» — &lt;reading A&gt; / &lt;reading B&gt;</code> (or
 <code>Ambiguo:</code>) is no longer refused as a handback by <code>bin/hw-stop-hook.sh</code>.
 The line must quote words the operator actually wrote and name two
 readings, so a decision handed back as a question is still refused.</li></ul>
 <h2 id="030-rc2--2026-10-02">[0.3.0-rc.2] — 2026-10-02</h2>
-<h3 id="added-35">Added</h3>
+<h3 id="added-36">Added</h3>
 <ul><li><code>hw status</code> audits the always-loaded auto-memory indexes in one line: an
 index over its byte budget, a retired entry still listed, a <code>[[slug]]</code> in
 <code>decisions.md</code> that resolves nowhere. A clean store prints nothing.</li></ul>
-<h3 id="changed-37">Changed</h3>
+<h3 id="changed-38">Changed</h3>
 <ul><li><code>done-invoker --blocked</code> no longer closes the executor. The report is
 delivered as before, and the pane and its session stay open, waiting.
 <code>hw status</code> shows the task as <code>blocked-waiting</code>. A run launched with
@@ -2119,7 +2126,7 @@ the new fragments to that section, each entry under its type (a missing type
 inserted in Keep a Changelog order), in <code>CHANGELOG.md</code> and in
 <code>RELEASE-NOTES.md</code>, instead of refusing and leaving the merge to be done by
 hand.</li></ul>
-<h3 id="fixed-41">Fixed</h3>
+<h3 id="fixed-42">Fixed</h3>
 <ul><li><code>hw status</code> showed a delivered <code>--blocked</code> report as <code>reported-done</code>.</li><li>An OpenCode prompt that ended in two <code>session.idle</code> events counted as two
 turns after a report, and <code>hw done</code> refused the pane for the second. The
 OpenCode adapter now tells <code>hw</code> whether the pane was given a message since
@@ -2132,7 +2139,7 @@ is read with GNU <code>stat</code> first, the per-test ceiling cuts on native Wi
 Native Git Bash still fails four subjects in a full run (KNOWN-LIMITATIONS,
 L1b).</li></ul>
 <h2 id="030-rc1--2026-10-02">[0.3.0-rc.1] — 2026-10-02</h2>
-<h3 id="added-36">Added</h3>
+<h3 id="added-37">Added</h3>
 <ul><li><code>hw train add &lt;lane&gt; &lt;task&gt;</code> merges a task's branch into <code>train-&lt;lane&gt;</code>
 without touching a working tree or running pre-commit. A conflict in
 <code>setup/suite-data/test-budgets.json</code> is resolved key by key against the merge base; any
@@ -2162,7 +2169,7 @@ turns it off.</li><li><code>setup/tests/650</code> drives <code>hw</code>'s live
 with a shell standing in for the agent: dispatch, brief delivery, turn
 tokens, a report into the brainer pane, and <code>hw done</code> closing the tab. It
 skips, saying so, when herdr is not installed.</li><li>The README documents every field of a lane in <code>projects.json</code>, with <code>brief_note</code> and an example, and <code>hw help lanes</code> summarizes them.</li></ul>
-<h3 id="changed-38">Changed</h3>
+<h3 id="changed-39">Changed</h3>
 <ul><li><code>hw done</code> waits (up to <code>HW_DONE_TURN_WAIT</code> seconds, default 60, with a progress
 line) for the turn that sent the report to end, then closes, instead of
 answering "NOT CLOSED YET, run it again". A turn that ends after the report, or
@@ -2181,7 +2188,7 @@ with more load than cpus a wall second counts less, up to
 <code>HW_TEST_TIMEOUT_LOAD_MAX</code> (default 4) times less, so a healthy subject on a
 busy machine is no longer killed and a hung one still is.</li></ul>
 <h2 id="020-rc1--2026-10-01">[0.2.0-rc.1] — 2026-10-01</h2>
-<h3 id="added-37">Added</h3>
+<h3 id="added-38">Added</h3>
 <ul><li>Skipping permission prompts is now a choice. <code>skip</code> stays the recommended
 default (Claude Code <code>--dangerously-skip-permissions</code>, OpenCode <code>--auto</code>,
 Codex keeps its own <code>approval_policy</code>); <code>ask</code> leaves the prompts on and pins
@@ -2200,12 +2207,12 @@ A failed install is named and the next one is still tried. With <code>--check</c
 prints the commands and runs none, and without Homebrew it installs nothing.
 Nothing is installed without the flag.</li><li>When <code>brew</code> is on PATH and a required tool is missing, <code>--check</code> names
 <code>--with-recommended</code>.</li></ul>
-<h3 id="changed-39">Changed</h3>
+<h3 id="changed-40">Changed</h3>
 <ul><li><code>hw --help advanced</code> documents <code>--permissions</code>. The manifest's OpenCode
 <code>permissions</code> line moved into the common <code>permissions</code> line.</li><li>The executor's prompt states <code>ask-invoker</code>'s limit (600 characters, 3 per
 task) and its rules drop shouted capitals for the reason behind them, after
 an audit against Anthropic's prompting guide for current Claude models.</li></ul>
-<h3 id="fixed-42">Fixed</h3>
+<h3 id="fixed-43">Fixed</h3>
 <ul><li>The OpenCode read-only guard now refuses OpenCode's own file tools (<code>write</code>,
 <code>edit</code>, <code>multiedit</code>, <code>patch</code>, <code>apply_patch</code>) when they would write inside a
 protected repository. Before, it judged <code>bash</code> only and left file tools to
@@ -2219,7 +2226,7 @@ file descriptor, so every package is installed or named.</li><li>An invoker whos
 is not valid JSON, says so on stderr instead of failing later without a cause.</li><li><code>setup/e2e-cheap-executors</code> retries <code>agent start</code> while a fresh herdr pane
 answers <code>agent_pane_busy</code>, instead of failing the run in its first second.</li></ul>
 <h2 id="013--2026-10-01">[0.1.3] — 2026-10-01</h2>
-<h3 id="added-38">Added</h3>
+<h3 id="added-39">Added</h3>
 <ul><li><code>install.sh</code> runs when piped from curl: it clones the last published <code>v*</code> tag
 into a temporary directory and continues from there with the same flags. A
 missing <code>git</code> or <code>curl</code>, or a repository with no published tag, stops it
@@ -2227,39 +2234,39 @@ with exit 1. <code>--check</code> still writes nothing.</li><li>Through a pipe, 
 no terminal, or under <code>--check</code>, it prints one line naming the defaults it
 used and the flags that change them.</li><li><code>done-invoker</code> prints <code>reported — verifying before close: &lt;command&gt;</code> when it
 runs the brief's verification after the report is delivered.</li></ul>
-<h3 id="changed-40">Changed</h3>
+<h3 id="changed-41">Changed</h3>
 <ul><li><code>hw done --force</code> and the close after a <code>done-invoker --blocked</code> report skip
 the brief's verification and record <code>verify_run skipped</code> in the receipt.</li></ul>
-<h3 id="fixed-43">Fixed</h3>
+<h3 id="fixed-44">Fixed</h3>
 <ul><li>The Codex repository guard reads <code>apply_patch</code> calls: a patch whose file
 headers land in a protected tree is refused with exit 2, as a Bash write
 already was. Codex calls the guard for patches only once <code>~/.codex/hooks.json</code>
 has an <code>apply_patch</code> matcher for it; the installer does not set up Codex.</li></ul>
 <h2 id="012--2026-09-30">[0.1.2] — 2026-09-30</h2>
-<h3 id="added-39">Added</h3>
+<h3 id="added-40">Added</h3>
 <ul><li><code>bin/engram-label-proxy</code>: <code>hw</code> and <code>brain</code> start engram's MCP server through
 it, for Claude Code, OpenCode and Codex. A <code>mem_*</code> call whose <code>project</code> is
 not the lane's label is refused; a call without one gets the lane's label,
 taken from the working directory when the session has none; <code>mem_search</code>
 always runs across every project.</li><li><code>hw status</code> names observations saved under a label other than the lane's.</li></ul>
-<h3 id="changed-41">Changed</h3>
+<h3 id="changed-42">Changed</h3>
 <ul><li><code>setup/release/cut</code> runs the candidate, export, unclassified-file and leak
 checks before the test suites, so a manifest mistake stops the cut in
 seconds.</li></ul>
 <h2 id="011--2026-09-30">[0.1.1] — 2026-09-30</h2>
-<h3 id="fixed-44">Fixed</h3>
+<h3 id="fixed-45">Fixed</h3>
 <ul><li>The repository guards (Python, JavaScript and Codex) unwrap nested <code>env</code>
 wrappers on a fixed work budget and refuse the command when it runs out,
 instead of taking time that grew with the cube of the nesting. A hook that
 timed out did not block.</li></ul>
 <h2 id="010--2026-09-30">[0.1.0] — 2026-09-30</h2>
 <p>First stable release.</p>
-<h3 id="added-40">Added</h3>
+<h3 id="added-41">Added</h3>
 <ul><li><code>install.sh --check</code> names the answer to engram's allowlist question and
 lists the <code>PATH</code> export as an ordered step.</li><li>One full test suite runs per machine at a time; a second one waits in a
 queue. The pre-commit hook runs only the subjects a commit touches
 (<code>setup/gate-select</code>).</li></ul>
-<h3 id="changed-42">Changed</h3>
+<h3 id="changed-43">Changed</h3>
 <ul><li>README rewritten: requirements before the quickstart, a table of concepts,
 every command checked against <code>hw help all</code>, and "How it compares" dated
 and sourced to each project's own documentation. The "When not to use
@@ -2267,7 +2274,7 @@ foreman" section is gone.</li><li><code>BRIEF-TEMPLATE.md</code> no longer carri
 maintainer's own projects, and its closing step works without engram.</li><li><code>brain</code> waits for engram's server before registering a session, and the
 server starts without printing an error.</li><li>An executor without Judgment Day reports it as "not installed (optional)",
 not as escalated.</li><li>CI scales time budgets by 3 on a shared runner.</li></ul>
-<h3 id="fixed-45">Fixed</h3>
+<h3 id="fixed-46">Fixed</h3>
 <ul><li>The repository guards unwrap <code>env</code> and its options (<code>-u</code>, <code>-i</code>, <code>--chdir</code>,
 <code>-S</code>) before judging a command, and refuse a quoting trick that hid a write
 from the Python and JavaScript guards.</li><li>Test 189 binds its stand-in without a reverse DNS lookup, which failed on
@@ -2277,7 +2284,7 @@ the macOS CI runner.</li><li>Test 54's mock no longer runs out a 2–3 second de
 not arrive is kept and redelivered instead of lost, a stuck or dead task shows
 in <code>hw status</code>, an executor can run inside a kernel sandbox on macOS, and an
 executor no longer holds the brainer's commands.</p>
-<h3 id="added-41">Added</h3>
+<h3 id="added-42">Added</h3>
 <ul><li><code>hw &lt;lane&gt; &lt;task&gt; --sandbox</code>, or <code>sandbox: true</code> in a brief: on macOS, a
 Claude Code executor runs inside a Seatbelt profile generated for that
 dispatch. It cannot write outside its work directory, <code>$HW_ARTIFACTS</code>, the
@@ -2299,7 +2306,7 @@ under Git Bash without blocking, for every push to <code>main</code> and every p
 request. <code>CONTRIBUTING.md</code>, <code>SECURITY.md</code>, issue templates (bug, feature,
 guard vector) and a pull-request template.</li><li>README: "How it compares", every cell sourced, and "When not to use
 foreman".</li></ul>
-<h3 id="changed-43">Changed</h3>
+<h3 id="changed-44">Changed</h3>
 <ul><li><code>done-invoker</code> and <code>ask-invoker</code> exit 5 when delivery is uncertain (the
 send was cut off with the message in flight), with a message not to retry,
 instead of a generic 1. On herdr the receipt says the report was
@@ -2320,7 +2327,7 @@ put task worktrees in <code>~/work</code>, beside the brain, where the installer
 them.</li><li><code>install.sh</code>, run again over an existing brain, adds the executor's
 <code>bin/hw</code> line to <code>setup/suite-data/brain-guard-programs.txt</code> when it has none, and
 keeps every other line (<code>RELEASE-NOTES.md</code>, "Upgrading").</li></ul>
-<h3 id="fixed-46">Fixed</h3>
+<h3 id="fixed-47">Fixed</h3>
 <ul><li>The brainer's guard let through a <code>find</code> whose write action (<code>-delete</code>,
 <code>-exec</code>) came after a backslash-newline, read the quoted words of an <code>eval</code>
 as data rather than code, and let a quote inside a comment pair with one on
@@ -2331,7 +2338,7 @@ exited 1, which Codex treats as a non-blocking error.</li><li>The OpenCode plugi
 <h2 id="010-rc3--2026-09-30">[0.1.0-rc.3] — 2026-09-30</h2>
 <p>Third pre-release. It fixes an installer layout in which no product executor
 could run, and makes the brainer's guard read the shell.</p>
-<h3 id="fixed-47">Fixed</h3>
+<h3 id="fixed-48">Fixed</h3>
 <ul><li>The installer put task worktrees under <code>&lt;brain&gt;/work</code>, inside the brain,
 where the reverse guard refused every command a product executor ran in its
 worktree. <code>work</code> now goes beside the brain; <code>install.sh</code>, <code>install.sh
@@ -2349,21 +2356,21 @@ that is not an object, or a shell call whose input is not an object, crashed
 the hook (a non-blocking error to the agent); it is now refused. Claude Code's reverse guard exited 127 without <code>python3</code>, which is
 not a refusal; it now refuses.</li><li><code>hw</code> without a terminal waited on an interactive picker; it now prints its
 usage and exits 2.</li></ul>
-<h3 id="added-42">Added</h3>
+<h3 id="added-43">Added</h3>
 <ul><li><code>THREAT-MODEL.md</code>: what the guards stop, what they do not, and what the
 harness assumes.</li><li><code>install.sh --with-judgment-day</code> installs Judgment Day into Claude Code's
 configuration; idempotent, and it refuses rather than overwrites a file it
 did not write.</li><li><code>hw help &lt;topic&gt;</code> (<code>dispatch</code>, <code>flags</code>, <code>commands</code>, <code>exit-codes</code>,
 <code>recovery</code>, <code>advanced</code>, <code>all</code>), and <code>--version</code> on <code>hw</code>, <code>brain</code> and
 <code>install.sh</code>.</li></ul>
-<h3 id="changed-44">Changed</h3>
+<h3 id="changed-45">Changed</h3>
 <ul><li><code>install.sh --check</code> checks everything in one pass, lists the fixes in the
 order they must be done, and ends with one <code>Next step:</code>.</li><li><code>hw --help</code> is one page on standard output; <code>brain --help</code> works.</li><li>Color is used only when output is a terminal, and never with <code>NO_COLOR</code>.</li><li>The quickstart in <code>README.md</code>, <code>INSTALL.md</code> and <code>examples/demo/</code> runs as
 written.</li></ul>
 <h2 id="010-rc2--2026-09-29">[0.1.0-rc.2] — 2026-09-29</h2>
 <p>Second pre-release. It closes a write-guard gap found after rc.1 and ships
 Judgment Day.</p>
-<h3 id="fixed-48">Fixed</h3>
+<h3 id="fixed-49">Fixed</h3>
 <ul><li>Write guards on macOS: a path that spells a protected repository with
 different letter case (<code>~/Code/MyApp</code> for <code>~/code/myapp</code>) reached the
 repository, because APFS folds case and the guard compared text. The Python
@@ -2374,12 +2381,12 @@ protected repository was allowed. Measured on macOS, on Linux (Ubuntu 24.04
 under WSL2) and on Windows under Git Bash, before the case-variant change
 above; the guards as shipped are measured on macOS only (see
 <code>KNOWN-LIMITATIONS.md</code>, L1b).</li></ul>
-<h3 id="added-43">Added</h3>
+<h3 id="added-44">Added</h3>
 <ul><li>Judgment Day (<code>_skills/judgment-day/</code>, agents in <code>_agents/</code>): a blind review
 by two judges before a diff counts as finished. Not installed by default;
 activation is in <code>INSTALL.md</code>.</li><li>A Codex executor's brief states the executor rules Codex cannot load from a
 file (secrets, credential handles, closing the browser, where artifacts go).</li></ul>
-<h3 id="changed-45">Changed</h3>
+<h3 id="changed-46">Changed</h3>
 <ul><li>Every release candidate is run once end to end before it is published: a
 real herdr server, a real Claude Code executor and a real OpenCode executor
 asking, challenging and reporting through the return channel.</li></ul>
@@ -2387,7 +2394,7 @@ asking, challenging and reporting through the return channel.</li></ul>
 <p>First public pre-release. It is a snapshot of a harness that has been used
 day to day on real repositories; the history that produced it is not part of
 this repository.</p>
-<h3 id="added-44">Added</h3>
+<h3 id="added-45">Added</h3>
 <ul><li><code>hw</code>: one command that gives each task its own git worktree, its own terminal
 tab and its own agent session, from a brief in Markdown. <code>--dry-run</code> prints
 the whole dispatch, each field marked chosen or defaulted.</li><li><code>brain</code>: opens the long-lived planning session for a lane.</li><li>Return channel: <code>done-invoker</code>, <code>ask-invoker</code> and <code>channel-send</code>. An executor
@@ -2404,7 +2411,8 @@ this fits you: herdr only; Linux and native Windows (Git Bash) are measured
 by the suite but not yet on a live herdr and agent, and WSL2 is the proven way
 on Windows; Codex is not set up by the installer and
 its write tool is unguarded; OpenCode background subagents are experimental.</p>
-<p>[1.5.0-rc.2]: <a href="https://github.com/GenaroSalomone/foreman/compare/v1.5.0-rc.1...v1.5.0-rc.2">https://github.com/GenaroSalomone/foreman/compare/v1.5.0-rc.1...v1.5.0-rc.2</a>
+<p>[1.5.0-rc.3]: <a href="https://github.com/GenaroSalomone/foreman/compare/v1.5.0-rc.2...v1.5.0-rc.3">https://github.com/GenaroSalomone/foreman/compare/v1.5.0-rc.2...v1.5.0-rc.3</a>
+[1.5.0-rc.2]: <a href="https://github.com/GenaroSalomone/foreman/compare/v1.5.0-rc.1...v1.5.0-rc.2">https://github.com/GenaroSalomone/foreman/compare/v1.5.0-rc.1...v1.5.0-rc.2</a>
 [1.5.0-rc.1]: <a href="https://github.com/GenaroSalomone/foreman/compare/v1.4.0...v1.5.0-rc.1">https://github.com/GenaroSalomone/foreman/compare/v1.4.0...v1.5.0-rc.1</a>
 [1.4.0]: <a href="https://github.com/GenaroSalomone/foreman/compare/v1.3.0...v1.4.0">https://github.com/GenaroSalomone/foreman/compare/v1.3.0...v1.4.0</a></p></details>
 </article>

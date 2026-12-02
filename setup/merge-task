@@ -169,7 +169,7 @@ mt_settle() {
     if [ "$main_at" = other ]; then
       # main moved by lane documentation only (every dispatch commits a brief to it): the verified merge tree still covers the new merge,
       # so one more run lands it with no second verification (mt_verdict_covers); any other move is the caller's to re-run
-      if [ -z "${MT_RETRIED:-}" ] && [ -z "$adv_old" ] && declare -F docs_only_diff_covers >/dev/null && docs_only_diff_covers "$old" "$cur" >/dev/null; then
+      if [ -z "${MT_RETRIED:-}" ] && [ -z "$adv_old" ] && declare -F docs_only_diff_covers >/dev/null && docs_only_diff_covers "$old" "$cur" >/dev/null; then  # MUTATION-ANCHOR: 1431-M01
         MT_RETRIED=1 exec bash "$mt_self" "${mt_args[@]}"
       fi
       mt_refuse "$base moved while the merge was computed (it was $old, it is at $cur), so the merge is no fast-forward. Nothing was written; run it again."
@@ -314,19 +314,20 @@ mt_verdict_secs() {
   sed -n 's/^elapsed_seconds=//p' "$f" | head -n 1
 }
 # mt_verdict_covers <tree> — prints the tree of a green FULL verdict that differs from <tree> only in lane documentation the suite does not
-# read (the cover pre-push's docs_only_verdict_covers gives a push); fails when there is none or the rule is not sourced
+# read (the cover pre-push's docs_only_verdict_covers gives a push); fails when there is none or the rule is not sourced.
+# The NEWEST verdict is tried first: the cover is almost always the one the run before this one just wrote (the retry after main moved by
+# a brief), and an alphabetical walk of the ~700 files took 17 s to reach it (rc2-tools review F2).
 mt_verdict_covers() {
-  local f vtree
+  local vtree
   declare -F docs_only_diff_covers >/dev/null || return 1
-  for f in "$(git rev-parse --git-common-dir)"/hw-push-verified/*; do
-    vtree="$(basename "$f")"
-    case "$vtree" in *[!0-9a-f]*|'') continue ;; esac  # a .tmp.<pid> mid-write, or anything not a tree name
+  while IFS= read -r vtree; do
+    case "$vtree" in *[!0-9a-f]*|'') continue ;; esac  # a .tmp.<pid> mid-write, a .subjects file, or anything not a tree name
     [ "${#vtree}" -eq 40 ] || continue
     mt_verdict_secs "$vtree" >/dev/null || continue
     git cat-file -e "$vtree^{tree}" 2>/dev/null || continue
     docs_only_diff_covers "$vtree" "$1" >/dev/null || continue
     printf '%s' "$vtree"; return 0
-  done
+  done < <(ls -t "$(git rev-parse --git-common-dir)/hw-push-verified" 2>/dev/null)
   return 1
 }
 mt_gate() {

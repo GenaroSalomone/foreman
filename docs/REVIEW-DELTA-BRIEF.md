@@ -18,6 +18,8 @@ round. Judge the bytes at `{{head}}`; change nothing and post nothing to GitHub.
 - Branch head: `{{head}}` (check `git rev-parse HEAD` in your worktree: it must print exactly that, or close `--blocked`).
 - Delta: `git diff {{delta_from}} {{head}}` — {{code_lines}} code-only line(s), review tier **{{tier}}**: {{delta_how}}. Review this
   diff, not the whole build; `hw review-range` prints an empty range here, because this worktree is cut at the reviewed SHA.
+  `{{delta_from}}` can be a tree, not a commit (the prior head with the base merged in), and `git worktree add` refuses a tree: to build
+  the OLD side, `git commit-tree {{delta_from}} -m old` prints a commit you can add.
 - The prior review: `{{prior_review}}`. Read it before the diff. For **each of its rows** write one line in `review.md`, under a
   `## Prior rows` heading, **with no `|` in it** (review.md's finding rows are the only lines that carry one):
   `<id>: resolved — <file:line at the head, what now holds>` or `<id>: open — <why it still stands>`. A prior `blocker` that is

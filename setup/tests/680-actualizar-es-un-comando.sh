@@ -65,8 +65,14 @@ TMPR="$(cd -P "$TMP" && pwd)"; RREPO="$(cd -P "$REPO" && pwd)"   # the installer
 
 # ── two fake releases, as the tarballs GitHub serves for a tag ──────────────
 REL="$TMP/releases"; mkdir -p "$REL"
-copy_tree() {  # <dst>
-  copy_tracked_tree "$SUBJECT" "$1"   # the tracked tree is what a release ships (_common.sh)
+copy_tree() {  # <dst> — the file set a release ships: the manifest's `include` paths, then the overlay over the root (setup/export/generate, without git)
+  # The whole tracked tree (15.8k files, 110 MB) was copied 2x per build_releases and 6 builds ran: 307 s alone, almost all of it file copies.
+  mkdir -p "$1"
+  ( cd "$SUBJECT" && awk '$1 == "include" { print substr($0, 9) }' setup/export/manifest \
+      | python3 -I -c 'import os,sys
+sys.stdout.buffer.write(b"".join(os.fsencode(p) + b"\0" for p in sys.stdin.read().split("\n") if p and (os.path.islink(p) or os.path.isfile(p))))' \
+      | tar --null -T - -cf - ) | tar -xf - -C "$1"
+  tar -C "$SUBJECT/setup/export/overlay" --exclude=./changes -cf - . | tar -xf - -C "$1"
 }
 notes() {  # <version> <in short text> — a RELEASE-NOTES.md with an "In short" section
   printf '# foreman %s\n\n## In short\n\n%s\n\n## Added\n\n- a thing\n' "$1" "$2"
@@ -79,7 +85,7 @@ package() {  # <tree> <tag> — <tree> becomes <REL>/<tag>.tar.gz, one top direc
 build_releases() {  # <mutate fn, or ":"> — v1.0.0 (what is installed) and v2.0.0 (the newest), both mutated alike
   rm -rf "$TMP/rel-v1" "$TMP/rel-v2"
   # v1 is a release cut before the docs moved (its notes at the root: what a rollback --to reads), v2 one after (docs/)
-  copy_tree "$TMP/rel-v1"; notes v1.0.0 "THE-OLD-RELEASE-IN-SHORT" > "$TMP/rel-v1/RELEASE-NOTES.md"
+  copy_tree "$TMP/rel-v1"; rm -f "$TMP/rel-v1/docs/RELEASE-NOTES.md"; notes v1.0.0 "THE-OLD-RELEASE-IN-SHORT" > "$TMP/rel-v1/RELEASE-NOTES.md"
   copy_tree "$TMP/rel-v2"; mkdir -p "$TMP/rel-v2/docs"; notes v2.0.0 "THE-NEW-RELEASE-IN-SHORT: it is faster" > "$TMP/rel-v2/docs/RELEASE-NOTES.md"
   : > "$TMP/rel-v2/bin/probe-new-release"
   "$1" "$TMP/rel-v1"; "$1" "$TMP/rel-v2"

@@ -427,9 +427,9 @@ func (d *dsp) dispatchManifest(dir string) {
 	case d.laneBase() == "" && d.baseOverride == "":
 		baseLine = "none (" + d.proj + " is repo-less)"
 	case !d.wantWT:
-		baseLine = d.laneBaseRefPrefix() + d.taskBase() + "  (" + d.baseSrc + ") — no worktree is built, so nothing is checked out from it" // # MUTATION-ANCHOR: 844-M37
+		baseLine = d.baseRef() + "  (" + d.baseSrc + ") — no worktree is built, so nothing is checked out from it" // # MUTATION-ANCHOR: 844-M37
 	default:
-		baseLine = d.laneBaseRefPrefix() + d.taskBase() + "  (" + d.baseSrc + ")"
+		baseLine = d.baseRef() + "  (" + d.baseSrc + ")"
 	}
 
 	permissionsLine := ""

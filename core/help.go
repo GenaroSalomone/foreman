@@ -48,6 +48,8 @@ func (a *app) cmdHelp() {
 		a.usageLanes()
 	case "internal":
 		a.usageInternal()
+	case "epic":
+		a.text("epic-1")
 	case "all":
 		a.usageLaunch()
 		a.usagePlacement()
@@ -60,8 +62,9 @@ func (a *app) cmdHelp() {
 		a.usageAdvanced()
 		a.usageLanes()
 		a.usageInternal()
+		a.text("epic-1")
 	default:
-		a.die("no help topic '" + topic + "' — hw help lists them: dispatch, flags, commands, exit-codes, recovery, advanced, lanes, internal, all") // # MUTATION-ANCHOR: 816-G13
+		a.die("no help topic '" + topic + "' — hw help lists them: dispatch, flags, commands, exit-codes, recovery, advanced, lanes, internal, epic, all") // # MUTATION-ANCHOR: 816-G13
 	}
 }
 

@@ -176,3 +176,119 @@ gocache_trim_start() {
   rmdir "$lock" 2>/dev/null || true
   return 0
 }
+
+# ── A GATE ON A FULL DISK FAILS FOR REASONS THAT ARE NOT THE CODE'S (cold-gate-starvation, 2026-12-01) ──
+# MEASURED 2026-12-01: the disk reached 100% (5 GB free) during the rc.3 cold gates. ~/Library/Caches/go-build (the cache of a plain
+# `go test`, run by executors by hand: not the suite's capped hw-go-cache.v2) held 31 GB, 24 GB of it unused for over a day, and
+# ~/.cache/hw-test-501 held 20 GB, 6.5 GB of it older than 5 h (hw-test-prune keeps 24 h). So, before a gate starts and ONLY when the
+# volume is under HW_TEST_DISK_LOW_GB free (30), the runner trims what is stale and says what it freed:
+#   * go-build entries unused for over HW_TEST_GOBUILD_STALE_MIN minutes (a day; Go refreshes an entry's mtime hourly, so an entry in
+#     use is never that old) and that no live process has open (one lsof; no lsof answer, nothing removed — it never guesses);
+#   * hw's per-run TMPDIRs (~/.cache/hw-run-tmp, 94 GB on 2026-12-01 at 23:10): runs that are over (untouched for a day, held by no process, carried as no live process's TMPDIR);
+#   * the suite's temp root, through hw-test-prune with HW_TEST_DISK_LOW_HOURS (3 h: longer than the longest full gate measured,
+#     2 h 26 on 2026-10-14) — it keeps what a live process holds.
+# Held by tests/1004 (S3).
+
+# disk_free_kb <dir> — free KB on the volume holding <dir>; empty when it cannot be read.
+disk_free_kb() { df -Pk "$1" 2>/dev/null | awk 'NR==2 { print $4 }'; }
+
+# gobuild_dir — the cache a plain `go` uses when nobody set GOCACHE.
+gobuild_dir() {
+  if [ "$(uname -s)" = Darwin ]; then printf '%s/Library/Caches/go-build' "$HOME"; else printf '%s/go-build' "${XDG_CACHE_HOME:-$HOME/.cache}"; fi
+}
+
+# _gc_held <dir> <outfile> — writes the paths under <dir> that a live process has open (an open file, a cwd, a mapped binary).
+# 1 when lsof cannot be run or listed nothing at all: not a licence to delete, so the callers remove nothing then.
+_gc_held() {
+  local raw
+  command -v lsof >/dev/null 2>&1 || return 1
+  raw="$(mktemp "${TMPDIR:-/tmp}/hw-held.XXXXXX")" || return 1
+  lsof -nP -w -Fn > "$raw" 2>/dev/null || true
+  if [ ! -s "$raw" ]; then rm -f "$raw"; return 1; fi   # MUTATION-ANCHOR: 1004-M17
+  awk -v d="$1/" 'substr($0,1,1)=="n" && index($0, "n" d)==1 { print substr($0, 2) }' "$raw" > "$2"
+  rm -f "$raw"
+}
+
+# gobuild_trim_stale <dir> <minutes> — removes the files of <dir> unused for <minutes> that no live process has open; prints the MB removed.
+gobuild_trim_stale() {
+  local dir="$1" min="$2" held list kb
+  case "$dir" in ''|/) echo 0; return 0 ;; esac
+  case "$min" in ''|*[!0-9]*) echo 0; return 0 ;; esac
+  [ -d "$dir" ] || { echo 0; return 0; }
+  held="$(mktemp "${TMPDIR:-/tmp}/hw-gobuild.XXXXXX")" || { echo 0; return 0; }
+  list="$held.list"
+  _gc_held "$dir" "$held" || { rm -f "$held"; echo 0; return 0; }
+  # GNU stat first: it reads BSD's -f as --file-system and exits 0
+  kb="$({ stat -c '%s %n' /dev/null >/dev/null 2>&1 && find "$dir" -type f -mmin "+$min" -exec stat -c '%s %n' {} + 2>/dev/null \
+      || find "$dir" -type f -mmin "+$min" -exec stat -f '%z %N' {} + 2>/dev/null; } \
+    | awk -v hf="$held" -v out="$list" 'BEGIN { while ((getline l < hf) > 0) h[l] = 1 }
+        { s = $1; sub(/^[0-9]+ /, ""); if (!($0 in h)) { kb += s; printf "%s%c", $0, 0 > out } }   # MUTATION-ANCHOR: 1004-M18
+        END { print int(kb / 1048576) }' 2>/dev/null)" || kb=0
+  [ ! -s "$list" ] || xargs -0 rm -f < "$list" 2>/dev/null || true
+  case "$kb" in ''|*[!0-9]*) kb=0 ;; esac
+  rm -f "$held" "$list"
+  echo "$kb"
+}
+
+# _gc_envs <outfile> — the command line AND environment of every live process of this user, one line each (Linux: /proc, one
+# NAME=value per line). 1 when nothing could be listed: the callers then remove nothing, as with lsof.
+_gc_envs() {
+  if [ -d /proc/self ]; then cat /proc/[0-9]*/environ 2>/dev/null | tr '\0' '\n' > "$1"; else ps -wwE -A -o command= > "$1" 2>/dev/null; fi
+  [ -s "$1" ]
+}
+
+# runtmp_trim_stale <root> <minutes> — <root> is hw's per-run TMPDIR parent (~/.cache/hw-run-tmp, core/run_tmp.go): one directory per
+# run, named <YYYYMMDD-HHMMSS-pid>, removed by `hw done`/`hw reap` — and left behind by every run that ended another way (MEASURED
+# 2026-12-01: 94 GB, one run's 60 GB). A run directory goes when the run is OVER: nothing in it was touched for <minutes> (a deep
+# look, not the directory's own mtime), no live process holds a path in it, AND no live process carries it as its TMPDIR. The last is
+# the run's liveness: an executor idle for days (blocked on a ruling, done and waiting for NEXT TASK) holds NO open file there and
+# touches nothing, but its environment says TMPDIR=<root>/<run> (MEASURED 2026-12-02, in review: 3 live claude executors, 0 lsof
+# paths each, ps -wwE shows their TMPDIR; it shows none for a SIP-protected system binary such as /bin/sleep, and the executor's own
+# process is claude/node). The pid in the name is NOT a liveness test: it is the dispatching hw's,
+# gone while the executor works (MEASURED: this run's 72122 is not running). A locked fixture subdirectory (a mode without u+w, e.g.
+# hwwrap*/w/locked) is made writable first, or rm leaves it. Prints the MB removed.
+runtmp_trim_stale() {
+  local root="$1" min="$2" held envs d name kb total=0
+  case "$root" in ''|/) echo 0; return 0 ;; esac
+  case "$min" in ''|*[!0-9]*) echo 0; return 0 ;; esac
+  [ -d "$root" ] || { echo 0; return 0; }
+  held="$(mktemp "${TMPDIR:-/tmp}/hw-runtmp.XXXXXX")" || { echo 0; return 0; }
+  envs="$held.envs"
+  { _gc_held "$root" "$held" && _gc_envs "$envs"; } || { rm -f "$held" "$envs"; echo 0; return 0; }
+  for d in "$root"/[0-9]*-[0-9]*-[0-9]*; do
+    [ -d "$d" ] && [ ! -L "$d" ] || continue
+    name="${d##*/}"
+    case "$name" in *[!0-9-]*) continue ;; esac
+    [ -z "$(find "$d" -mmin "-$min" -print -quit 2>/dev/null)" ] || continue   # MUTATION-ANCHOR: 1004-M20
+    ! grep -qxF -- "$d" "$held" && ! grep -qF -- "$d/" "$held" || continue   # MUTATION-ANCHOR: 1004-M21
+    ! grep -qF -- "${root##*/}/$name" "$envs" || continue   # a live process carries it as its TMPDIR: the run is not over   # MUTATION-ANCHOR: 1004-M23
+    kb="$(du -sk "$d" 2>/dev/null | cut -f1)"; case "$kb" in ''|*[!0-9]*) kb=0 ;; esac
+    chmod -R u+w "$d" 2>/dev/null || true   # MUTATION-ANCHOR: 1004-M22
+    rm -rf "$d" 2>/dev/null || true
+    [ -e "$d" ] || total=$((total + kb))
+  done
+  rm -f "$held" "$envs"
+  echo $((total / 1024))
+}
+
+# disk_trim_low <hw-test-prune> [prune args…] — 1 (and nothing done) when the volume has enough room; 0 after trimming it when it does not.
+# The caller then does NOT run its own 24 h prune: this one, at HW_TEST_DISK_LOW_HOURS, is the same prune with a shorter memory.
+disk_trim_low() {
+  local prune="$1" root free_kb low_kb gb_mb after_kb gb rt; shift
+  root="${HW_TEST_TMPROOT:-${XDG_CACHE_HOME:-$HOME/.cache}}"; [ -d "$root" ] || root="$HOME"
+  free_kb="$(disk_free_kb "$root")"
+  case "$free_kb" in ''|*[!0-9]*) return 1 ;; esac
+  low_kb=$((${HW_TEST_DISK_LOW_GB:-30} * 1048576))
+  [ "$free_kb" -lt "$low_kb" ] || return 1   # MUTATION-ANCHOR: 1004-M15
+  printf 'runner: the disk is low (%s MB free, under %s GB) — trimming stale caches before the gate starts\n' "$((free_kb / 1024))" "${HW_TEST_DISK_LOW_GB:-30}" >&2
+  gb="$(gobuild_dir)"
+  gb_mb="$(gobuild_trim_stale "$gb" "${HW_TEST_GOBUILD_STALE_MIN:-1440}")"
+  printf 'runner: go build cache %s: freed %s MB unused for over %s min (entries open in a live process kept)\n' "$gb" "${gb_mb:-0}" "${HW_TEST_GOBUILD_STALE_MIN:-1440}" >&2
+  rt="${XDG_CACHE_HOME:-$HOME/.cache}/hw-run-tmp"
+  printf 'runner: run temp dirs %s: freed %s MB of finished runs (untouched for over %s min, held by no process, TMPDIR of none)\n' "$rt" "$(runtmp_trim_stale "$rt" "${HW_TEST_RUNTMP_STALE_MIN:-1440}")" "${HW_TEST_RUNTMP_STALE_MIN:-1440}" >&2
+  [ ! -x "$prune" ] || bash "$prune" --hours "${HW_TEST_DISK_LOW_HOURS:-3}" "$@" >&2 || true   # MUTATION-ANCHOR: 1004-M16
+  after_kb="$(disk_free_kb "$root")"
+  case "$after_kb" in ''|*[!0-9]*) after_kb="$free_kb" ;; esac
+  printf 'runner: the disk has %s MB free now (was %s MB)\n' "$((after_kb / 1024))" "$((free_kb / 1024))" >&2
+  return 0
+}

@@ -31,10 +31,13 @@ func brIFSCollapse(v string) string {
 	return sb.String()
 }
 
+// brUnlist reads an inline YAML list (`[a, b]`) as the comma list a bare `a, b` is.
+func brUnlist(v string) string { return strings.NewReplacer("[", "", "]", "").Replace(v) }
+
 // checkCapabilities is _check_capabilities: a WARNING, never a refusal.
 func (d *dsp) checkCapabilities(list string) {
 	bad := ""
-	rest := list
+	rest := brUnlist(list)
 	for rest != "" {
 		want := rest
 		if i := strings.IndexByte(rest, ','); i >= 0 {
@@ -264,7 +267,7 @@ func brNameOK(n string) bool {
 // checkRequiredAgents is _check_required_agents: false is bash's `return 1`.
 func (d *dsp) checkRequiredAgents(list string) bool {
 	bad := false
-	rest := list
+	rest := brUnlist(list)
 	for rest != "" {
 		spec := rest
 		if i := strings.IndexByte(rest, ','); i >= 0 {

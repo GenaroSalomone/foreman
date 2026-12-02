@@ -239,6 +239,7 @@ func (r *reapApplyRun) reapWorktree(proj, main, wt, branch, base string) bool {
 	}
 	a.reapBrowsersOfDir(wt) // a browser of a run in this worktree dies with it, whatever profile its launcher picked
 	a.dockerReapTask(wt, true) // and so do its Docker containers and their volumes
+	a.reapChannel(proj, reapApplyBasename(wt)) // and what a person gave it through the channel
 	transcriptDir := dest // beside the archived outputs, or where they would go
 	if transcriptDir == "" {
 		transcriptDir = r.archiveRoot() + "/" + proj + "/" + reapApplyBasename(wt)

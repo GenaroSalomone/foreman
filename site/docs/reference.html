@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="foreman-source" content="docs/REFERENCE.md sha256:4465ce05e5026b7fd79d747dde56bc66272de5a88926cd714fc804a66761b23b">
+<meta name="foreman-source" content="docs/REFERENCE.md sha256:efe72f9ba1a31e6b0152df9420a214cf798489f33e4e0779f5925d4f579a44c3">
 <title>foreman reference — foreman</title>
 <link rel="canonical" href="https://foremanhq.genarosalomone.workers.dev/docs/reference.html">
 <link rel="icon" href="../favicon.svg" type="image/svg+xml">
@@ -21,7 +21,7 @@
 </header>
 <main id="top" class="wrap page doc">
 <header><h1>foreman reference</h1><p class="src">From <code>docs/REFERENCE.md</code> of this release.</p></header>
-<details class="toc"><summary>On this page</summary><ul><li class="h2"><a href="#commands">Commands</a></li><li class="h3"><a href="#hw-dispatch">hw: dispatch</a></li><li class="h3"><a href="#hw-flags">hw: flags</a></li><li class="h3"><a href="#hw-commands">hw: commands</a></li><li class="h3"><a href="#hw-recovery">hw: recovery</a></li><li class="h3"><a href="#hw-exit-codes">hw: exit codes</a></li><li class="h3"><a href="#hw-advanced">hw: advanced</a></li><li class="h3"><a href="#hw-lanes">hw: lanes</a></li><li class="h3"><a href="#brain">brain</a></li><li class="h3"><a href="#done-invoker">done-invoker</a></li><li class="h3"><a href="#ask-invoker">ask-invoker</a></li><li class="h3"><a href="#ledger">ledger</a></li><li class="h2"><a href="#internal-called-by-hooks-and-tools-not-by-you">Internal: called by hooks and tools, not by you</a></li><li class="h3"><a href="#hw-internal">hw: internal</a></li><li class="h3"><a href="#channel-send">channel-send</a></li><li class="h2"><a href="#brief-fields">Brief fields</a></li><li class="h2"><a href="#customizing-a-lane-projectsjson">Customizing a lane (projects.json)</a></li><li class="h2"><a href="#environment-variables">Environment variables</a></li><li class="h2"><a href="#an-executors-environment">An executor's environment</a></li><li class="h2"><a href="#files">Files</a></li><li class="h2"><a href="#the-cockpit">The cockpit</a></li><li class="h2"><a href="#tools-foreman-works-with">Tools foreman works with</a></li><li class="h2"><a href="#what-10-promises">What 1.0 promises</a></li><li class="h2"><a href="#source-layout-for-contributors">Source layout (for contributors)</a></li></ul></details>
+<details class="toc"><summary>On this page</summary><ul><li class="h2"><a href="#commands">Commands</a></li><li class="h3"><a href="#hw-dispatch">hw: dispatch</a></li><li class="h3"><a href="#hw-flags">hw: flags</a></li><li class="h3"><a href="#hw-commands">hw: commands</a></li><li class="h3"><a href="#hw-recovery">hw: recovery</a></li><li class="h3"><a href="#hw-exit-codes">hw: exit codes</a></li><li class="h3"><a href="#hw-advanced">hw: advanced</a></li><li class="h3"><a href="#hw-lanes">hw: lanes</a></li><li class="h3"><a href="#hw-epic">hw: epic</a></li><li class="h3"><a href="#brain">brain</a></li><li class="h3"><a href="#done-invoker">done-invoker</a></li><li class="h3"><a href="#ask-invoker">ask-invoker</a></li><li class="h3"><a href="#ledger">ledger</a></li><li class="h2"><a href="#internal-called-by-hooks-and-tools-not-by-you">Internal: called by hooks and tools, not by you</a></li><li class="h3"><a href="#hw-internal">hw: internal</a></li><li class="h3"><a href="#channel-send">channel-send</a></li><li class="h2"><a href="#brief-fields">Brief fields</a></li><li class="h2"><a href="#customizing-a-lane-projectsjson">Customizing a lane (projects.json)</a></li><li class="h2"><a href="#environment-variables">Environment variables</a></li><li class="h2"><a href="#an-executors-environment">An executor's environment</a></li><li class="h2"><a href="#files">Files</a></li><li class="h2"><a href="#the-cockpit">The cockpit</a></li><li class="h2"><a href="#tools-foreman-works-with">Tools foreman works with</a></li><li class="h2"><a href="#what-10-promises">What 1.0 promises</a></li><li class="h2"><a href="#source-layout-for-contributors">Source layout (for contributors)</a></li></ul></details>
 <article>
 <p>Every command, flag, brief field, lane setting, environment variable and exit code, in one place. The <a href="readme.html">README</a> is the tour, <a href="tutorial.html">TUTORIAL.md</a> walks one task, <a href="how-to.html">HOW-TO.md</a> reaches one goal at a time and <a href="concepts.html">CONCEPTS.md</a> says what the words mean; this is the lookup. The blocks under <em>Commands</em> and <em>Internal</em> are generated from the help (<code>hw help &lt;topic&gt;</code>, <code>&lt;tool&gt; --help</code>) and a test keeps them equal to it.</p>
 <p>Jump to: <a href="#commands">Commands</a> · <a href="#brief-fields">Brief fields</a> · <a href="#customizing-a-lane-projectsjson">Lane settings</a> · <a href="#environment-variables">Environment variables</a> · <a href="#an-executors-environment">An executor's environment</a> · <a href="#files">Files</a> · <a href="#the-cockpit">The cockpit</a> · <a href="#tools-foreman-works-with">Tools</a> · <a href="#what-10-promises">What 1.0 promises</a> · <a href="#source-layout-for-contributors">Source layout</a>.</p>
@@ -467,6 +467,34 @@ BRIEF KEYS (front-matter; docs/BRIEF-TEMPLATE.md lists the ones in use, this is 
                 lane, `hw next` included: one rule for the lane, such as a pull
                 request template, instead of a line in every brief.
         "brief_note": "Open every pull request with .github/pull_request_template.md."</code></pre>
+<p>&lt;!-- END GENERATED --&gt;</p>
+<h3 id="hw-epic">hw: epic</h3>
+<p>&lt;!-- BEGIN GENERATED: hw help epic --&gt;</p>
+<pre><code class="language-text">hw help epic — work that needs more than one executor (read before the first brief)
+
+    Each phase is its own task, brief, branch and pull request; the briefs and
+    `after:` are the plan (no `epic:` key, no plan file). Source after each rule.
+
+    Phase A owns the one migration and the shared types, and runs serially first.
+    Later phases run in parallel only on disjoint paths, declared in each brief.
+    Each later phase says `after: [&lt;A&gt;]`; it takes the lane's base once A merged.
+        (hw help flags: `after:`, `--base`)
+    One pull request and one independent review per phase.
+    A money or concurrency phase declares `review: [judgment-day, tests]`.
+        (hw help flags: `review:`)
+    Recommended last: a `kind: review` task with `after:` on every phase, running
+    e2e and QA on the integrated tree; a phase review sees only its own diff.
+        (docs/REVIEW-BRIEF.md)
+    `--keep-pane` keeps the pane; fix rounds go through `hw next`.
+        (hw help flags: `--keep-pane`; hw help next)
+    A fix dispatched as its own task says `round_of: &lt;parent&gt;`.
+        (docs/BRIEF-TEMPLATE.md)
+    At most 2 opus executors per account at once.
+    The full e2e runs once, after the last merge.
+        (both: the setup/epic-help brief, 2026-12-01)
+    Before the second parallel merge, cross `git diff --name-only &lt;base&gt;...task/&lt;x&gt;`
+    of the siblings: the dispatch overlap warning sees only foreman paths.
+        (core/task_overlap.go:1-18)</code></pre>
 <p>&lt;!-- END GENERATED --&gt;</p>
 <h3 id="brain">brain</h3>
 <p>&lt;!-- BEGIN GENERATED: brain --help --&gt;</p>

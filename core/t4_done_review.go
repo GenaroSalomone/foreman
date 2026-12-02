@@ -266,7 +266,7 @@ func (d *doneRun) reviewCarry(g *mergeGate, proj, task, rtask, main, head, base,
 		return true
 	}
 	g.noAccept = true
-	g.deny = "NOT MERGEABLE: review approved at " + reviewShort(from) + ", an ancestor of the head " + reviewShort(head) + ": the delta has " + strconv.Itoa(code) + " code-only line(s) that no reviewer read"
+	g.deny = "NOT MERGEABLE: review approved at " + reviewShort(from) + "; the head " + reviewShort(head) + " has moved on from it by " + strconv.Itoa(code) + " code-only line(s) that no reviewer read"
 	g.why = []string{"the approval covers " + reviewShort(from) + " only (owed: " + measured + ")"}
 	g.how = []string{a.reviewDeltaCommand(proj, task, rtask, from, head, code)}
 	return false

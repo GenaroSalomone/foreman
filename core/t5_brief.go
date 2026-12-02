@@ -470,7 +470,7 @@ func (d *dsp) briefIsConsultant() bool { return d.vdBriefKind() == "design" && d
 
 // briefRequires says whether the brief's `requires:` names the capability (the spelling checkCapabilities reads).
 func (d *dsp) briefRequires(want string) bool {
-	for _, c := range strings.Split(briefFmValue("requires", d.brief), ",") {
+	for _, c := range strings.Split(brUnlist(briefFmValue("requires", d.brief)), ",") {
 		if strings.ReplaceAll(c, " ", "") == want {
 			return true
 		}
@@ -776,7 +776,7 @@ func (d *dsp) checkAfter(val string) {
 	if len(names) == 0 {
 		d.die("the brief's after: names no task (after: " + val + "). NOTHING was built. List the tasks of this lane it waits for: after: [<task>, …].")
 	}
-	main, base, prefix := d.c.checkout(d.proj), d.taskBase(), d.laneBaseRefPrefix()
+	main, base, baseRef := d.c.checkout(d.proj), d.taskBase(), d.baseRef()
 	ldir := d.env("HW_LEDGER_DIR")
 	if ldir == "" {
 		ldir = nextOr(d.c.work, d.c.home+"/work") + "/.hw-ledger"
@@ -806,7 +806,7 @@ func (d *dsp) checkAfter(val string) {
 		if _, rc := gitRC(main, "rev-parse", "--verify", "-q", "refs/heads/"+br); rc != 0 { // branch removed: only a merged one is
 			continue
 		}
-		if _, rc := gitRC(main, "merge-base", "--is-ancestor", br, prefix+base); rc == 0 {
+		if _, rc := gitRC(main, "merge-base", "--is-ancestor", br, baseRef); rc == 0 {
 			continue
 		}
 		if _, rc := gitRC(main, "merge-base", "--is-ancestor", br, base); rc == 0 {
@@ -1212,6 +1212,9 @@ var simplestRe = regexp.MustCompile(`^(as ordered$|[^\s—-].*\brejected:\s+[^()
 // simplestPlaceholder is a `<…>` left in a `simplest:` value: the template line copied and never filled in.
 var simplestPlaceholder = regexp.MustCompile(`<[^<>]+>`)
 
+// simplestBacktick is a code span: a `<project>/<task>` there names a thing, it is not the template left unfilled.
+var simplestBacktick = regexp.MustCompile("`[^`]*`")
+
 // checkRequested is _check_requested.
 func (d *dsp) checkRequested() {
 	mode := d.brLaneGet(d.proj, "requested_by")
@@ -1248,7 +1251,7 @@ func (d *dsp) checkRequested() {
 		switch {
 		case !simplestRe.MatchString(simplest):
 			d.die("a `kind: build` brief says what simpler option it rejected, and this one does not (simplest: " + orDefaultStr(simplest, "absent") + "). NOTHING was built. Write one of: `simplest: as ordered` (the request itself names the solution), or `simplest: <the change> — rejected: <a simpler alternative> (<why>)`, a further `, <alternative> (<why>)` for each more. A request that names a problem is decided on this line, not on the first idea (brain/CLAUDE.md, \"Decide, then act\"). A fix round (round_of:, or base: task/<parent>) carries its parent's.")
-		case simplestPlaceholder.MatchString(simplest):
+		case simplestPlaceholder.MatchString(simplestBacktick.ReplaceAllString(simplest, "")):
 			d.die("the brief's simplest: still holds a <…> placeholder (simplest: " + simplest + "), as if copied from docs/BRIEF-TEMPLATE.md. NOTHING was built. Fill it in: the change, the simpler option it rejected and why, or `as ordered` when the request names the solution.")
 		}
 	}

@@ -25,7 +25,7 @@ COMMANDS
     hw train add|push <lane> [<task>]  merge reported tasks into train-<lane>, run the
                                        suite and move the base; a lane whose repo is brain
 
-HELP TOPICS                            hw help <topic>
+HELP TOPICS                            hw help <topic>; `hw help all` prints every one
     dispatch     the launch form per lane, placement and isolation
     flags        every launch flag
     commands     the other commands: reports, next, preview, ruling, ...
@@ -34,7 +34,7 @@ HELP TOPICS                            hw help <topic>
     advanced     what only some brains use: accounts, model floors, secrets, suites
     lanes        the fields of a lane in projects.json, and `brief_note`
     internal     what hooks and tools call, not you: cockpit-state, output, stage, wait
-    all          every topic, in one page
+    epic         work for more than one executor: phases, parallel, review, merge
 
     -h, --help      this page            -V, --version   print the version
     NO_COLOR=1 turns colour off; it is off too when the output is not a terminal.
