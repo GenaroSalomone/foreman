@@ -13,6 +13,7 @@ package main
 import (
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -24,7 +25,11 @@ func (d *doneRun) ledgerOwed(proj, task, rundir string) {
 		return
 	}
 	a, marker, rc := d.app, doneTaskDir(rundir)+"/ledger-owed", rundir+"/receipt.jsonl"
-	if isFile(marker) || isRetroBatch(task) || briefFmValue("asked", a.reviewBuildBrief(proj, task)) != "investigate" { // a batch writes its own Owed line (retroBatchClose)
+	asked := briefFmValue("asked", a.reviewBuildBrief(proj, task))
+	if asked == "build" { // the build is closed: the Owed lines of its reviews (and its fix rounds') were acted on
+		d.ledgerCall(proj, append([]string{"acted"}, reviewNamePrefixes(task)...)...) // bin/ledger names the lines it drops
+	}
+	if isFile(marker) || isRetroBatch(task) || asked != "investigate" { // a batch writes its own Owed line (retroBatchClose)
 		return
 	}
 	if st, _ := doneReceiptLast(rc, "report_status"); st != "done" {
@@ -50,6 +55,26 @@ func (d *doneRun) ledgerOwed(proj, task, rundir string) {
 	a.info("ledger: owed — " + item)
 }
 
+// reviewNamePrefixes are the names, minus the SHA, that the reviews of a build and of its fix rounds (-fix1 … -fix9) get: reviewTaskName cuts
+// a long task name, so the review of `ledger-act-on-closes` is `ledger-act-on-clo-review-<sha>`. A cut name can also be another task's stem.
+func reviewNamePrefixes(task string) []string {
+	const sha = "0000000"
+	seen, out := map[string]bool{}, []string{}
+	for i := 0; i <= 9; i++ {
+		t := task
+		if i > 0 {
+			t += "-fix" + strconv.Itoa(i)
+		}
+		for _, n := range []string{reviewTaskName(t, sha), reviewAtTaskName(t, sha)} {
+			if p := strings.TrimSuffix(n, sha); !seen[p] {
+				seen[p] = true
+				out = append(out, p)
+			}
+		}
+	}
+	return out
+}
+
 // ledgerReported marks the lane ledger's `<task> running in <pane>` line (written by the dispatch) with what `hw done` closes: the
 // report the receipt holds (` — done <date>`, ` — blocked`), or ` — closed <date>` when the run never reported (a killed or crashed
 // executor), so the hook stops telling the brainer about a pane that is gone. bin/ledger marks nothing for a task it has no line for.
@@ -71,8 +96,8 @@ func (d *doneRun) ledgerCall(proj string, args ...string) bool {
 		d.app.warn("could not write the " + proj + " ledger (" + strings.TrimSpace(out) + "): `bin/ledger --lane " + proj + " " + strings.Join(args, " ") + "`")
 		return false
 	}
-	for _, l := range strings.Split(out, "\n") { // a write retires old facts for good: the one who triggered it is told, not only the brainer's own add
-		if strings.HasPrefix(l, "ledger: retired ") {
+	for _, l := range strings.Split(out, "\n") { // a write retires old facts for good (or `acted` drops lines): the one who triggered it is told, not only the brainer's own add
+		if strings.HasPrefix(l, "ledger: retired ") || strings.HasPrefix(l, "ledger: acted: ") {
 			d.app.info(l)
 		}
 	}

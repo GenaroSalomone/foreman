@@ -4,12 +4,12 @@ import { exec, focused, hc, home, layout, openOverlay, props, readTextFile, run,
 import * as fs from "fs/promises";
 import {
   attentionParts, brainerLane, classify, cut, dur, metaText, noProgressAfterMs, parseState, progressText,
-  ctxLevel, filterId, FILTERS, READ_SAYS, folderError, keeps, leftOf, modelOf, modelsByPane, onlyLeft, queueFold, queueTitle, summaryText, scrub, statusText, subagentLine, subagentsSummary, terminalFor, waitingQueue, waitWord,
+  ctxLevel, filterId, FILTERS, READ_SAYS, folderError, keeps, leftOf, modelOf, modelsByPane, onlyLeft, queueFold, queueTitle, summaryText, scrub, statusText, subagentLine, subagentsSummary, terminalFor, waitingQueue, waitsOnPerson, waitWord,
 } from "./state.js";
 import { activeChild, LOOK_LAYOUTS, shownLook, SWITCH_ROW2, switchOf } from "./switcher.js";
 import { ageText, lineOf, parseUsage, sortAccounts } from "./usage.js";
 import { alarm, button, kindOf, colorOf, lookOf, mark, RADIUS, SPACE, TEXT } from "./tokens.js";
-import { binDirOf, closeQuestion, dispatch, forgettable, offers, parseVerbs, queueOffers, snapshot, ttyArgv } from "./actions.js";
+import { binDirOf, cardOffers, closeQuestion, dispatch, forgettable, queueOffers, snapshot, ttyArgv, verbsStatus } from "./actions.js";
 import { restoreOnStart } from "./restore.js";
 
 // The foreman cockpit as the herdr app draws it. The data is the file
@@ -29,8 +29,9 @@ import { restoreOnStart } from "./restore.js";
 //
 // The queue's rows carry the buttons (actions.js): Reply, Rule and Done, each running the argv cockpit/verbs.txt gives
 // (`props.verbs`, the file's path). The app's exec has no stdin, so the typed text is the one last argv word.
-// Give and Look (a secret asked, a value left for the person) are `tty=yes` verbs: the argv runs in ONE terminal that a modal
-// dialog hosts and that closes with it (`sheet`), so a value is typed or read in the pty and never reaches this mod, `exec` or an argv.
+// Give and Look (a secret asked or given unasked, a value left for the person) are `tty=yes` verbs: the argv runs in ONE terminal
+// that a modal dialog hosts and that closes with it (`sheet`), so a value is typed or read in the pty and never reaches this mod,
+// `exec` or an argv. Look's `c` copies it (hw clears the clipboard after 30 s).
 
 // The four attention states that need the brainer: their status text in its color, bold.
 const LOUD = new Set(["challenge", "ask", "blocked", "report"]);
@@ -143,9 +144,9 @@ export default class Cockpit extends View {
     const given = props()?.verbs;
     if (typeof given !== "string" || !given) { this.verbs = null; this.verbsProblem = null; return; }
     const path = given.startsWith("~/") ? `${home()}/${given.slice(2)}` : given;
-    const table = parseVerbs(await readTextFile(path).catch(() => null));
+    const { table, problem } = verbsStatus(path, await readTextFile(path).catch(() => null));
     this.verbs = table;
-    this.verbsProblem = table === null ? `buttons off: ${path} is missing or is not cockpit/verbs.txt` : null;
+    this.verbsProblem = problem;
     this.bin = binDirOf(path); // where hw and channel-send are: exec's PATH (the login shell's) does not carry the brain's bin/
   }
 
@@ -328,7 +329,8 @@ export default class Cockpit extends View {
     const urgent = URGENT.find((k) => kinds.has(k)) ?? "idle";
     const key = g.state.invoker_pane;
     const shut = this.folded.has(key);
-    const rows = shut && look.id === "g" ? [] : kept.map((r) => this.card(r, now, t, dim, thresholdMs, look));
+    // a row out of the queue carries its own terminal verbs (Give a value) under its card; a queue entry carries them there
+    const rows = shut && look.id === "g" ? [] : kept.flatMap((r) => [this.card(r, now, t, dim, thresholdMs, look), ...(waitsOnPerson(r) ? [] : this.actionBlock(r, t, look))]);
     const head = look.id === "d"
       ? h_flex().h(34).mt(6).px(14).gap(8).bg(t.surface).border_t(1).border_b(1).border_color(t.border).text_size(12.5)
         .child(mark(look, dim ? "idle" : urgent, t, 12))
@@ -463,7 +465,9 @@ export default class Cockpit extends View {
         if (typeof id !== "string") return say(`hc run exited ${started.code}: ${lastOf(started.stderr || started.stdout, 300)}`, cx2);
         openOverlay({ kind: "dialog", modal: true, width: 0.6, height: 0.5, layout: { type: "block", content: { terminal: id } } });
         let w;
-        do w = JSON.parse((await hc(["wait", id, "--json", "--timeout", "120"])).stdout); while (w.reason === "timeout"); // anything else ends the wait: no spin
+        // 20 s per wait: the app stops an `herdr.hc` call at 30 s (measured 2026-12-03: a Give typed after 30 s said «hc took longer
+        // than 30 s and was stopped» though the value was stored), and a person may keep the dialog open longer than that
+        do w = JSON.parse((await hc(["wait", id, "--json", "--timeout", "20"])).stdout); while (w.reason === "timeout"); // anything else ends the wait: no spin
         if (w.ended && w.exit_code !== 0) say(`${o.verb} exited ${w.exit_code}`, cx2);
       } catch (e) {
         say(`${o.verb}: ${lastOf(e, 300)}`, cx2);
@@ -507,11 +511,14 @@ export default class Cockpit extends View {
   }
 
   // Under a queue entry: its buttons, the field or the question they open, and the outcome of the last press.
+  // Under a row out of the queue (its card), the same block carries its terminal verbs (Give a value), in the card's colors: C
+  // paints only the queue in the signal color.
   actionBlock(r, t, look) {
+    const queued = waitsOnPerson(r);
+    const offered = queued ? queueOffers(r, this.verbs) : cardOffers(r, this.verbs);
     const a = this.acts[r.id];
-    const offered = queueOffers(r, this.verbs);
     if (offered.length === 0 && a === undefined) return [];
-    const c = look.id === "c";
+    const c = look.id === "c" && queued;
     const inv = this.invOf.get(r) ?? null; // read at draw time: the click's row object may be replaced by the next state read
     const lines = [];
     const mode = a?.mode ?? "idle";
@@ -519,9 +526,10 @@ export default class Cockpit extends View {
     // C draws the queue on the signal color: the token's muted text would sit unread on it, so the label takes the block's own.
     const btn = (id, label, active, on) => button(id, label, t, active, look).when(c, (e) => e.text_color(t.background).font_bold()).on_click(on);
     if (mode === "idle") {
-      const plain = offered.filter((o) => !o.tty);
-      for (const o of offered.filter((x) => x.tty)) lines.push(this.valueRow(r, o, row, btn, t, c, inv));
-      if (plain.length > 0) lines.push(row(...plain.map((o) => btn(`act-${r.id}-${o.id}`, o.label, false, (_e, cx) => this.begin(r, o, inv, cx)))));
+      const named = (o) => o.tty && o.params.name !== undefined; // Give a value names nothing yet: a plain button that opens its sheet
+      for (const o of offered.filter(named)) lines.push(this.valueRow(r, o, row, btn, t, c, inv));
+      const buttons = offered.filter((o) => !named(o));
+      if (buttons.length > 0) lines.push(row(...buttons.map((o) => btn(`act-${r.id}-${o.id}`, o.label, false, (_e, cx) => (o.tty ? this.sheet(r, o, inv, cx) : this.begin(r, o, inv, cx))))));
     }
     const o = offered.find((x) => x.id === a?.verb);
     if (mode === "compose" && o !== undefined) {

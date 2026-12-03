@@ -46,7 +46,7 @@ WHAT IT DOES NOT DECIDE: which buttons are valid. That is `bin/hw-actions`, the 
 exactly where the verb would refuse and says the verb's own words.
 
 THE CONTEXT OF A CLAUDE CARD is the pane's own statusline (`Ctx: <tokens> | Ctx Used: <pct>%`), read with
-`herdr agent read <pane> --source visible` (the source `hw status` uses): the tokens and the percent of the window
+`herdr agent read <pane> --source visible` (an app terminal: `hc read <terminal> --lines 40`; the sources `hw status` uses): the tokens and the percent of the window
 Claude Code really has. It is read at most every 10 s per pane (the cache file below), the panes due side by side,
 one bounded wait for all (2 s, up to 32 reads at once). `herdr pane list` stays the only RPC of a beat that has nothing due. The fallbacks
 are the turn-end token and the live transcript: they know the tokens and NOT the window, so the percent is null
@@ -282,8 +282,7 @@ def hc_gone(addr):
 def hc_panes():
     """(answered, panes). The executors that run as herdr-core terminals (labelled hw_task), in the shape of a
     `herdr pane list` entry: the address is the pane_id, the labels are the tokens (hw_turn_state is also
-    turn_state). `hc ls` carries no labels, so each terminal costs one `hc get`. shortcut: no statusline read
-    for them (that is `herdr agent read`), their ctx falls back to the transcript; upgrade to `hc read`."""
+    turn_state). `hc ls` carries no labels, so each terminal costs one `hc get`; their statusline is read with `hc read`."""
     ls = hc_run(["ls"])
     if not isinstance(ls, dict) or not isinstance(ls.get("terminals"), list):
         return False, []
@@ -398,11 +397,15 @@ def statusline_parse(text):
 
 
 def statusline_read(pane_id, timeout):
-    """One bounded `herdr agent read <pane> --source visible`: the parsed statusline, None when the pane has none,
+    """One bounded `herdr agent read <pane> --source visible` (an app terminal, an address with no colon:
+    `hc read <terminal> --lines 40`, as `hw status` reads it): the parsed statusline, None when the pane has none,
     cannot be read or does not answer in time. The child gets its own process group so a hang is killed whole."""
-    cmd = os.environ.get("HW_COCKPIT_HERDR", "herdr")
+    if ":" in pane_id:
+        argv = [os.environ.get("HW_COCKPIT_HERDR", "herdr"), "agent", "read", pane_id, "--source", "visible"]
+    else:
+        argv = [os.environ.get("HW_COCKPIT_HC", "hc"), "read", pane_id, "--lines", "40"]
     try:
-        p = subprocess.Popen([cmd, "agent", "read", pane_id, "--source", "visible"], stdout=subprocess.PIPE,
+        p = subprocess.Popen(argv, stdout=subprocess.PIPE,
                              stderr=subprocess.DEVNULL, text=True, errors="replace", start_new_session=True)
     except OSError:
         return None
@@ -827,16 +830,16 @@ def secret_of(project, task, hold_path):
 
 
 def left_of(project, task):
-    """What an agent left for the person and nobody has looked at yet, `[{"name","what","at"}]` from the task's channel
-    index (names and reasons, never a value); [] when none."""
+    """What an agent left for the person, `[{"name","what","at","seen"}]` from the task's channel index (names and reasons,
+    never a value); [] when none. A looked-at value (`seen`) stays: it is offered until `hw done` deletes it with the index."""
     base = os.environ.get("HW_SECRET_DIR") or os.path.join(os.path.expanduser("~"), ".cache", "hw")
     try:
         with open(os.path.join(base, "chan", project, task + ".json"), encoding="utf-8") as fh:
             entries = json.load(fh)
         out = []
         for e in entries:
-            if e.get("dir") == "to-person" and e.get("state") == "left" and isinstance(e.get("name"), str):
-                out.append({"name": e["name"], "what": e.get("why") or "", "at": e.get("at") or ""})  # MUTATION-ANCHOR: 797-M35
+            if e.get("dir") == "to-person" and e.get("state") in ("left", "seen") and isinstance(e.get("name"), str):
+                out.append({"name": e["name"], "what": e.get("why") or "", "at": e.get("at") or "", "seen": e.get("state") == "seen"})  # MUTATION-ANCHOR: 797-M35
         return out
     except (OSError, ValueError, TypeError, AttributeError):
         return []
@@ -1266,7 +1269,7 @@ def build_state(invoker, seq, interval_s, rev, now=None, lane=None):
         seen = {}
         now = now_ms()
         # only this brainer's claude executors: another lane's panes are not read (and not cached) by this writer
-        claude_panes = [p for p in panes if p.get("agent") == "claude"]
+        claude_panes = [p for p in panes if p.get("agent") in ("claude", "hc")]
         sl = statuslines([p.get("pane_id") for p in claude_panes if is_claude_executor(p, invoker, mods)], now)  # MUTATION-ANCHOR: 922-M06
         slots, listed = slot_owners(work_root()), []
 

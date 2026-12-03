@@ -188,14 +188,15 @@
         },
         "left": {
           "type": "array",
-          "description": "The values an agent left for the person with `hw secret leave` that nobody has looked at yet (`hw secret look` marks one seen), from the task's channel index: the NAME, what it is and when. Never a value. Optional, added without a change of `schema`: a v1 reader ignores it.",
+          "description": "The values an agent left for the person with `hw secret leave`, looked at or not (`seen`): offered until `hw done` deletes them, from the task's channel index: the NAME, what it is and when. Never a value. Optional, added without a change of `schema`: a v1 reader ignores it.",
           "items": {
             "type": "object", "additionalProperties": false,
             "required": ["name", "what", "at"],
             "properties": {
               "name": { "type": "string" },
               "what": { "type": "string" },
-              "at": { "type": "string" }
+              "at": { "type": "string" },
+              "seen": { "type": "boolean", "description": "Looked at already (`hw secret look`): still offered until `hw done`. Absent from an older writer: unseen." }
             }
           }
         },

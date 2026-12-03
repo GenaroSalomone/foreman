@@ -38,6 +38,19 @@ type doneRun struct {
 	archiveDir string // REAP_ARCHIVE_DIR
 }
 
+// newDoneRun is the state `hw done` starts from; `hw train push` builds one to ask what is still open.
+func (a *app) newDoneRun() *doneRun {
+	d := &doneRun{app: a, x: doneLoadExtras(a.c.t.file), binDir: a.getenv("HW_CORE_BIN_DIR"), root: a.getenv("HW_CORE_ROOT")}
+	if d.binDir == "" {
+		d.binDir = a.c.brain + "/bin"
+	}
+	if d.root == "" {
+		d.root = a.c.brain
+	}
+	d.wtEngine = newWtEngine(a, false)
+	return d
+}
+
 func (a *app) cmdDone() int {
 	// bin/hw, before any verb: -h/--help anywhere is the short page; fewer than two words is a usage error
 	for _, x := range a.args {
@@ -50,14 +63,7 @@ func (a *app) cmdDone() int {
 		fmt.Fprint(a.err, helpText("short-1"))
 		return 64
 	}
-	d := &doneRun{app: a, x: doneLoadExtras(a.c.t.file), binDir: a.getenv("HW_CORE_BIN_DIR"), root: a.getenv("HW_CORE_ROOT")}
-	if d.binDir == "" {
-		d.binDir = a.c.brain + "/bin"
-	}
-	if d.root == "" {
-		d.root = a.c.brain
-	}
-	d.wtEngine = newWtEngine(a, false)
+	d := a.newDoneRun()
 	args := a.args
 	if len(args) < 2 { // # MUTATION-ANCHOR: 861-G01
 		a.die("usage: hw done <lane> <task> [--drop-db] [--force] [--accept-review <why>] [--keep-preview [<duration>] --why <reason>]")

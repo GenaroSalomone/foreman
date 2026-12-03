@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="foreman-source" content="docs/REFERENCE.md sha256:6355063c63c2bed2c96f7ceefa3eb8f4cbc7f38a79e9b8c2f56fffb465888762">
+<meta name="foreman-source" content="docs/REFERENCE.md sha256:c70e17da37a5850c98824fcba17ae83166281fed9c682b7aad82607d1cdcccda">
 <title>foreman reference — foreman</title>
 <link rel="canonical" href="https://foremanhq.genarosalomone.workers.dev/docs/reference.html">
 <link rel="icon" href="../favicon.svg" type="image/svg+xml">
@@ -604,6 +604,7 @@ EXIT CODES, because callers branch on them:
     ledger [--lane L] show
     ledger [--lane L] running &lt;task&gt; &lt;pane&gt;           (written by `hw &lt;lane&gt; &lt;task&gt;`, not by hand)
     ledger [--lane L] report &lt;task&gt; done|blocked|closed   (written by done-invoker and `hw done`, not by hand)
+    ledger [--lane L] acted &lt;prefix&gt;...                  (written by `hw done` of a build, not by hand)
     ledger hook                      SessionStart hook: prints the ledger, for a brainer only
 
 Exit codes: 0 done, 1 refused (cap, bad number), 64 usage.</code></pre>

@@ -710,6 +710,7 @@ func (r *trainRun) cmdPush() {
 	if !r.has(h, c) {
 		r.refuse("MAIN MOVED: %s is at %s, not in the verified %s — run hw train push %s again", r.base, r.short(h), r.short(c), r.proj)
 	}
+	merged := r.trainTasks() // read before the advance: once main holds the train, base..train is empty
 	r.advance(h, c, tool)
 	hooks := r.co + "/setup/install/install-hooks.sh"
 	if st, err := os.Stat(hooks); err == nil && st.Mode().IsRegular() {
@@ -720,6 +721,65 @@ func (r *trainRun) cmdPush() {
 	r.say("%s advanced %s -> %s. Not pushed; to publish:", r.base, r.short(h), r.short(c))
 	for _, rem := range strings.Fields(r.gv("remote")) {
 		r.printf("    git -C %s push %s %s\n", r.co, rem, r.base)
+	}
+	r.release() // the landing is done; the closes below take their time and need no lock
+	r.closeMerged(merged)
+}
+
+// closeMerged is what `hw done` does for every task the landed train merged and for each of its reviews still open: the pane
+// of a build dispatched --keep-pane outlives its merge otherwise. It reuses `hw done` itself; a close that fails is a warning
+// naming the command to run, never a failed train (main has already moved).
+func (r *trainRun) closeMerged(merged [][2]string) {
+	pre := strings.TrimSuffix(r.c.t.get(r.proj, "branch"), "{task}")
+	if pre == "" {
+		return
+	}
+	d := r.newDoneRun()
+	for _, m := range merged {
+		task, ok := strings.CutPrefix(m[1], pre)
+		if !ok { // "main into train-<lane>" is the base being taken in, not a task
+			continue
+		}
+		r.closeOpen(d, task)
+		for _, rv := range r.reviewsOf(task) {
+			r.closeOpen(d, rv)
+		}
+	}
+}
+
+var trainReviewSHA = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
+
+// reviewsOf are the review runs of a build and of its fix rounds that have a run record in the lane's work root (reviewNamePrefixes).
+func (r *trainRun) reviewsOf(task string) []string {
+	var out []string
+	for _, p := range reviewNamePrefixes(task) {
+		for _, w := range reapApplyGlob(r.c.lanePath(r.proj, "worktree", p+"*")) {
+			name := w[strings.LastIndexByte(w, '/')+1:]
+			if trainReviewSHA.MatchString(strings.TrimPrefix(name, p)) && isDir(w+"/.hw") {
+				out = append(out, name)
+			}
+		}
+	}
+	return out
+}
+
+// closeOpen runs `hw done <lane> <task>` unless that run is already closed, and prints one line for it.
+func (r *trainRun) closeOpen(d *doneRun, task string) {
+	wt := r.c.lanePath(r.proj, "worktree", task)
+	if d.alreadyClosed(d.newestRundir(r.proj, task), wt) {
+		return
+	}
+	cmd := exec.Command(d.binDir+"/hw", "done", r.proj, task)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		r.say("WARNING: could not close %s:%s (%v) — run: hw done %s %s", r.proj, task, err, r.proj, task)
+		return
+	}
+	r.say("closed %s:%s (hw done)", r.proj, task)
+	for _, l := range strings.Split(string(out), "\n") {
+		if strings.Contains(l, "ledger: acted: ") {
+			r.printf("%s\n", l)
+		}
 	}
 }
 

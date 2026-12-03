@@ -5,7 +5,7 @@
 // it in this file. A verb the file does not list is not callable. The app's exec runs no shell and has no stdin,
 // so the text a person types is ONE argv word that replaces the template's last, lone `-` (the contract's header
 // comment says so); a word that would be read as a flag is refused, never rewritten.
-import { leftOf, onlyLeft, scrub } from "./state.js";
+import { leftOf, onlyLeft, scrub, waitsOnPerson } from "./state.js";
 import { thrown } from "./thrown.js";
 
 // A command that finishes within this is a verb; `hw done` verifies and merges nothing, but channel-send may wait
@@ -35,6 +35,16 @@ export function parseVerbs(text) {
   return Object.keys(table).length === 0 ? null : table;
 }
 
+// The table and, when there is none, WHY: a file the app could not read (`text` null) is not a file that read as no table.
+// The second says the running mod is older than the file's format when it is the mod that is stale, so it names the reload.
+export function verbsStatus(path, text) {
+  if (typeof text !== "string") return { table: null, problem: `buttons off: the app could not read ${path} (missing, or outside the folders a mod may read)` };
+  const table = parseVerbs(text);
+  return table === null
+    ? { table, problem: `buttons off: ${path} was read but is not a verb table this mod accepts (a malformed line, or a mod loaded before the file's format changed: reload the app)` }
+    : { table, problem: null };
+}
+
 // What a row offers: [{ id, label, verb, params, text, confirm }], only verbs the table lists. A reply needs the hold
 // file hw wrote for that ask (`ask.pending_reply`, null when none is valid); `ruling` only where hw says it would queue.
 export function offers(row, table) {
@@ -53,9 +63,15 @@ export function offers(row, table) {
   if (row.attention === "report" && row.actions?.done === true) add("Done", "done", { project: row.project, task: row.task });
   // A value is given or looked at in a terminal, by name: the name is all the row carries.
   if (row.attention === "ask" && ask?.kind === "secret" && ask.secret) add("Give", "secret-give", { project: row.project, task: row.task, name: ask.secret.name, why: ask.secret.why ?? "", multiline: ask.secret.read === true });
-  for (const e of leftOf(row)) add("Look", "secret-look", { project: row.project, task: row.task, name: e.name });
+  for (const e of leftOf(row)) add("Look", "secret-look", { project: row.project, task: row.task, name: e.name }); // `c` in its terminal copies
+  // A value the person gives unasked, named in the terminal: any row the executor still answers for.
+  if (row.attention === "working" || row.attention === "report") add("Give a value", "secret-give-any", { project: row.project, task: row.task });
   return out;
 }
+
+// What a row's card offers under it when the row is not in the queue (the queue entry carries its buttons): its terminal verbs.
+export const cardOffers = (row, table) => (waitsOnPerson(row) ? [] : offers(row, table).filter((o) => o.tty));
+
 
 // What a queue entry offers: a row that is in the queue only for a value left for the person (it is still working) offers Look,
 // not the Rule a working executor also gets: the queue lists what waits on the person.
@@ -94,7 +110,7 @@ export function ttyArgv(table, verb, params, bin = null) {
 
 // What Done asks: the close, and any value left for the person that nobody has looked at (it goes with the task).
 export function closeQuestion(row) {
-  const left = leftOf(row);
+  const left = leftOf(row).filter((e) => e.seen !== true);
   return `Close ${row.project}/${row.task}?${left.length === 0 ? "" : ` ${left.length} left for you, unseen: ${left.map((e) => scrub(e.name)).join(", ")}`}`;
 }
 

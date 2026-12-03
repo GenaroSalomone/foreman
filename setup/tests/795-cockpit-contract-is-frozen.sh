@@ -16,7 +16,7 @@
 #     (generated_at against now_ms, per x-state-classes) and the number of rows
 #     it draws, and every class has an example;
 #   · verbs.txt is exactly done, ruling, reply, challenge-reply, receipt,
-#     preflight, secret-give, secret-look, each line four columns (the two secret verbs a fifth,
+#     preflight, secret-give, secret-look, secret-give-any, each line four columns (the three secret verbs a fifth,
 #     `tty=yes`), its argv starting `hw <verb>` (the two reply verbs start `channel-send`, with the
 #     pane's own hold file; the secret verbs start `hw secret`), with the confirm and stdin
 #     attributes the contract states;
@@ -167,7 +167,8 @@ for l in open(os.path.join(C, "verbs.txt")):
     cols = [x.strip() for x in l.split(" | ")]
     if len(cols) not in (4, 5) or (len(cols) == 5 and cols[4] != "tty=yes"): bad("verbs.txt: a line without four columns (or a fifth that is not tty=yes): " + l.strip())
     verbs.append(cols)
-if [v[0] for v in verbs] != ["done", "ruling", "reply", "challenge-reply", "receipt", "preflight", "secret-give", "secret-look"]: bad("verbs.txt is not exactly done, ruling, reply, challenge-reply, receipt, preflight, secret-give, secret-look")
+ORDER = ["done", "ruling", "reply", "challenge-reply", "receipt", "preflight", "secret-give", "secret-look", "secret-give-any"]
+if [v[0] for v in verbs] != ORDER: bad("verbs.txt is not exactly " + ", ".join(ORDER))
 WANT = {"done": ("hw done <project> <task>", "confirm=yes", "stdin=no"),
         "ruling": ("hw ruling <pane> -", "confirm=no", "stdin=text"),
         "reply": ("channel-send --report --reply-hold <pending_reply> <route> <pane> - -", "confirm=no", "stdin=text"),
@@ -175,8 +176,9 @@ WANT = {"done": ("hw done <project> <task>", "confirm=yes", "stdin=no"),
         "receipt": ("hw receipt <project> <task>", "confirm=no", "stdin=no"),
         "preflight": ("hw preflight --json -- <argv...>", "confirm=no", "stdin=no"),
         "secret-give": ("hw secret give <project>/<task> <name> [--multiline]", "confirm=no", "stdin=no"),
-        "secret-look": ("hw secret look <project>/<task> <name>", "confirm=no", "stdin=no")}
-TTY = {"secret-give", "secret-look"}  # the verbs that run in a terminal, never through exec: the fifth column is theirs
+        "secret-look": ("hw secret look <project>/<task> <name>", "confirm=no", "stdin=no"),
+        "secret-give-any": ("hw secret give <project>/<task>", "confirm=no", "stdin=no")}
+TTY = {"secret-give", "secret-look", "secret-give-any"}  # the verbs that run in a terminal, never through exec: the fifth column is theirs
 for v in verbs:
     if (len(v) == 5) != (v[0] in TTY): bad("verbs.txt: %s must%s carry tty=yes" % (v[0], "" if v[0] in TTY else " not"))
     if tuple(v[1:4]) != WANT[v[0]]: bad("verbs.txt: %s is %r, the contract says %r" % (v[0], v[1:], WANT[v[0]]))

@@ -6,6 +6,7 @@
     ledger [--lane L] show
     ledger [--lane L] running <task> <pane>           (written by `hw <lane> <task>`, not by hand)
     ledger [--lane L] report <task> done|blocked|closed   (written by done-invoker and `hw done`, not by hand)
+    ledger [--lane L] acted <prefix>...                  (written by `hw done` of a build, not by hand)
     ledger hook                      SessionStart hook: prints the ledger, for a brainer only
 
 WHY A FILE. A brainer's orders in force, items it owes and facts it was handed lived only in a transcript that is
@@ -32,6 +33,10 @@ never adds a second); `report <task> done|blocked|closed` marks it when the repo
 makes or replaces one. A write that would pass the cap first drops auto entries, finished ones first (done, closed, blocked, then
 running), oldest first: an order, a fact under 7 days old and an item a person added are never dropped. Only the `(auto since …)` mark makes
 an entry auto: a hand-written `x running in y` (it ends `(since …)`) is an item a person added, whatever it reads like.
+
+`acted <prefix>...` removes the Owed lines `act on <lane>:<prefix>… ` (what `hw done` of a review leaves for its brainer; `hw done` of a
+build passes the review names it would get, truncation included: the rule lives in core/t6_review.go) and prints each: the build they
+review is closed, so they were acted on. Nothing else is touched.
 
 THE HOOK prints for a brainer — neither HW_TASK nor HW_RUN set (core/stop_hook.go asks the same) — and never fails: a hook that crashed would cost the
 session. It does not look at ENGRAM_PROJECT: a lane's brainer carries its lane's label, not `brain`, and the
@@ -327,6 +332,18 @@ def main(argv):
                 owed[i] = owed[i].split(" — ")[0] + mark
                 write(path, lane, sections, now)
                 print("ledger: %s %s" % (rest[0], rest[1]))
+    elif cmd == "acted" and rest and not any(re.search(r"\s", r) for r in rest):
+        pre = re.compile(r"^- act on %s:(?:%s)\S* " % (re.escape(lane), "|".join(re.escape(r) for r in rest)))
+        with locked(path):
+            sections = load(path)
+            gone = [l for l in sections["owed"] if pre.match(l)]
+            if gone:
+                sections["owed"] = [l for l in sections["owed"] if l not in gone]
+                write(path, lane, sections, now)
+        for l in gone:
+            print("ledger: acted: " + l[2:])
+        if not gone:
+            print("ledger: nothing acted for " + " ".join(rest))
     elif cmd == "done" and len(rest) == 1 and rest[0].isdigit():
         with locked(path):
             sections = load(path)

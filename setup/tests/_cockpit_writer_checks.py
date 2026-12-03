@@ -196,9 +196,9 @@ def secret_ask():
 
 
 def left_for_person():
-    """An agent's `hw secret leave` is in the task's channel index as dir to-person, state left. The row lists those, and only
-    those (a looked-at one, `seen`, and a value given to the agent are not), as {name, what, at}: never a value. A task with
-    none has `left: []`."""
+    """An agent's `hw secret leave` is in the task's channel index as dir to-person, state left, then seen once looked at. The
+    row lists both (a looked-at value stays offered until `hw done`; OLD: `seen` dropped it, and the cockpit's Look with it),
+    not a value given to the agent, as {name, what, at, seen}: never a value. A task with none has `left: []`."""
     tmp = tmpdir()
     w = cw.World(tmp)
     w.executor(task="has-left", status="idle")
@@ -214,7 +214,8 @@ def left_for_person():
     errs = cw.validate_state(s)
     assert not errs, "does not validate: " + "; ".join(errs[:3])
     got = row(s, "has-left")["left"]
-    assert got == [{"name": "db-pass", "what": "the db-pass", "at": "2026-12-02T00:00:00Z"}], "left is %r" % got   # 797-M35
+    assert got == [{"name": "db-pass", "what": "the db-pass", "at": "2026-12-02T00:00:00Z", "seen": False},
+                   {"name": "old", "what": "the old", "at": "2026-12-02T00:00:00Z", "seen": True}], "left is %r" % got   # 797-M35
     assert row(s, "nothing")["left"] == [], "a task with nothing left has %r" % row(s, "nothing")["left"]
 
 

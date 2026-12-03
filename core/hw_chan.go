@@ -207,13 +207,13 @@ func (a *app) reapChannel(proj, task string) {
 	}
 }
 
-const hsGiveUsage = "usage: hw secret give <project>/<task> <name> [--why \"<text>\"] [--multiline]   (a person, typed with no echo in a terminal)"
+const hsGiveUsage = "usage: hw secret give <project>/<task> [<name>] [--why \"<text>\"] [--multiline]   (a person, typed with no echo in a terminal; no name: it is asked there first)"
 
 // readTTY reads one line, or up to EOF when multiline, from the controlling terminal with the echo off.
-func readTTY(f *os.File, multiline bool) string {
+func readTTY(f *os.File, multiline, echo bool) string {
 	off := exec.Command("stty", "-echo")
 	off.Stdin = f
-	if off.Run() == nil {
+	if !echo && off.Run() == nil {
 		defer func() {
 			on := exec.Command("stty", "echo")
 			on.Stdin = f
@@ -237,8 +237,9 @@ func readTTY(f *os.File, multiline bool) string {
 	return strings.TrimSuffix(string(b), "\n")
 }
 
-// typed asks for the value: the seam, else /dev/tty with the echo off; ok is false where there is no terminal.
-func (w *hsWorld) typed(prompt string, multi bool) (string, bool) {
+// ask asks the person on the terminal: the seam, else /dev/tty, the echo off for a value and on for a NAME (give with no name:
+// the cockpit's Give a value); ok is false where there is no terminal.
+func (w *hsWorld) ask(prompt string, multi, echo bool) (string, bool) {
 	if w.typeIn != nil {
 		return w.typeIn(prompt, multi)
 	}
@@ -248,7 +249,7 @@ func (w *hsWorld) typed(prompt string, multi bool) (string, bool) {
 	}
 	defer tty.Close()
 	fmt.Fprint(tty, prompt)
-	v := readTTY(tty, multi)
+	v := readTTY(tty, multi, echo)
 	fmt.Fprintln(tty)
 	return v, true
 }
@@ -277,7 +278,7 @@ func (w *hsWorld) cmdGive(args []string) int {
 			w.die(hsGiveUsage)
 		}
 	}
-	if target == "" || name == "" {
+	if target == "" {
 		w.die(hsGiveUsage)
 	}
 	parts := strings.Split(target, "/")
@@ -285,6 +286,13 @@ func (w *hsWorld) cmdGive(args []string) int {
 		w.die("not <project>/<task>: " + target)
 	}
 	proj, task := parts[0], parts[1]
+	if name == "" { // nothing asked for it: the person names the value, then types it
+		typedName, ok := w.ask("name of the value for "+target+" (a-z 0-9 . _ -, shown): ", false, true)
+		if !ok {
+			w.die("no terminal: a value is typed by a person at a terminal, never piped")
+		}
+		name = strings.TrimSpace(typedName)
+	}
 	if !hsChanName.MatchString(name) {
 		w.die("not a name: " + name)
 	}
@@ -296,7 +304,7 @@ func (w *hsWorld) cmdGive(args []string) int {
 	if multi {
 		end = "Ctrl-D"
 	}
-	value, ok := w.typed(fmt.Sprintf("value of %s for %s (hidden; empty declines), then %s: ", name, target, end), multi)
+	value, ok := w.ask(fmt.Sprintf("value of %s for %s (hidden; empty declines), then %s: ", name, target, end), multi, false)
 	if !ok {
 		w.die("no terminal: a value is typed by a person at a terminal, never piped")
 	}

@@ -140,6 +140,7 @@ mt_report_merged() {
   report="$(
     [ -z "$gate_note" ] || printf '%s\n' "$gate_note"
     printf 'merge-task: %s: %s written, %s removed\n' "$done_line" "$(mt_count "$written")" "$(mt_count "$gone_done")"
+    [ -n "$adv_old" ] || printf 'merge-task: %s is merged, not closed: this tool knows no lane, so its panes stay until `hw done <lane> <task>` (hw train push closes them itself)\n' "$branch"
     if [ -n "$written" ]; then printf '%s\n' "$written" | sed 's/^/  wrote   /'; fi
     if [ -n "$gone_done" ]; then printf '%s\n' "$gone_done" | sed 's/^/  removed /'; fi
   )"

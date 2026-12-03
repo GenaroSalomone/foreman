@@ -11,8 +11,9 @@ It reads that file and changes nothing in it. It ships no layout, theme or other
   report, a queued ruling, no progress).
 - A queue above the sections of everything that waits on you, oldest first, and a filter (all, needs you, working, done).
 - Buttons on a queue row, run through [`cockpit/verbs.txt`](../cockpit/verbs.txt): **Reply** to an ask, **Rule** on a
-  challenge or a blocked report, **Done** on a report (it asks to confirm first), **Give** to a secret an agent asked for and
-  **Look** at a value an agent left for you (each opens a dialog with one terminal; the value never reaches the mod).
+  challenge or a blocked report, **Done** on a report (it asks to confirm first), **Give** to a secret an agent asked for,
+  **Give a value** unasked on a working or reported row, and **Look** at a value an agent left for you (each opens a dialog
+  with one terminal; the value never reaches the mod; `c` there copies it, cleared after 30 s).
 - A state file older than 15 s is marked `stale`; older than 60 s, unreadable or of another schema, it shows `NO STATE`.
 
 ## Install

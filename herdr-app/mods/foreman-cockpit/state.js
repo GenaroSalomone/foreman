@@ -107,7 +107,7 @@ function okRow(r) {
     orNull((a) => isStr(a.kind) && isStr(a.seq) &&
       ["delivered", "undelivered"].includes(a.state) && orNull(isStr)(a.pending_reply) &&
       (a.secret === undefined || (isObj(a.secret) && isStr(a.secret.name) && typeof a.secret.read === "boolean" && (a.secret.why === undefined || isStr(a.secret.why)))))(r.ask) &&
-    (r.left === undefined || (Array.isArray(r.left) && r.left.every((e) => isObj(e) && isStr(e.name) && isStr(e.what) && isStr(e.at)))) &&
+    (r.left === undefined || (Array.isArray(r.left) && r.left.every((e) => isObj(e) && isStr(e.name) && isStr(e.what) && isStr(e.at) && (e.seen === undefined || typeof e.seen === "boolean")))) &&
     (r.subagents === undefined || (Array.isArray(r.subagents) && r.subagents.every(okSub)));
 }
 
@@ -248,9 +248,10 @@ export function subagentLine(x, now) {
 
 const WAITS = new Set(["challenge", "ask", "blocked", "report"]);
 
-// What an agent left for the person and nobody has looked at yet: [{ name, what, at }], [] when the writer sent none.
+// What an agent left for the person: [{ name, what, at, seen }], [] when the writer sent none. A looked-at value (`seen`) stays
+// offered until `hw done` (OLD: the writer dropped it, and its Look vanished from the row).
 export const leftOf = (r) => (Array.isArray(r.left) ? r.left : []);
-const waitsOnPerson = (r) => WAITS.has(r.attention) || leftOf(r).length > 0;
+export const waitsOnPerson = (r) => WAITS.has(r.attention) || leftOf(r).length > 0;
 // The word beside a queue entry's project: what it waits for. A row that only has something left for the person says `left`.
 // A row that is in the queue only for that (the executor is still working or idle) is `onlyLeft`.
 export const onlyLeft = (r) => !WAITS.has(r.attention) && leftOf(r).length > 0;

@@ -32,6 +32,7 @@
 # argv. `<project>/<task>` is two names in one word; `[--multiline]` is a word kept only when the row says so (a secret asked
 # with `--read`). The Claude cockpit mod's table (hooks/verbs.ts) is typed in code, not read from this file, so a fifth column
 # touches no parser of it; it carries only the four-column verbs and test 802 compares those.
+# `secret-give-any` is Give on any working or reported row: `hw secret give` with no name asks the name in the terminal first.
 #
 # `confirm=yes` verbs ask the person first ($.ui.ask); a dismissed question runs
 # nothing. Every verb's non-zero exit is shown verbatim and the card stays.
@@ -43,3 +44,4 @@ receipt | hw receipt <project> <task> | confirm=no | stdin=no
 preflight | hw preflight --json -- <argv...> | confirm=no | stdin=no
 secret-give | hw secret give <project>/<task> <name> [--multiline] | confirm=no | stdin=no | tty=yes
 secret-look | hw secret look <project>/<task> <name> | confirm=no | stdin=no | tty=yes
+secret-give-any | hw secret give <project>/<task> | confirm=no | stdin=no | tty=yes

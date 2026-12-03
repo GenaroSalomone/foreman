@@ -632,6 +632,7 @@ EXIT CODES, because callers branch on them:
     ledger [--lane L] show
     ledger [--lane L] running <task> <pane>           (written by `hw <lane> <task>`, not by hand)
     ledger [--lane L] report <task> done|blocked|closed   (written by done-invoker and `hw done`, not by hand)
+    ledger [--lane L] acted <prefix>...                  (written by `hw done` of a build, not by hand)
     ledger hook                      SessionStart hook: prints the ledger, for a brainer only
 
 Exit codes: 0 done, 1 refused (cap, bad number), 64 usage.

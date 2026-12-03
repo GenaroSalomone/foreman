@@ -4,6 +4,21 @@ All notable changes to this project are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/) with pre-release labels.
 
+## [1.6.0-rc.2] — 2026-12-03
+
+### Added
+- The Herdr cockpit's **Give a value** gives a working or reported task a value it never asked for, named in the dialog's terminal.
+
+### Changed
+- `hw train push <lane>` closes, once main has moved, the tasks the train merged and their open reviews with `hw done`, one line each; a failed close is a warning, never a failed train.
+- `setup/merge-task <branch>` says in one line that it closes nothing: run `hw done <lane> <task>`.
+
+### Fixed
+- The Herdr cockpit keeps offering a value an agent left after you look at it, until `hw done`.
+- The cockpit shows the context of an executor running in an app terminal: its statusline is read with `hc read <terminal> --lines 40` (same 10 s cache and bounded wait as `herdr agent read`), instead of `ctx n/a`.
+- The Cockpit's "buttons off" line now says whether the verb file could not be read or was read but rejected, and names reloading the app for the second.
+- `hw done` of a build removes the `act on …-review-…` lines its reviews left in the lane ledger's Owed, and names them, so the ledger stops filling to its cap.
+
 ## [1.6.0-rc.1] — 2026-12-03
 
 ### Added
@@ -3960,6 +3975,7 @@ by the suite but not yet on a live herdr and agent, and WSL2 is the proven way
 on Windows; Codex is not set up by the installer and
 its write tool is unguarded; OpenCode background subagents are experimental.
 
+[1.6.0-rc.2]: https://github.com/GenaroSalomone/foreman/compare/v1.6.0-rc.1...v1.6.0-rc.2
 [1.6.0-rc.1]: https://github.com/GenaroSalomone/foreman/compare/v1.5.0...v1.6.0-rc.1
 [1.5.0]: https://github.com/GenaroSalomone/foreman/compare/v1.4.0...v1.5.0
 [1.5.0-rc.3]: https://github.com/GenaroSalomone/foreman/compare/v1.5.0-rc.2...v1.5.0-rc.3

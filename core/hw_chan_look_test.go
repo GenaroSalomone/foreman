@@ -342,3 +342,37 @@ func TestHwSecretLookTestsNeverReachTheRealClipboard(t *testing.T) {
 	}
 	t.Logf("guard: pbcopy=%s pbpaste=%s (stub dir %s)", hsLookPath("pbcopy", l.w.env), hsLookPath("pbpaste", l.w.env), l.stubBin)
 }
+
+// OLD: give needed the name the agent asked for. NEW: with no name (the cockpit's Give on any row) the person types the name on
+// the terminal first, then the value; a name that is not one stores nothing.
+func TestHwSecretGiveAsksTheNameWhenNoneIsGiven(t *testing.T) {
+	l := newLeaveT(t)
+	var prompts []string
+	answers := []string{" api-key ", leaveSentinel}
+	l.w.typeIn = func(p string, _ bool) (string, bool) {
+		prompts = append(prompts, p)
+		a := answers[0]
+		answers = answers[1:]
+		return a, true
+	}
+	if rc := l.run("give", "setup/ta"); rc != 0 || l.out.String() != "given api-key\n" {
+		t.Fatalf("rc=%d out=%q err=%q", rc, l.out, l.err)
+	}
+	if len(prompts) != 2 || !strings.HasPrefix(prompts[0], "name of the value for setup/ta") || !strings.HasPrefix(prompts[1], "value of api-key for setup/ta") {
+		t.Fatalf("prompts: %q", prompts)
+	}
+	if v, ok := l.w.chanRead(hsChanPython, l.w.chanAccount("setup", "ta", "api-key")); !ok || v != leaveSentinel {
+		t.Fatalf("the channel holds %q (%v)", v, ok)
+	}
+	if e := l.entry("api-key"); e.Dir != chanidx.DirToAgent || e.State != chanidx.StateGiven {
+		t.Fatalf("the index entry is %+v", e)
+	}
+	answers = []string{"Not A Name", leaveSentinel}
+	if rc := l.run("give", "setup/ta"); rc == 0 || !strings.Contains(l.err.String(), "not a name") {
+		t.Fatalf("a bad name: rc=%d err=%q", rc, l.err)
+	}
+	l.w.typeIn = func(string, bool) (string, bool) { return "", false }
+	if rc := l.run("give", "setup/ta"); rc == 0 || !strings.Contains(l.err.String(), "no terminal") {
+		t.Fatalf("no terminal: rc=%d err=%q", rc, l.err)
+	}
+}
