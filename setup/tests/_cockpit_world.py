@@ -160,7 +160,7 @@ class World:
                 "task": task, "project": project, "pane_item": p}
 
     def hold(self, taskdir, pane, run, kind="ask", n=1, state="delivered", route="herdr", target=None):
-        intent = "answer" if kind == "ask" else "ruling"
+        intent = "ruling" if kind == "challenge" else "answer"  # a secret request is answered as an ask is
         lid = "%s:%s:%d:reply" % (run, kind, n)
         rows = ["version=1", "state=" + state, "intent=" + intent, "route=" + route, "target=" + (target or pane),
                 "logical_id=" + lid, "pane=" + pane, "run=" + run]
@@ -174,9 +174,10 @@ class World:
             self.panes.append({"pane_id": "w9:p%d" % i, "agent_status": "unknown", "cwd": self.tmp})
 
     # ── the herdr stub ──
-    def publish(self, fail=False, hang_reads=False):
+    def publish(self, fail=False, hang_reads=False, slow_list_s=0):
         json.dump({"id": "cli:pane:list", "result": {"panes": self.panes}}, open(self.panes_json, "w"))
         body = "echo boom >&2; exit 1\n" if fail else 'cat "%s"\n' % self.panes_json
+        body = ("sleep %s\n" % slow_list_s if slow_list_s else "") + body  # a `pane list` that answers late
         # `herdr agent read <pane> --source visible`: the pane's screen, or exit 1 when it has none
         reads = ('if [ "$1" = agent ] && [ "$2" = read ]; then echo "$3" >> "%s"; %s'
                  'f="%s/$(echo "$3" | tr : _)"; [ -f "$f" ] && cat "$f" || exit 1; exit 0; fi\n'
@@ -196,6 +197,7 @@ class World:
         e = dict(os.environ)
         e["XDG_STATE_HOME"] = os.path.join(self.tmp, "xdg-state")  # the machine's own herdr-core (its core.json) must not name the files
         e.update({"HW_COCKPIT_HERDR": self.herdr, "HW_COCKPIT_WORK": self.work, "HW_COCKPIT_INVOKER": self.invoker})
+        e["HW_COCKPIT_HERDR_TIMEOUT_S"] = "0"  # the stub never hangs (bin/cockpit-state herdr_panes)
         e.pop("HW_COCKPIT_STATE", None)
         # the writer asks `hc` for the terminals of herdr-core, and a real `hc` under the XDG_STATE_HOME above AUTOSTARTS a core there, which nothing
         # stops: 805 left five per run (full suite 2026-11-10). A world's hc is absent unless the test hands it a stub (1296).

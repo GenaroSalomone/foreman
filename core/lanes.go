@@ -49,7 +49,7 @@ var laneFields = []string{"product_repo", "hw_aliases", "brain_aliases", "space"
 	"checkout", "checkout_var", "base", "base_ref_prefix", "branch", "worktree_root", "worktree", "ports",
 	"hint_aliases", "build", "agents_from", "deps", "db", "devserver", "reap", "sweep", "brain_guard", "brief_note", "qa_target",
 	"model_floor", "model_pins", "subagent_model", "pi_subagent_models", "requested_by", "suite_lock", "org",
-	"review_default", "review_post", "ui_paths", "opencode_config_dir"} // opencode_config_dir: RETIRED (OpenCode left hw), accepted and ignored for one release; bin/project-spaces.sh agrees
+	"review_default", "review_post", "ui_paths", "migrations", "opencode_config_dir"} // opencode_config_dir: RETIRED (OpenCode left hw), accepted and ignored for one release; bin/project-spaces.sh agrees
 
 var laneSub = map[string][]string{
 	"model_floor": {"tier", "accepts"},
@@ -484,6 +484,7 @@ func loadTable(file, home string) (*table, []string) {
 		l.f["review_default"] = joinStrs(field(v, "review_default"), ",")
 		l.f["review_post"] = str("review_post", "none")
 		l.f["ui_paths"] = joinStrs(field(v, "ui_paths"), ",")
+		l.f["migrations"] = str("migrations", "")
 		if p := field(v, "product_repo"); p != nil && p.kind == vBool && p.b {
 			l.f["product_repo"] = "1"
 		}

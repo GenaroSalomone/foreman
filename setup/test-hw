@@ -1096,8 +1096,9 @@ _pool_fast_waiting() { # [quiet]
 #   * pooled work: it yields to a fast waiter only while it already RUNS a job; with none, it takes a slot, and says
 #     so with a wait file (line 2 `full-due`, which R3 does not exempt) so that fast gates start nothing new until it has;
 #   * the timing subjects: no yield to a fast waiter, the same wait file makes the machine drain for them.
-# Nothing is killed; a fast gate waits only for what is already running, as always. What counts is the time a fast
-# waiter was seen while this run wanted a start (an "episode"), summed; a start ends the episode.
+# Nothing is killed; a fast gate waits only for what is already running, as always. What counts is the time this run
+# wanted a start and was kept from it — a fast waiter seen, or its timing subject waiting for the machine to drain
+# (_pool_excl_step_full; 964 R5) — summed per "episode"; a start ends the episode.
 POOL_YIELD_MAX="${HW_TEST_YIELD_MAX:-900}"
 POOL_YIELD_TOTAL=0   # seconds of finished episodes
 POOL_YIELD_FROM=""   # $SECONDS when the open episode began
@@ -1228,6 +1229,10 @@ _pool_excl_step_full() {
       fi
     done
     if [ -n "$busy" ]; then
+      # THE DRAIN IS A YIELD TOO (load-proof-subjects, 2026-12-02). Executors that each HAVE a worker never wait for one, so no fastwait
+      # file exists and the allowance never ran: the slot a finishing fast job frees is taken by that run's next job (R3 lets it past our
+      # wait file) and the machine was never empty — 70+ min of `still running: [… go-test-core.sh …]`. The time spent draining counts.
+      [ -n "$POOL_YIELD_FROM" ] || POOL_YIELD_FROM=$SECONDS  # MUTATION-ANCHOR: 964-M08
       _pool_say "d:$busy" "WAITING to run $(basename "${JOB_PATH[$idx]}") alone — the machine is draining; still running: $(for d in "$POOL_DIR"/slot.*; do [ -e "$d" ] && printf '[%s] ' "$(_pool_holder_line "$d")"; done). A fast gate that needs a worker goes first. Nothing is being killed."
       return 1
     fi

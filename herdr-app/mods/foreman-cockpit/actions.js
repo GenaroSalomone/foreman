@@ -5,15 +5,17 @@
 // it in this file. A verb the file does not list is not callable. The app's exec runs no shell and has no stdin,
 // so the text a person types is ONE argv word that replaces the template's last, lone `-` (the contract's header
 // comment says so); a word that would be read as a flag is refused, never rewritten.
+import { leftOf, onlyLeft, scrub } from "./state.js";
 import { thrown } from "./thrown.js";
 
 // A command that finishes within this is a verb; `hw done` verifies and merges nothing, but channel-send may wait
 // ~95 s for a lock and ~90 s for the idle gate (core/channel_send_help.txt): never cut it sooner than the app allows.
 export const VERB_TIMEOUT_MS = 600000;
 
-const COLUMNS = 4;
-
-// verbs.txt's text → { verb: { argv: ["hw","done","<project>","<task>"], confirm: bool, text: bool } }, or null
+// Four columns; a fifth, `tty=yes`, marks a verb that runs in a terminal sheet and never through `exec` (the value a person
+// types stays in the pty). The Claude cockpit mod's table (hooks/verbs.ts) is not read from this file, so it has no parser to
+// widen and no tty verb; test 802 compares only the four-column verbs.
+// verbs.txt's text → { verb: { argv: ["hw","done","<project>","<task>"], confirm: bool, text: bool, tty: bool } }, or null
 // when the file is not the contract (no verbs, a malformed line): the buttons are then off, never guessed.
 export function parseVerbs(text) {
   if (typeof text !== "string") return null;
@@ -22,13 +24,13 @@ export function parseVerbs(text) {
     const line = raw.trim();
     if (line === "" || line.startsWith("#")) continue;
     const cols = line.split(" | ").map((c) => c.trim());
-    if (cols.length !== COLUMNS) return null;
-    const [verb, template, confirm, stdin] = cols;
+    const [verb, template, confirm, stdin, tty] = cols;
+    if (cols.length < 4 || cols.length > 5 || (tty !== undefined && tty !== "tty=yes")) return null;
     if (!/^[a-z][a-z-]*$/.test(verb) || template === "" || !/^(hw|channel-send)\s/.test(template) || !/^confirm=(yes|no)$/.test(confirm) || !/^stdin=(no|text)$/.test(stdin)) return null;
     const argv = template.split(/\s+/);
     const text_ = stdin === "stdin=text";
     if (text_ && argv[argv.length - 1] !== "-") return null; // the lone `-` is where the text goes
-    table[verb] = { argv, confirm: confirm === "confirm=yes", text: text_ };
+    table[verb] = { argv, confirm: confirm === "confirm=yes", text: text_, tty: tty !== undefined };
   }
   return Object.keys(table).length === 0 ? null : table;
 }
@@ -40,7 +42,7 @@ export function offers(row, table) {
   const out = [];
   const add = (label, verb, params) => {
     const spec = table[verb];
-    if (spec) out.push({ id: verb, label, verb, params, text: spec.text, confirm: spec.confirm });
+    if (spec) out.push({ id: verb, label, verb, params, text: spec.text, confirm: spec.confirm, tty: spec.tty });
   };
   const ask = row.ask ?? null;
   const hold = ask !== null && typeof ask.pending_reply === "string" && ask.pending_reply !== "" ? ask.pending_reply : null;
@@ -49,22 +51,51 @@ export function offers(row, table) {
   if (row.attention === "challenge" && ask?.kind === "challenge" && hold !== null) add("Rule", "challenge-reply", { pane: row.pane, pending_reply: hold, route });
   if (row.attention !== "ask" && row.attention !== "challenge" && row.actions?.ruling === true) add("Rule", "ruling", { pane: row.pane });
   if (row.attention === "report" && row.actions?.done === true) add("Done", "done", { project: row.project, task: row.task });
+  // A value is given or looked at in a terminal, by name: the name is all the row carries.
+  if (row.attention === "ask" && ask?.kind === "secret" && ask.secret) add("Give", "secret-give", { project: row.project, task: row.task, name: ask.secret.name, why: ask.secret.why ?? "", multiline: ask.secret.read === true });
+  for (const e of leftOf(row)) add("Look", "secret-look", { project: row.project, task: row.task, name: e.name });
   return out;
 }
 
-// The argv a verb runs: the template with every `<name>` replaced by exactly one element of `params`, and for a
-// verb that takes text, the text as the ONE last element in place of the lone `-`. Throws on a missing parameter.
+// What a queue entry offers: a row that is in the queue only for a value left for the person (it is still working) offers Look,
+// not the Rule a working executor also gets: the queue lists what waits on the person.
+export const queueOffers = (row, table) => offers(row, table).filter((o) => !(o.verb === "ruling" && onlyLeft(row)));
+
+// The argv a verb runs: the template with every `<name>` (a word, or inside one: `<project>/<task>`) replaced by exactly
+// one element of `params`, a `[--flag]` word kept only when `params.flag` is true, and for a verb that takes text, the
+// text as the ONE last element in place of the lone `-`. Throws on a missing parameter.
 export function argvOf(spec, params, text) {
-  const argv = spec.argv.map((w) => {
-    const m = /^<([a-z_]+)>$/.exec(w);
-    if (m === null) return w;
-    const v = params[m[1]];
-    if (typeof v !== "string" || v === "") throw new Error(`the row has no ${m[1]}`);
-    if (v.startsWith("-")) throw new Error(`the row's ${m[1]} begins with “-” and would be read as an option`); // a state file is read, not created here
-    return v;
+  const argv = spec.argv.flatMap((w) => {
+    const opt = /^\[--([a-z]+)\]$/.exec(w);
+    if (opt !== null) return params[opt[1]] === true ? [`--${opt[1]}`] : [];
+    return [w.replace(/<([a-z_]+)>/g, (_m, name) => {
+      const v = params[name];
+      if (typeof v !== "string" || v === "") throw new Error(`the row has no ${name}`);
+      if (v.startsWith("-")) throw new Error(`the row's ${name} begins with “-” and would be read as an option`); // a state file is read, not created here
+      return v;
+    })];
   });
   if (spec.text) argv[argv.length - 1] = text;
   return argv;
+}
+
+// The argv a tty verb starts in a terminal: verbs.txt's own argv, `hw` at the brain's bin/ like `dispatch`'s. Never run
+// through exec: the host (main.js) starts it with `hc run`. { argv } or { refused } with the reason.
+export function ttyArgv(table, verb, params, bin = null) {
+  const spec = table?.[verb];
+  if (!spec?.tty) return { refused: `Not run: “${verb}” is not a terminal verb of cockpit/verbs.txt.` };
+  try {
+    const argv = argvOf(spec, params, null);
+    return { argv: bin ? [`${bin}/${argv[0]}`, ...argv.slice(1)] : argv };
+  } catch (e) {
+    return { refused: `Not run: ${e.message}.` };
+  }
+}
+
+// What Done asks: the close, and any value left for the person that nobody has looked at (it goes with the task).
+export function closeQuestion(row) {
+  const left = leftOf(row);
+  return `Close ${row.project}/${row.task}?${left.length === 0 ? "" : ` ${left.length} left for you, unseen: ${left.map((e) => scrub(e.name)).join(", ")}`}`;
 }
 
 // Why this text cannot be sent as it is, or null. `hw ruling` reads any word beginning with `-` as an option
@@ -93,6 +124,7 @@ const tail = (r) => String(r.stderr || r.stdout || "").trim();
 export async function dispatch(table, verb, params, { text = null, confirmed = false, bin = null } = {}, exec) {
   const spec = table?.[verb];
   if (!spec) return { state: "refused", text: `Not sent: “${verb}” is not a verb of cockpit/verbs.txt.` };
+  if (spec.tty) return { state: "refused", text: `Not run: “${verb}” runs in a terminal, never through exec.` };
   if (spec.confirm && confirmed !== true) return { state: "refused", text: "Not run: it needs a confirmation." };
   if (spec.text) {
     const why = textRefusal(spec, text);

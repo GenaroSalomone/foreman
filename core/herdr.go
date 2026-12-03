@@ -67,8 +67,12 @@ func exitStatus(err error) int {
 // readPane is `herdr agent read <pane> --source visible`, bounded: its text, or
 // false when it failed, timed out or could not run.
 func (h herdrClient) readPane(pane string, timeout time.Duration) (string, bool) {
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
+	ctx := context.Background()
+	if timeout > 0 { // 0 is no bound, as herdrOut and hcOut read it (a test's stub herdr never hangs: setup/tests/690)
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
 	cmd := exec.CommandContext(ctx, "herdr", "agent", "read", pane, "--source", "visible")
 	var buf bytes.Buffer
 	cmd.Stdout = &buf

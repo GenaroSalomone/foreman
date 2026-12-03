@@ -8,7 +8,9 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -53,6 +55,29 @@ EXIT CODES, because callers branch on them:
   64  no argument at all: the usage is printed
   130 killed by SIGINT, 143 by SIGTERM
 `
+
+// reportMarkerNote names the marker the "already notified" refusal found: a `done` marker (blocked-waiting, the other kind, has its own
+// refusal above) and when it was written, and, when a `hw ruling` resumed this task before it, that the report is the one filed AFTER the
+// ruling (a blocked -> ruling -> done cycle read as a second completion cost an ask and three calls, retro 2026-12-02).
+func reportMarkerNote(stateDir string) string {
+	const stamp = "2006-01-02T15:04:05Z"
+	note := "marker " + stateDir + "/done, a DONE report"
+	if b, err := os.ReadFile(stateDir + "/done"); err == nil && strings.HasPrefix(string(b), "state=uncertain") {
+		note += " whose delivery was UNCERTAIN"
+	}
+	if st, err := os.Stat(stateDir + "/done"); err == nil {
+		note += " written " + st.ModTime().UTC().Format(stamp)
+	}
+	if b, err := os.ReadFile(stateDir + "/blocked-resumed"); err == nil {
+		lines := strings.Split(strings.TrimSpace(string(b)), "\n")
+		last := ""
+		if sec, err := strconv.ParseInt(strings.Fields(lines[len(lines)-1] + " ")[0], 10, 64); err == nil {
+			last = ", the last at " + time.Unix(sec, 0).UTC().Format(stamp)
+		}
+		note += "; a ruling resumed this task " + itoa(len(lines)) + " time(s)" + last + ", so this is the report filed after it, not a --blocked one"
+	}
+	return note
+}
 
 // Done is bin/done-invoker.
 func Done(c *Ctx, args []string) int {
@@ -400,7 +425,7 @@ loop:
 			}
 			return die("your last report was `--blocked` and no ruling has resumed this task: this pane is waiting. Wait here for `hw ruling` from your brainer (it resumes this same task, and you report again with done-invoker). Never `--retask`: that would file the blocked task as a new one.")
 		}
-		return die("already notified the brainer for this task. If your brainer re-tasked you AFTER that report and this is the new task's completion, the task counter never moved — only `hw next` advances it, and your brainer used something else. Claim it yourself and report: done-invoker --retask \"<same paragraph>\". Otherwise this is a second completion for one task: that is a message for %s, not a report.", c.operator())
+		return die("already notified the brainer for this task (%s). If your brainer re-tasked you AFTER that report and this is the new task's completion, the task counter never moved — only `hw next` advances it, and your brainer used something else. Claim it yourself and report: done-invoker --retask \"<same paragraph>\". Otherwise this is a second completion for one task: that is a message for %s, not a report.", reportMarkerNote(stateDir), c.operator())
 	}
 	// -- the close precondition, checked before anything is reported
 	chainingLease, legacyKeep, closeOwed := false, false, false

@@ -26,6 +26,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"hwcore/internal/chanidx"
 )
 
 const (
@@ -47,6 +49,8 @@ type hsWorld struct {
 	tty       bool // stdin is a terminal: the password prompts switch the echo off
 	// typeIn is `hw secret give`'s seam: the value a person typed (ok false: no terminal). nil reads /dev/tty with the echo off.
 	typeIn func(prompt string, multiline bool) (value string, ok bool)
+	// lookIO is `hw secret look`'s seam: the terminal the value is shown on (ok false: none). nil opens /dev/tty.
+	lookIO func() (io.ReadWriter, bool)
 
 	// What the last cmdAuto concluded, for the callers that decide what a failure means (vaultAlert, ensure, --setup).
 	// autoKind: "" nothing failed; "person" a real rejection, no Keychain item or bw not logged in (only a person fixes it);
@@ -98,12 +102,7 @@ func (w *hsWorld) quietly(f func()) {
 	f()
 }
 
-func (w *hsWorld) secretDir() string {
-	if d := w.getenv("HW_SECRET_DIR"); d != "" {
-		return d
-	}
-	return w.getenv("HOME") + "/.cache/hw"
-}
+func (w *hsWorld) secretDir() string   { return chanidx.Dir(w.getenv) }
 func (w *hsWorld) sessionFile() string { return w.secretDir() + "/bw-session" }
 func (w *hsWorld) statusFile() string  { return w.secretDir() + "/bw-unlock-status" }
 
@@ -1020,6 +1019,16 @@ func hsHasField(o map[string]any, field string) bool {
 	return false
 }
 
+// pipedValue is the value a pipe on stdin carries, one trailing newline stripped; the caller refuses an empty one. Anything but
+// a pipe (a file, /dev/null, a terminal) is refused: put and leave take a value only from <command> | <cmd>.
+func (w *hsWorld) pipedValue(cmd string) string {
+	if !w.hsStdinPipe() { // # MUTATION-ANCHOR: 1009-G11
+		w.die("stdin is not a pipe: the value comes from <command> | " + cmd)
+	}
+	b, _ := io.ReadAll(w.in)
+	return strings.TrimSuffix(string(b), "\n") // # MUTATION-ANCHOR: 1009-G12
+}
+
 func (w *hsWorld) cmdPut(args []string) int {
 	spec, replace := "", false
 	for _, a := range args {
@@ -1047,11 +1056,7 @@ func (w *hsWorld) cmdPut(args []string) int {
 		value = w.readLine(true)
 		fmt.Fprintln(w.err)
 	} else {
-		if !w.hsStdinPipe() { // # MUTATION-ANCHOR: 1009-G11
-			w.die("stdin is not a pipe: the value comes from <command> | hw secret put " + spec)
-		}
-		b, _ := io.ReadAll(w.in)
-		value = strings.TrimSuffix(string(b), "\n") // # MUTATION-ANCHOR: 1009-G12
+		value = w.pipedValue("hw secret put " + spec)
 	}
 	if value == "" { // # MUTATION-ANCHOR: 1009-G13
 		w.die("stdin was empty: nothing was stored (did the command before the pipe fail?)")
@@ -1197,6 +1202,12 @@ func runHwSecret(args []string, w *hsWorld) (rc int) {
 		return w.cmdRun(args)
 	case "give":
 		return w.cmdGive(args)
+	case "leave":
+		return w.cmdLeave(args)
+	case "look":
+		return w.cmdLook(args)
+	case "read":
+		return w.cmdRead(args)
 	case "check":
 		return w.cmdCheck(args)
 	case "status":
@@ -1294,25 +1305,40 @@ func (w *hsWorld) vaultAlert(rc int) {
 	if machine { // the reason names the machine's fix; the master password was never judged wrong
 		msg = "vault: " + detail + ". Log: " + w.alertFile("vault-alerts.log") + ". This is the machine's fix, not a person's: the master password was never judged wrong, so nobody retypes it."
 	}
-	cs := w.getenv("HW_CHANNEL_SEND")
-	if cs == "" {
-		cs = hsLookPath("channel-send", w.env)
-	}
-	if cs == "" {
+	found, err := w.sendReport([]string{"herdr", pane, "-", "-"}, msg, nil)
+	if !found {
 		w.alertLog("send skipped: no channel-send")
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Second) // channel-send's own wait for a busy pane is 90 s
-	defer cancel()
-	c := exec.CommandContext(ctx, cs, "--report", "herdr", pane, "-", "-")
-	c.Env = w.alertEnv()
-	c.Stdin = strings.NewReader(msg)
-	if err := c.Run(); err != nil {
+	if err != nil {
 		w.alertLog("send to " + pane + " failed: " + err.Error()) // the log and the status line stay the record
 		return
 	}
 	os.WriteFile(sent, []byte(kind), 0o600)
 	w.alertLog("reported to " + pane)
+}
+
+// sendReport is the one call hw secret makes to channel-send, `channel-send --report <args…>` with stdin as the message source:
+// a notice to a party that is waiting for it (the vault alert to the brainer, the wake of an executor holding a secret ask). It is
+// never a re-task, so it must not meet the idle gate (setup/tests/35). found is false when there is no channel-send to run; err is
+// the run's own (an *exec.ExitError carries channel-send's exit code). Its output goes to out, nil to /dev/null.
+func (w *hsWorld) sendReport(args []string, stdin string, out io.Writer) (found bool, err error) {
+	cs := w.getenv("HW_CHANNEL_SEND")
+	if cs == "" {
+		cs = hsLookPath("channel-send", w.env)
+	}
+	if cs == "" {
+		return false, nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Second) // channel-send's own wait for a busy pane is 90 s
+	defer cancel()
+	c := exec.CommandContext(ctx, cs, append([]string{"--report"}, args...)...)
+	c.Env = w.alertEnv()
+	if stdin != "" {
+		c.Stdin = strings.NewReader(stdin)
+	}
+	c.Stdout, c.Stderr = out, out
+	return true, c.Run()
 }
 
 // alertEnv is what herdr and channel-send get: no vault session (they never need it), and the herdr socket a LaunchAgent

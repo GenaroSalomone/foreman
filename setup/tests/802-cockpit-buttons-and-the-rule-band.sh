@@ -6,7 +6,7 @@
 # that shows hw's preflight verdict. Claims:
 #
 #   · hooks/verbs.ts spells the argv templates of cockpit/verbs.txt exactly, with
-#     the same confirm and stdin attributes: the table the mod runs from IS the
+#     the same confirm and stdin attributes (a `tty=yes` verb is the Herdr app's, never this mod's): the table the mod runs from IS the
 #     contract (verbs.txt is not read at run time, so this is where they meet);
 #   · `claude plugin validate cockpit` has no error and now names process.run and
 #     prompt.fill among its calls, still inside the allowlist;
@@ -29,12 +29,17 @@ txt = {}
 for l in open(os.path.join(C, "verbs.txt")):
     l = l.strip()
     if not l or l.startswith("#"): continue
-    v, tpl, confirm, stdin = [x.strip() for x in l.split(" | ")]
+    v, tpl, confirm, stdin, *tty = [x.strip() for x in l.split(" | ")]
+    if tty: continue  # tty=yes: a terminal verb of the Herdr app; this mod has no terminal sheet
     txt[v] = (tpl, confirm == "confirm=yes", stdin == "stdin=text")
 ts = open(os.path.join(C, "hooks/verbs.ts")).read()
 code = {}
 for m in re.finditer(r"^  '?([\w-]+)'?: \{ template: '([^']+)', confirm: (true|false), stdin: (true|false) \},$", ts, re.M):
     code[m.group(1)] = (m.group(2), m.group(3) == "true", m.group(4) == "true")
+tty_verbs = {l.split(" | ")[0].strip() for l in open(os.path.join(C, "verbs.txt")) if l.strip() and not l.startswith("#") and l.count(" | ") == 4}
+if tty_verbs & set(code):
+    print("  ✗ verbs.ts carries a tty verb of the Herdr app:", sorted(tty_verbs & set(code)))
+    sys.exit(1)
 if code != txt:
     for k in sorted(set(code) | set(txt)):
         if code.get(k) != txt.get(k): print("  ✗", k, "verbs.ts:", code.get(k), "verbs.txt:", txt.get(k))

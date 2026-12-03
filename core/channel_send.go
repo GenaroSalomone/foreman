@@ -87,7 +87,7 @@ type chanSend struct {
 	afterKill func()        // a test seam: runs in onSignal right after the child is signalled, before it speaks
 
 	required, deliveryKey, replyHold, reportState string
-	allowTurnEnded, isReport, isRuling            bool
+	allowTurnEnded, isReport, isRuling, queue     bool
 	holdProven, reportProven                      bool
 	vendor, tgt, endpoint, message                string
 	witnessDetail, pane                           string
@@ -305,6 +305,9 @@ parse:
 		case "--report":
 			c.isReport = true
 			args = args[1:]
+		case "--queue":
+			c.queue = true
+			args = args[1:]
 		case "--report-state":
 			if len(args) < 2 {
 				c.die("--report-state needs the absolute task state directory written by hw")
@@ -346,7 +349,7 @@ parse:
 		args = append(args, "-")
 	}
 	if len(args) < 4 {
-		c.die("usage: channel-send [--require admitted|processed] [--id logical-id] [--allow-turn-ended] [--report|--ruling] [--report-state absolute-directory] [--reply-hold absolute-file] <claude|herdr|hc> <session-or-pane-or-directory> <endpoint|-> <message|-> (a lone '-' for the message reads it from stdin — the way for text with backticks, $, quotes or newlines that argv would mangle)")
+		c.die("usage: channel-send [--require admitted|processed] [--id logical-id] [--allow-turn-ended] [--queue] [--report|--ruling] [--report-state absolute-directory] [--reply-hold absolute-file] <claude|herdr|hc> <session-or-pane-or-directory> <endpoint|-> <message|-> (a lone '-' for the message reads it from stdin — the way for text with backticks, $, quotes or newlines that argv would mangle)")
 	}
 	c.vendor, c.tgt, c.endpoint = args[0], args[1], args[2]
 	// An app terminal named on the herdr route is an hc terminal: stall-watch, setup/heavy's FROZEN alert and hw secret's vault
@@ -391,6 +394,9 @@ parse:
 	stop := c.installSignals()
 	defer stop()
 	c.sanitizeProbe()
+	if c.queue && c.queueToExecutor() {
+		return
+	}
 	c.route()
 	c.clearReplyHold()
 }

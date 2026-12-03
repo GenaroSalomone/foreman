@@ -428,3 +428,29 @@ func TestChanHelperIsPinnedToAppleAndNotToPath(t *testing.T) {
 		t.Errorf("the helper runs %q, not /usr/bin/python3", got)
 	}
 }
+
+// OLD: the close deleted what an agent left for the person without a word. NEW: it names what nobody looked at, before deleting.
+func TestChanCloseNamesWhatWasNeverLookedAt(t *testing.T) {
+	c := newChanT(t)
+	for _, n := range []string{"memo", "looked"} {
+		c.w.in = strings.NewReader("v-" + n)
+		if rc := c.run("leave", n, "what"); rc != 0 {
+			t.Fatalf("leave %s: %d %s", n, rc, c.err)
+		}
+	}
+	es := c.w.chanLoad("setup", "ta")
+	es[1].State = "seen" // looked
+	c.w.chanSave("setup", "ta", es)
+	a, out, errb, _ := retroH(t)
+	t.Setenv("HOME", c.home)
+	t.Setenv("HW_BW_KEYCHAIN", c.kc)
+	t.Setenv("PATH", c.stubBin+":"+os.Getenv("PATH"))
+	a.reapChannel("setup", "ta")
+	got := out.String() + errb.String()
+	if !strings.Contains(got, "unseen for you: memo\n") || strings.Contains(got, "looked") && !strings.Contains(got, "deleted 2 (memo, looked)") {
+		t.Errorf("the close did not name exactly what was never looked at: %q", got)
+	}
+	if strings.Index(got, "unseen for you") > strings.Index(got, "channel: deleted") {
+		t.Errorf("unseen must be said before the delete: %q", got)
+	}
+}

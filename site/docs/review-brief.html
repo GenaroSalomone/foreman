@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="foreman-source" content="docs/REVIEW-BRIEF.md sha256:444cf13e1afc9af8512bd0ae92b585870a096b8c14b465d48df059866a2599ff">
+<meta name="foreman-source" content="docs/REVIEW-BRIEF.md sha256:8f5f5b4f7d47c416dcf899c18c5b5e55949224de6b7d853d540e4c51de6c6c7c">
 <title>REVIEW-BRIEF — foreman</title>
 <link rel="canonical" href="https://foremanhq.genarosalomone.workers.dev/docs/review-brief.html">
 <link rel="icon" href="../favicon.svg" type="image/svg+xml">
@@ -49,7 +49,8 @@ the builder's. Judge the bytes at `{{head}}`; change nothing and post nothing to
 - **Tests: one command, in the background.** `git diff --name-only {{base}} &gt; "$HW_ARTIFACTS/changed"`, then run
   `setup/go-test-core.sh --affected "$HW_ARTIFACTS/changed" --run` with `run_in_background: true` and wait for its completion
   notice: a foreground `go test` in `core/` is refused by `deny-executor-sleep-poll`, and so is a `sleep` poll. It runs the
-  partitions the diff reaches, not the whole suite: a test outside that list is yours to name, not to assume.
+  partitions the diff reaches, not the whole suite: a test outside that list is yours to name, not to assume. When it refuses (`not ok … over the
+  … s budget`, exit 75), run the focused test of the change instead, from the repo root and in the background: `setup/heavy --short -- sh -c 'cd core &amp;&amp; go test -count=1 -timeout 8m -run &lt;T&gt; .'`.
 - **Your tools:** `Glob` and `Grep` may be absent from this session. Search with `rg` and `fd` in Bash and read ranges with
   `sed -n 'A,Bp' file` (or `Read`, if you have it).
 - **Reading a skill's references** (`~/.claude/skills/judgment-day/references/*`): `cat` or `sed -n` them in a command with no

@@ -15,7 +15,6 @@ package main
 // is the one list the deletion reads.
 
 import (
-	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -24,6 +23,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"hwcore/internal/chanidx"
 )
 
 const hsChanService = "hw-chan"
@@ -82,33 +83,17 @@ except Exception:
     sys.exit(1)
 `
 
-// hsChanEntry is one line of the index: what was asked for or given, never the value.
-type hsChanEntry struct {
-	Name  string `json:"name"`
-	Why   string `json:"why"`
-	State string `json:"state"` // "given" | "declined"
-	At    string `json:"at"`
-}
+// hsChanEntry is one line of the index: what was asked for or given, never the value (core/internal/chanidx).
+type hsChanEntry = chanidx.Entry
 
-func (w *hsWorld) chanIndex(proj, task string) string {
-	return w.secretDir() + "/chan/" + proj + "/" + task + ".json"
-}
+func (w *hsWorld) chanIndex(proj, task string) string { return chanidx.Path(w.secretDir(), proj, task) }
 
 func (w *hsWorld) chanLoad(proj, task string) []hsChanEntry {
-	var es []hsChanEntry
-	if b, err := os.ReadFile(w.chanIndex(proj, task)); err == nil {
-		json.Unmarshal(b, &es)
-	}
-	return es
+	return chanidx.Load(w.secretDir(), proj, task)
 }
 
 func (w *hsWorld) chanSave(proj, task string, es []hsChanEntry) error {
-	p := w.chanIndex(proj, task)
-	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
-		return err
-	}
-	b, _ := json.Marshal(es)
-	return os.WriteFile(p, b, 0o600)
+	return chanidx.Save(w.secretDir(), proj, task, es)
 }
 
 // chanHelper is the interpreter that runs hsChanHelper (hsChanPython, never the one on PATH), "" where there is none (the
@@ -173,7 +158,7 @@ func (w *hsWorld) chanDrop(proj, task string) (deleted, failed []string) {
 	var kept []hsChanEntry
 	if py := w.chanHelper(); py != "" {
 		for _, e := range w.chanLoad(proj, task) {
-			if e.State != "given" || !hsChanName.MatchString(e.Name) {
+			if !e.Stored() || !hsChanName.MatchString(e.Name) { // # MUTATION-ANCHOR: 1510-L12
 				continue
 			}
 			if w.chanDelete(py, w.chanAccount(proj, task, e.Name)) {
@@ -193,13 +178,27 @@ func (w *hsWorld) chanDrop(proj, task string) (deleted, failed []string) {
 	return
 }
 
+// chanUnseen is the names an agent left for the person that nobody has looked at.
+func (w *hsWorld) chanUnseen(proj, task string) (names []string) {
+	for _, e := range w.chanLoad(proj, task) {
+		if e.State == chanidx.StateLeft { // # MUTATION-ANCHOR: 1510-L13
+			names = append(names, e.Name)
+		}
+	}
+	return
+}
+
 // reapChannel is what `hw done` and reap run for a task they close: the process environment is the world, and a task
 // with nothing in the channel prints nothing. A delete that failed says FAILED and leaves its index, never "deleted".
 func (a *app) reapChannel(proj, task string) {
 	if !hsChanName.MatchString(proj) || !hsChanName.MatchString(task) {
 		return
 	}
-	deleted, failed := (&hsWorld{env: os.Environ(), err: io.Discard, out: io.Discard}).chanDrop(proj, task)
+	w := &hsWorld{env: os.Environ(), err: io.Discard, out: io.Discard}
+	if unseen := w.chanUnseen(proj, task); len(unseen) > 0 {
+		a.info("unseen for you: " + strings.Join(unseen, ", "))
+	}
+	deleted, failed := w.chanDrop(proj, task)
 	if len(deleted) > 0 {
 		a.info(fmt.Sprintf("channel: deleted %d (%s)", len(deleted), strings.Join(deleted, ", ")))
 	}
@@ -302,24 +301,103 @@ func (w *hsWorld) cmdGive(args []string) int {
 		w.die("no terminal: a value is typed by a person at a terminal, never piped")
 	}
 	acct := w.chanAccount(proj, task, name)
-	entry := hsChanEntry{Name: name, Why: why, State: "given", At: w.now().Format(time.RFC3339)}
+	// what the task asked for under this name, if it did: its read flag, its reason and the hold to wake all carry over
+	entry, _ := chanidx.Find(w.chanLoad(proj, task), name)
+	entry.Name, entry.Dir, entry.State, entry.At = name, chanidx.DirToAgent, chanidx.StateGiven, w.now().Format(time.RFC3339)
+	if why != "" {
+		entry.Why = why
+	}
 	if value == "" {
-		entry.State = "declined"
+		entry.State = chanidx.StateDeclined
 		w.chanDelete(py, acct) // a declined name must not keep resolving to an older value
 	} else if !w.chanStore(py, acct, value) {
 		w.die("the Keychain refused the write, so nothing was stored")
 	}
-	es := w.chanLoad(proj, task)
-	kept := es[:0]
-	for _, e := range es {
-		if e.Name != name {
-			kept = append(kept, e)
-		}
-	}
-	if err := w.chanSave(proj, task, append(kept, entry)); err != nil {
+	if err := chanidx.Put(w.secretDir(), proj, task, entry); err != nil {
 		w.chanDelete(py, acct)
 		w.die("could not write the index, so nothing was stored: " + err.Error())
 	}
 	fmt.Fprintf(w.out, "%s %s\n", entry.State, name)
+	if entry.PendingReply == "" {
+		return 0
+	}
+	return w.wake(proj, task, entry)
+}
+
+// wake tells the executor that asked for entry.Name, through the hold it left: the same call the cockpit's Reply makes
+// (`channel-send --report --reply-hold <hold> <route> <pane> - <text>`). The text is fixed and holds the name only: the
+// person's input never reaches it. channel-send's exit code is ours; 5 (delivery unknown) is reported and never retried, and
+// the hold stays on any other failure so a second `give` of the name delivers again.
+func (w *hsWorld) wake(proj, task string, entry hsChanEntry) int {
+	msg := entry.Name + " is ready: hw secret run " + entry.Name + " --as … -- <cmd>"
+	if entry.State == chanidx.StateDeclined {
+		msg = entry.Name + " was declined"
+	}
+	spent := func() { // the hold is used up or gone: the index stops naming it
+		entry.Unhold()
+		chanidx.Put(w.secretDir(), proj, task, entry)
+	}
+	if entry.LogicalID == "" { // the hold is shared across ask kinds: without its own id the wake could release another ask's
+		w.note("stored, but the executor was NOT told: the index does not name the logical id of its hold")
+		return 1
+	}
+	if _, err := os.Stat(entry.PendingReply); err != nil || entry.Pane == "" || (entry.Route != "herdr" && entry.Route != "hc") {
+		w.note("stored, but the executor was not told: its hold is gone (it was answered another way, or the task moved on)")
+		spent()
+		return 0
+	}
+	found, err := w.sendReport([]string{"--reply-hold", entry.PendingReply, "--id", entry.LogicalID, entry.Route, entry.Pane, "-", msg}, "", w.err)
+	if !found {
+		w.note("stored, but the executor was not told: no channel-send on PATH")
+		return 1
+	}
+	rc := 0
+	if err != nil {
+		rc = 1
+		if x, ok := err.(*exec.ExitError); ok {
+			rc = x.ExitCode()
+		}
+	}
+	switch rc {
+	case 0, 4:
+		spent()
+		fmt.Fprintln(w.out, "executor told")
+	case 5:
+		w.note("delivery UNKNOWN (channel-send exit 5): the executor may already have it; not retried")
+		spent()
+	default: // the hold stays in the index, so a second give delivers again
+		w.note(fmt.Sprintf("stored, but the executor was NOT told (channel-send exit %d): give %s again to retry", rc, entry.Name))
+	}
+	return rc
+}
+
+const hsReadUsage = "usage: hw secret read <name>   (a value this task asked for with --read)"
+
+// cmdRead prints the value of an item THIS task asked for with `ask-invoker --secret <name> --read`, and refuses every other.
+// Reading is declared by the asker, never a default: an item given without that, or asked without it, is used by name only.
+func (w *hsWorld) cmdRead(args []string) int {
+	if len(args) != 1 || !hsChanName.MatchString(args[0]) {
+		w.die(hsReadUsage)
+	}
+	name, proj, task := args[0], w.getenv("HW_PROJECT"), w.getenv("HW_TASK")
+	if proj == "" || task == "" {
+		w.die("hw secret read is a task's own: HW_PROJECT and HW_TASK name which one")
+	}
+	e, found := chanidx.Find(w.chanLoad(proj, task), name)
+	switch {
+	case !found:
+		w.die("absent: " + name + " (not given to this task)")
+	case e.State == chanidx.StateDeclined:
+		w.die(name + " was declined")
+	case !e.Read:
+		w.die(name + " was asked without --read: use it by name with hw secret run")
+	case e.State != chanidx.StateGiven:
+		w.die(name + " is not given yet")
+	}
+	v, ok := w.chanGet(name)
+	if !ok {
+		w.die("absent: " + name + " (the channel has no value for it)")
+	}
+	fmt.Fprintln(w.out, v)
 	return 0
 }

@@ -186,6 +186,19 @@
             }
           ]
         },
+        "left": {
+          "type": "array",
+          "description": "The values an agent left for the person with `hw secret leave` that nobody has looked at yet (`hw secret look` marks one seen), from the task's channel index: the NAME, what it is and when. Never a value. Optional, added without a change of `schema`: a v1 reader ignores it.",
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["name", "what", "at"],
+            "properties": {
+              "name": { "type": "string" },
+              "what": { "type": "string" },
+              "at": { "type": "string" }
+            }
+          }
+        },
         "ask": {
           "oneOf": [
             { "type": "null" },
@@ -193,12 +206,22 @@
               "type": "object", "additionalProperties": false,
               "required": ["kind", "seq", "state", "at", "pending_reply"],
               "properties": {
-                "kind": { "enum": ["ask", "challenge"] },
+                "kind": { "enum": ["ask", "challenge", "secret"], "description": "`secret` is an executor asking for a VALUE by name (`ask-invoker --secret`): its row's `attention` is `ask`, it has no reply verb (a person answers it with `hw secret give`), and `secret` below names the request. Added without a change of `schema`." },
                 "seq": { "type": "string", "pattern": "^[0-9]+/[0-9]+$", "description": "`n/max`, as ask-invoker labels it." },
                 "state": { "enum": ["delivered", "undelivered"] },
                 "at": { "$ref": "#/$defs/ms" },
                 "pending_reply": { "type": ["string", "null"], "description": "Absolute path of the hold file the executor left for this ask (`pending-reply-<n>` in its task state dir): the argument of the `reply` and `challenge-reply` verbs. A string exactly when the ask is delivered and the hold is valid and addressed to this pane over the herdr or the hc route; null otherwise (the mod then draws no reply button). An idle executor holding an ask gets a reply button, not a ruling one." },
-                "route": { "enum": ["herdr", "hc", null], "description": "The route the hold was written for, the word the reply verbs hand channel-send (`herdr` in a herdr TUI, `hc` under the herdr app's core); null exactly when pending_reply is. Optional: a writer older than the mod does not publish it and the mod then says `herdr`. Added without a change of `schema`: a v1 reader ignores it." }
+                "route": { "enum": ["herdr", "hc", null], "description": "The route the hold was written for, the word the reply verbs hand channel-send (`herdr` in a herdr TUI, `hc` under the herdr app's core); null exactly when pending_reply is. Optional: a writer older than the mod does not publish it and the mod then says `herdr`. Added without a change of `schema`: a v1 reader ignores it." },
+                "secret": {
+                  "type": "object", "additionalProperties": false,
+                  "required": ["name", "read"],
+                  "description": "Present only on a `secret` ask whose request the task's channel index knows: the NAME asked for, whether it was asked with `--read`, and the reason the agent gave. Never a value. Optional, added without a change of `schema`: a v1 reader ignores it.",
+                  "properties": {
+                    "name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*$" },
+                    "read": { "type": "boolean" },
+                    "why": { "type": "string", "maxLength": 200, "description": "What the value is for, as the agent said it (`ask-invoker --secret`'s reason, at most 200 characters). Absent when the request has none: a row without it still validates and is drawn." }
+                  }
+                }
               }
             }
           ]

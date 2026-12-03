@@ -1,8 +1,8 @@
 # cockpit/verbs.txt — the verbs a cockpit button may start. Contract v1.
 #
-# One line per verb, four columns separated by ` | `:
+# One line per verb, four columns separated by ` | `, and a fifth, `tty=yes`, on the verbs that run in a terminal:
 #
-#     <verb> | <argv template> | confirm=<yes|no> | stdin=<no|text>
+#     <verb> | <argv template> | confirm=<yes|no> | stdin=<no|text> [| tty=yes]
 #
 # The argv template is the whole argv the mod passes to $.process.run: element
 # 0 is `hw` and element 1 the verb, except the two reply verbs, whose element 0
@@ -27,6 +27,12 @@
 # (MEASURED against a real herdr, setup/tests/798; `<route>` is the row's `ask.route`, `herdr` when
 # an older writer publishes none, `hc` under the herdr app's core — measured 2026-11-11, app-live-qa-devserver).
 #
+# `tty=yes`: the verb starts in a terminal sheet (the Herdr app: a modal dialog hosting one terminal that closes when the verb
+# ends) and never through `exec`, because the person types or reads a VALUE there and a value must stay in the pty, off every
+# argv. `<project>/<task>` is two names in one word; `[--multiline]` is a word kept only when the row says so (a secret asked
+# with `--read`). The Claude cockpit mod's table (hooks/verbs.ts) is typed in code, not read from this file, so a fifth column
+# touches no parser of it; it carries only the four-column verbs and test 802 compares those.
+#
 # `confirm=yes` verbs ask the person first ($.ui.ask); a dismissed question runs
 # nothing. Every verb's non-zero exit is shown verbatim and the card stays.
 done | hw done <project> <task> | confirm=yes | stdin=no
@@ -35,3 +41,5 @@ reply | channel-send --report --reply-hold <pending_reply> <route> <pane> - - | 
 challenge-reply | channel-send --ruling --reply-hold <pending_reply> <route> <pane> - - | confirm=no | stdin=text
 receipt | hw receipt <project> <task> | confirm=no | stdin=no
 preflight | hw preflight --json -- <argv...> | confirm=no | stdin=no
+secret-give | hw secret give <project>/<task> <name> [--multiline] | confirm=no | stdin=no | tty=yes
+secret-look | hw secret look <project>/<task> <name> | confirm=no | stdin=no | tty=yes

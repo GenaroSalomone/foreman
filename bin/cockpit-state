@@ -242,7 +242,8 @@ def herdr_panes():
     """(ok, panes, error). One RPC; any failure is ok=False and rows empty."""
     cmd = os.environ.get("HW_COCKPIT_HERDR", "herdr")
     try:
-        r = subprocess.run([cmd, "pane", "list"], capture_output=True, text=True, timeout=5)
+        # 0 is no bound: a test's stub herdr never hangs, and on a loaded gate merely starting it outlasted the 5 s (985)
+        r = subprocess.run([cmd, "pane", "list"], capture_output=True, text=True, timeout=env_seconds("HW_COCKPIT_HERDR_TIMEOUT_S", 5) or None)
     except (OSError, subprocess.SubprocessError) as e:
         return False, [], "herdr pane list failed: %s" % (str(e) or type(e).__name__)
     if r.returncode != 0:
@@ -809,8 +810,40 @@ def pending_rulings(rundir):
     return {"count": min(len(ages), 5), "oldest_at": min(ages) if ages else None}
 
 
-def ask_of(rundir, tdir, pane_id, run, vendor, tokens, hold):
-    """The outstanding ask or challenge, from its hold file; None when nothing is owed.
+def secret_of(project, task, hold_path):
+    """`{"name","read"}` and, when the agent gave one, `"why"` (what the value is for) of the secure channel's request that
+    left this hold (the task's index, which names what was asked and never a value), None when the index does not know it."""
+    base = os.environ.get("HW_SECRET_DIR") or os.path.join(os.path.expanduser("~"), ".cache", "hw")
+    try:
+        with open(os.path.join(base, "chan", project, task + ".json"), encoding="utf-8") as fh:
+            entries = json.load(fh)
+        for e in entries:
+            if e.get("pending_reply") == hold_path and e.get("state") == "asked" and isinstance(e.get("name"), str):
+                why = e.get("why")
+                return {"name": e["name"], "read": e.get("read") is True, **({"why": why[:200]} if isinstance(why, str) and why.strip() else {})}  # MUTATION-ANCHOR: 797-M36
+    except (OSError, ValueError, TypeError, AttributeError):
+        pass
+    return None
+
+
+def left_of(project, task):
+    """What an agent left for the person and nobody has looked at yet, `[{"name","what","at"}]` from the task's channel
+    index (names and reasons, never a value); [] when none."""
+    base = os.environ.get("HW_SECRET_DIR") or os.path.join(os.path.expanduser("~"), ".cache", "hw")
+    try:
+        with open(os.path.join(base, "chan", project, task + ".json"), encoding="utf-8") as fh:
+            entries = json.load(fh)
+        out = []
+        for e in entries:
+            if e.get("dir") == "to-person" and e.get("state") == "left" and isinstance(e.get("name"), str):
+                out.append({"name": e["name"], "what": e.get("why") or "", "at": e.get("at") or ""})  # MUTATION-ANCHOR: 797-M35
+        return out
+    except (OSError, ValueError, TypeError, AttributeError):
+        return []
+
+
+def ask_of(rundir, tdir, pane_id, run, vendor, tokens, hold, project=None, task=None):
+    """The outstanding ask, challenge or secret request, from its hold file; None when nothing is owed.
 
     `pending_reply` is the hold's path only when the reply verbs would be accepted:
     the hold is valid for THIS pane (holdfacts, the validator channel-send itself asks)
@@ -821,7 +854,7 @@ def ask_of(rundir, tdir, pane_id, run, vendor, tokens, hold):
         facts, err = hold.read_facts(f)
         if facts is None:
             continue
-        m = re.fullmatch(re.escape(run) + r"(?::t\d+)?:(ask|challenge):([1-9][0-9]*):reply", facts.get("logical_id", ""))
+        m = re.fullmatch(re.escape(run) + r"(?::t\d+)?:(ask|challenge|secret):([1-9][0-9]*):reply", facts.get("logical_id", ""))
         if not m:
             continue
         kind, n = m.group(1), int(m.group(2))
@@ -834,6 +867,10 @@ def ask_of(rundir, tdir, pane_id, run, vendor, tokens, hold):
                 "at": at, "pending_reply": os.path.abspath(f) if valid else None, "route": route if valid and route in ("herdr", "hc") else None}
         if best is None or at >= best["at"]:
             best = cand
+    if best and best["kind"] == "secret" and best["pending_reply"] and project and task:
+        sec = secret_of(project, task, best["pending_reply"])
+        if sec:
+            best["secret"] = sec  # MUTATION-ANCHOR: 797-M33
     return best
 
 
@@ -1087,7 +1124,7 @@ def build_row(pane, invoker, mods, sl=None, suites=None):
     pane_id = pane.get("pane_id")
     blocked_waiting = os.path.isfile(os.path.join(tdir, "blocked-waiting"))
     report = report_of(rundir, tdir, tokens, blocked_waiting)
-    ask = None if report else ask_of(rundir, tdir, pane_id, run, vendor, tokens, mods["holdfacts"])
+    ask = None if report else ask_of(rundir, tdir, pane_id, run, vendor, tokens, mods["holdfacts"], project, task)
     status = pane.get("agent_status")
     status = status if status in ("idle", "working", "unknown") else "unknown"
     turn_state = tokens.get("turn_state")
@@ -1098,7 +1135,7 @@ def build_row(pane, invoker, mods, sl=None, suites=None):
     children = tokens.get("children_running") or None
 
     if ask:
-        attention, since = ask["kind"], ask["at"]
+        attention, since = ("ask" if ask["kind"] == "secret" else ask["kind"]), ask["at"]  # MUTATION-ANCHOR: 797-M34 (a request for a value waits like an ask)
     elif report:
         attention = "blocked" if report["status"] == "blocked" else "report"
         since = report["at"]
@@ -1169,7 +1206,7 @@ def build_row(pane, invoker, mods, sl=None, suites=None):
         "dispatched_at": dispatched, "turn_started_at": turn_started, "last_progress_at": progress,
         "turns": to_int(tokens.get("turns")), "children_running": children, "subagents": subs, "ctx": ctx,
         "rulings_pending": pending_rulings(rundir), "attention": attention, "attention_since": since,
-        "report": report, "ask": ask, "actions": actions,
+        "report": report, "ask": ask, "actions": actions, "left": left_of(project, task),
     }
 
 

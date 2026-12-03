@@ -503,7 +503,7 @@ hw help epic — work that needs more than one executor (read before the first b
         (docs/BRIEF-TEMPLATE.md)
     At most 2 opus executors per account at once.
     The full e2e runs once, after the last merge.
-        (both: the setup/epic-help brief, 2026-12-01)
+        (both: a lane decision: migration numbers are taken at the final rebase)
     Before the second parallel merge, cross `git diff --name-only <base>...task/<x>`
     of the siblings: the dispatch overlap warning sees only foreman paths.
         (core/task_overlap.go:1-18)
@@ -591,7 +591,7 @@ EXIT CODES, because callers branch on them:
 
 <!-- BEGIN GENERATED: ask-invoker --help -->
 ```text
-Usage: ask-invoker "<one question>" | ask-invoker --challenge "<what the brief forbids> :: <what you observed>" (budget: HW_INVOKER_WAIT_MS in the environment)
+Usage: ask-invoker "<one question>" | ask-invoker --challenge "<what the brief forbids> :: <what you observed>" | ask-invoker --secret <name> [--read] "<why>" (budget: HW_INVOKER_WAIT_MS in the environment)
 
 An executor asks its brainer ONE question, or challenges what its brief forbids, and then ENDS ITS TURN: the reply
 arrives as its next prompt.
@@ -599,11 +599,17 @@ arrives as its next prompt.
   "<question>"    a question of at most 600 characters, no code fences. A lone '-' reads it from stdin.
   --challenge "<what the brief forbids> :: <what you observed>"
                   contest a prohibition with evidence: both halves, separated by ' :: '.
+  --secret <name> [--read] "<why>"
+                  ask for a VALUE you do not have, by name ([a-z0-9][a-z0-9._-]*), why in at most 200 characters; then end
+                  your turn. A person gives it with hw secret give; you are woken with "<name> is ready: hw secret run <name>
+                  --as … -- <cmd>" (or "<name> was declined"), never with the value. Use it by name with hw secret run.
+                  --read only when you must reason over the value: hw secret read <name> then prints it, and it enters
+                  your transcript.
   --help, -h      this text
 
 BUDGETS
-  3 asks per task. A challenge has its own budget of 2 per task and spends no ask. A call that is refused
-  spends neither.
+  3 asks per task. A challenge has its own budget of 2 per task and spends no ask; so does a --secret, with its own
+  budget of 3. A call that is refused spends neither.
   HW_INVOKER_WAIT_MS  how long (milliseconds, default 90000) to wait for a working brainer to finish its turn
                   before sending. Still working after that: the question is NOT sent and nothing is spent. Raise
                   it together with the Bash timeout of the call.
@@ -692,9 +698,15 @@ INTERNAL: CALLED BY HOOKS AND TOOLS, NOT BY YOU
 
 <!-- BEGIN GENERATED: channel-send --help -->
 ```text
-usage: channel-send [--require admitted|processed] [--id logical-id] [--allow-turn-ended] [--report|--ruling] [--report-state absolute-directory] [--reply-hold absolute-file] <claude|herdr|hc> <session-or-pane-or-directory> <endpoint|-> <message|->
+usage: channel-send [--require admitted|processed] [--id logical-id] [--allow-turn-ended] [--queue] [--report|--ruling] [--report-state absolute-directory] [--reply-hold absolute-file] <claude|herdr|hc> <session-or-pane-or-directory> <endpoint|-> <message|->
 
 Deliver one message with the requested receiver-owned receipt, or use Herdr's gate.
+
+--queue: to a WORKING hw executor (claude), do not wait for its idle (up to 540 s): the message is written into its run
+directory and returns at once, exit 0 saying QUEUED. The executor's Stop hook hands it over at its next turn end, or its
+done-invoker if it reports first: the boundary the gate waits for, never mid-turn, once. Exit 0 is "queued", not
+"delivered"; the line says where it sits (pending-ruling.<n>, ruling-delivered.<n> once it landed). Any other target (idle,
+not an hw executor) is sent as usual. For a message that changes the task use `hw ruling` / `hw next`.
 
 EXIT CODES, because callers branch on them:
   0  delivered (and processed, if --require processed)
@@ -805,6 +817,7 @@ name and `{task}` the task name.
 | `review_default` | list | Pieces the independent reviewer of every build in this lane runs besides its review tier and the brief's `review:`: `thermo`, `tests`, `ponytail`, `pstack`, `comment-sicko`. `judgment-day` is refused: it is a risk call made per brief. | none |
 | `review_post` | string | `pr-description`: the reviewer writes its findings into one `## Review` section of the build's PR body (never a comment); `none` posts nothing. | `none` |
 | `ui_paths` | list | What this lane's diffs call UI: a `dir/` prefix, a base-name glob (`*.tsx`) or a whole-path glob. A build whose code files touch it gets the reviewer's `qa` (the lane's `qa-tester` on its dev server) by default (added to an explicit `review:` list too), when the lane has both and the brief's `review:` is not `none`. | none: nothing is UI |
+| `migrations` | string | A path glob (`drizzle/*`) naming the lane's migrations. A brief that declares `epic: <name>` and names a path it owns is refused while another live phase of the same epic names one too (`--ignore-after --why` overrides). | none: no check |
 | `checkout` | path | The lane's repository checkout. | none: no checkout |
 | `checkout_var` | string | An upper-case environment variable that overrides `checkout` when set. | none |
 | `base` | string | The branch a task's worktree is built from, and the base a review is measured against. | none |

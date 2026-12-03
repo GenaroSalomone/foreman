@@ -219,6 +219,22 @@ func t3QueuePending(d string) []string {
 	return out
 }
 
+// t3QueuedMark opens the text of a message queued by `channel-send --queue`. It rides the ruling queue (so the turn end and
+// done-invoker hand it over, once, in order), but a ruling changes the task and PostToolUse delivers it between two tool
+// calls, while a queued message waits for the idle the gate would have waited for: t3RulingsOnly tells the two apart.
+const t3QueuedMark = "QUEUED MESSAGE (channel-send --queue, sent while you were working; delivered at your turn end, never mid-turn):"
+
+// t3RulingsOnly is the pending files PostToolUse may hand over now: every one that is not a queued message.
+func t3RulingsOnly(pending []string) map[string]bool {
+	rulings := map[string]bool{}
+	for _, f := range pending {
+		if b, err := os.ReadFile(f); err != nil || !strings.HasPrefix(string(b), t3QueuedMark) {
+			rulings[f] = true
+		}
+	}
+	return rulings
+}
+
 // t3QueueNextSeq is ruling_queue_next_seq: one past the highest number any queue file still names.
 func t3QueueNextSeq(d string) int64 {
 	ents, _ := os.ReadDir(d)
@@ -334,6 +350,21 @@ func (t *t3) queueAdd(d, text string) (path string, pos int, code int) {
 	}
 	t.cockpitKick("--rundir", d)
 	return d + "/pending-ruling." + strconv.FormatInt(n, 10), ahead + 1, 0
+}
+
+// queueRaced is the second half of "write, then look" for the entry just queued in rundir: reporting says the task is
+// closing; takenBack that the entry was retracted before its done-invoker claimed it (false: it claimed it, and shows it).
+func (t *t3) queueRaced(rundir, entry string) (reporting, takenBack bool) {
+	taskdir := mkTaskDir(rundir)
+	if !t3ReportingLive(taskdir+"/reporting") && (!isFile(taskdir+"/done") || isFile(taskdir+"/reopened")) {
+		return false, false
+	}
+	retracted := rundir + "/.pending-ruling.retracted." + strconv.Itoa(os.Getpid())
+	if t.fs.rename(entry, retracted) == nil {
+		t.fs.remove(retracted)
+		return true, true
+	}
+	return true, false
 }
 
 func (t *t3) queueRetract(d string, n int64) bool {
@@ -524,11 +555,8 @@ loop:
 	}
 	// WRITE, THEN LOOK (cmd_ruling): done-invoker writes `reporting` and then claims rulings; this
 	// writes the ruling and then looks for `reporting`. One of the two sees the other.
-	taskdir := mkTaskDir(rundir)
-	if t3ReportingLive(taskdir+"/reporting") || (isFile(taskdir+"/done") && !isFile(taskdir+"/reopened")) {
-		retracted := rundir + "/.pending-ruling.retracted." + strconv.Itoa(os.Getpid())
-		if t.fs.rename(entry, retracted) == nil {
-			t.fs.remove(retracted)
+	if reporting, takenBack := t.queueRaced(rundir, entry); reporting {
+		if takenBack {
 			t.die(pane + " began reporting task " + st.seq + " while this ruling was being queued, so it was taken back rather than left where nothing reads it. Nothing is queued. A correction for its NEXT task belongs in the brief you hand it with hw next.")
 		}
 		t.ok("ruling for " + pane + " was claimed at once by its reporting done-invoker, which shows it to the executor and refuses to report until it is addressed.")

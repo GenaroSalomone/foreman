@@ -134,10 +134,12 @@ func (h *stopHook) renewBrainerLease() {
 func (h *stopHook) postTool(stateDir string) {
 	t := &t3{app: &app{getenv: h.getenv}, fs: newFsx(h.getenv)}
 	t.retireAnsweredHolds(mkTaskDir(stateDir), h.input) // a prompt that answered a hold started this turn: the first tool call is the first boundary
-	if len(t3QueuePending(stateDir)) == 0 { // every tool call of every executor pays this and the hold check: a stat and a readdir each when there is nothing
+	pending := t3QueuePending(stateDir)
+	if len(pending) == 0 { // every tool call of every executor pays this and the hold check: a stat and a readdir each when there is nothing
 		return
 	}
-	ruling, ok := t.queueClaimAll(stateDir, "post-tool")
+	// a message queued with `channel-send --queue` waits for the turn end: only the rulings are claimed here
+	ruling, ok := t.queueClaimOnly(stateDir, "post-tool", t3RulingsOnly(pending))
 	if !ok {
 		return
 	}

@@ -29,7 +29,8 @@
 # THE SHORT LANE (`--short [--max S]`, default and cap 120 s) runs BESIDE a holder of slot 1, never behind the slot queue:
 # build-core takes 11 s and once waited ~6100 s behind a 14104 s release run . One short job at a time
 # (lock ~/.cache/hw/heavy.short.lock, FIFO among shorts in ~/.cache/hw/heavy.short.queue), because a short job adds load
-# to the heavy one beside it: the cap and the one-at-a-time are what bound it. A short job still running at its cap is
+# to the heavy one beside it: the cap and the one-at-a-time are what bound it. The cap counts the seconds the job ran, not the ones its
+# tree was frozen (`$HOLD/frozen`). A short job still running at its cap is
 # sent TERM, then KILL after HW_HEAVY_SHORT_GRACE (5 s), and setup/heavy exits 124 saying so. heavy.log tags its line
 # `short:<tag>`. Only a job that really is short belongs there: anything that can pass 120 s takes a slot.
 # Every command setup/heavy runs sees HW_HEAVY_RUNNING=1, so a script that opts into the short lane on its own
@@ -917,9 +918,9 @@ watch_frozen "$CPID" "$HOLD" & WPID=$!
 if [ "$WHEN_IDLE" = 1 ]; then watch_idle "$CPID" "$HOLD" & IPID=$!; fi
 if [ "$SHORT" = 1 ]; then
   # the watchdog: at the cap, TERM to the command's group, KILL after the grace. It sleeps in its own group so it can be
-  # taken down whole once the command is over.
+  # taken down whole once the command is over. The cap counts the seconds the job ran, not the frozen ones ($HOLD/frozen; 12-02 retro).
   CAPFILE="$HOLD/capped"
-  ( sleep "$MAX"; : > "$CAPFILE"; kill -TERM -- "-$CPID" 2>/dev/null; sleep "$GRACE"; kill -KILL -- "-$CPID" 2>/dev/null ) &  # MUTATION-ANCHOR: 1040-H15
+  ( ran=0; while [ "$ran" -lt "$MAX" ]; do sleep 1; [ -e "$HOLD/frozen" ] || ran=$((ran + 1)); done; : > "$CAPFILE"; kill -TERM -- "-$CPID" 2>/dev/null; sleep "$GRACE"; kill -KILL -- "-$CPID" 2>/dev/null ) &  # MUTATION-ANCHOR: 1040-H15
   WD=$!
 fi
 wait "$CPID"; rc=$?

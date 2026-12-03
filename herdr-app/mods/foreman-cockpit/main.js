@@ -1,15 +1,15 @@
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex, Scrollbar, InputState, Input } from "gpui-base";
-import { exec, focused, home, layout, props, readTextFile, run, setShared, shared, terminals, theme } from "herdr";
+import { exec, focused, hc, home, layout, openOverlay, props, readTextFile, run, setShared, shared, terminals, theme } from "herdr";
 import * as fs from "fs/promises";
 import {
   attentionParts, brainerLane, classify, cut, dur, metaText, noProgressAfterMs, parseState, progressText,
-  ctxLevel, filterId, FILTERS, folderError, keeps, modelOf, modelsByPane, queueFold, summaryText, scrub, statusText, subagentLine, subagentsSummary, terminalFor, waitingQueue,
+  ctxLevel, filterId, FILTERS, READ_SAYS, folderError, keeps, leftOf, modelOf, modelsByPane, onlyLeft, queueFold, queueTitle, summaryText, scrub, statusText, subagentLine, subagentsSummary, terminalFor, waitingQueue, waitWord,
 } from "./state.js";
 import { activeChild, LOOK_LAYOUTS, shownLook, SWITCH_ROW2, switchOf } from "./switcher.js";
 import { ageText, lineOf, parseUsage, sortAccounts } from "./usage.js";
 import { alarm, button, kindOf, colorOf, lookOf, mark, RADIUS, SPACE, TEXT } from "./tokens.js";
-import { binDirOf, dispatch, forgettable, offers, parseVerbs, snapshot } from "./actions.js";
+import { binDirOf, closeQuestion, dispatch, forgettable, offers, parseVerbs, queueOffers, snapshot, ttyArgv } from "./actions.js";
 import { restoreOnStart } from "./restore.js";
 
 // The foreman cockpit as the herdr app draws it. The data is the file
@@ -29,6 +29,8 @@ import { restoreOnStart } from "./restore.js";
 //
 // The queue's rows carry the buttons (actions.js): Reply, Rule and Done, each running the argv cockpit/verbs.txt gives
 // (`props.verbs`, the file's path). The app's exec has no stdin, so the typed text is the one last argv word.
+// Give and Look (a secret asked, a value left for the person) are `tty=yes` verbs: the argv runs in ONE terminal that a modal
+// dialog hosts and that closes with it (`sheet`), so a value is typed or read in the pty and never reaches this mod, `exec` or an argv.
 
 // The four attention states that need the brainer: their status text in its color, bold.
 const LOUD = new Set(["challenge", "ask", "blocked", "report"]);
@@ -391,10 +393,7 @@ export default class Cockpit extends View {
   // full-width signal block, D: the inbox card, G: the outlined callout.
   callout(rows, now, t, look) {
     if (rows.length === 0) return null;
-    const by = (a) => rows.filter((r) => r.attention === a).length;
-    const title = [[by("report"), "report", "to read"], [by("ask"), "ask", "to answer"], [by("challenge"), "challenge", "to rule"],
-      [by("blocked"), "blocked", ""]].filter(([n]) => n > 0)
-      .map(([n, l, what]) => (l === "blocked" ? `${n} blocked` : `${n} ${l}${n === 1 ? "" : "s"} ${what}`)).join(" · ");
+    const title = queueTitle(rows);
     const folded = this.queue?.folded === true;
     const toggle = (_e, cx) => {
       this.queue = { folded: !folded, seen: this.queue?.seen ?? [] };
@@ -406,13 +405,13 @@ export default class Cockpit extends View {
     const shown = folded ? [] : rows.slice(0, QUEUE_MAX);
     const c = look.id === "c";
     const entry = (r) => {
-      const k = kindOf(r.attention);
+      const k = kindOf(onlyLeft(r) ? "ask" : r.attention); // something left for the person waits on them whatever the executor does
       return this.clickable(h_flex().id(`q-${r.id}`).w_full().min_w(0).gap(8).items_center().h(c ? 20 : 22).text_size(c ? TEXT.label : 12)
         .when(!c, (e) => e.px(4).rounded(4).text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)))
         .when(c, (e) => e.hover((s) => s.font_bold())), r)
         .child(c ? div().flex_none().child("■") : mark(look, k, t, 11))
         .child(div().flex_1().min_w(0).truncate().child(`${r.task}`))
-        .child(div().flex_none().when(!c, (e) => e.text_color(t.dim)).child(`${r.project} · ${r.attention === "report" ? "reported" : r.attention}`))
+        .child(div().flex_none().when(!c, (e) => e.text_color(t.dim)).child(`${r.project} · ${waitWord(r)}`))
         .child(div().flex_none().w(34).text_right().when(!c, (e) => e.text_color(t.dim)).child(age(r, now)));
     };
     const more = !folded && rows.length > shown.length ? [div().text_size(TEXT.label).when(!c, (e) => e.text_color(t.dim)).child(`+${rows.length - shown.length}`)] : [];
@@ -451,6 +450,27 @@ export default class Cockpit extends View {
     cx.notify();
   }
 
+  // Give / Look: the verb's argv in one terminal, hosted by a modal dialog that closes when the terminal ends (the app's own
+  // rule for an overlay's terminal). Only the exit code comes back, to say a failure the sheet's closing would hide.
+  sheet(r, o, inv, cx) {
+    const { argv, refused } = ttyArgv(this.verbs, o.verb, o.params, this.bin);
+    const say = (text, cx2) => { this.acts[r.id] = { mode: "idle", verb: o.id, result: { state: "failed", text }, inv }; cx2.notify(); };
+    if (refused !== undefined) return say(refused, cx);
+    cx.spawn(async (cx2) => {
+      try {
+        const started = await hc(["run", "--bg", "--json", "--no-notify", "--", ...argv]);
+        const id = started.code === 0 ? JSON.parse(started.stdout).address : null;
+        if (typeof id !== "string") return say(`hc run exited ${started.code}: ${lastOf(started.stderr || started.stdout, 300)}`, cx2);
+        openOverlay({ kind: "dialog", modal: true, width: 0.6, height: 0.5, layout: { type: "block", content: { terminal: id } } });
+        let w;
+        do w = JSON.parse((await hc(["wait", id, "--json", "--timeout", "120"])).stdout); while (w.reason === "timeout"); // anything else ends the wait: no spin
+        if (w.ended && w.exit_code !== 0) say(`${o.verb} exited ${w.exit_code}`, cx2);
+      } catch (e) {
+        say(`${o.verb}: ${lastOf(e, 300)}`, cx2);
+      }
+    });
+  }
+
   // Send / Confirm: dispatch() runs the verb and decides what the outcome says; the row stays either way.
   go(r, o, cx) {
     const a = this.acts[r.id];
@@ -474,10 +494,22 @@ export default class Cockpit extends View {
     cx.notify();
   }
 
+  // A secret asked or a value left, by name: what it is, and its one button. A secret asked with `--read` says the agent
+  // will see it (it enters its transcript); the value itself is never here, only its name.
+  valueRow(r, o, row, btn, t, c, inv) {
+    const left = leftOf(r).find((e) => e.name === o.params.name);
+    const what = o.verb === "secret-give" ? o.params.why : left?.what ? `left for you: ${cut(left.what, 160)}` : "left for you"; // what a given value is for, as the agent said it
+    return v_flex().w_full().min_w(0).gap(1)
+      .child(row(div().flex_1().min_w(0).truncate().text_size(TEXT.label).font_semibold().child(scrub(o.params.name)),
+        btn(`act-${r.id}-${o.id}-${o.params.name}`, o.label, false, (_e, cx) => this.sheet(r, o, inv, cx))))
+      .when(what !== "", (e) => e.child(this.line(cut(what, 200), c ? t.background : t.muted, true)))
+      .when(o.params.multiline === true, (e) => e.child(this.line(READ_SAYS, c ? t.background : t.done, true).font_semibold()));
+  }
+
   // Under a queue entry: its buttons, the field or the question they open, and the outcome of the last press.
   actionBlock(r, t, look) {
     const a = this.acts[r.id];
-    const offered = offers(r, this.verbs);
+    const offered = queueOffers(r, this.verbs);
     if (offered.length === 0 && a === undefined) return [];
     const c = look.id === "c";
     const inv = this.invOf.get(r) ?? null; // read at draw time: the click's row object may be replaced by the next state read
@@ -487,7 +519,9 @@ export default class Cockpit extends View {
     // C draws the queue on the signal color: the token's muted text would sit unread on it, so the label takes the block's own.
     const btn = (id, label, active, on) => button(id, label, t, active, look).when(c, (e) => e.text_color(t.background).font_bold()).on_click(on);
     if (mode === "idle") {
-      lines.push(row(...offered.map((o) => btn(`act-${r.id}-${o.id}`, o.label, false, (_e, cx) => this.begin(r, o, inv, cx)))));
+      const plain = offered.filter((o) => !o.tty);
+      for (const o of offered.filter((x) => x.tty)) lines.push(this.valueRow(r, o, row, btn, t, c, inv));
+      if (plain.length > 0) lines.push(row(...plain.map((o) => btn(`act-${r.id}-${o.id}`, o.label, false, (_e, cx) => this.begin(r, o, inv, cx)))));
     }
     const o = offered.find((x) => x.id === a?.verb);
     if (mode === "compose" && o !== undefined) {
@@ -496,7 +530,7 @@ export default class Cockpit extends View {
         btn(`act-${r.id}-cancel`, "Cancel", false, (_e, cx) => this.cancel(r, cx))));
     }
     if (mode === "confirm" && o !== undefined) {
-      lines.push(row(div().flex_1().min_w(0).truncate().text_size(TEXT.label).child(`Close ${r.project}/${r.task}?`),
+      lines.push(row(div().flex_1().min_w(0).truncate().text_size(TEXT.label).child(closeQuestion(r)),
         btn(`act-${r.id}-confirm`, `Confirm ${o.label.toLowerCase()}`, true, (_e, cx) => this.go(r, o, cx)),
         btn(`act-${r.id}-cancel`, "Cancel", false, (_e, cx) => this.cancel(r, cx))));
     }

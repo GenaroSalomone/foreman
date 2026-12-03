@@ -56,6 +56,7 @@ export type Row = {
     at: number
     pending_reply?: string | null
     route?: string | null
+    secret?: { name: string; read: boolean }
   } | null
 }
 

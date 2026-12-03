@@ -10,12 +10,14 @@
 #                  null rather than a guess, rows are in hw's order, the output validates
 #                  against schema.json, and an idle executor holding an ask gets a
 #                  pending_reply (the reply button) and no ruling button
+#   · secret_ask   an `ask-invoker --secret` hold is a valid hold; its row waits as an `ask` of kind `secret` and names the item, --read and the reason (why, when the agent gave one) from the task's channel index, never a value
+#   · left_for_person  what an agent left for the person (`hw secret leave`) and nobody has looked at is the row's `left` (name, what, at), never a value
 #   · done_tokens_outlive_the_task  task 1's done tokens are not task 2's report; a stranded
 #                  (undelivered, newer) report with no marker still shows
 #   · private_files  the state file is 0600 in a 0700 directory (it carries report summaries)
 #   · loop_survives_a_failed_write  a write that raises ends one beat, not the heartbeat
 #   · row_order    attention rank, then attention_since ascending, then id
-#   · herdr_down   an RPC failure is herdr.ok:false with no rows
+#   · herdr_down   an RPC failure is herdr.ok:false with no rows; so is a herdr slower than HW_COCKPIT_HERDR_TIMEOUT_S (0: no bound, the world's stub)
 #   · rows_cap     64 rows at most, the lowest-ranked dropped and counted in totals.omitted
 #   · size_cap     256 KiB at most, rows dropped from the end
 #   · summary_rejoin  the done-invoker's 80-char chunks (trailing blanks trimmed by herdr)
@@ -97,3 +99,8 @@ mutant_dir 797-M25; mutate_anchor 797-M25 "$MD/cockpit-state" 'if False:'; kill_
 mutant_dir 797-M26; mutate_anchor 797-M26 "$MD/cockpit-state" 'if hit is None:'; kill_mutant 797-M26 ctx_live "did not move" "grew was not re-read"
 mutant_dir 797-M27; mutate_anchor 797-M27 "$MD/cockpit-state" 'if live:'; kill_mutant 797-M27 ctx_live "turn-end value newer than the transcript"
 mutant_dir 797-M28; mutate_anchor 797-M28 "$MD/cockpit-state" 'except ZeroDivisionError:'; kill_mutant 797-M28 ctx_live "ValueError" "exited"
+mutant_dir 797-M32; mutate_anchor 797-M32 "$MD/holdfacts" 'kind = {"answer": ("ask",), "ruling": ("challenge",)}.get(facts["intent"])'; kill_mutant 797-M32 secret_ask "a secret hold is not a valid hold"
+mutant_dir 797-M33; mutate_anchor 797-M33 "$MD/cockpit-state" 'pass'; kill_mutant 797-M33 secret_ask "ask.secret is"
+mutant_dir 797-M35; mutate_anchor 797-M35 "$MD/cockpit-state" 'pass'; kill_mutant 797-M35 left_for_person "left is"
+mutant_dir 797-M36; mutate_anchor 797-M36 "$MD/cockpit-state" 'return {"name": e["name"], "read": e.get("read") is True}'; kill_mutant 797-M36 secret_ask "ask.secret is"
+mutant_dir 797-M34; mutate_anchor 797-M34 "$MD/cockpit-state" 'attention, since = ask["kind"], ask["at"]'; kill_mutant 797-M34 secret_ask "the writer lost the secret ask"

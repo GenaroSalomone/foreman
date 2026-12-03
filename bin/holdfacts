@@ -65,12 +65,12 @@ def problem(facts, run, pane, vendor):
         return "state=%s, expected delivered" % facts["state"]
     if facts["run"] != run or facts["pane"] != pane:
         return "run or pane is not this one"
-    kind = {"answer": "ask", "ruling": "challenge"}.get(facts["intent"])
+    kind = {"answer": ("ask", "secret"), "ruling": ("challenge",)}.get(facts["intent"])  # MUTATION-ANCHOR: 797-M32 (a secret ask is answered as an ask is)
     if kind is None:
         return "intent is neither answer nor ruling"
     prefix = re.escape(run) + r"(?::t(?:[2-9]|[1-9][0-9]+))?"
-    if not re.fullmatch(prefix + r":%s:[1-9][0-9]*:reply" % kind, facts["logical_id"]):
-        return "logical_id does not name this run's %s reply" % kind
+    if not re.fullmatch(prefix + r":(?:%s):[1-9][0-9]*:reply" % "|".join(kind), facts["logical_id"]):
+        return "logical_id does not name this run's %s reply" % " or ".join(kind)
     route, target = facts["route"], facts["target"]
     if route in ("herdr", "hc"):
         if target != pane:

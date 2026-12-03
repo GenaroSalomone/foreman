@@ -16,9 +16,10 @@
 #     (generated_at against now_ms, per x-state-classes) and the number of rows
 #     it draws, and every class has an example;
 #   · verbs.txt is exactly done, ruling, reply, challenge-reply, receipt,
-#     preflight, each line four columns, its argv starting `hw <verb>` (the two
-#     reply verbs start `channel-send`, with the pane's own hold file), with the
-#     confirm and stdin attributes the contract states;
+#     preflight, secret-give, secret-look, each line four columns (the two secret verbs a fifth,
+#     `tty=yes`), its argv starting `hw <verb>` (the two reply verbs start `channel-send`, with the
+#     pane's own hold file; the secret verbs start `hw secret`), with the confirm and stdin
+#     attributes the contract states;
 #   · an ask row carries `pending_reply` (the hold file the reply verbs name),
 #     a string exactly when the ask is delivered and answerable, else null;
 #   · no contract byte has the shape of an engram id, a home path, an email or a
@@ -148,7 +149,8 @@ for f in sorted(os.listdir(F)):
             if a[v] == (v in a["why_not"]): bad("%s %s: action %s true with why_not, or false without" % (f, r["id"], v))
         if r["agent_status"] == "idle" and r["attention"] != "blocked" and a["ruling"]:
             bad("%s %s: ruling true on an idle executor, which hw ruling refuses" % (f, r["id"]))
-        if r["attention"] in ("ask", "challenge") and (not r["ask"] or r["ask"]["kind"] != r["attention"]): bad(f + ": attention/ask kind")
+        if r["attention"] in ("ask", "challenge") and (not r["ask"] or (r["ask"]["kind"] if r["ask"]["kind"] != "secret" else "ask") != r["attention"]): bad(f + ": attention/ask kind")  # a secret request waits as an ask
+        if r["ask"] and "secret" in r["ask"] and r["ask"]["kind"] != "secret": bad(f + " " + r["id"] + ": ask.secret only describes a secret ask")
         if r["ask"] and (r["ask"]["state"] == "delivered") != isinstance(r["ask"]["pending_reply"], str): bad(f + " " + r["id"] + ": pending_reply is a string exactly when the ask is delivered")
         if r["attention"] in ("report", "blocked") and not r["report"]: bad(f + ": attention report without report")
         if (r["ctx"]["tokens"] is None) != (r["ctx"]["source"] is None) or (r["ctx"]["tokens"] is None and r["ctx"]["pct"] is not None): bad(f + ": ctx half-null (tokens and source go together; a percent needs tokens)")
@@ -163,17 +165,21 @@ verbs = []
 for l in open(os.path.join(C, "verbs.txt")):
     if not l.strip() or l.startswith("#"): continue
     cols = [x.strip() for x in l.split(" | ")]
-    if len(cols) != 4: bad("verbs.txt: a line without four columns: " + l.strip())
+    if len(cols) not in (4, 5) or (len(cols) == 5 and cols[4] != "tty=yes"): bad("verbs.txt: a line without four columns (or a fifth that is not tty=yes): " + l.strip())
     verbs.append(cols)
-if [v[0] for v in verbs] != ["done", "ruling", "reply", "challenge-reply", "receipt", "preflight"]: bad("verbs.txt is not exactly done, ruling, reply, challenge-reply, receipt, preflight")
+if [v[0] for v in verbs] != ["done", "ruling", "reply", "challenge-reply", "receipt", "preflight", "secret-give", "secret-look"]: bad("verbs.txt is not exactly done, ruling, reply, challenge-reply, receipt, preflight, secret-give, secret-look")
 WANT = {"done": ("hw done <project> <task>", "confirm=yes", "stdin=no"),
         "ruling": ("hw ruling <pane> -", "confirm=no", "stdin=text"),
         "reply": ("channel-send --report --reply-hold <pending_reply> <route> <pane> - -", "confirm=no", "stdin=text"),
         "challenge-reply": ("channel-send --ruling --reply-hold <pending_reply> <route> <pane> - -", "confirm=no", "stdin=text"),
         "receipt": ("hw receipt <project> <task>", "confirm=no", "stdin=no"),
-        "preflight": ("hw preflight --json -- <argv...>", "confirm=no", "stdin=no")}
+        "preflight": ("hw preflight --json -- <argv...>", "confirm=no", "stdin=no"),
+        "secret-give": ("hw secret give <project>/<task> <name> [--multiline]", "confirm=no", "stdin=no"),
+        "secret-look": ("hw secret look <project>/<task> <name>", "confirm=no", "stdin=no")}
+TTY = {"secret-give", "secret-look"}  # the verbs that run in a terminal, never through exec: the fifth column is theirs
 for v in verbs:
-    if tuple(v[1:]) != WANT[v[0]]: bad("verbs.txt: %s is %r, the contract says %r" % (v[0], v[1:], WANT[v[0]]))
+    if (len(v) == 5) != (v[0] in TTY): bad("verbs.txt: %s must%s carry tty=yes" % (v[0], "" if v[0] in TTY else " not"))
+    if tuple(v[1:4]) != WANT[v[0]]: bad("verbs.txt: %s is %r, the contract says %r" % (v[0], v[1:], WANT[v[0]]))
 
 pat = re.compile(r"#\d{3,}|/Users/|@[A-Za-z0-9-]+\.[a-z]{2,}|\b(?:10|172\.16|192\.168)\.\d+\.\d+")
 # THE FILES GIT TRACKS, NOT EVERY FILE UNDER cockpit/. The contract is what is

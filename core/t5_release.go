@@ -116,13 +116,17 @@ func (d *dsp) checkRehearsal(cfg releasediff.Cfg, relTask string) {
 	}
 }
 
+// ledgerDir is the dispatch ledger's directory: HW_LEDGER_DIR, else <work>/.hw-ledger.
+func (d *dsp) ledgerDir() string {
+	if ldir := d.env("HW_LEDGER_DIR"); ldir != "" {
+		return ldir
+	}
+	return nextOr(d.c.work, d.c.home+"/work") + "/.hw-ledger"
+}
+
 // qaState is the ledger's state for the QA task: never-dispatched, in-progress, done, or "" when it names nothing.
 func (d *dsp) qaState(lane, task string) string {
-	ldir := d.env("HW_LEDGER_DIR")
-	if ldir == "" {
-		ldir = nextOr(d.c.work, d.c.home+"/work") + "/.hw-ledger"
-	}
-	rows := ledgerCollect(pyRealpath(d.c.brain), ldir, []string{lane}, "", task, "")
+	rows := ledgerCollect(pyRealpath(d.c.brain), d.ledgerDir(), []string{lane}, "", task, "")
 	if len(rows) == 0 {
 		return ""
 	}

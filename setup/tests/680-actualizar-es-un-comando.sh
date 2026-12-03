@@ -65,14 +65,28 @@ TMPR="$(cd -P "$TMP" && pwd)"; RREPO="$(cd -P "$REPO" && pwd)"   # the installer
 
 # ── two fake releases, as the tarballs GitHub serves for a tag ──────────────
 REL="$TMP/releases"; mkdir -p "$REL"
+runner_manifest() { [ "$SUBJECT" = "$ROOT" ] && [ -n "${TEST_HW_TRACKING_MANIFEST:-}" ] && [ "${TEST_HW_GIT_USABLE:-0}" = 1 ]; }   # the runner handed over the tracked set of this very tree
 copy_tree() {  # <dst> — the file set a release ships: the manifest's `include` paths, then the overlay over the root (setup/export/generate, without git)
   # The whole tracked tree (15.8k files, 110 MB) was copied 2x per build_releases and 6 builds ran: 307 s alone, almost all of it file copies.
+  # The set is generate's own: classify.py's include list (it strips and validates the manifest lines) and the TRACKED overlay files, so the fixture cannot drift from the release.
   mkdir -p "$1"
-  ( cd "$SUBJECT" && awk '$1 == "include" { print substr($0, 9) }' setup/export/manifest \
-      | python3 -I -c 'import os,sys
-sys.stdout.buffer.write(b"".join(os.fsencode(p) + b"\0" for p in sys.stdin.read().split("\n") if p and (os.path.islink(p) or os.path.isfile(p))))' \
-      | tar --null -T - -cf - ) | tar -xf - -C "$1"
-  tar -C "$SUBJECT/setup/export/overlay" --exclude=./changes -cf - . | tar -xf - -C "$1"
+  local tracked="$TMP/subject-tracked" inc="$TMP/subject-include" ovl="$TMP/subject-overlay"
+  if [ ! -s "$inc" ]; then  # the lists are the subject's, the same for every build: made once
+    # The tracked set: the runner's manifest (its snapshot has no .git), else git, else the tree's own files (a `git archive` export holds only tracked ones).
+    if runner_manifest; then cp "$TEST_HW_TRACKING_MANIFEST" "$tracked"  # classify.py reads its JSON
+    elif git -C "$SUBJECT" rev-parse --git-dir >/dev/null 2>&1; then git -C "$SUBJECT" -c core.quotePath=false ls-files > "$tracked"
+    else ( cd "$SUBJECT" && find . -type f -print | cut -c3- ) > "$tracked"; fi
+    python3 -I "$SUBJECT/setup/export/classify.py" "$SUBJECT/setup/export/manifest" "$SUBJECT" --tracked "$tracked" "$inc" > /dev/null || fail "classify.py refused the manifest of $SUBJECT"
+    python3 -I - "$tracked" > "$ovl" <<'PY'
+import json, sys
+raw = open(sys.argv[1], encoding="utf-8").read()
+paths = json.loads(raw)["tracked"] if raw.lstrip().startswith("{") else raw.splitlines()
+o = "setup/export/overlay/"
+sys.stdout.write("".join(p[len(o):] + "\0" for p in paths if p.startswith(o) and not p.startswith(o + "changes/")))
+PY
+  fi
+  ( cd "$SUBJECT" && tar --null -T "$inc" -cf - ) | tar -xf - -C "$1"
+  tar -C "$SUBJECT/setup/export/overlay" --null -T "$ovl" -cf - | tar -xf - -C "$1"
 }
 notes() {  # <version> <in short text> — a RELEASE-NOTES.md with an "In short" section
   printf '# foreman %s\n\n## In short\n\n%s\n\n## Added\n\n- a thing\n' "$1" "$2"
@@ -101,7 +115,13 @@ if s.count(old) != 1: sys.exit(1)
 open(p, "w").write(s.replace(old, new))
 PY
 }
+PROBE="$SUBJECT/setup/export/overlay/untracked-probe-680"; : > "$PROBE"   # R1: an UNTRACKED overlay file is no part of a release (generate ships tracked files only)
 build_releases :
+rm -f "$PROBE"
+# a tree with no tracked set (no git, no runner manifest: a `git archive` export) cannot tell tracked from untracked: the probe has no answer there
+if runner_manifest || git -C "$SUBJECT" rev-parse --git-dir >/dev/null 2>&1; then
+  [ ! -e "$TMP/rel-v2/untracked-probe-680" ] || fail "R1: the fixture release carries an untracked overlay file: copy_tree does not take generate's file set"
+fi
 
 export FOREMAN_LATEST_URL="file://$REL/latest.json" FOREMAN_TARBALL_BASE="file://$REL"
 

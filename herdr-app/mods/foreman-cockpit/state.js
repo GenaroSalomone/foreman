@@ -14,6 +14,10 @@ const MAX_BYTES = 1048576;
 
 const ATTENTION = new Set(["challenge", "ask", "blocked", "report", "working", "idle", "gone"]);
 const SUB_STATE = new Set(["running", "done", "stale"]);
+export const READ_SAYS = "will READ it: enters its transcript";
+// The kinds of ask this reader draws. A row with another kind (a writer newer than the reader) is skipped, row by row:
+// it must not make the whole file dead (an old reader met `secret` before it knew it).
+const ASK_KINDS = new Set(["ask", "challenge", "secret"]);
 
 const isMs = (x) => typeof x === "number" && Number.isFinite(x) && x >= 0;
 const isStr = (x) => typeof x === "string";
@@ -100,8 +104,10 @@ function okRow(r) {
     isObj(r.rulings_pending) && isMs(r.rulings_pending.count) && orNull(isMs)(r.rulings_pending.oldest_at) &&
     orNull((p) => ["done", "blocked"].includes(p.status) && ["delivered", "undelivered"].includes(p.state) &&
       isMs(p.at) && isStr(p.summary))(r.report) &&
-    orNull((a) => ["ask", "challenge"].includes(a.kind) && isStr(a.seq) &&
-      ["delivered", "undelivered"].includes(a.state) && orNull(isStr)(a.pending_reply))(r.ask) &&
+    orNull((a) => isStr(a.kind) && isStr(a.seq) &&
+      ["delivered", "undelivered"].includes(a.state) && orNull(isStr)(a.pending_reply) &&
+      (a.secret === undefined || (isObj(a.secret) && isStr(a.secret.name) && typeof a.secret.read === "boolean" && (a.secret.why === undefined || isStr(a.secret.why)))))(r.ask) &&
+    (r.left === undefined || (Array.isArray(r.left) && r.left.every((e) => isObj(e) && isStr(e.name) && isStr(e.what) && isStr(e.at)))) &&
     (r.subagents === undefined || (Array.isArray(r.subagents) && r.subagents.every(okSub)));
 }
 
@@ -129,8 +135,9 @@ export function parseState(text) {
   // fresh-older-writer.json): without the threshold nothing is marked stalled.
   if (!isObj(r) || !(r.no_progress_after_ms === undefined || isMs(r.no_progress_after_ms))) return null;
   if (!isObj(r.cut) || typeof r.cut.running !== "boolean" || !orNull(isStr)(r.cut.holder)) return null;
-  if (!Array.isArray(s.rows) || !s.rows.every(okRow)) return null;
-  return s;
+  if (!Array.isArray(s.rows)) return null;
+  const rows = s.rows.filter((r) => !(isObj(r) && isObj(r.ask) && isStr(r.ask.kind) && !ASK_KINDS.has(r.ask.kind)));
+  return rows.every(okRow) ? { ...s, rows } : null;
 }
 
 // The one threshold of the "no progress" mark, or Infinity when the file predates it.
@@ -213,7 +220,10 @@ export function attentionParts(r, now, thresholdMs) {
   }
   if (r.ask !== null && r.ask !== undefined) {
     parts.push(`${r.ask.kind} ${r.ask.seq} ${r.ask.state === "delivered" ? "unanswered" : "undelivered"}`);
+    if (r.ask.secret?.read === true) parts.push(READ_SAYS); // the agent will see the value: the person is told where they decide
   }
+  const left = leftOf(r).length;
+  if (left > 0) parts.push(`${left} left for you`);
   if (r.report !== null && r.report.status === "blocked") parts.push(`blocked: ${cut(r.report.summary, 200)}`);
   if (r.report !== null && r.report.state === "undelivered") parts.push("report undelivered");
   return parts;
@@ -238,14 +248,37 @@ export function subagentLine(x, now) {
 
 const WAITS = new Set(["challenge", "ask", "blocked", "report"]);
 
+// What an agent left for the person and nobody has looked at yet: [{ name, what, at }], [] when the writer sent none.
+export const leftOf = (r) => (Array.isArray(r.left) ? r.left : []);
+const waitsOnPerson = (r) => WAITS.has(r.attention) || leftOf(r).length > 0;
+// The word beside a queue entry's project: what it waits for. A row that only has something left for the person says `left`.
+// A row that is in the queue only for that (the executor is still working or idle) is `onlyLeft`.
+export const onlyLeft = (r) => !WAITS.has(r.attention) && leftOf(r).length > 0;
+export const waitWord = (r) => (r.ask?.kind === "secret" ? "secret" : r.attention === "report" ? "reported" : WAITS.has(r.attention) ? r.attention : "left");
+
 // Since when a row has held its state; null when nothing says.
 export const heldSince = (r) => (r.attention === "working" ? r.dispatched_at : r.report?.at ?? r.attention_since ?? r.dispatched_at);
 
 // What needs the person, across brainers, oldest first (ties by task so the order never jumps).
 // `rows`: [{ row, ... }] or plain rows; returns the same items sorted.
 export function waitingQueue(items, rowOf = (x) => x) {
-  return items.filter((x) => WAITS.has(rowOf(x).attention))
+  return items.filter((x) => waitsOnPerson(rowOf(x)))
     .sort((a, b) => (heldSince(rowOf(a)) ?? Infinity) - (heldSince(rowOf(b)) ?? Infinity) || rowOf(a).task.localeCompare(rowOf(b).task));
+}
+
+// The queue block's title: what waits, counted the way a person reads it. A secret asked is not an ask to answer
+// (it has no Reply: a person gives the value), and a value left for the person counts once per entry.
+export function queueTitle(rows) {
+  const n = (f) => rows.filter(f).length;
+  const s = (k) => (k === 1 ? "" : "s");
+  return [
+    [n((r) => r.attention === "report"), (k) => `${k} report${s(k)} to read`],
+    [n((r) => r.attention === "ask" && r.ask?.kind !== "secret"), (k) => `${k} ask${s(k)} to answer`],
+    [n((r) => r.ask?.kind === "secret"), (k) => `${k} secret${s(k)} asked`],
+    [n((r) => r.attention === "challenge"), (k) => `${k} challenge${s(k)} to rule`],
+    [n((r) => r.attention === "blocked"), (k) => `${k} blocked`],
+    [rows.reduce((k, r) => k + leftOf(r).length, 0), (k) => `${k} left for you`],
+  ].filter(([k]) => k > 0).map(([k, say]) => say(k)).join(" · ");
 }
 
 // The queue block's fold, kept by the app across restarts: { folded, seen } where `seen` is the ids the person

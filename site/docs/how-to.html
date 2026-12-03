@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="foreman-source" content="docs/HOW-TO.md sha256:217c1eaabfa5ec25d2feb7143a33bfa43480813c6d97f0482f7120a24cf7ec8b">
+<meta name="foreman-source" content="docs/HOW-TO.md sha256:262cf6dd12c529a98f1ea578a845a2f07012340bf8447dfd138cbef174fa187a">
 <title>How-to guides — foreman</title>
 <link rel="canonical" href="https://foremanhq.genarosalomone.workers.dev/docs/how-to.html">
 <link rel="icon" href="../favicon.svg" type="image/svg+xml">
@@ -159,7 +159,7 @@ ledger done 2                # remove entry 2</code></pre>
 <p>Running it again with another <code>--lane</code> and <code>--repo</code> adds a <a href="concepts.html#lane">lane</a>; running the same command twice changes nothing. In a terminal a new lane is asked three things (<code>--operator</code>, <code>--min-model</code>, <code>--requested-by</code>): <a href="install.html#what-it-asks">What it asks</a>. A lane that has no repository is <code>repoless</code>: it has no checkout and no worktree. Every other setting of a lane is one row of <a href="reference.html#customizing-a-lane-projectsjson">the lane table</a>, and <code>hw</code>, <code>brain</code> and the invokers read the file once per process.</p>
 <h2 id="add-an-org-chief">Add an org chief</h2>
 <p>You have several lanes for one organisation and want one brainer over them. Read <a href="#org-chief-role">the org chief role</a> first, then do not add one unless an order regularly crosses lanes: an order for one lane goes straight to its brainer.</p>
-<p>Add a repoless lane whose <code>org</code> is the organisation's key in <code>orgs</code>, the same <code>org</code> as the lanes it covers, and write its <code>CLAUDE.md</code>:</p>
+<p>Add a repoless lane whose <code>org</code> is the organisation's key in <code>orgs</code>, the same <code>org</code> as the lanes it covers, and give it a lane folder with its <code>CLAUDE.md</code>, an empty <code>decisions.md</code> and <code>briefs/</code>:</p>
 <pre><code class="language-json">"acme": {"org": "acme", "repoless": true, "space": "acme-chief", "engram": "brain", "account": "default"}</code></pre>
 <p>The <code>CLAUDE.md</code> says that the chief reads each lane through <code>ledger --lane X show</code>, <code>hw reports X --no-repair</code> and engram; sends orders with <code>channel-send claude &lt;brain&gt;/&lt;lane&gt; - &quot;&lt;message&gt;&quot;</code> carrying the person's exact words and the date; and never writes another lane's files, dispatches an executor or launches a brainer. Derive its lane set from <code>projects.json</code> (<code>org</code> equal to its own, minus itself); never list lanes by hand. This is a convention, not a guard: nothing stops it breaking those rules, so the file has to say them.</p>
 <h3 id="org-chief-role">Org chief role</h3>

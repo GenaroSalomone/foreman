@@ -1,6 +1,12 @@
-usage: channel-send [--require admitted|processed] [--id logical-id] [--allow-turn-ended] [--report|--ruling] [--report-state absolute-directory] [--reply-hold absolute-file] <claude|herdr|hc> <session-or-pane-or-directory> <endpoint|-> <message|->
+usage: channel-send [--require admitted|processed] [--id logical-id] [--allow-turn-ended] [--queue] [--report|--ruling] [--report-state absolute-directory] [--reply-hold absolute-file] <claude|herdr|hc> <session-or-pane-or-directory> <endpoint|-> <message|->
 
 Deliver one message with the requested receiver-owned receipt, or use Herdr's gate.
+
+--queue: to a WORKING hw executor (claude), do not wait for its idle (up to 540 s): the message is written into its run
+directory and returns at once, exit 0 saying QUEUED. The executor's Stop hook hands it over at its next turn end, or its
+done-invoker if it reports first: the boundary the gate waits for, never mid-turn, once. Exit 0 is "queued", not
+"delivered"; the line says where it sits (pending-ruling.<n>, ruling-delivered.<n> once it landed). Any other target (idle,
+not an hw executor) is sent as usual. For a message that changes the task use `hw ruling` / `hw next`.
 
 EXIT CODES, because callers branch on them:
   0  delivered (and processed, if --require processed)

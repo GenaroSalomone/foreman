@@ -24,7 +24,8 @@ the builder's. Judge the bytes at `{{head}}`; change nothing and post nothing to
 - **Tests: one command, in the background.** `git diff --name-only {{base}} > "$HW_ARTIFACTS/changed"`, then run
   `setup/go-test-core.sh --affected "$HW_ARTIFACTS/changed" --run` with `run_in_background: true` and wait for its completion
   notice: a foreground `go test` in `core/` is refused by `deny-executor-sleep-poll`, and so is a `sleep` poll. It runs the
-  partitions the diff reaches, not the whole suite: a test outside that list is yours to name, not to assume.
+  partitions the diff reaches, not the whole suite: a test outside that list is yours to name, not to assume. When it refuses (`not ok … over the
+  … s budget`, exit 75), run the focused test of the change instead, from the repo root and in the background: `setup/heavy --short -- sh -c 'cd core && go test -count=1 -timeout 8m -run <T> .'`.
 - **Your tools:** `Glob` and `Grep` may be absent from this session. Search with `rg` and `fd` in Bash and read ranges with
   `sed -n 'A,Bp' file` (or `Read`, if you have it).
 - **Reading a skill's references** (`~/.claude/skills/judgment-day/references/*`): `cat` or `sed -n` them in a command with no

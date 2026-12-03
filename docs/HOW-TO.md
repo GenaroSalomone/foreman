@@ -324,7 +324,7 @@ Running it again with another `--lane` and `--repo` adds a [lane](CONCEPTS.md#la
 
 You have several lanes for one organisation and want one brainer over them. Read [the org chief role](#org-chief-role) first, then do not add one unless an order regularly crosses lanes: an order for one lane goes straight to its brainer.
 
-Add a repoless lane whose `org` is the organisation's key in `orgs`, the same `org` as the lanes it covers, and write its `CLAUDE.md`:
+Add a repoless lane whose `org` is the organisation's key in `orgs`, the same `org` as the lanes it covers, and give it a lane folder with its `CLAUDE.md`, an empty `decisions.md` and `briefs/`:
 
 ```json
 "acme": {"org": "acme", "repoless": true, "space": "acme-chief", "engram": "brain", "account": "default"}

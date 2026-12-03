@@ -5,9 +5,13 @@ package main
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"strings"
 	"syscall"
 )
+
+// hsDetach starts c in a session of its own: it outlives the terminal and the process that started it.
+func hsDetach(c *exec.Cmd) { c.SysProcAttr = &syscall.SysProcAttr{Setsid: true} }
 
 // hsUmask077 is the bash's `umask 077`: what the child creates is 0600 too.
 func hsUmask077() { syscall.Umask(0o077) }

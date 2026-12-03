@@ -36,10 +36,13 @@ const (
 	dockerProjectLabel = "com.docker.compose.project"
 	dockerWorkdirLabel = "com.docker.compose.project.working_dir"
 	dockerRunLabel     = "hw.run"
-	dockerListTimeout  = 5 * time.Second // `hw status` waits for it: a daemon that hangs must not hold the screen
 	dockerRmTimeout    = 90 * time.Second
 	dockerNamesShown   = 6
 )
+
+// dockerListTimeout: `hw status` waits for it, so a daemon that hangs must not hold the screen. A var only so that a test's stub
+// docker, which never hangs, is not cut by it on a loaded machine (putDocker).
+var dockerListTimeout = 5 * time.Second
 
 // dockerCtr is one container, as `docker ps -a` lists it.
 type dockerCtr struct{ id, name, project, workDir, run string }

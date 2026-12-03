@@ -93,3 +93,19 @@ $diff
 EOF2
   printf '%s' "$paths"
 }
+# docs_only_find_verdict <verdict dir> <accept-cmd> <tree> — the tree of the NEWEST verdict in <dir> that `<accept-cmd> <file> <verdict tree>` accepts and that
+# differs from <tree> only in lane documentation; fails when none does. The ONE walk, shared by pre-push (docs_only_verdict_covers) and merge-task
+# (mt_verdict_covers): the cover is almost always the verdict the run before this one wrote, so newest first (an alphabetical walk of ~700 files cost 17 s).
+docs_only_find_verdict() {
+  local dir="$1" accept="$2" tree="$3" vtree
+  [ -d "$dir" ] || return 1
+  while IFS= read -r vtree; do
+    case "$vtree" in *[!0-9a-f]*|'') continue ;; esac  # a .tmp.<pid> mid-write, a .subjects file, or anything not a tree name
+    [ "${#vtree}" -eq 40 ] || continue
+    "$accept" "$dir/$vtree" "$vtree" || continue
+    git cat-file -e "$vtree^{tree}" 2>/dev/null || continue
+    docs_only_diff_covers "$vtree" "$tree" >/dev/null || continue
+    printf '%s' "$vtree"; return 0
+  done < <(ls -t "$dir" 2>/dev/null)
+  return 1
+}

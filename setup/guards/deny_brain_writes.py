@@ -647,7 +647,9 @@ def _judge_head(cfg, seg, cwd, local, env, idx, verb):
                            "the leak check on `hw done`, never an executor's")
         names_in_args = names_in_args and via is None
         names_verb = False
-        if not names_in_prefix or _prefix_ok(cfg, prefix, cwd):
+        # bin/docker is the label shim of the docker it fronts: once past the list it is judged as that docker, so an
+        # argument that names brain still refuses (`docker cp a:/x <brain>/…`, `docker run -v <brain>:/b …`).
+        if rel != "bin/docker" and (not names_in_prefix or _prefix_ok(cfg, prefix, cwd)):
             return None
     if name in _DECLARERS and local:
         names_in_args = names_in_args or any(_assigned_names(cfg, local, a, cwd) for a in args if "=" not in a)

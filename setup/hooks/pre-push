@@ -384,30 +384,18 @@ EOF
 # functions. Calling them there dies 127 and blocks every push, so the cover is
 # OFF (fail closed: the push needs its own verdict, as before the cover).
 docs_only_cover=1
-if declare -F docs_only_init >/dev/null && declare -F docs_only_diff_covers >/dev/null; then  # MUTATION-ANCHOR: 771-M01
+if declare -F docs_only_init >/dev/null && declare -F docs_only_diff_covers >/dev/null && declare -F docs_only_find_verdict >/dev/null; then  # MUTATION-ANCHOR: 771-M01
   docs_only_init "$(git rev-parse --show-toplevel)"   # the rule itself: setup/hooks/suite-trigger-pattern.sh
 else
   docs_only_cover=0
   echo "pre-push: lib in this worktree predates the lane-doc cover; a lane-doc-only change needs its own verdict" >&2
 fi
 docs_only_verdict_covers() {
-  local tree="$1" f vtree
+  local vtree
   [ "$docs_only_cover" = 1 ] || return 1
-  [ -d "$cache_dir" ] || return 1
-  for f in "$cache_dir"/*; do
-    vtree="$(basename "$f")"
-    case "$vtree" in
-      *[!0-9a-f]*|'') continue ;;   # a .tmp.<pid> mid-write, or anything not a tree name
-    esac
-    [ "${#vtree}" -eq 40 ] || continue
-    full_verdict "$f" "$vtree" || continue
-    git cat-file -e "$vtree^{tree}" 2>/dev/null || continue
-    docs_only_diff_covers "$vtree" "$tree" >/dev/null || continue
-    printf 'tree %s (commit %s)' "$vtree" \
-      "$(sed -n 's/^commit=//p' "$f" 2>/dev/null | head -1)"
-    return 0
-  done
-  return 1
+  vtree="$(docs_only_find_verdict "$cache_dir" full_verdict "$1")" || return 1
+  printf 'tree %s (commit %s)' "$vtree" \
+    "$(sed -n 's/^commit=//p' "$cache_dir/$vtree" 2>/dev/null | head -1)"
 }
 
 # verified_ahead <local_sha> → one line per cached verdict whose COMMIT contains

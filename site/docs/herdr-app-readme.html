@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="foreman-source" content="herdr-app/README.md sha256:826c2abcf60c73e05d2bb35ab3e3e36af1049b636bd2aeaf7303617a2460f157">
+<meta name="foreman-source" content="herdr-app/README.md sha256:de3cf4443806cae7c65aafe0316a47819cb02533917b71e702b0ca305a1cc497">
 <title>herdr-app: the foreman cockpit in the Herdr app — foreman</title>
 <link rel="canonical" href="https://foremanhq.genarosalomone.workers.dev/docs/herdr-app-readme.html">
 <link rel="icon" href="../favicon.svg" type="image/svg+xml">
@@ -30,7 +30,8 @@ It reads that file and changes nothing in it. It ships no layout, theme or other
 <ul><li>One section per live brainer, named by its lane, with a card per executor: task, status and how long it has held it,
 vendor, model and effort, context percentage, commits, and what waits on the brainer (an ask, a challenge, a blocked
 report, a queued ruling, no progress).</li><li>A queue above the sections of everything that waits on you, oldest first, and a filter (all, needs you, working, done).</li><li>Buttons on a queue row, run through <a href="../files/cockpit/verbs.txt"><code>cockpit/verbs.txt</code></a>: <strong>Reply</strong> to an ask, <strong>Rule</strong> on a
-challenge or a blocked report, <strong>Done</strong> on a report (it asks to confirm first).</li><li>A state file older than 15 s is marked <code>stale</code>; older than 60 s, unreadable or of another schema, it shows <code>NO STATE</code>.</li></ul>
+challenge or a blocked report, <strong>Done</strong> on a report (it asks to confirm first), <strong>Give</strong> to a secret an agent asked for and
+<strong>Look</strong> at a value an agent left for you (each opens a dialog with one terminal; the value never reaches the mod).</li><li>A state file older than 15 s is marked <code>stale</code>; older than 60 s, unreadable or of another schema, it shows <code>NO STATE</code>.</li></ul>
 <h2 id="install">Install</h2>
 <p><code>install.sh</code> does not install it. From your brain (the folder you gave <code>--brain</code>; <code>~/brain</code> below):</p>
 <pre><code class="language-sh">mkdir -p ~/.config/herdr-app/mods

@@ -521,7 +521,7 @@ func (d *dsp) checkTaskKind(kind, how string) {
 var brKnownDecl = map[string]bool{"agent": true, "model": true, "effort": true, "sdd": true, "placement": true, "worktree": true, "database": true,
 	"invoker": true, "requires": true, "requires-agents": true, "kind": true, "base": true, "decision": true, "delivery": true,
 	"boundary": true, "deployed_check": true, "sandbox": true, "review": true, "review-skip": true, "review_of": true, "round_of": true, "plugins": true, "requested_by": true, "asked": true, "authorizes": true, "secrets": true, "skills": true,
-	"top_tier_why": true, "after": true, "simplest": true,
+	"top_tier_why": true, "after": true, "epic": true, "simplest": true,
 	"release": true, "env-from": true, "env-to": true, "env-diff": true, "screens": true, "qa": true, "rehearsal-of": true}
 
 // brNearestKnown is the `dist`/`near`/`listed` of _brief_declares' python: the known key nearest to <key> (edit
@@ -777,10 +777,7 @@ func (d *dsp) checkAfter(val string) {
 		d.die("the brief's after: names no task (after: " + val + "). NOTHING was built. List the tasks of this lane it waits for: after: [<task>, …].")
 	}
 	main, base, baseRef := d.c.checkout(d.proj), d.taskBase(), d.baseRef()
-	ldir := d.env("HW_LEDGER_DIR")
-	if ldir == "" {
-		ldir = nextOr(d.c.work, d.c.home+"/work") + "/.hw-ledger"
-	}
+	ldir := d.ledgerDir()
 	problems := ""
 	for _, t := range names {
 		if strings.ContainsAny(t, "/*?[") {
@@ -1117,6 +1114,13 @@ func (d *dsp) checkBriefContract() {
 		}
 		if key == "after" {
 			d.checkAfter(val)
+			if !brHasKey(decls, "epic") {
+				d.info("¿épica? hw help epic")
+			}
+			continue
+		}
+		if key == "epic" {
+			d.checkEpicMigrations(val)
 			continue
 		}
 		if key == "sandbox" {

@@ -19,7 +19,7 @@ hw help epic — work that needs more than one executor (read before the first b
         (docs/BRIEF-TEMPLATE.md)
     At most 2 opus executors per account at once.
     The full e2e runs once, after the last merge.
-        (both: the setup/epic-help brief, 2026-12-01)
+        (both: a lane decision: migration numbers are taken at the final rebase)
     Before the second parallel merge, cross `git diff --name-only <base>...task/<x>`
     of the siblings: the dispatch overlap warning sees only foreman paths.
         (core/task_overlap.go:1-18)

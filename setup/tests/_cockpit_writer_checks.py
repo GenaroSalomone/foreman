@@ -34,6 +34,23 @@ def tmpdir():
     return d
 
 
+def hang_guard():
+    """The moment a wait gives up on a writer that stopped: 60 s x HW_TIMING_SCALE from now. A guard against a hang, not a window to fit in."""
+    return time.time() + 60 * float(os.environ.get("HW_TIMING_SCALE", "1") or 1)
+
+
+def poll(pred, alive=lambda: True):
+    """Until pred() holds: True; False when alive() says the process is gone, or past the hang guard, so a writer that stopped fails
+    with the caller's message instead of hanging the subject. A wait on a condition, not a window: fixed 3-10 s windows read a loaded
+    gate's slow start as the writer's fault (797-M23, -M29)."""
+    end = hang_guard()
+    while not pred():
+        if not alive() or time.time() > end:
+            return False
+        time.sleep(0.1)
+    return True
+
+
 def state(w):
     s = cw.stdout_state(w, BIN)
     errs = cw.validate_state(s)
@@ -134,6 +151,73 @@ def classes():
     assert s["rules"]["cut"] == {"running": False, "since_ms": None, "holder": None}
 
 
+def secret_ask():
+    """`ask-invoker --secret` is an ask of a third kind. Its hold is valid for the pane (holdfacts), its row waits as an `ask`
+    (never an attention of its own), ask.kind is `secret`, and ask.secret names the item and the --read flag from the
+    task's channel index: a name, never a value. A hold the index does not know, or knows as another hold's, has no secret."""
+    tmp = tmpdir()
+    w = cw.World(tmp)
+    keyed = w.executor(task="needs-key", status="idle", holds=[dict(kind="secret", n=1)])
+    w.executor(task="no-index", status="idle", holds=[dict(kind="secret", n=1)])
+    plain = w.executor(task="plain-ask", status="idle", holds=[dict(kind="ask", n=1)])
+    w.publish()
+    sec = os.path.join(tmp, "secrets")
+    hold = os.path.join(keyed["taskdir"], "pending-reply-1")
+    idx = os.path.join(sec, "chan", "demo")
+    os.makedirs(idx)
+    entry = {"name": "api-key", "dir": "to-agent", "why": "the deploy needs it", "read": True, "state": "asked", "at": "2026-12-02T00:00:00Z",
+             "pending_reply": hold, "route": "herdr", "pane": keyed["pane"]}
+    json.dump([entry], open(os.path.join(idx, "needs-key.json"), "w"))
+    json.dump([dict(entry, pending_reply=os.path.join(plain["taskdir"], "pending-reply-1"))], open(os.path.join(idx, "plain-ask.json"), "w"))
+    # a request with no reason (an older index) still has its secret, without `why`, and validates
+    wordless = w.executor(task="no-why", status="idle", holds=[dict(kind="secret", n=1)])
+    w.publish()
+    nowhy = {k: v for k, v in entry.items() if k != "why"}
+    json.dump([dict(nowhy, pending_reply=os.path.join(wordless["taskdir"], "pending-reply-1"), pane=wordless["pane"])], open(os.path.join(idx, "no-why.json"), "w"))
+    r = cw.run_writer(w, BIN, "--stdout", HW_SECRET_DIR=sec)
+    try:
+        s = json.loads(r.stdout)
+    except ValueError:
+        s = None
+    # a writer that cannot place a secret ask in the attention order crashes or drops the row, depending on whether the row loop
+    # guards each row: both are the same defect, so both say the same thing (797-M34)
+    assert s is not None and any(x["task"] == "needs-key" for x in s["rows"]), \
+        "the writer lost the secret ask's row (no state, or no row for needs-key): %s" % (r.stderr[-200:] or "no stderr")
+    errs = cw.validate_state(s)
+    assert not errs, "does not validate: " + "; ".join(errs[:3])
+    k = row(s, "needs-key")
+    assert k["ask"]["kind"] == "secret" and isinstance(k["ask"]["pending_reply"], str), "a secret hold is not a valid hold: %s" % k["ask"]   # 797-M32
+    assert k["attention"] == "ask", "a secret request waits as an ask, not as %r" % k["attention"]                                         # 797-M34
+    assert k["ask"].get("secret") == {"name": "api-key", "read": True, "why": "the deploy needs it"}, "ask.secret is %r" % k["ask"].get("secret")  # 797-M33
+    assert row(s, "no-why")["ask"].get("secret") == {"name": "api-key", "read": True}, "a request with no reason: %r" % row(s, "no-why")["ask"].get("secret")
+    assert "secret" not in row(s, "no-index")["ask"], "a secret with no index entry is described anyway"
+    assert row(s, "plain-ask")["ask"]["kind"] == "ask" and "secret" not in row(s, "plain-ask")["ask"], "an ordinary ask got a secret object"
+    assert s["totals"]["asks"] == 4, s["totals"]
+
+
+def left_for_person():
+    """An agent's `hw secret leave` is in the task's channel index as dir to-person, state left. The row lists those, and only
+    those (a looked-at one, `seen`, and a value given to the agent are not), as {name, what, at}: never a value. A task with
+    none has `left: []`."""
+    tmp = tmpdir()
+    w = cw.World(tmp)
+    w.executor(task="has-left", status="idle")
+    w.executor(task="nothing", status="idle")
+    w.publish()
+    idx = os.path.join(tmp, "secrets", "chan", "demo")
+    os.makedirs(idx)
+    mine = lambda n, d, st: {"name": n, "dir": d, "why": "the " + n, "read": False, "state": st, "at": "2026-12-02T00:00:00Z"}
+    json.dump([mine("db-pass", "to-person", "left"), mine("old", "to-person", "seen"), mine("tok", "to-agent", "given")],
+              open(os.path.join(idx, "has-left.json"), "w"))
+    r = cw.run_writer(w, BIN, "--stdout", HW_SECRET_DIR=os.path.join(tmp, "secrets"))
+    s = json.loads(r.stdout)
+    errs = cw.validate_state(s)
+    assert not errs, "does not validate: " + "; ".join(errs[:3])
+    got = row(s, "has-left")["left"]
+    assert got == [{"name": "db-pass", "what": "the db-pass", "at": "2026-12-02T00:00:00Z"}], "left is %r" % got   # 797-M35
+    assert row(s, "nothing")["left"] == [], "a task with nothing left has %r" % row(s, "nothing")["left"]
+
+
 def done_tokens_outlive_the_task():
     """Task 1's done tokens stay on the pane while task 2 works: no `done` marker for task 2
     means no report. An UNDELIVERED report with no marker is the opposite case — stranded, and
@@ -221,6 +305,11 @@ def herdr_down():
     s = state(w)
     assert s["herdr"]["ok"] is False and s["herdr"]["error"], s["herdr"]
     assert s["rows"] == [] and s["totals"]["executors"] == 0, "rows must be empty when herdr is unreachable"
+    # a herdr slower than the bound is unreachable too; the world's stub, which never hangs, is waited for (985's red)
+    w.publish(slow_list_s=2)
+    cut = json.loads(cw.run_writer(w, BIN, "--stdout", HW_COCKPIT_HERDR_TIMEOUT_S="1").stdout)
+    assert cut["herdr"]["ok"] is False and cut["rows"] == [], "a herdr slower than HW_COCKPIT_HERDR_TIMEOUT_S was not cut: %s" % cut["herdr"]
+    assert [r["task"] for r in state(w)["rows"]] == ["x"], "the world's slow stub herdr was cut: its bound is not lifted"
 
 
 def rows_cap():
@@ -399,7 +488,7 @@ def killed_writer():
             os.unlink(marker)
         p = subprocess.Popen([sys.executable, "-I", "-c", _PARK, path, marker, script, "--once"], env=w.env(),
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        deadline = time.time() + 60 * float(os.environ.get("HW_TIMING_SCALE", "1") or 1)
+        deadline = hang_guard()
         while p.poll() is None and time.time() < deadline and not os.path.exists(marker):
             time.sleep(0.01)
         assert os.path.exists(marker), "the writer never reached its rename (exit %s): the check cannot aim" % p.poll()
@@ -466,31 +555,29 @@ def kick_names_its_brainer():
     own = os.path.join(w.work, ".cockpit", other + ".json")
     log = os.path.join(w.work, ".cockpit", "skipped-kicks.log")
 
-    def settle(path):
-        end = time.time() + 3
-        while time.time() < end and not os.path.exists(path):
-            time.sleep(0.1)
-        time.sleep(0.6)
+    def skips():
+        return open(log).read().count("kick skipped") if os.path.exists(log) else 0
 
     for label, args, mutate in (("an empty --invoker", ["--kick", "--invoker", ""], False),
                                 ("a run env without the invoker", ["--kick", "--rundir", ex["rundir"]], True)):
         if mutate:
             open(env_no, "w").writelines(keep)
+        before = skips()
         r = subprocess.run([os.path.join(BIN, "cockpit-state")] + args, env=w.env(HW_COCKPIT_INVOKER="", HERDR_PANE_ID=other, **{}),
                            capture_output=True, text=True, timeout=20)
         assert r.returncode == 0, "%s: a kick never fails (exit %d)" % (label, r.returncode)
-        settle(own)
-        assert not os.path.exists(own), "%s: the kick fell back to the executor's own pane (%s)" % (label, own)    # 797-M23
-        assert os.path.exists(log) and "kick skipped" in open(log).read(), "%s: nothing was logged" % label
+        # the skip is logged before the kick returns, and a fallback claims <own>.kick before it returns too: no window to wait out
+        fell = os.path.exists(own) or os.path.exists(own + ".kick") or (skips() == before and poll(lambda: os.path.exists(own)))
+        assert not fell, "%s: the kick fell back to the executor's own pane (%s)" % (label, own)    # 797-M23
+        assert skips() > before, "%s: nothing was logged" % label
     # a run that names its brainer still kicks that brainer, and only that one
     ex2 = w.executor(task="b", status="working")
     w.publish()
     r = subprocess.run([os.path.join(BIN, "cockpit-state"), "--kick", "--rundir", ex2["rundir"]], env=w.env(HERDR_PANE_ID=other),
                        capture_output=True, text=True, timeout=20)
     assert r.returncode == 0
-    settle(w.state_path())
-    assert os.path.exists(w.state_path()), "a kick from a run that names its brainer wrote nothing"
-    assert not os.path.exists(own), "the kick of a resolved run also wrote the executor's own pane"
+    assert poll(lambda: os.path.exists(w.state_path())), "a kick from a run that names its brainer wrote nothing"
+    assert not os.path.exists(own) and not os.path.exists(own + ".kick"), "the kick of a resolved run also wrote the executor's own pane"
 
 
 def lane_published():
@@ -636,31 +723,31 @@ def loop_reloads_its_code():
         except (OSError, ValueError, KeyError):
             return {}
 
-    def wait(pred, secs):
-        end = time.time() + secs
-        while time.time() < end:
-            if pred(published()):
-                return True
-            time.sleep(0.2)
-        return False
+    def wait(pred):
+        return poll(lambda: pred(published()), alive=lambda: proc.poll() is None)
+
+    def beats(n):
+        """n more writes than now. A beat is write, sleep, check of the file, write: any write after the first follows a check,
+        and the second write from now is the first that certainly follows a check made after now."""
+        seq = published().get("seq", 0)
+        return wait(lambda x: x.get("seq", 0) >= seq + n)
 
     def reloads():
         return open(errp).read().count("re-executing")
 
     try:
-        assert wait(lambda x: x.get("pid") == proc.pid, 10), "the loop writer wrote nothing"
-        first = published()
-        time.sleep(2.5)
+        assert wait(lambda x: x.get("pid") == proc.pid), "the loop writer wrote nothing (it exited, or never beat)"
+        assert beats(1), "the writer exited after its first write"
         assert reloads() == 0, "an unchanged file was re-executed"                                              # 797-M29
         src = open(me).read()
         anchor = '"interval_s": interval_s}'
         assert anchor in src
         open(me, "w").write("def broken(:\n")  # caught mid-write
-        time.sleep(2.5)
+        assert beats(2), "the writer stopped beating on a half-written file"
         assert proc.poll() is None and reloads() == 0, "a half-written file replaced the working writer"
-        assert published().get("seq", 0) > first["seq"], "the writer stopped beating on a half-written file"
         open(me, "w").write(src.replace(anchor, '"interval_s": interval_s, "marker": "new"}'))
-        assert wait(lambda x: x.get("marker") == "new", 6), "the writer still publishes the old code 6 s after its file changed"   # 797-M30
+        assert beats(2), "the writer stopped beating after its file changed"
+        assert published().get("marker") == "new", "the writer still publishes the old code a beat after its file changed"   # 797-M30
         assert proc.poll() is None and published().get("pid") == proc.pid, "the re-exec changed the pid"
         assert reloads() == 1, "reloaded %d times for one change" % reloads()
         lk = open(w.state_path() + ".loop.lock", "a")
@@ -867,7 +954,7 @@ def timing_40():
     assert ts[0] < 300 * scale, "best of 7 is %.0f ms, the budget is %d (300 x load scale %d)" % (ts[0], 300 * scale, scale)
 
 
-CHECKS = {f.__name__: f for f in (classes, done_tokens_outlive_the_task, row_order, private_files, killed_writer, loop_survives_a_failed_write, herdr_down, rows_cap, size_cap, summary_rejoin, effort_published, strings_are_clean, atomic, debounce,
+CHECKS = {f.__name__: f for f in (classes, secret_ask, left_for_person, done_tokens_outlive_the_task, row_order, private_files, killed_writer, loop_survives_a_failed_write, herdr_down, rows_cap, size_cap, summary_rejoin, effort_published, strings_are_clean, atomic, debounce,
                                   loop_dies_with_parent, loop_binds_to_pane, loop_reloads_its_code, dead_writers_files_are_swept, ctx_from_transcript, ctx_live, cut_rule, timing_40, kick_names_its_brainer, lane_published, kick_of_a_gone_brainer_leaves_no_file)}
 
 if __name__ == "__main__":
