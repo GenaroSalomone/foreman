@@ -77,6 +77,7 @@ func bcRun(w *wenv, args []string) int {
 	run, runSet := "", false
 	profile := w.getenv("HW_BROWSER_PROFILE")
 	settle, settleSet := "1500", false
+	capMB := ""
 	for len(args) > 0 {
 		switch args[0] {
 		case "--session":
@@ -94,6 +95,11 @@ func bcRun(w *wenv, args []string) int {
 				return die("--run needs a run id")
 			}
 			run, runSet, args = args[1], true, args[2:]
+		case "--max-rss-mb":
+			if len(args) < 2 {
+				return die("--max-rss-mb needs a number")
+			}
+			capMB, args = args[1], args[2:]
 		case "--settle-ms":
 			if len(args) < 2 {
 				return die("--settle-ms needs a number")
@@ -119,7 +125,16 @@ func bcRun(w *wenv, args []string) int {
 		if settleSet {
 			ms = settleMS
 		}
-		return bcRunMode(w, run, time.Duration(ms)*time.Millisecond)
+		maxMB := 0
+		if capMB != "" {
+			if maxMB, _ = strconv.Atoi(capMB); maxMB <= 0 {
+				return die("--max-rss-mb must be a whole number of megabytes above 0 (got: " + capMB + ")")
+			}
+		}
+		return bcRunMode(w, run, time.Duration(ms)*time.Millisecond, maxMB)
+	}
+	if capMB != "" {
+		return die("--max-rss-mb goes with --run")
 	}
 
 	ab := w.getenv("BROWSER_CLOSE_AGENT_BROWSER")
@@ -363,19 +378,45 @@ func bcExists(p string) bool { _, err := os.Stat(p); return err == nil }
 
 // bcRunMode is `browser-close --run <id>`: close every browser process that carries the run's marker (browser_reap.go), by pid,
 // and say what was closed. Exit 0 closed (or none), 1 a browser outlived the settle window, 3 the run still has a live
-// process of its own, so nothing was signalled and the browsers are named.
-func bcRunMode(w *wenv, run string, settle time.Duration) int {
+// process of its own, so nothing was signalled and the browsers are named. With capMB (--max-rss-mb) it closes only a run whose browsers
+// hold more resident memory than that, live executor or not, and exits 4: BLOCKED, the run's browser was over its cap and is gone.
+func bcRunMode(w *wenv, run string, settle time.Duration, capMB int) int {
 	if !RunIDPattern.MatchString(run) {
 		w.errf("browser-close: --run takes a run id (YYYYMMDD-HHMMSS-PID), got: %s\n", run)
 		return 1
 	}
 	h := bcHost()
+	if capMB > 0 {
+		return bcOverCap(w, h, run, settle, capMB)
+	}
 	rep, err := h.reapRun(run, settle)
 	if err != nil {
 		w.errf("browser-close: could not read the process table: %v\n", err)
 		return 1
 	}
 	return brPrint(w.outf, w.errf, rep, settle)
+}
+
+// bcOverCap is `--run <id> --max-rss-mb N`: 0 under the cap (nothing touched), 4 over it and closed, 1 a browser outlived the close.
+func bcOverCap(w *wenv, h *brHost, run string, settle time.Duration, capMB int) int {
+	rep, kb, seen, err := h.closeOverCap(run, capMB*1024, settle)
+	if err != nil {
+		w.errf("browser-close: could not read the process table: %v\n", err)
+		return 1
+	}
+	if seen == 0 {
+		w.outf("no browser of run %s is alive\n", run)
+		return 0
+	}
+	if kb <= capMB*1024 {
+		w.outf("run %s: its browsers hold %d MB, under the %d MB cap: nothing closed\n", run, kb/1024, capMB)
+		return 0
+	}
+	w.errf("browser-close: BLOCKED run %s: its browsers held %d MB, over the %d MB cap (HW_BROWSER_MAX_MB); closing them\n", run, kb/1024, capMB)
+	if rc := brPrint(w.outf, w.errf, rep, settle); rc != 0 {
+		return rc
+	}
+	return 4
 }
 
 // bcHost is the process table `--run` reads: the real one, unless a test replaced it.

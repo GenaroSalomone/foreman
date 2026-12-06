@@ -280,7 +280,7 @@ func (d *dsp) dispatchManifest(dir string) {
 		}
 	} else if d.brief == "" {
 		verifyLine = "none — no brief, so nothing to run and nothing measured at close"
-	} else if k := d.briefKindForClose(); d.proj == "setup" && (k == "" || k == "build") {
+	} else if k := d.briefKindForClose(); d.proj == d.c.t.selfLane() && (k == "" || k == "build") {
 		// a setup build closes with NOT VERIFIED and a done-invoker that wants checks, and a plain "none" line here was read by no one: the retro of 2026-11-11 met it only at `hw done`
 		verifyLine = "! setup build with no fence: paste the BRIEF-TEMPLATE Done-when fence"
 	} else {

@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"hwcore/internal/warmexec"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -36,7 +37,7 @@ func newCSWorld(t *testing.T) *csWorld {
 	os.MkdirAll(w.stub, 0o755)
 	os.MkdirAll(dir+"/tmp", 0o755)
 	script := func(name, body string) {
-		if err := os.WriteFile(w.bin+"/"+name, []byte("#!/bin/bash\n"+body), 0o755); err != nil {
+		if err := warmexec.WriteFile(w.bin+"/"+name, []byte("#!/bin/bash\n"+body), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -760,9 +761,9 @@ func TestChannelSendClaudeFailedMarkSendsNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	os.WriteFile(w.bin+"/claude-delivery-receipt-real.py", real, 0o755)
-	os.WriteFile(w.bin+"/claude-delivery-receipt.py", []byte("import os, sys\nif '--mark' in sys.argv[1:]:\n    sys.exit(1)\nsys.argv[0] = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'claude-delivery-receipt-real.py')\nexec(compile(open(sys.argv[0]).read(), sys.argv[0], 'exec'))\n"), 0o755)
-	os.WriteFile(w.bin+"/claude", []byte("#!/bin/bash\necho sent >> \"$STUB_DIR/claude-ran\"\necho CHANNEL_SENT\n"), 0o755)
+	warmexec.WriteFile(w.bin+"/claude-delivery-receipt-real.py", real, 0o755)
+	warmexec.WriteFile(w.bin+"/claude-delivery-receipt.py", []byte("import os, sys\nif '--mark' in sys.argv[1:]:\n    sys.exit(1)\nsys.argv[0] = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'claude-delivery-receipt-real.py')\nexec(compile(open(sys.argv[0]).read(), sys.argv[0], 'exec'))\n"), 0o755)
+	warmexec.WriteFile(w.bin+"/claude", []byte("#!/bin/bash\necho sent >> \"$STUB_DIR/claude-ran\"\necho CHANNEL_SENT\n"), 0o755)
 	w.set("HW_CLAUDE_LAND_MS", "500")
 	r := w.cs("claude", sid, "-", msg)
 	r.rcIs(t, 1)
@@ -848,7 +849,7 @@ func TestChannelSendTheSendIsInFlightWhileHerdrIsAsked(t *testing.T) {
 func TestChannelSendTheWaiterDoesNotReportTheDeathOurOwnKillCaused(t *testing.T) {
 	w := newCSWorld(t)
 	w.agent("working", nil)
-	os.WriteFile(w.bin+"/herdr-rpc", []byte("#!/bin/bash\nexec sleep 30\n"), 0o755)
+	warmexec.WriteFile(w.bin+"/herdr-rpc", []byte("#!/bin/bash\nexec sleep 30\n"), 0o755)
 	var o, e syncBuf
 	c := newChanSend(&o, &e, os.Getenv, strings.NewReader(""), false, false)
 	got := -1
@@ -953,7 +954,7 @@ case "$1" in
 esac
 exit 0
 `
-	if err := os.WriteFile(w.bin+"/hc", []byte("#!/bin/bash\n"+hcStub), 0o755); err != nil {
+	if err := warmexec.WriteFile(w.bin+"/hc", []byte("#!/bin/bash\n"+hcStub), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	w.set("HW_HC_PROOF_MS", "3000")
@@ -973,7 +974,7 @@ exit 0
 	}
 	// not delivered (hc send nothing moves => exit 5): the ask stays delivered
 	os.WriteFile(w.stub+"/calls", nil, 0o644)
-	os.WriteFile(w.bin+"/hc", []byte("#!/bin/bash\n"+strings.Replace(hcStub, `echo $((n+1)) > "$STUB_DIR/hc-turn"`, `:`, 1)), 0o755)
+	warmexec.WriteFile(w.bin+"/hc", []byte("#!/bin/bash\n"+strings.Replace(hcStub, `echo $((n+1)) > "$STUB_DIR/hc-turn"`, `:`, 1)), 0o755)
 	w.set("HW_HC_PROOF_MS", "300")
 	os.WriteFile(hold, []byte("logical_id=x\n"), 0o644)
 	r = w.cs("--report", "--reply-hold", hold, "hc", "t7", "-", "the answer")
@@ -1029,10 +1030,10 @@ func TestHCDeliveryIsProvenFromTheReceiversTranscriptWhileItsTurnRuns(t *testing
 				t.Fatal(err)
 			}
 			if tc.badMark { // the real script on every call but --mark, which fails
-				os.WriteFile(w.bin+"/claude-delivery-receipt-real.py", receipt, 0o755)
+				warmexec.WriteFile(w.bin+"/claude-delivery-receipt-real.py", receipt, 0o755)
 				receipt = []byte("import os, sys\nif '--mark' in sys.argv[1:]:\n    sys.exit(1)\nsys.argv[0] = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'claude-delivery-receipt-real.py')\nexec(compile(open(sys.argv[0]).read(), sys.argv[0], 'exec'))\n")
 			}
-			os.WriteFile(w.bin+"/claude-delivery-receipt.py", receipt, 0o755)
+			warmexec.WriteFile(w.bin+"/claude-delivery-receipt.py", receipt, 0o755)
 			enq := ":"
 			if tc.enqueue {
 				enq = `printf '%s\n' '` + strings.TrimSuffix(rec, "\n") + `' >> '` + tr + `'`
@@ -1044,7 +1045,7 @@ func TestHCDeliveryIsProvenFromTheReceiversTranscriptWhileItsTurnRuns(t *testing
 				enq = `printf '%s\n' '` + user + `' >> '` + tr + `'`
 			}
 			// the receiver's counters never move: only the transcript can say
-			os.WriteFile(w.bin+"/hc", []byte(`#!/bin/bash
+			warmexec.WriteFile(w.bin+"/hc", []byte(`#!/bin/bash
 case "$1" in
   get) printf '{"address":"%s","state":"live","pid":111,"cwd":"`+cwd+`","foreground":{"pid":222},"turn":5,"status":{"app":"claude-code","state":"`+state+`"},"labels":{}}\n' "$2" ;;
   send) `+enq+` ;;
@@ -1104,7 +1105,7 @@ esac
 exit 0
 `
 	w := newCSWorld(t)
-	if err := os.WriteFile(w.bin+"/hc", []byte("#!/bin/bash\n"+hcStub), 0o755); err != nil {
+	if err := warmexec.WriteFile(w.bin+"/hc", []byte("#!/bin/bash\n"+hcStub), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	cwd := w.dir + "/cwd"
@@ -1168,9 +1169,9 @@ case "$1" in
 esac
 exit 0
 `
-	os.WriteFile(w.bin+"/hc", []byte("#!/bin/bash\n"+hcStub), 0o755)
+	warmexec.WriteFile(w.bin+"/hc", []byte("#!/bin/bash\n"+hcStub), 0o755)
 	// the holdfacts stub refuses a hold whose route is not hc, as bin/holdfacts does for any route it does not know
-	os.WriteFile(w.bin+"/holdfacts", []byte(`#!/bin/bash
+	warmexec.WriteFile(w.bin+"/holdfacts", []byte(`#!/bin/bash
 printf 'holdfacts %s\n' "$*" >> "$STUB_DIR/calls"
 case "$*" in *"--route hc"*) exit 0 ;; esac
 echo "holdfacts: unknown route"; exit 1
@@ -1185,7 +1186,7 @@ echo "holdfacts: unknown route"; exit 1
 		t.Errorf("the answer went through the reroute but the ask was not marked answered; calls:\n%s", w.calls())
 	}
 	// R4: an hc ls that fails leaves the refusal as it was, naming the working form
-	os.WriteFile(w.bin+"/hc", []byte("#!/bin/bash\nexit 1\n"), 0o755)
+	warmexec.WriteFile(w.bin+"/hc", []byte("#!/bin/bash\nexit 1\n"), 0o755)
 	f := w.cs("claude", "t7", "-", "the answer")
 	f.rcIs(t, 1)
 	f.has(t, "is live but is not in a herdr pane", "`channel-send hc <terminal-name> - <message>`")
@@ -1205,18 +1206,18 @@ func claudeRouteWorld(t *testing.T, claudeBody string, landed bool) *csWorld {
 	tr := w.dir + "/.claude/projects/p/" + sid + ".jsonl"
 	os.WriteFile(tr, []byte(`{"type":"user"}`+"\n"), 0o644)
 	if landed { // the sender stub appends the record after the watermark was taken
-		claudeBody = `printf '%s\n' '{"type":"queue-operation","operation":"enqueue","content":"` + msg + `"}' >> ` + tr + "\n" + claudeBody
+		claudeBody = `printf '%s\n' '{"type":"queue-operation","operation":"enqueue","content":"` + msg + `"}' >> "$HOME/.claude/projects/p/` + sid + `.jsonl"` + "\n" + claudeBody
 	}
 	script := "#!/bin/bash\n" + claudeBody + "\n"
 	if strings.HasPrefix(claudeBody, "#!") { // a whole script of its own (a bad interpreter: the sender cannot start)
 		script = claudeBody
 	}
-	os.WriteFile(w.bin+"/claude", []byte(script), 0o755)
+	warmexec.WriteFile(w.bin+"/claude", []byte(script), 0o755)
 	real, err := os.ReadFile("../bin/claude-delivery-receipt.py")
 	if err != nil {
 		t.Fatal(err)
 	}
-	os.WriteFile(w.bin+"/claude-delivery-receipt.py", real, 0o755)
+	warmexec.WriteFile(w.bin+"/claude-delivery-receipt.py", real, 0o755)
 	w.set("HW_CLAUDE_LAND_MS", "500")
 	return w
 }

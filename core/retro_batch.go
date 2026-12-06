@@ -62,8 +62,8 @@ var retroLoad1 = func() (float64, bool) {
 var retroDropEnv = map[string]bool{"HW_TASK": true, "HW_RUN": true, "HW_PROJECT": true, "HW_WORKDIR": true, "HW_ARTIFACTS": true,
 	"HW_NO_REPORT": true, "HW_LAUNCH_MODE": true, "HW_PORT_WEB": true, "HW_PORT_API": true, "ENGRAM_PROJECT": true}
 
-// retroBatchStart runs `<hw> setup <task> --brief <brief>` niced, detached, its output in log. A var: the unit tests answer it.
-var retroBatchStart = func(hw, task, brief, log string) error {
+// retroBatchStart runs `<hw> <lane> <task> --brief <brief>` niced, detached, its output in log. A var: the unit tests answer it.
+var retroBatchStart = func(hw, lane, task, brief, log string) error {
 	nice, err := exec.LookPath("nice")
 	if err != nil {
 		return err
@@ -72,7 +72,7 @@ var retroBatchStart = func(hw, task, brief, log string) error {
 		return retroDropEnv[k] || strings.HasPrefix(k, "HW_CHAINING_")
 	})
 	os.Remove(log)
-	_, err = realDetach(nice, []string{"-n", "10", hw, "setup", task, "--brief", brief}, env, log)
+	_, err = realDetach(nice, []string{"-n", "10", hw, lane, task, "--brief", brief}, env, log)
 	return err
 }
 
@@ -93,7 +93,7 @@ func (a *app) retroLiveExecutors() int {
 // retroBatchLive names a retro-batch work directory whose newest run has not been closed by `hw done` (no closed-by-hand marker),
 // or has no run yet (a dispatch in flight). A closed audit leaves its work directory behind, so the directory alone says nothing.
 func (a *app) retroBatchLive() string {
-	dirs, _ := filepath.Glob(a.c.work + "/" + retroLane + "/" + retroBatchPrefix + "*")
+	dirs, _ := filepath.Glob(a.c.work + "/" + a.retroLane() + "/" + retroBatchPrefix + "*")
 	for _, dir := range dirs {
 		if !isDir(dir) {
 			continue
@@ -110,7 +110,7 @@ func (a *app) retroBatchLive() string {
 // what it covered, any other close may start one. It says what it did or why it did not.
 func (d *doneRun) retroBatch(proj, task, rundir string) {
 	a := d.app
-	if proj != retroLane || a.c == nil {
+	if proj != a.retroLane() || a.c == nil {
 		return
 	}
 	if isRetroBatch(task) {
@@ -144,7 +144,7 @@ func (d *doneRun) retroBatch(proj, task, rundir string) {
 		return
 	}
 	batch := retroBatchPrefix + time.Now().Format("20060102")
-	brief := a.c.brain + "/" + retroLane + "/briefs/" + batch + ".md"
+	brief := a.c.brain + "/" + a.retroLane() + "/briefs/" + batch + ".md"
 	f, err := os.OpenFile(brief, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666)
 	if err != nil {
 		if os.IsExist(err) {
@@ -152,10 +152,10 @@ func (d *doneRun) retroBatch(proj, task, rundir string) {
 		}
 		return
 	}
-	_, err = f.WriteString(retroBatchBrief(batch, filepath.Dir(a.c.brain)+"/archive/"+retroLane, open))
+	_, err = f.WriteString(retroBatchBrief(batch, filepath.Dir(a.c.brain)+"/archive/"+a.retroLane(), open))
 	f.Close()
 	if err == nil {
-		err = retroBatchStart(d.binDir+"/hw", batch, brief, filepath.Join(a.c.brain, ".hw-retro-batch.log"))
+		err = retroBatchStart(d.binDir+"/hw", a.retroLane(), batch, brief, filepath.Join(a.c.brain, ".hw-retro-batch.log"))
 	}
 	if err != nil {
 		os.Remove(brief) // the claim goes with the failure, so the next close tries again
@@ -193,7 +193,7 @@ func (d *doneRun) retroBatchClose(task, wt string) {
 		return
 	}
 	msg := fmt.Sprintf("retro fixes owed: %s, %d proposals", retroBatchKey(task), k)
-	if d.ledgerCall(retroLane, "add", "owed", msg) {
+	if d.ledgerCall(a.retroLane(), "add", "owed", msg) {
 		a.info("ledger: owed — " + msg)
 	}
 }

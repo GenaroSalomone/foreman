@@ -40,10 +40,28 @@ type extResult struct {
 var extHook func(c extCall, live func(extCall) extResult) extResult
 
 func extRun(c extCall) extResult {
-	if h := extHook; h != nil {
-		return h(c, extExec)
+	live := func(c extCall) extResult {
+		if h := extHook; h != nil {
+			return h(c, extExec)
+		}
+		return extExec(c)
 	}
-	return extExec(c)
+	r, shared := memoRun(c.Name, c.Args, func() string { return callKey(c) }, func() extResult {
+		kept := c
+		kept.Merge, kept.KeepErr = false, true // stdout and stderr apart: each asker's view is made from the one run
+		return live(kept)
+	})
+	switch {
+	case !shared:
+		return live(c)
+	case c.Merge:
+		if r.Err != "" { // two streams in the order they were written cannot be rebuilt from two buffers: run it as asked
+			return live(c)
+		}
+	case !c.KeepErr:
+		r.Err = ""
+	}
+	return r
 }
 
 // extExec runs the program.

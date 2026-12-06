@@ -57,7 +57,10 @@ IT FALLS BACK TO A FULL RUN, saying why, when any of these holds:
   · the diff touches the runner or anything it loads — the list is READ from
     setup/test-hw (every `$HERE/<file>` and `$SOURCE_ROOT/<file>` it names,
     plus what those scripts source), not kept by hand — or anything under
-    setup/tests/ that is not a subject (_common.sh, lib*);
+    setup/tests/ that is not a subject (_common.sh, lib*), EXCEPT the three
+    paths that have a dependency proof (is_mapped: the budgets, projects.json, setup/tests/_*_checks.py): the plan runs what
+    setup/suite-data/subject-deps.txt says reads them, and every subject that
+    has no fresh row there (no proof is no skip);
   · gate-select FAILS (an error is not an answer).
 
 A path gate-select cannot map (`all`: built at runtime, named by no fast
@@ -83,6 +86,7 @@ import hashlib
 import importlib.machinery
 import importlib.util
 import io
+import json
 import os
 import re
 import subprocess
@@ -101,6 +105,13 @@ GUARD_JOBS = ("test-deny-repo-writes.mjs", "test-deny-repo-writes-filesystem.mjs
 # only mentions it in comments and one message, loads none of it, and subject-deps maps the subjects that
 # read it (2026-11-30: a cut-only change paid the whole suite).
 EXTRA_SHARED = ("setup/verify-for-push", "setup/verdict-incremental", "guards.json", "bin/hw-test*")
+
+
+BUDGETS = "setup/suite-data/test-budgets.json"
+# Runner paths a subject READS but the runner does not run on: test-hw names them (the budgets, projects.json) or the
+# runner rule catches them (a helper beside the subjects). Their verdicts move only the subjects that read them, and
+# subject-deps.txt is the measured proof of which those are. NOT go-test-core.sh nor setup/heavy: they run every job.
+CHECKS_PY = re.compile(r"^setup/tests/_[A-Za-z0-9_]+_checks\.py$")
 
 
 def git(root, *args, check=True):
@@ -381,6 +392,56 @@ def is_runner_path(path, shared):
     return False
 
 
+def is_mapped(path):
+    return path in (BUDGETS, "projects.json") or CHECKS_PY.match(path) is not None
+
+
+def budget_rows_moved(root, base, tree):
+    """The subjects whose row of test-budgets.json differs between the two trees, or None when something else in the file did
+    (a threshold: it re-classifies every subject). `measured_at` is the stamp every rewrite carries, not a setting."""
+    docs = []
+    for rev in (base, tree):
+        r = git(root, "show", "%s:%s" % (rev, BUDGETS), check=False)
+        try:
+            docs.append(json.loads(r.stdout) if r.returncode == 0 else None)
+        except ValueError:
+            docs.append(None)
+    if None in docs:
+        return None
+    rest = [{k: v for k, v in d.items() if k not in ("files", "measured_at")} for d in docs]
+    if rest[0] != rest[1]:
+        return None
+    old, new = (d.get("files", {}) for d in docs)
+    return {n for n in set(old) | set(new) if old.get(n) != new.get(n)}
+
+
+def subject_readers(root, paths, tests):
+    """{subject: why} for mapped runner paths: what setup/suite-data/subject-deps.txt says read one of them, and every subject whose
+    row there is not fresh (unmeasured, or its stamp moved): nobody proved it does not read them. None when there is no
+    proof at all (no verdict-cache, or no rows in subject-deps.txt)."""
+    path = os.path.join(root, "setup", "verdict-cache")
+    if not os.path.isfile(path):
+        return None
+    spec = importlib.util.spec_from_loader("vi_verdict_cache", importlib.machinery.SourceFileLoader("vi_verdict_cache", path))
+    vc = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(vc)
+    except Exception:
+        return None
+    _measured, reads = vc.parse_subject_deps()
+    if not reads:
+        return None
+    out = {}
+    for n in tests:
+        state = vc.row_state(n, "setup/tests/" + n)
+        hit = sorted(p for p in paths if p in reads.get(n, ()))
+        if state != "fresh":
+            out[n] = "a mapped runner path changed (%s) and its subject-deps row is %s: no proof it does not read it" % (", ".join(sorted(paths)), state)
+        elif hit:
+            out[n] = "subject-deps: it reads %s" % ", ".join(hit)
+    return out
+
+
 # ── records ──────────────────────────────────────────────────────────────────
 
 def parse_record(path):
@@ -600,6 +661,13 @@ def anchored_subjects(root, changed, tests):
     return out
 
 
+def retired_subjects(root, tests):
+    """Subjects of setup/suite-data/retired-subjects.txt (one glob per line): no gate runs them, so no plan names them."""
+    globs = [l.split()[0] for l in read(os.path.join(root, "setup", "suite-data", "retired-subjects.txt")).split("\n")
+             if l.strip() and not l.lstrip().startswith("#")]
+    return {x for x in tests if any(fnmatch.fnmatchcase(x, g) for g in globs)}
+
+
 def go_partitions(root, changed, rows):
     """-> ({partition: why} to run, [every partition]) for the in-process suite (setup/go-test-core.sh), or (None, [])
     when it cannot say, which leaves the whole suite queued as before.
@@ -655,6 +723,8 @@ def cmd_plan(root, full, out, expect_tree=None, platform="", only_base=None):
     tests = sorted(x for x in os.listdir(tests_dir) if re.match(r"^[0-9]+-.*\.sh$", x)) if os.path.isdir(tests_dir) else []
     if not tests:
         return fallback("no subject files found")
+    retired = retired_subjects(root, tests)
+    tests = [x for x in tests if x not in retired]  # the runner skips them: a name of one is "a job the recorded run never ran" forever
     shared = set(EXTRA_SHARED) | runner_files(root)
 
     best = None
@@ -698,15 +768,30 @@ def cmd_plan(root, full, out, expect_tree=None, platform="", only_base=None):
     if dist is None:
         return fallback("the recorded run %s names a commit this repository does not have, so its distance is unknown" % base[:9])
     marked = set()  # runner paths changed only by anchor markers: not code, so not a reason for a full run
+    mapped_paths = set()  # runner paths with a dependency proof (is_mapped): the subjects that read them run, nothing else
+    run = {}  # name -> why
     for p in changed:
         if not is_runner_path(p, shared):
             continue
         if only_anchor_markers_changed(root, base, tree, p):
             marked.add(p)
             continue
+        if is_mapped(p):
+            moved = budget_rows_moved(root, base, tree) if p == BUDGETS else set()
+            if moved is None:
+                return fallback("%s changed beyond its rows (a threshold): any subject can be re-classified" % p)
+            mapped_paths.add(p)
+            for n in moved:
+                run.setdefault(n, "its row of %s moved" % p)
+            continue
         return fallback("%s is the runner or something it loads: any verdict can move" % p)  # MUTATION-ANCHOR: 820-M02
 
-    run = {}  # name -> why
+    if mapped_paths:
+        readers = subject_readers(root, mapped_paths, tests)
+        if readers is None:
+            return fallback("%s changed and setup/suite-data/subject-deps.txt cannot say what reads it" % ", ".join(sorted(mapped_paths)))
+        for n, why in readers.items():
+            run.setdefault(n, why)
 
     def add(name, why):
         run.setdefault(name, why)
@@ -720,7 +805,7 @@ def cmd_plan(root, full, out, expect_tree=None, platform="", only_base=None):
             add(name, "red in the recorded run %s" % base[:9])
     try:
         # gate-select reads a runner path as `all` (the whole fast gate): a marker-only one is no change to it.
-        code_changed = [p for p in changed if p not in marked]
+        code_changed = [p for p in changed if p not in marked and p not in mapped_paths]
         sel = run_gate_select(root, code_changed) if code_changed else []
         tch = run_gate_select(root, code_changed, "touched") if code_changed else []
     except RuntimeError as e:

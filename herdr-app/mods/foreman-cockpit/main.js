@@ -4,12 +4,12 @@ import { exec, focused, hc, home, layout, openOverlay, props, readTextFile, run,
 import * as fs from "fs/promises";
 import {
   attentionParts, brainerLane, classify, cut, dur, metaText, noProgressAfterMs, parseState, progressText,
-  ctxLevel, filterId, FILTERS, READ_SAYS, folderError, keeps, leftOf, modelOf, modelsByPane, onlyLeft, queueFold, queueTitle, summaryText, scrub, statusText, subagentLine, subagentsSummary, terminalFor, waitingQueue, waitsOnPerson, waitWord,
+  ctxLevel, filterId, FILTERS, READ_SAYS, folderError, keeps, leftOf, modelOf, modelsByPane, onlyLeft, queueFold, queueGroups, queueTier, queueTitleParts, reviewLabel, summaryText, scrub, statusText, subagentLine, subagentsSummary, terminalFor, waitingQueue, waitWord,
 } from "./state.js";
 import { activeChild, LOOK_LAYOUTS, shownLook, SWITCH_ROW2, switchOf } from "./switcher.js";
 import { ageText, lineOf, parseUsage, sortAccounts } from "./usage.js";
-import { alarm, button, kindOf, colorOf, lookOf, mark, RADIUS, SPACE, TEXT } from "./tokens.js";
-import { binDirOf, cardOffers, closeQuestion, dispatch, forgettable, queueOffers, snapshot, ttyArgv, verbsStatus } from "./actions.js";
+import { action, alarm, button, kindOf, colorOf, lookOf, mark, RADIUS, SPACE, TEXT } from "./tokens.js";
+import { binDirOf, cardOffers, closeQuestion, dispatch, forgettable, offers, queueOffers, snapshot, ttyArgv, verbsStatus } from "./actions.js";
 import { restoreOnStart } from "./restore.js";
 
 // The foreman cockpit as the herdr app draws it. The data is the file
@@ -27,7 +27,7 @@ import { restoreOnStart } from "./restore.js";
 // mods (spaces, agents, tabs, pane, workspace-chrome, workspace-status), styled by the layout. The
 // body (`props.dir`) publishes hw's counts as shared("foreman.cockpit") for the switch's live count.
 //
-// The queue's rows carry the buttons (actions.js): Reply, Rule and Done, each running the argv cockpit/verbs.txt gives
+// The queue's rows carry the buttons (actions.js): Reply and Rule; Done is on the lane list's reported row. Each runs the argv cockpit/verbs.txt gives
 // (`props.verbs`, the file's path). The app's exec has no stdin, so the typed text is the one last argv word.
 // Give and Look (a secret asked or given unasked, a value left for the person) are `tty=yes` verbs: the argv runs in ONE terminal
 // that a modal dialog hosts and that closes with it (`sheet`), so a value is typed or read in the pty and never reaches this mod,
@@ -41,10 +41,15 @@ const URGENT = ["blocked", "waits", "working", "idle"];
 // across the window. A row shows what it has instead: its report and what waits wrap under it.
 // How long a row has held its state, the way the mockups' age column reads it: 0m, 7m, 2h, 3d.
 const since = (r) => (r.attention === "working" ? r.dispatched_at : r.report?.at ?? r.attention_since ?? r.dispatched_at);
-const age = (r, now) => dur(now - since(r)).replace(/^(\d+[hd])\d+[mh]$/, "$1");
+const ago = (ms) => dur(ms).replace(/^(\d+[hd])\d+[mh]$/, "$1");
+const age = (r, now) => ago(now - since(r));
 const model = (r) => modelOf(r)?.split("/").pop().replace(/^claude-/, "") ?? "—";
 // A refusal's deciding line is usually its last: a long outcome keeps its end, not its head.
 const lastOf = (text, max) => { const flat = scrub(text); return flat.length <= max ? flat : `…${flat.slice(-(max - 1))}`; };
+// A button inside a row whose own click focuses the pane: its press must not reach the row.
+const press = (on) => (e, cx) => { cx.stop_propagation(); on(e, cx); };
+// A terminal verb that names its value (Give, Look) is drawn as the value's block; Give a value names nothing yet: a plain button.
+const named = (o) => o.tty && o.params.name !== undefined;
 const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
 // The switch's live count: "3 brainers · 9 executors".
 const liveText = (brainers, executors) => `${plural(brainers, "brainer")} · ${plural(executors, "executor")}`;
@@ -237,6 +242,8 @@ export default class Cockpit extends View {
     const detail = detailOf(r, attention);
     const name = (size, weight) => div().flex_1().min_w(0).truncate().text_size(size).font_weight(weight)
       .text_color(dim || kind === "idle" ? t.muted : t.foreground).child(r.task);
+    const done = this.laneDone(r, t, look, dim);
+    const under = (box) => box.child(v_flex().w_full().min_w(0).gap(3).children(done.lines)); // what a pressed Done opened
     if (look.id === "d") {
       const label = commits(r) ? `${commits(r)} commits` : model(r);
       return this.clickable(v_flex().id(`row-${r.id}`).w_full().min_w(0).flex_none().border_b(1).border_color(t.border), r)
@@ -246,9 +253,11 @@ export default class Cockpit extends View {
           .when(Boolean(label), (e) => e.child(div().flex_none().h(18).px(7).rounded(10).border_1().border_color(t.border)
             .text_size(TEXT.label).text_color(t.muted).flex().items_center().child(label)))
           .children([this.meter(r, t, dim)].filter((x) => x !== null))
-          .child(div().flex_none().w(34).text_right().text_size(12).text_color(t.dim).child(age(r, now))))
+          .child(div().flex_none().w(34).text_right().text_size(12).text_color(t.dim).child(age(r, now)))
+          .children(done.button))
         .when(detail !== "" && (loud || attention !== ""), (e) => e.child(div().pl(38).pr(14).pb(10).text_size(12).line_height(1.5)
-          .text_color(r.attention === "blocked" || r.attention === "challenge" ? t.blocked : t.muted).child(cut(detail, 200))));
+          .text_color(r.attention === "blocked" || r.attention === "challenge" ? t.blocked : t.muted).child(cut(detail, 200))))
+        .when(done.lines.length > 0, (e) => e.child(under(div().pl(38).pr(14).pb(8))));
     }
     if (look.id === "g") {
       const meta = [model(r), commits(r) ? `${commits(r)}c` : null].filter(Boolean).join(" · ");
@@ -262,10 +271,12 @@ export default class Cockpit extends View {
           .child(name(13, 400))
           .child(div().flex_none().text_size(12).text_color(t.dim).child(meta))
           .children([this.meter(r, t, dim)].filter((x) => x !== null))
-          .child(div().flex_none().w(34).text_right().text_size(12).text_color(t.dim).child(age(r, now))))
+          .child(div().flex_none().w(34).text_right().text_size(12).text_color(t.dim).child(age(r, now)))
+          .children(done.button))
         .when(detail !== "" && (loud || attention !== ""), (e) => e.child(div().ml(22).mr(12).mt(2).mb(6).px(8).py(6).rounded(4)
           .bg(t.background).border_1().border_color(t.border).font_family(look.mono).text_size(12).line_height(1.5)
-          .text_color(r.attention === "blocked" || r.attention === "challenge" ? t.blocked : t.muted).child(cut(detail, 200))));
+          .text_color(r.attention === "blocked" || r.attention === "challenge" ? t.blocked : t.muted).child(cut(detail, 200))))
+        .when(done.lines.length > 0, (e) => e.child(under(div().ml(22).mr(12).mb(6))));
     }
     // C.
     const lines = [];
@@ -300,8 +311,10 @@ export default class Cockpit extends View {
         .children([this.meter(r, t, dim)].filter((x) => x !== null))
         .child(div().flex_none().text_size(TEXT.label).text_color(loud ? color : t.muted)
           .when(loud, (e) => e.font_bold())
-          .child(statusText(r, now))))
-      .child(v_flex().w_full().min_w(0).pl(24).gap(2).children(lines));
+          .child(statusText(r, now)))
+        .children(done.button))
+      .child(v_flex().w_full().min_w(0).pl(24).gap(2).children(lines))
+      .when(done.lines.length > 0, (e) => e.child(under(div().pl(24))));
     // The signal bar is its own element: each element takes one border color, and the row's is the hairline.
     return this.clickable(div().id(`row-${r.id}`).w_full().min_w(0).flex_none().border_b(1).border_color(t.border), r)
       .child(loud ? div().w_full().border_l(2).border_color(color).child(body.pl(12)) : body);
@@ -330,7 +343,7 @@ export default class Cockpit extends View {
     const key = g.state.invoker_pane;
     const shut = this.folded.has(key);
     // a row out of the queue carries its own terminal verbs (Give a value) under its card; a queue entry carries them there
-    const rows = shut && look.id === "g" ? [] : kept.flatMap((r) => [this.card(r, now, t, dim, thresholdMs, look), ...(waitsOnPerson(r) ? [] : this.actionBlock(r, t, look))]);
+    const rows = shut && look.id === "g" ? [] : kept.map((r) => this.card(r, now, t, dim, thresholdMs, look));
     const head = look.id === "d"
       ? h_flex().h(34).mt(6).px(14).gap(8).bg(t.surface).border_t(1).border_b(1).border_color(t.border).text_size(12.5)
         .child(mark(look, dim ? "idle" : urgent, t, 12))
@@ -390,46 +403,98 @@ export default class Cockpit extends View {
       .child(div().flex_1().min_w(0).truncate().text_color(dimmed ? t.dim : t.muted).child(names));
   }
 
-  // The queue of what needs the person, above everything, oldest first (`waitingQueue`): a title with the counts, then one
-  // entry per waiting executor; a click on an entry focuses that executor's pane (`pane.focus`, the app's own API). C: the
-  // full-width signal block, D: the inbox card, G: the outlined callout.
+  // The queue of what needs the person, above everything, in two levels (`waitingQueue`): what stopped on them, oldest first,
+  // then, after a hairline, what was left for them. A title with the counts, then one entry per waiting executor; a click on an
+  // entry focuses that executor's pane (`pane.focus`, the app's own API). C: a surface band with a hairline below (no fill: its
+  // `blocked` and `done` are one cyan, so a fill ranks nothing), D: the inbox card, G: the outlined callout.
   callout(rows, now, t, look) {
     if (rows.length === 0) return null;
-    const title = queueTitle(rows);
     const folded = this.queue?.folded === true;
-    const toggle = (_e, cx) => {
-      this.queue = { folded: !folded, seen: this.queue?.seen ?? [] };
+    const save = (patch, cx) => {
+      this.queue = { seen: this.queue?.seen ?? [], folded, expanded: this.queue?.expanded === true, ...patch };
       setShared("foreman.cockpit.queue", this.queue);
       cx.notify();
     };
+    const toggle = (_e, cx) => save({ folded: !folded, expanded: false }, cx);
     const head = (e) => e.id("queue-fold").cursor_pointer().on_click(toggle);
     const caret = folded ? "▸" : "▾";
-    const shown = folded ? [] : rows.slice(0, QUEUE_MAX);
+    const shown = folded ? [] : this.queue?.expanded === true ? rows : rows.slice(0, QUEUE_MAX);
     const c = look.id === "c";
-    const entry = (r) => {
-      const k = kindOf(onlyLeft(r) ? "ask" : r.attention); // something left for the person waits on them whatever the executor does
-      return this.clickable(h_flex().id(`q-${r.id}`).w_full().min_w(0).gap(8).items_center().h(c ? 20 : 22).text_size(c ? TEXT.label : 12)
-        .when(!c, (e) => e.px(4).rounded(4).text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)))
-        .when(c, (e) => e.hover((s) => s.font_bold())), r)
-        .child(c ? div().flex_none().child("■") : mark(look, k, t, 11))
-        .child(div().flex_1().min_w(0).truncate().child(`${r.task}`))
-        .child(div().flex_none().when(!c, (e) => e.text_color(t.dim)).child(`${r.project} · ${waitWord(r)}`))
-        .child(div().flex_none().w(34).text_right().when(!c, (e) => e.text_color(t.dim)).child(age(r, now)));
-    };
-    const more = !folded && rows.length > shown.length ? [div().text_size(TEXT.label).when(!c, (e) => e.text_color(t.dim)).child(`+${rows.length - shown.length}`)] : [];
+    const items = queueGroups(shown);
+    const body = [];
+    items.forEach((it, i) => {
+      if (i > 0 && items[i - 1].tier !== it.tier) body.push(div().w_full().h(1).my(4).bg(t.border).when(c, (e) => e.mx(14)));
+      body.push(it.row ? this.entry(it.row, now, t, look) : this.group(it, now, t, look));
+    });
+    // The rows past the cut, as a link: a click unfolds them, kept in the same shared fold state.
+    const more = !folded && rows.length > shown.length
+      ? [div().id("queue-more").pl(c ? 36 : 22).pt(4).text_size(TEXT.label).text_color(t.muted).cursor_pointer().hover((s) => s.text_color(t.foreground))
+        .on_click((_e, cx) => save({ expanded: true }, cx)).child(`+${rows.length - shown.length} más`)]
+      : [];
+    // The counts; in C, what stopped on the person takes the signal color, the only place the band uses it besides marks and bars.
+    const title = h_flex().flex_1().min_w(0).flex_wrap().gap(6).text_size(13).text_color(t.foreground)
+      .children(queueTitleParts(rows).map((p, i) => div().flex_none().when(c && p.stop, (e) => e.text_color(t.blocked))
+        .child(`${i === 0 ? `${caret} ` : "· "}${p.text}`)));
     if (c) {
-      return v_flex().w_full().flex_none().px(14).py(12).gap(3).bg(t.done).text_color(t.background)
-        .child(head(div().text_size(14).font_bold()).child(`${caret} ${title}`))
-        .children([...shown.flatMap((r) => [entry(r), ...this.actionBlock(r, t, look)]), ...more]);
+      return v_flex().w_full().flex_none().pt(10).pb(8).bg(t.surface).border_b(1).border_color(t.border)
+        .child(head(h_flex().px(14).pb(2).font_bold()).child(title))
+        .children([...body, ...more]);
     }
-    const kind = rows.some((r) => r.attention === "blocked" || r.attention === "challenge") ? "blocked" : "waits";
+    const kind = rows.some((r) => queueTier(r) === "stop") ? "blocked" : "waits";
     const box = look.id === "d"
       ? v_flex().mt(10).mx(12).mb(4).px(12).py(10).rounded(8).border_1().border_color(t.border).bg(t.raised)
-      : v_flex().m(8).px(10).py(8).rounded(6).border_1().border_color(t.input).bg(t.background);
-    return box.flex_none().gap(2)
+      : v_flex().m(8).px(10).py(8).rounded(6).border_1().border_color(t.border).bg(t.background);
+    return box.flex_none()
       .child(h_flex().gap(look.id === "d" ? 10 : 8).items_center().child(mark(look, kind, t, 12))
-        .child(head(div().flex_1().min_w(0).truncate().text_size(13).font_weight(look.id === "d" ? 600 : 500).text_color(t.foreground)).child(`${caret} ${title}`)))
-      .children([...shown.flatMap((r) => [entry(r), ...this.actionBlock(r, t, look)]), ...more]);
+        .child(head(h_flex().flex_1().min_w(0).font_weight(look.id === "d" ? 600 : 500)).child(title)))
+      .children([...body, ...more]);
+  }
+
+  // Reviews of one build (`queueGroups`): a dim `▾ <build> · <project> · N reviews` line, then its rows on an indent guide, each
+  // review named by the SHA it judges.
+  group(g, now, t, look) {
+    const c = look.id === "c";
+    return v_flex().w_full().min_w(0).flex_none().pt(6).when(c, (e) => e.px(14))
+      .child(h_flex().w_full().min_w(0).gap(8).items_center().text_size(TEXT.label).text_color(t.muted)
+        .child(div().flex_none().w(14).text_center().text_size(10).text_color(t.dim).child("▾"))
+        .child(div().flex_none().text_size(c ? 12.5 : 13).font_weight(500).text_color(t.foreground).child(g.build.task))
+        .child(div().flex_1().min_w(0).truncate().child(`${g.build.project} · ${g.reviews} review${g.reviews === 1 ? "" : "s"}`)))
+      .child(v_flex().w_full().min_w(0).ml(6).pl(8).border_l(1).border_color(t.border)
+        .children(g.rows.map((r) => this.entry(r, now, t, look, true))));
+  }
+
+  // One queue entry. A secret asked or a row there only for a value left is its value block(s) (`valueRow`); any other row is two
+  // lines: the mark, the task (600 when it stopped on the person), `project · waitWord` and the age (its kind's color, bold, when
+  // stopped); then what waits, with the row's one button on its right. In C a row that stopped on the person carries a 2 px bar.
+  entry(r, now, t, look, nested = false) {
+    const c = look.id === "c";
+    const stop = queueTier(r) === "stop";
+    const kind = kindOf(onlyLeft(r) ? "ask" : r.attention); // something left for the person waits on them whatever the executor does
+    const color = colorOf(kind, t);
+    const inv = this.invOf.get(r) ?? null; // read at draw time: the click's row object may be replaced by the next state read
+    const offered = queueOffers(r, this.verbs);
+    const idle = (this.acts[r.id]?.mode ?? "idle") === "idle";
+    const values = offered.filter(named);
+    const lines = [];
+    if (values.length === 0 || !(onlyLeft(r) || r.ask?.kind === "secret")) {
+      lines.push(this.clickable(h_flex().id(`q-${r.id}`).w_full().min_w(0).h(20).gap(8).items_center(), r)
+        .child(mark(look, kind, t, 12))
+        .child(div().flex_1().min_w(0).truncate().text_size(c ? 12.5 : 13).font_weight(stop ? 600 : 400).text_color(t.foreground).child(nested && r.review_of ? reviewLabel(r) : r.task))
+        .child(div().flex_none().text_size(TEXT.label).text_color(t.dim).child(`${r.project} · ${waitWord(r)}`))
+        .child(div().flex_none().w(34).text_right().text_size(TEXT.label).text_color(stop ? color : t.dim).when(stop, (e) => e.font_bold()).child(age(r, now))));
+      const detail = summaryText(r) ?? attentionParts(r, now, Infinity).join(" · ");
+      const buttons = idle ? offered.filter((o) => !named(o)).map((o) => this.verbButton(r, o, t, look, inv)) : [];
+      if (detail !== "" || buttons.length > 0) {
+        lines.push(h_flex().w_full().min_w(0).gap(8).items_start().pl(22)
+          .child(div().flex_1().min_w(0).text_size(TEXT.label).line_height(1.45).text_color(stop && kind === "blocked" ? t.foreground : t.muted).child(cut(detail, 110)))
+          .children(buttons));
+      }
+    }
+    if (idle) for (const o of values) lines.push(this.valueRow(r, o, t, look, inv, now, stop));
+    lines.push(...this.pending(r, offered, t, look, 22));
+    const el = v_flex().id(`qrow-${r.id}`).w_full().min_w(0).flex_none().gap(3).py(6).children(lines);
+    if (!c) return el;
+    return stop ? el.border_l(2).border_color(color).pl(nested ? 8 : 12).when(!nested, (e) => e.pr(14)) : nested ? el : el.px(14);
   }
 
   // ---- the queue's buttons ----
@@ -463,7 +528,7 @@ export default class Cockpit extends View {
         const started = await hc(["run", "--bg", "--json", "--no-notify", "--", ...argv]);
         const id = started.code === 0 ? JSON.parse(started.stdout).address : null;
         if (typeof id !== "string") return say(`hc run exited ${started.code}: ${lastOf(started.stderr || started.stdout, 300)}`, cx2);
-        openOverlay({ kind: "dialog", modal: true, width: 0.6, height: 0.5, layout: { type: "block", content: { terminal: id } } });
+        openOverlay({ kind: "dialog", modal: true, width: 0.5, height: o.verb === "secret-look" ? 0.5 : 0.2, layout: { type: "block", content: { terminal: id } } });
         let w;
         // 20 s per wait: the app stops an `herdr.hc` call at 30 s (measured 2026-12-03: a Give typed after 30 s said «hc took longer
         // than 30 s and was stopped» though the value was stored), and a person may keep the dialog open longer than that
@@ -498,60 +563,72 @@ export default class Cockpit extends View {
     cx.notify();
   }
 
-  // A secret asked or a value left, by name: what it is, and its one button. A secret asked with `--read` says the agent
-  // will see it (it enters its transcript); the value itself is never here, only its name.
-  valueRow(r, o, row, btn, t, c, inv) {
+  // A secret asked or a value left, as one block: `🔑 <what it is>` and its one button, then, dim, `<name> · <project>/<task> ·
+  // <age>`. A secret asked with `--read` says the agent will see it (it enters its transcript); the value itself is never here, only
+  // its name.
+  valueRow(r, o, t, look, inv, now, stop) {
     const left = leftOf(r).find((e) => e.name === o.params.name);
-    const what = o.verb === "secret-give" ? o.params.why : left?.what ? `left for you: ${cut(left.what, 160)}` : "left for you"; // what a given value is for, as the agent said it
+    const what = o.verb === "secret-give" ? o.params.why : left?.what ?? ""; // what the value is for, as the agent said it
+    const at = Date.parse(left?.at ?? "");
     return v_flex().w_full().min_w(0).gap(1)
-      .child(row(div().flex_1().min_w(0).truncate().text_size(TEXT.label).font_semibold().child(scrub(o.params.name)),
-        btn(`act-${r.id}-${o.id}-${o.params.name}`, o.label, false, (_e, cx) => this.sheet(r, o, inv, cx))))
-      .when(what !== "", (e) => e.child(this.line(cut(what, 200), c ? t.background : t.muted, true)))
-      .when(o.params.multiline === true, (e) => e.child(this.line(READ_SAYS, c ? t.background : t.done, true).font_semibold()));
+      .child(h_flex().w_full().min_w(0).gap(8).items_center()
+        .child(div().flex_none().w(14).text_center().text_size(12).child("🔑"))
+        .child(div().flex_1().min_w(0).truncate().text_size(look.id === "c" ? 12.5 : 13).font_weight(stop ? 600 : 400).text_color(t.foreground)
+          .child(cut(what || o.params.name, 160)))
+        .child(action(`act-${r.id}-${o.id}-${o.params.name}`, o.label, t, look).on_click((_e, cx) => this.sheet(r, o, inv, cx))))
+      .child(this.line(`${scrub(o.params.name)} · ${r.project}/${r.task} · ${Number.isFinite(at) ? ago(now - at) : age(r, now)}`, t.dim).pl(22))
+      .when(o.params.multiline === true, (e) => e.child(this.line(READ_SAYS, t.done, true).pl(22).font_semibold()));
   }
 
-  // Under a queue entry: its buttons, the field or the question they open, and the outcome of the last press.
-  // Under a row out of the queue (its card), the same block carries its terminal verbs (Give a value), in the card's colors: C
-  // paints only the queue in the signal color.
-  actionBlock(r, t, look) {
-    const queued = waitsOnPerson(r);
-    const offered = queued ? queueOffers(r, this.verbs) : cardOffers(r, this.verbs);
+  // What a pressed button opened, for a verb of `offered`: the field, the question, the wait, and the outcome of the last press.
+  pending(r, offered, t, look, indent) {
     const a = this.acts[r.id];
-    if (offered.length === 0 && a === undefined) return [];
-    const c = look.id === "c" && queued;
-    const inv = this.invOf.get(r) ?? null; // read at draw time: the click's row object may be replaced by the next state read
-    const lines = [];
-    const mode = a?.mode ?? "idle";
-    const row = (...kids) => h_flex().w_full().min_w(0).gap(6).items_center().pl(c ? 0 : 4).children(kids);
-    // C draws the queue on the signal color: the token's muted text would sit unread on it, so the label takes the block's own.
-    const btn = (id, label, active, on) => button(id, label, t, active, look).when(c, (e) => e.text_color(t.background).font_bold()).on_click(on);
-    if (mode === "idle") {
-      const named = (o) => o.tty && o.params.name !== undefined; // Give a value names nothing yet: a plain button that opens its sheet
-      for (const o of offered.filter(named)) lines.push(this.valueRow(r, o, row, btn, t, c, inv));
-      const buttons = offered.filter((o) => !named(o));
-      if (buttons.length > 0) lines.push(row(...buttons.map((o) => btn(`act-${r.id}-${o.id}`, o.label, false, (_e, cx) => (o.tty ? this.sheet(r, o, inv, cx) : this.begin(r, o, inv, cx))))));
-    }
     const o = offered.find((x) => x.id === a?.verb);
-    if (mode === "compose" && o !== undefined) {
+    if (a === undefined || o === undefined) return [];
+    const row = (...kids) => h_flex().w_full().min_w(0).gap(6).items_center().pl(indent).children(kids);
+    const btn = (id, label, on) => action(id, label, t, look).on_click(press(on));
+    const lines = [];
+    if (a.mode === "compose") {
       lines.push(row(Input.new(this.inputFor(r)).flex_1().min_w(0).h(22).px(SPACE.sm).rounded(RADIUS).border_1().border_color(t.border).bg(t.background).text_color(t.foreground),
-        btn(`act-${r.id}-send`, "Send", true, (_e, cx) => this.go(r, o, cx)),
-        btn(`act-${r.id}-cancel`, "Cancel", false, (_e, cx) => this.cancel(r, cx))));
+        btn(`act-${r.id}-send`, "Send", (_e, cx) => this.go(r, o, cx)),
+        btn(`act-${r.id}-cancel`, "Cancel", (_e, cx) => this.cancel(r, cx))));
     }
-    if (mode === "confirm" && o !== undefined) {
+    if (a.mode === "confirm") {
       lines.push(row(div().flex_1().min_w(0).truncate().text_size(TEXT.label).child(closeQuestion(r)),
-        btn(`act-${r.id}-confirm`, `Confirm ${o.label.toLowerCase()}`, true, (_e, cx) => this.go(r, o, cx)),
-        btn(`act-${r.id}-cancel`, "Cancel", false, (_e, cx) => this.cancel(r, cx))));
+        btn(`act-${r.id}-confirm`, `Confirm ${o.label.toLowerCase()}`, (_e, cx) => this.go(r, o, cx)),
+        btn(`act-${r.id}-cancel`, "Cancel", (_e, cx) => this.cancel(r, cx))));
     }
-    if (mode === "sent") {
+    if (a.mode === "sent") {
       lines.push(row(div().flex_1().min_w(0).truncate().text_size(TEXT.label).child(a.result.state === "unknown" ? "Waiting; look in the pane before sending again." : "Waiting for the state to change."),
-        btn(`act-${r.id}-dismiss`, "Dismiss", false, (_e, cx) => this.cancel(r, cx))));
+        btn(`act-${r.id}-dismiss`, "Dismiss", (_e, cx) => this.cancel(r, cx))));
     }
-    if (a?.result) {
+    if (a.result) {
       const bad = a.result.state === "failed" || a.result.state === "refused" || a.result.state === "unknown";
-      lines.push(div().w_full().min_w(0).text_size(TEXT.label).when(!c, (e) => e.text_color(bad ? t.blocked : t.dim))
+      lines.push(div().w_full().min_w(0).pl(indent).text_size(TEXT.label).text_color(bad ? t.blocked : t.dim)
         .when(bad, (e) => e.font_semibold()).child(lastOf(a.result.text, 600)));
     }
-    return [v_flex().id(`acts-${r.id}`).w_full().min_w(0).flex_none().gap(3).pb(4).pl(c ? 0 : 22).children(lines)];
+    return lines;
+  }
+
+  // A lane-list row's own buttons: the quiet Done of a `reported` row, inline; and, for a row out of the queue (a queue entry
+  // carries its own), its terminal verbs (Give a value) under the card. Then what a press opened. A dimmed row offers nothing.
+  laneDone(r, t, look, dim) {
+    if (dim) return { button: [], lines: [] };
+    const done = r.attention === "report" ? offers(r, this.verbs).find((o) => o.verb === "done") : undefined;
+    const terminal = cardOffers(r, this.verbs);
+    const offered = [...(done === undefined ? [] : [done]), ...terminal];
+    const inv = this.invOf.get(r) ?? null;
+    const idle = (this.acts[r.id]?.mode ?? "idle") === "idle";
+    return {
+      button: idle && done !== undefined ? [this.verbButton(r, done, t, look, inv, true)] : [],
+      lines: [...(idle && terminal.length > 0 ? [h_flex().gap(6).children(terminal.map((o) => this.verbButton(r, o, t, look, inv)))] : []),
+        ...this.pending(r, offered, t, look, 0)],
+    };
+  }
+
+  // One verb's button: a terminal verb opens its sheet, any other begins (its field or its question). `quiet`: the lane's Done.
+  verbButton(r, o, t, look, inv, quiet = false) {
+    return action(`act-${r.id}-${o.id}`, o.label, t, look, quiet).on_click(press((_e, cx) => (o.tty ? this.sheet(r, o, inv, cx) : this.begin(r, o, inv, cx))));
   }
 
   // The state filter: all / needs you / working / done; the choice is the app's shared state, so it survives a restart.

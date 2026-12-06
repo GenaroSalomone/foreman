@@ -20,7 +20,13 @@ import (
 	"hwcore/internal/engramhealth"
 )
 
-const retroLane = "setup"
+// retroLane is the lane the retro batch belongs to: the one that works on foreman.
+func (a *app) retroLane() string {
+	if a.c == nil {
+		return "setup"
+	}
+	return a.c.t.selfLane()
+}
 
 type retroRecord struct {
 	task, at string
@@ -55,7 +61,7 @@ func retroReported(rundir string) bool {
 // markRetroPending is the write `hw done` makes: only setup, only a run whose
 // current task carries a done marker (reported done, not blocked).
 func (a *app) markRetroPending(proj, task, rundir string) {
-	if proj != retroLane || !retroReported(rundir) || a.owesNoRetro(proj, task) {
+	if proj != a.retroLane() || !retroReported(rundir) || a.owesNoRetro(proj, task) {
 		return
 	}
 	dir := a.retroPendingDir()

@@ -24,7 +24,7 @@ effort: high
 
 - `kind:` is `build`, `explore`, `audit`, `review` or `design`. Only a build owes a [review](CONCEPTS.md#review).
 - A `kind: build` brief is refused without `simplest:`: `as ordered` when the request names the solution, or the change followed by the simpler option you rejected.
-- `model:` is a check against the dispatch, never a source. `effort:` is the level `hw` launches when you type no `--effort`; a `--effort` that differs from it is refused. A disagreement is refused before anything is built.
+- `model:` is a check against the dispatch, never a source. `effort:` and `base:` are what `hw` launches when you type no `--effort` or `--base`; a flag that differs from the brief is refused. A disagreement is refused before anything is built.
 - `hw help flags` prints every key and what it does.
 
 Put the check that proves the work in Verification. `hw` pins that command at dispatch and runs it again in `hw done`.

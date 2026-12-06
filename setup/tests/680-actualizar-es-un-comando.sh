@@ -30,6 +30,7 @@
 #
 # Run alone:  bash setup/tests/680-actualizar-es-un-comando.sh
 . "$(dirname "${BASH_SOURCE[0]}")/_common.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/_install_prereqs.bash"
 unset HW_BRAIN_ROOT HW_PROJECTS_JSON CLAUDE_CONFIG_DIR \
       FOREMAN_VERSION FOREMAN_INSTALL_CMD FOREMAN_INSTALLED_FROM FOREMAN_UPGRADE_TARGET \
       FOREMAN_NO_UPDATE_CHECK FOREMAN_LATEST_URL FOREMAN_TARBALL_BASE
@@ -38,7 +39,7 @@ export ENGRAM_PORT=9 ENGRAM_DATA_DIR="$TMP/engram"   # never 7437
 export TMPDIR="$TMP"
 
 # ── a HOME with the prerequisites met (572's stubs) ─────────────────────────
-STUBS="$TMP/prereq-bin"; mkdir -p "$STUBS"
+install_prereq_stubs
 cat > "$STUBS/herdr" <<'STUB'
 #!/usr/bin/env bash
 [ "$1 $2" = "integration status" ] && { echo "claude: current (x)"; exit 0; }
@@ -49,16 +50,8 @@ case "${1:-} ${2:-}" in
 esac
 exit 0
 STUB
-cat > "$STUBS/claude" <<'STUB'
-#!/usr/bin/env bash
-[ "$1 $2" = "auth status" ] && echo '{"loggedIn":true}'
-exit 0
-STUB
-chmod +x "$STUBS/herdr" "$STUBS/claude"
 export PATH="$STUBS:$PATH"
-printf '{"hasCompletedOnboarding":true}' > "$HOME/.claude.json"
-mkdir -p "$HOME/.claude"; printf '{"skipDangerousModePermissionPrompt":true}' > "$HOME/.claude/settings.json"
-git config --global user.email t@t; git config --global user.name t
+install_prereq_home
 REPO="$HOME/code/myapp"; mkdir -p "$REPO"
 TMPR="$(cd -P "$TMP" && pwd)"; RREPO="$(cd -P "$REPO" && pwd)"   # the installer records real paths
 ( cd "$REPO" && git init -q -b main && echo hi > README.md && git add . && git commit -q -m base )

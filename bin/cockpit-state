@@ -673,6 +673,16 @@ def running_model(rundir):
     return v
 
 
+def review_of(rundir):
+    """The build the pane's CURRENT task judges, `{"project","task","sha"}` from the receipt's `review_of_t<task>` (`<project>:<task>@<sha>`:
+    hw review writes t1, hw next t<n> into the same receipt, core/t4_next_brief.go); None for a task that is no review, or a value of
+    another shape. The queue groups reviews under it: the task's name is never the link, hw cuts a long one (core/t4_done_ledger.go,
+    reviewTaskName)."""
+    v = receipt_value(rundir, "review_of_t%d" % task_seq(rundir))
+    m = re.fullmatch(r"([^:@\s]+):([^:@\s]+)@([0-9a-f]{7,64})", v) if isinstance(v, str) else None
+    return {"project": m.group(1), "task": m.group(2), "sha": m.group(3)} if m else None  # MUTATION-ANCHOR: 970-M07
+
+
 def base_of(rundir):
     """What the branch is measured against: the merge-base hw recorded at dispatch (`review_base`), else the
     manifest's `base` name. A base that moved on since does not count its own commits as the task's."""
@@ -1209,7 +1219,7 @@ def build_row(pane, invoker, mods, sl=None, suites=None):
         "dispatched_at": dispatched, "turn_started_at": turn_started, "last_progress_at": progress,
         "turns": to_int(tokens.get("turns")), "children_running": children, "subagents": subs, "ctx": ctx,
         "rulings_pending": pending_rulings(rundir), "attention": attention, "attention_since": since,
-        "report": report, "ask": ask, "actions": actions, "left": left_of(project, task),
+        "report": report, "ask": ask, "actions": actions, "left": left_of(project, task), "review_of": review_of(rundir),
     }
 
 

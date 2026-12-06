@@ -1293,8 +1293,9 @@ func (w *hsWorld) vaultAlert(rc int) {
 		w.alertLog("ALERT " + detail)
 	}
 	lane := w.getenv("HW_VAULT_ALERT_TO")
-	if lane == "" {
-		lane = "setup"
+	if lane == "" { // the lane that works on foreman; "setup" when no table or no lane says so
+		t, _ := loadTable(w.getenv("HW_BRAIN_ROOT")+"/projects.json", w.getenv("HOME"))
+		lane = t.selfLane()
 	}
 	pane := w.brainerPane(lane)
 	if pane == "" {

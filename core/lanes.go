@@ -49,7 +49,7 @@ var laneFields = []string{"product_repo", "hw_aliases", "brain_aliases", "space"
 	"checkout", "checkout_var", "base", "base_ref_prefix", "branch", "worktree_root", "worktree", "ports",
 	"hint_aliases", "build", "agents_from", "deps", "db", "devserver", "reap", "sweep", "brain_guard", "brief_note", "qa_target",
 	"model_floor", "model_pins", "subagent_model", "pi_subagent_models", "requested_by", "suite_lock", "org",
-	"review_default", "review_post", "ui_paths", "migrations", "opencode_config_dir"} // opencode_config_dir: RETIRED (OpenCode left hw), accepted and ignored for one release; bin/project-spaces.sh agrees
+	"review_default", "review_post", "ui_paths", "migrations", "self", "opencode_config_dir"} // opencode_config_dir: RETIRED (OpenCode left hw), accepted and ignored for one release; bin/project-spaces.sh agrees
 
 var laneSub = map[string][]string{
 	"model_floor": {"tier", "accepts"},
@@ -488,6 +488,9 @@ func loadTable(file, home string) (*table, []string) {
 		if p := field(v, "product_repo"); p != nil && p.kind == vBool && p.b {
 			l.f["product_repo"] = "1"
 		}
+		if p := field(v, "self"); p != nil && p.kind == vBool && p.b {
+			l.f["self"] = "1"
+		}
 		l.f["worktree_root"] = expandHome(str("worktree_root", ""), home)
 		l.f["base"] = str("base", "")
 		l.f["branch"] = str("branch", "task/{task}")
@@ -623,6 +626,19 @@ func (t *table) get(name, fieldName string) string {
 		return ""
 	}
 	return t.lanes[name].f[fieldName]
+}
+
+// selfLane is the lane that develops foreman itself: the first one whose `self` is true, else "setup" (the name every
+// install had before the field existed).
+func (t *table) selfLane() string {
+	if t != nil {
+		for _, n := range t.names {
+			if t.get(n, "self") == "1" {
+				return n
+			}
+		}
+	}
+	return "setup"
 }
 
 // baseOrMain is the lane's base branch: `base` when the table names one, else main.

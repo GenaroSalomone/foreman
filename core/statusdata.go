@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -592,6 +593,44 @@ func walkFiles(top string, fn func(path string) bool) {
 	rec(top)
 }
 
+// shapeWalks counts the trees shapeOf has walked (a test reads it: a tree is walked once per status).
+var shapeWalks atomic.Int64
+
+// countTreeFiles is how many files walkFiles(top) would hand its callback — the same rules (SKIP_DIRS pruned; a symlink to a directory is
+// a directory, so neither counted nor entered; any other symlink is a file) without building a path per entry: a task's artifacts can be
+// 40 000 files, and this ran twice per status. The subdirectories of the first `par` levels are counted side by side.
+func countTreeFiles(dir string, par int) int {
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return 0
+	}
+	n := 0
+	var subs []string
+	for _, e := range ents {
+		switch {
+		case e.IsDir():
+			if !skipDirs[e.Name()] {
+				subs = append(subs, filepath.Join(dir, e.Name()))
+			}
+		case e.Type()&os.ModeSymlink != 0 && pyIsDir(filepath.Join(dir, e.Name())):
+		default:
+			n++
+		}
+	}
+	if par <= 0 || len(subs) < 2 {
+		for _, d := range subs {
+			n += countTreeFiles(d, par-1)
+		}
+		return n
+	}
+	counts := make([]int, len(subs))
+	forEachWide(warmWidth, len(subs), func(i int) { counts[i] = countTreeFiles(subs[i], par-1) })
+	for _, c := range counts {
+		n += c
+	}
+	return n
+}
+
 // shapeOf is shape_of.
 func shapeOf(workdir string) string {
 	if workdir == "" {
@@ -600,8 +639,8 @@ func shapeOf(workdir string) string {
 	if _, err := os.Stat(filepath.Join(workdir, ".git")); err == nil {
 		return "worktree"
 	}
-	n := 0
-	walkFiles(workdir, func(string) bool { n++; return false })
+	shapeWalks.Add(1)
+	n := countTreeFiles(workdir, warmDepth)
 	if n == 1 {
 		return "1 artifact"
 	}

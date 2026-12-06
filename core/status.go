@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -52,6 +53,19 @@ type statusRun struct {
 	project string
 	all     bool
 	colour  struct{ ok, warn, err, dim, b, z string }
+	shapes  map[string]string // shapeOf of each work directory, walked once however many lines name it
+}
+
+// shape is shapeOf, once per directory for this status: a task's row and its orphan line name the same tree.
+func (s *statusRun) shape(workdir string) string {
+	if v, ok := s.shapes[workdir]; ok {
+		return v
+	}
+	if s.shapes == nil {
+		s.shapes = map[string]string{}
+	}
+	s.shapes[workdir] = shapeOf(workdir)
+	return s.shapes[workdir]
 }
 
 // ── cmd_status: what is asked of herdr ──────────────────────────────────────
@@ -539,26 +553,18 @@ func (s *statusRun) paneCtxMany(panes []string) map[string]*ctxReading {
 	}
 	h := herdrClient{getenv: s.getenv}
 	res := make([]*ctxReading, len(list))
-	var wg sync.WaitGroup
-	sem := make(chan struct{}, 8)
-	for i, p := range list {
-		wg.Add(1)
-		go func(i int, p string) {
-			defer wg.Done()
-			sem <- struct{}{}
-			defer func() { <-sem }()
-			if hcTerminal(p) { // an app terminal is in no `herdr agent read`: its screen is `hc read`, as hw receipt reads it (snapshot.go)
-				if out, ok := hcOut(time.Duration(timeout*float64(time.Second)), "read", p, "--lines", "40"); ok { // MUTATION-ANCHOR: st-hc-ctx
-					res[i] = paneCtxParse(out)
-				}
-				return
-			}
-			if out, ok := h.readPane(p, time.Duration(timeout*float64(time.Second))); ok { // # MUTATION-ANCHOR: 826-G04
+	forEachWide(warmWidth, len(list), func(i int) {
+		p := list[i]
+		if hcTerminal(p) { // an app terminal is in no `herdr agent read`: its screen is `hc read`, as hw receipt reads it (snapshot.go)
+			if out, ok := hcOut(time.Duration(timeout*float64(time.Second)), "read", p, "--lines", "40"); ok { // MUTATION-ANCHOR: st-hc-ctx
 				res[i] = paneCtxParse(out)
 			}
-		}(i, p)
-	}
-	wg.Wait()
+			return
+		}
+		if out, ok := h.readPane(p, time.Duration(timeout*float64(time.Second))); ok { // # MUTATION-ANCHOR: 826-G04
+			res[i] = paneCtxParse(out)
+		}
+	})
 	m := map[string]*ctxReading{}
 	for i, p := range list {
 		m[p] = res[i]
@@ -1145,7 +1151,7 @@ func (s *statusRun) reportTasks(out *bufio.Writer) (map[string]bool, []*orphanRe
 			suppressed++
 			continue
 		}
-		counts := []string{shapeOf(t.workdir)}
+		counts := []string{s.shape(t.workdir)}
 		if t.workdir != "" {
 			word := "runs"
 			if len(runs) == 1 {
@@ -1248,7 +1254,7 @@ func (s *statusRun) reportOrphans(out *bufio.Writer, orphans []*orphanRec) {
 		if !ok {
 			engram = lane
 		}
-		pl("      " + c.dim + "also: " + shapeOf(o.workdir) + " in " + o.workdir + ", and whatever it saved to engram under `" + engram + "`" + c.z)
+		pl("      " + c.dim + "also: " + s.shape(o.workdir) + " in " + o.workdir + ", and whatever it saved to engram under `" + engram + "`" + c.z)
 	}
 	pl("  " + c.dim + "·" + c.z + " " + c.dim + "recover or drop each one, then `hw done <lane> <task>` takes it off the board" + c.z)
 }
@@ -1352,6 +1358,42 @@ func (s *statusRun) reportCaveats(out *bufio.Writer, limits map[string]bool) {
 	pl("")
 }
 
+// closeBrowsersOverCap is the browser size cap (HW_BROWSER_MAX_MB, default 4096): a run whose attributable browsers hold more resident
+// memory than that is closed here, by the same code as `browser-close --run <run> --max-rss-mb`, and printed as BLOCKED; the run leaves
+// byRun. There is no daemon: `hw status` is the one place that already reads every run's browsers, so it is the sample (MEASURED
+// 2026-12-04: a Chrome for Testing held 19.84 GB until the Mac asked the operator to quit apps). Not under HW_CORE_READONLY.
+func (s *statusRun) closeBrowsersOverCap(out *bufio.Writer, byRun map[string][]brBrowser) {
+	if s.getenv("HW_CORE_READONLY") != "" {
+		return
+	}
+	h := bcHost()
+	maxMB := brMaxMB(s.getenv)
+	var runs []string
+	for run, bs := range byRun {
+		if h.browserKB(bs) > maxMB*1024 {
+			runs = append(runs, run)
+		}
+	}
+	sort.Strings(runs)
+	c := s.colour
+	for i, run := range runs {
+		rep, kb, _, err := h.closeOverCap(run, maxMB*1024, 3*time.Second)
+		if err != nil || kb <= maxMB*1024 {
+			continue
+		}
+		if i == 0 {
+			out.WriteString("\n" + c.b + "browsers over the size cap" + c.z + "  " + c.dim + "— closed; the run is BLOCKED" + c.z + "\n")
+		}
+		out.WriteString("  " + c.err + "!" + c.z + " run " + run + ": " + c.warn + "BLOCKED" + c.z + " — its browsers held " + strconv.Itoa(kb/1024) + " MB, over the " + strconv.Itoa(maxMB) + " MB cap; ")
+		if len(rep.survived) > 0 {
+			out.WriteString("a browser outlived SIGTERM and SIGKILL: browser-close --run " + run + "\n")
+			continue
+		}
+		delete(byRun, run)
+		out.WriteString("closed (" + strconv.Itoa(len(rep.closed)) + " browser stack(s)); its executor must report blocked, not relaunch\n")
+	}
+}
+
 // reportBrowsers names a browser that is still alive for a run that is already closed — the 1d22h case of 2026-11-05. A browser
 // is attributed to a run by the marker in its environment (browser_reap.go); the run counts as closed when its done marker
 // or closed-by-hand mark is on disk, or when no work directory on the board holds a run directory of that name any more, and in
@@ -1359,6 +1401,10 @@ func (s *statusRun) reportCaveats(out *bufio.Writer, limits map[string]bool) {
 func (s *statusRun) reportBrowsers(out *bufio.Writer) {
 	byRun, err := bcHost().allBrowserRuns()
 	if err != nil || len(byRun) == 0 {
+		return
+	}
+	s.closeBrowsersOverCap(out, byRun)
+	if len(byRun) == 0 {
 		return
 	}
 	closed := map[string]string{}

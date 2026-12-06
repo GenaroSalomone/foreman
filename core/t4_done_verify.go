@@ -104,10 +104,15 @@ func doneHeavyInner(cmd string) (string, bool) {
 	return m[2], true
 }
 
+// doneCmdVerdictFile is where the verdict of <cmd> on <tree> lives.
+func doneCmdVerdictFile(common, tree, cmd string) string {
+	sum := sha256.Sum256([]byte(cmd))
+	return common + "/" + doneCmdVerdictDir + "/" + hex.EncodeToString(sum[:]) + "." + tree
+}
+
 // doneCmdVerdict is the verdict file for this command on this tree: its mtime-free body is `verified_at=`.
 func doneCmdVerdict(common, tree, inner string) (string, bool) {
-	sum := sha256.Sum256([]byte(inner))
-	f := common + "/" + doneCmdVerdictDir + "/" + hex.EncodeToString(sum[:]) + "." + tree
+	f := doneCmdVerdictFile(common, tree, inner)
 	if !readableFile(f) {
 		return "", false
 	}
@@ -125,6 +130,46 @@ func doneCmdVerdict(common, tree, inner string) (string, bool) {
 		return "", false
 	}
 	return doneFirstKey(f, "verified_at"), true
+}
+
+// doneCommonDir is the repo's git common dir as an absolute path: where the verdicts of every worktree live.
+func doneCommonDir(wd string) (string, bool) {
+	out, rc := doneGit(wd, "rev-parse", "--git-common-dir")
+	if rc != 0 {
+		return "", false
+	}
+	common := bashSub(out)
+	if !strings.HasPrefix(common, "/") {
+		common = wd + "/" + common
+	}
+	return common, true
+}
+
+// recordGreen leaves the verdict a LATER close of the same tree reuses (verifyShortcut): `<sha256 of the line>.<tree>`, written only
+// when the line exited 0 and the checkout was clean on that HEAD before and after it ran — a red, or a run that dirtied the tree, is
+// never a verdict. It is the file setup/heavy writes (doneCmdVerdict reads both).
+func (d *doneRun) recordGreen(wd, headBefore, cmd string) {
+	if _, viaHeavy := doneHeavyInner(cmd); viaHeavy { // setup/heavy records what it ran; verifyShortcut keys such a pin by that
+		return
+	}
+	head, ok := d.cleanHead(wd)
+	if !ok || head != headBefore {
+		return
+	}
+	treeOut, rc := doneGit(wd, "rev-parse", "--verify", "-q", "HEAD^{tree}")
+	common, ok2 := doneCommonDir(wd)
+	if rc != 0 || !ok2 {
+		return
+	}
+	tree := bashSub(treeOut)
+	f := doneCmdVerdictFile(common, tree, cmd)
+	body := "tree=" + tree + "\ncmd=" + cmd + "\nverified_at=" + time.Now().UTC().Format("2006-01-02T15:04:05Z") + "\n"
+	if os.MkdirAll(doneDirname(f), 0o777) != nil || os.WriteFile(f+".tmp", []byte(body), 0o666) != nil {
+		return
+	}
+	if os.Rename(f+".tmp", f) != nil {
+		os.Remove(f + ".tmp")
+	}
 }
 
 // doneDocsCoverScript is the subshell of _verify_docs_cover, run as bash runs it: the lib pre-push sources, asked
@@ -239,22 +284,29 @@ func (d *doneRun) verifyShortcut(rundir, wd, proj, pin string) bool {
 		return false
 	}
 	tree := bashSub(treeOut)
-	commonOut, rc := doneGit(wd, "rev-parse", "--git-common-dir")
-	if rc != 0 {
+	common, ok := doneCommonDir(wd)
+	if !ok {
 		return false
 	}
-	common := bashSub(commonOut)
-	if !strings.HasPrefix(common, "/") {
-		common = wd + "/" + common
+	// ONE lookup: a setup/heavy pin is keyed by what heavy ran (it writes that verdict itself); any other line by the line, which is what
+	// recordGreen (a close's own green run) and setup/test-hw (the executor's own touched-form run) write.
+	key, viaHeavy := doneHeavyInner(cmd)
+	if !viaHeavy {
+		key = pinned
 	}
-	if inner, ok := doneHeavyInner(cmd); ok {
-		if when, ok := doneCmdVerdict(common, tree, inner); ok {
+	if when, ok := doneCmdVerdict(common, tree, key); ok {
+		if viaHeavy {
 			d.receiptInto(rundir, "verify_run",
 				"cached — green run of the same command on tree "+tree+" from "+when,
 				common+"/"+doneCmdVerdictDir+"/ names this command and HEAD's tree "+tree+" (setup/heavy wrote it after a green run that left the tree as it found it), "+wd+" is clean; "+pinned+" was not re-run")
 			d.ok("VERIFIED (cached)  green run of the same command on tree " + tree + " from " + when + "  " + pinned)
 			return true
 		}
+		d.receiptInto(rundir, "verify_run",
+			"reused ("+pinned+" passed on tree "+tree+" at "+when+")",
+			common+"/"+doneCmdVerdictDir+"/ holds a green run of this exact pinned line on HEAD's tree "+tree+" (left by an earlier hw done or by the executor's own run in setup/test-hw), "+wd+" is clean; it was not re-run")
+		d.info("verification reused — " + pinned + " passed on tree " + tree + " at " + when)
+		return true
 	}
 	hit, ok := doneCachedVerdict(common, tree, cmd)
 	if !ok {
@@ -460,6 +512,7 @@ func (d *doneRun) verifyAtClose(rundir, workdir, vproj, vtask string) {
 			a.warn("this was also said at dispatch, where the brief could still be edited for free")
 		}
 		a.info("verifying: " + cmd)
+		headBefore, _ := d.cleanHead(workdir) // "" when dirty: recordGreen then records nothing
 		out, rc := d.runPinned(workdir, doneCeiling(secs), cmd, extraEnv)
 		os.WriteFile(log, []byte(out+"\n"), 0o666)
 		sum := sha256.Sum256([]byte(out))
@@ -468,6 +521,7 @@ func (d *doneRun) verifyAtClose(rundir, workdir, vproj, vtask string) {
 			"hw done ran: (cd "+workdir+" && "+toS+" bash -c '"+cmd+"'); output in "+log)
 		if rc == 0 { // # MUTATION-ANCHOR: 861-G29
 			a.ok("VERIFIED  exit 0  " + cmd)
+			d.recordGreen(workdir, headBefore, doneTrimSpace(cmd))
 		} else {
 			a.warn("VERIFICATION FAILED  exit " + strconv.Itoa(rc) + "  " + cmd)
 			a.warn("the receipt records the failure; nothing here claims this task was verified")

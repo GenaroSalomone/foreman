@@ -138,8 +138,9 @@ BRIEF KEYS (front-matter; docs/BRIEF-TEMPLATE.md lists the ones in use, this is 
     requested_by: "<who, date: the request, quoted>"  and  asked: investigate|build
                        what was asked for. hw refuses a dispatch without it where the lane
                        requires one and warns elsewhere; `investigate` does not implement.
-    base: <branch>     the branch the worktree is built on; declare it on any task whose
-                       result is measured. A check, never a source.
+    base: <branch>     the branch the worktree is built on when --base is not typed (shown
+                       as "(brief)"); a --base that differs is refused before anything is
+                       built. Declare it on any task whose result is measured.
     agent: claude|pi|antigravity   a check against the resolved vendor, like model:.
     requires: browser|subagents|repo|database  (comma-separated)
                        what the task NEEDS. hw warns, never refuses, when the target may
@@ -264,9 +265,11 @@ OTHER COMMANDS
                                     setup/suite-data/test-budgets.json conflict is resolved, any other
                                     is named with the task that should resolve it
     hw train status <lane>          the tasks the train carries over the base
-    hw train push <lane>            full suite (setup/verify-for-push) on the train, then
+    hw train push <lane> [--cold]   full suite (setup/verify-for-push) on the train, then
                                     advance the base keeping uncommitted edits in the
-                                    checkout; prints the remote pushes, does not run them
+                                    checkout; prints the remote pushes, does not run them.
+                                    --cold: the suite is the cold full gate the release cut
+                                    accepts (verify-for-push --full): no second one
     hw done <lane> <task> [--drop-db] [--force]
         Refuses a pane it cannot establish is free: a task that never reported,
         a pane WORKING right now, or turns that ended in it after its report
@@ -410,8 +413,9 @@ ADVANCED
     --ignore-after     dispatch although a task in the brief's `after:` is not
                        reported and merged. Needs --why "<reason>" (one line);
                        recorded in the manifest and the receipt.
-    --ignore-load <s>  launch although the machine is over its cap (load1 > 40 or
-                       10 live executors); <s> is the reason, recorded in the
+    --ignore-load <s>  launch although the machine is over its cap (load1 > 40,
+                       10 live executors, or swap 80%+ under memory pressure,
+                       `bin/memguard`); <s> is the reason, recorded in the
                        manifest. Without it a fresh launch is refused.
 
   THE BRIEF AND THE DISPATCH LEDGER
@@ -699,7 +703,7 @@ INTERNAL: CALLED BY HOOKS AND TOOLS, NOT BY YOU
 
 <!-- BEGIN GENERATED: channel-send --help -->
 ```text
-usage: channel-send [--require admitted|processed] [--id logical-id] [--allow-turn-ended] [--queue] [--report|--ruling] [--report-state absolute-directory] [--reply-hold absolute-file] <claude|herdr|hc> <session-or-pane-or-directory> <endpoint|-> <message|->
+usage: channel-send [--require admitted|processed] [--id logical-id] [--allow-turn-ended] [--queue] [--wait] [--report|--ruling] [--report-state absolute-directory] [--reply-hold absolute-file] <claude|herdr|hc> <session-or-pane-or-directory> <endpoint|-> <message|->
 
 Deliver one message with the requested receiver-owned receipt, or use Herdr's gate.
 
@@ -709,7 +713,16 @@ done-invoker if it reports first: the boundary the gate waits for, never mid-tur
 "delivered"; the line says where it sits (pending-ruling.<n>, ruling-delivered.<n> once it landed). Any other target (idle,
 not an hw executor) is sent as usual. For a message that changes the task use `hw ruling` / `hw next`.
 
-EXIT CODES, because callers branch on them:
+A PLAIN MESSAGE TO A RECEIVER THAT IS WORKING DOES NOT BLOCK YOU, to any receiver (a brainer, an executor, a pi pane): a
+detached copy of this command waits for the receiver's idle (up to 540 s) and delivers then, with the proof an inline send
+gives, and this call returns at once with exit 0 saying QUEUED. Exit 0 there is "handed over", not "delivered": the line
+names the outcome file (hw-send-<epoch>-<pid>.out under HW_LOCK_DIR, TMPDIR or /tmp), whose last line is
+`OUTCOME exit=<n>` with the table below (0 delivered, 1 NOT DELIVERED — it never idled in 540 s, 4, 5). An idle receiver is
+sent to inline, as before. --wait keeps the old behaviour for the caller that needs the proof in its own exit code (hw next,
+the brief delivery and a resumed ruling pass it); --report, --ruling, --reply-hold, --id, --allow-turn-ended and
+--require processed never detach.
+
+EXIT CODES, because callers branch on them (inline, or in the outcome file for a detached send):
   0  delivered (and processed, if --require processed)
   1  NOT delivered — nothing landed, nothing was lost, retry is free
   4  delivered and provably in the receiver's session; its TURN failed.
@@ -754,7 +767,7 @@ A brief is a Markdown file whose front matter (the lines between the two `---`) 
 | `asked` | `investigate`, `build` | What the request behind the brief asked for. `investigate` on a `kind: build` refuses the dispatch. | `build` |
 | `requested_by` | free text: who, when, the request | Who asked. A lane with `requested_by: required` refuses a brief without it; `warn` says so and launches. | The lane's setting decides |
 | `simplest` | `as ordered`, or `<the change> — rejected: <the simpler option> (<why>)` | The simpler option the build rejected. A `kind: build` without it, or with a `<…>` placeholder, is refused (a fix round is exempt). | Refused for a build |
-| `base` | a branch | A check, never a source: `hw` compares it with the base it resolved and says if they differ. | The lane's `base` |
+| `base` | a branch | The base `hw` builds on when `--base` is not typed (shown as `(brief)`); a `--base` that differs is refused before anything is built. | The lane's `base` |
 | `model` | a model id or alias | A check on the model `hw` resolved, never a source; an effort suffix is refused. | No check |
 | `effort` | an effort level | The level `hw` launches when `--effort` is not typed (shown as `(brief)`); a `--effort` that differs is refused before anything is built. | No check |
 | `agent` | `claude`, `pi`, `antigravity` | A check on the agent `hw` resolved. | No check |
@@ -815,6 +828,7 @@ name and `{task}` the task name.
 | `brief_note` | string | Text `hw` appends to the preamble of every executor prompt of this lane. How to use it: [HOW-TO.md](HOW-TO.md#give-every-executor-of-a-lane-one-rule). | none |
 | `qa_target` | boolean | `true`: when `hw` allocates the executor a web port, its prompt (and `hw next`) names `http://localhost:<port>` as the QA target. | off |
 | `suite_lock` | string | `none` lets `hw suite` and a task's close verification run at once; `lane` serializes them. | `lane` |
+| `self` | boolean | `true` marks the lane that works on foreman itself (the retro batch, the setup-build brief warnings, the restore order). | the lane named `setup` |
 | `review_default` | list | Pieces the independent reviewer of every build in this lane runs besides its review tier and the brief's `review:`: `thermo`, `tests`, `ponytail`, `pstack`, `comment-sicko`. `judgment-day` is refused: it is a risk call made per brief. | none |
 | `review_post` | string | `pr-description`: the reviewer writes its findings into one `## Review` section of the build's PR body (never a comment); `none` posts nothing. | `none` |
 | `ui_paths` | list | What this lane's diffs call UI: a `dir/` prefix, a base-name glob (`*.tsx`) or a whole-path glob. A build whose code files touch it gets the reviewer's `qa` (the lane's `qa-tester` on its dev server) by default (added to an explicit `review:` list too), when the lane has both and the brief's `review:` is not `none`. | none: nothing is UI |

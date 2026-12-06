@@ -675,7 +675,7 @@ func (t *t3) resumeBlocked(pane, rundir, seq, text string, dry bool) int {
 		route = "hc"
 	}
 	msg := "RULING FROM YOUR BRAINER, answering your --blocked report on task " + seq + ". It RESUMES THE SAME TASK in this session: keep what you have, act on the ruling — and if it contradicts what you already did, say so rather than quietly redoing it — then report again with done-invoker (no --retask: the task counter did not move).\n\n" + text
-	cmd := exec.Command(t.binDir()+"/channel-send", route, target, ep, msg)
+	cmd := exec.Command(t.binDir()+"/channel-send", "--wait", route, target, ep, msg)
 	cmd.Stderr = t.err
 	sendRC := exitStatus(cmd.Run()) // stdout to /dev/null, as bash sends it
 	delivered, uncertain := mux.DeliveredRC(route, sendRC)

@@ -36,7 +36,7 @@ run_redirect() {
   : > "$LOG"; : > "$SENT"
   PATH="$STUB:$PATH" HW_INVOKER_WAIT_MS=300 \
     RULING_STATE=working RULING_WAIT_RC=2 \
-    "$1" herdr wT:p1 - "generic redirect" 2>&1
+    "$1" --wait herdr wT:p1 - "generic redirect" 2>&1
 }
 
 ruling_out="$(run_ruling "$BIN/channel-send")" && ruling_rc=0 || ruling_rc=$?

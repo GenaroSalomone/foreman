@@ -36,6 +36,10 @@
 # Every command setup/heavy runs sees HW_HEAVY_RUNNING=1, so a script that opts into the short lane on its own
 # (setup/build-core) does not queue a second time when it is already inside a slot or a short job.
 #
+# THE COLD GATE RUNS ALONE. A job running `verify-for-push --full` with HW_TEST_NO_CACHE=1 (what it runs, not its tag) marks its lock `cold`;
+# while it lives, every other job (slots 2-3 and the short lane) waits in its queue, naming it (tag, pid, started), and `--status` shows it.
+# A job already running is not killed; a job started by a heavy job (HW_HEAVY_RUNNING) never waits. 12-04: rc.3's cold gate went red at load 43.
+#
 # LANE PRIORITY.
 #   class     setup | product. HW_HEAVY_CLASS=setup|product is a caller's own declaration, cooperative and unverified; else
 #             HW_PROJECT decides (the lane hw exports to every executor: `setup` is setup, any other lane is product); else a
@@ -92,6 +96,8 @@ LOG="$D/heavy.log"
 SLOTS="${HW_HEAVY_SLOTS:-3}"   # three is the default: one run at a time lost a whole slot whenever a waiter was launched without the variable; the third is skipped under MINFREE3
 MINFREE="${HW_HEAVY_MIN_FREE:-20}"
 MINFREE3="${HW_HEAVY_MIN_FREE_3:-30}"   # slot 3 (and any above): 4 executors queued behind two long runs at 43% free, 2026-11-24
+MEMGUARD="${HW_HEAVY_MEMGUARD:-$(dirname "$0")/../bin/memguard}"   # swap + pressure: free_pct ignores swap, and 56.7 of 58.4 GB of it was used at "24% free", 2026-12-04
+memfull() { [ -x "$MEMGUARD" ] && "$MEMGUARD" 2>/dev/null; true; }   # the reading when the machine is FULL, nothing otherwise
 POLL="${HW_HEAVY_POLL:-5}"
 REPORT="${HW_HEAVY_REPORT:-60}"
 RESUME_FREE="${HW_HEAVY_RESUME_FREE:-26}"        # the memory guard resumes over this; a mirror of its number, not a control of it
@@ -372,15 +378,35 @@ pick_take() {  # the setup callers' short mutex: the reserve is counted and a sl
 }
 pick_drop() { [ "$PICKED" = 1 ] || return 0; rmdir "$PICK" 2>/dev/null || true; PICKED=0; }
 
+# The cold gate runs alone (header): detected by what it runs; a job started by a heavy job (HW_HEAVY_RUNNING) never waits, or its parent
+# would hold a slot for a gate that waits on slots.
+is_cold_cmd() { [ "${HW_TEST_NO_CACHE:-}" = 1 ] && case " $* " in *verify-for-push*" --full "*) return 0 ;; esac; return 1; }
+cold_holder() {  # -> "tag pid N started HH:MM" of a live cold-gate holder, nothing when there is none
+  local k L
+  for k in $(slot_dirs); do
+    L="$(lockdir "$k")"
+    [ -e "$L/cold" ] || continue
+    read_owner "$L"
+    [ -z "$OPID" ] || alive "$OPID" "$OSTART" || continue
+    case "$OSTART" in ''|*[!0-9]*) printf '%s pid %s' "${OTAG:-cold gate}" "${OPID:-?}" ;; *) printf '%s pid %s started %s' "$OTAG" "$OPID" "$(hhmm "$OSTART")" ;; esac
+    return 0
+  done
+  return 0
+}
+
 status_text() {  # <my ticket or ''>
-  local k pos=0 i=0 t total free ord
+  local k pos=0 i=0 t total free full ord _c
   free="$(free_pct)"
+  full="$(memfull)"
+  [ -z "$full" ] || printf 'heavy: WAITING, machine out of memory: %s; no slot is handed out until it clears\n' "$full"
   for k in $(slot_dirs); do
     printf 'heavy: slot %s: %s' "$k" "$(holder_text "$k")"
     [ ! -d "$(lockdir "$k")" ] || printf '  [%s]' "$(class_of_lock "$(lockdir "$k")")"
     [ "$k" -ge 2 ] && printf '  (needs >= %s%% memory free; now %s%%)' "$(min_free "$k")" "$free"
     printf '\n'
   done
+  _c="$(cold_holder)"
+  [ -z "$_c" ] || printf 'heavy: COLD GATE %s: every other job waits until it ends\n' "$_c"
   ord="$(serve_order "$(live_tickets)")"
   total=0
   while IFS= read -r t; do
@@ -437,6 +463,7 @@ done
 TAG="$(printf '%s' "$TAG" | tr -c 'A-Za-z0-9._-' '_')"
 case "$SLOTS" in ''|*[!0-9]*|0) echo "setup/heavy: HW_HEAVY_SLOTS must be a positive number, not '$SLOTS'" >&2; exit 2 ;; esac
 CLASS="$(lane_class)"
+MYCOLD=0; is_cold_cmd "$@" && MYCOLD=1
 
 # A LONE SUBJECT THE TABLE BUDGETS AT THE SHORT LANE'S CAP OR LESS TAKES THE SHORT LANE BY ITSELF (retro-fixes-1111c: 207, budgeted seconds,
 # waited ~14 min for a slot behind a frozen holder). `setup/heavy -- bash setup/tests/<n>-*.sh` with no other word, the budget read from
@@ -448,9 +475,9 @@ if [ "$SHORT" = 0 ] && [ "$WI_FLAG" = 0 ] && [ -z "$QUIET" ] && [ -z "$MAX" ] &&
 try: print(json.load(open(sys.argv[1]))["files"][sys.argv[2]]["seconds"])
 except Exception: pass' "$(dirname "$0")/suite-data/test-budgets.json" "$(basename "$2")" 2>/dev/null)"
       case "$_sec" in ''|*[!0-9.]*) ;; *)
-        if awk -v s="$_sec" -v c="$SHORT_CAP" 'BEGIN { exit !(s + 0 <= c + 0) }'; then  # MUTATION-ANCHOR: 1352-M01
+        if awk -v s="$_sec" -v c="$SHORT_CAP" 'BEGIN { exit !(s * 2 + 0 <= c + 0) }'; then  # MUTATION-ANCHOR: 1352-M01
           SHORT=1
-          echo "setup/heavy: $(basename "$2") is budgeted ${_sec}s (<= ${SHORT_CAP}s): taking the short lane" >&2
+          echo "setup/heavy: $(basename "$2") is budgeted ${_sec}s (x2 <= ${SHORT_CAP}s): taking the short lane" >&2
         fi ;;
       esac ;;
   esac
@@ -496,7 +523,7 @@ if [ "$SHORT" = 0 ] && [ -n "${HW_TASK:-}" ] && [ "${HW_HEAVY_RUNNING:-}" != 1 ]
     done
   fi
   if [ -n "$_other" ]; then
-    printf 'setup/heavy: refused (exit 75): this hw run already has a heavy job (%s). An executor holds or queues ONE at a time: wait for its notification, then start the next. For one test, not a package: setup/heavy --short -- sh -c '"'"'cd core && go test -count=1 -run <T> .'"'"'\n' "$_other" >&2
+    printf 'setup/heavy: refused (exit 75): this hw run already has a heavy job (%s). An executor holds or queues ONE at a time: wait for its notification, then start the next. For one test, not a package: setup/heavy --tag <t> -- sh -c '"'"'cd core && go test -count=1 -timeout 400s -run <T> .'"'"'\n' "$_other" >&2
     exit 75
   fi
 fi
@@ -705,10 +732,13 @@ while :; do
   # head left, and one gate log carried 394 `Broken pipe` lines for 6 filter calls (2026-11-04).
   live="$(live_tickets "$MYQ")"  # MUTATION-ANCHOR: 1040-H01
   if [ "$SHORT" = 1 ]; then head="${live%%$'\n'*}"; else head="$(serve_head "$live")"; fi  # MUTATION-ANCHOR: 1040-H20
-  if [ "$head" = "$MYT" ] && [ "$SHORT" = 1 ]; then
+  COLD=""; [ "$MYCOLD" = 1 ] || [ "${HW_HEAVY_RUNNING:-}" = 1 ] || COLD="$(cold_holder)"
+  if [ -n "$COLD" ]; then
+    :  # the cold gate holds a slot: nobody else takes one, nor the short lane
+  elif [ "$head" = "$MYT" ] && [ "$SHORT" = 1 ]; then
     reclaim_at "$SL" "the short lane"
     if mkdir "$SL" 2>/dev/null; then HOLD="$SL"; break; fi  # MUTATION-ANCHOR: 1040-H14
-  elif [ "$SHORT" = 0 ] && { [ "$CLASS" != setup ] || { pick_take && [ "$(setup_held)" -lt "$(setup_cap)" ]; }; }; then  # MUTATION-ANCHOR: 1040-H18  # MUTATION-ANCHOR: 1040-H25
+  elif [ "$SHORT" = 0 ] && [ -z "$(memfull)" ] && { [ "$CLASS" != setup ] || { pick_take && [ "$(setup_held)" -lt "$(setup_cap)" ]; }; }; then  # MUTATION-ANCHOR: 1040-H18  # MUTATION-ANCHOR: 1040-H25
     # A SETUP caller is here only under the reserve, counted inside the mutex that also takes the slot: two setup callers cannot
     # both see one free place. A product caller needs neither.
     # THE HEAD KEEPS PRIORITY FOR EVERY SLOT IT MAY USE. A waiter behind a head that CANNOT use a free slot takes it: four
@@ -719,7 +749,7 @@ while :; do
       L="$(lockdir "$k")"
       reclaim_if_stale "$k"
       if [ "$k" -ge 2 ] && [ "$(free_pct)" -lt "$(min_free "$k")" ]; then k=$((k + 1)); continue; fi  # MUTATION-ANCHOR: 1040-H03
-      if mkdir "$L" 2>/dev/null; then HOLD="$L"; printf '%s\n' "$CLASS" > "$L/class"; pick_drop; break 2; fi
+      if mkdir "$L" 2>/dev/null; then HOLD="$L"; printf '%s\n' "$CLASS" > "$L/class"; [ "$MYCOLD" = 0 ] || : > "$L/cold"; pick_drop; break 2; fi
       k=$((k + 1))
     done
   fi
@@ -727,7 +757,8 @@ while :; do
   t="$(now)"
   if [ "$first" = 1 ] || [ $((t - last)) -ge "$REPORT" ]; then
     first=0; last="$t"
-    if [ "$SHORT" = 1 ]; then echo "setup/heavy: $TAG is waiting for the short lane" >&2
+    if [ -n "$COLD" ]; then echo "setup/heavy: $TAG waits for the COLD release gate ($COLD): nothing else runs beside it, this starts when it ends" >&2
+    elif [ "$SHORT" = 1 ]; then echo "setup/heavy: $TAG is waiting for the short lane" >&2
     else echo "setup/heavy: $TAG is waiting for a heavy slot" >&2; fi
     status_text "$MYT" | sed 's/^/  /' >&2
   fi

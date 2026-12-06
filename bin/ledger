@@ -23,7 +23,8 @@ orders, goes through a temp file and `mv`, and warns on stderr past 4096 bytes (
 8192: finish an item with `done` first. A line a person hand-edited in (anything not `- `) is kept verbatim where it was, never dropped, and
 `show` prints it unnumbered. `add` and `done` hold an flock on <lane>/.ledger.lock from load to write, so `hw done` and the
 brainer cannot lose each other's write. `add owed` of an item already in Owed adds nothing. The lane is --lane, else the
-first directory under the brain root that the cwd is in, else the one CLAUDE_PROJECT_DIR is in. Every write retires Handed-over facts
+first directory under the brain root that the cwd is in, else the one CLAUDE_PROJECT_DIR is in, else (a brainer pane whose cwd drifted to <brain>) the lane
+its own terminal is named for (`hc get $HC_TERMINAL_ID` → brain-<lane>); an executor has none. Every write retires Handed-over facts
 dated more than 7 days ago and prints what it retired; an order and an Owed item never retire by age.
 
 AUTO ENTRIES are the ones the tools write, so no prose rule has to, and they have their own verbs: `running <task> <pane>`
@@ -46,8 +47,10 @@ Exit codes: 0 done, 1 refused (cap, bad number), 64 usage.
 import contextlib
 import datetime
 import fcntl
+import json
 import os
 import re
+import subprocess
 import sys
 
 CAP = 4096  # soft: a write over it succeeds and warns
@@ -88,6 +91,19 @@ def lane_of(path, brain):
 def lane_here(brain):
     """The lane of the cwd, else of CLAUDE_PROJECT_DIR: the one resolution `main` and the hook share."""
     return next((l for p in (os.getcwd(), os.environ.get("CLAUDE_PROJECT_DIR")) if p and (l := lane_of(p, brain))), "")
+
+
+def brainer_lane(brain):
+    """The lane of the brainer pane running this: hc names its terminal `brain-<lane>`; an executor (HW_TASK/HW_RUN) is none."""
+    env, term = os.environ, os.environ.get("HC_TERMINAL_ID")
+    if not term or env.get("HW_TASK") or env.get("HW_RUN"):
+        return ""
+    try:
+        name = json.loads(subprocess.run(["hc", "get", term], capture_output=True, text=True, timeout=5).stdout).get("name", "")
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return ""
+    lane = name[len("brain-"):] if name.startswith("brain-") else ""
+    return lane if lane and os.path.isdir(os.path.join(brain, lane)) else ""
 
 
 def today():
@@ -281,9 +297,9 @@ def main(argv):
     if argv[:1] == ["hook"]:
         return hook()
     brain = root()
-    lane = lane or lane_here(brain)
+    lane = lane or lane_here(brain) or brainer_lane(brain)
     if not lane or not os.path.isdir(os.path.join(brain, lane)):
-        sys.exit("ledger: no lane: run it under <brain>/<lane>, set CLAUDE_PROJECT_DIR, or pass --lane")
+        sys.exit("ledger: no lane: run it under <brain>/<lane>, set CLAUDE_PROJECT_DIR, or pass --lane (a brainer pane needs none)")
     path, now = os.path.join(brain, lane, "ledger.md"), today()
     cmd, rest = (argv[0] if argv else ""), argv[1:]
     if cmd == "show" and not rest:

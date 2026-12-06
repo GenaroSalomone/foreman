@@ -956,7 +956,7 @@ func (d *dsp) briefAffectedPlaceholderLine() string {
 // tens of minutes (retro pi-plugins-startup-look, 2026-11-09). The touched form (HW_TEST_CHANGED) belongs in the fence that
 // `hw done` re-runs, so it is the one mention that is not a "run the gate" order: a line carrying HW_TEST_CHANGED passes.
 func (d *dsp) checkBriefTestHwOrder() {
-	if d.proj != "setup" || d.brief == "" || !brReadable(d.brief) {
+	if d.proj != d.c.t.selfLane() || d.brief == "" || !brReadable(d.brief) {
 		return
 	}
 	b, err := os.ReadFile(d.brief)
@@ -984,7 +984,7 @@ func (d *dsp) checkBriefTestHwOrder() {
 // not theirs to correct. An absolute path is a real path (the brain root itself), so it is not the unopenable
 // relative spelling and does not warn either.
 func (d *dsp) checkBriefBrainLanePath() {
-	if d.proj != "setup" || d.brief == "" || !brReadable(d.brief) {
+	if d.proj != d.c.t.selfLane() || d.brief == "" || !brReadable(d.brief) {
 		return
 	}
 	b, err := os.ReadFile(d.brief)

@@ -24,8 +24,9 @@ projects.json) under each account config dir, and says, in ONE line:
     store over HW_MEMORY_FILE_CAP files (default 60);
   - a memory whose description shares most of its key words with one
     decisions.md heading or CLAUDE.md line: two owners for one fact;
-  - engram, read through its CLI only (`conflicts stats`, `export`): pending
-    conflicts over HW_ENGRAM_PENDING_MAX (100), or observations of an
+  - engram (written only through its CLI/MCP; a read may be mode=ro): the pending
+    count from `conflicts stats`, the observations from engram.db opened read-only
+    (the CLI's `export` when the store cannot be read so). Pending conflicts over HW_ENGRAM_PENDING_MAX (100), or observations of an
     upsert-shaped type, saved in the last HW_ENGRAM_NOKEY_DAYS days (30),
     without a `topic_key`, over HW_ENGRAM_NOKEY_MAX percent (30). The flow, not
     the legacy: `session_summary`, `passive` and `manual` never carry a key by
@@ -37,13 +38,16 @@ projects.json) under each account config dir, and says, in ONE line:
 Clean prints NOTHING and exits 0. A finding exits 3. It writes nothing, ever.
 The owner of each kind of fact: docs/brief-and-memory.md § Memory.
 """
+import concurrent.futures
 import datetime
 import json
 import os
 import re
+import sqlite3
 import subprocess
 import sys
 import tempfile
+import urllib.parse
 
 MARKER = re.compile(r"\b(OBSOLETA|OBSOLETO|OBSOLETE|REVERTIDA|REVERTIDO|REVERTED|"
                     r"SUPERSEDED|REEMPLAZADA|REEMPLAZADO|RETIRADA|RETIRADO)\b")
@@ -189,6 +193,22 @@ def shaped(o):
     return str(o.get("type") or "").strip().lower() in KEYED_TYPES  # MUTATION-ANCHOR: 1232-M03
 
 
+def db_observations(data, label):
+    """The live observations of `label`, read from engram.db opened read-only (mode=ro, never immutable: the serve is live and
+    writes the WAL), as the dicts the audit reads (a row with no project belongs to every label, as in the CLI's export); None when the store cannot be read this way, and the CLI's export answers
+    instead. engram is written only through its CLI/MCP; a read may be mode=ro (engram-label-proxy --audit does the same)."""
+    try:
+        con = sqlite3.connect("file:%s?mode=ro" % urllib.parse.quote(os.path.join(data, "engram.db")), uri=True, timeout=5)
+        try:
+            rows = con.execute("SELECT type, created_at, topic_key FROM observations "
+                               "WHERE (project = ? OR project IS NULL) AND (deleted_at IS NULL OR deleted_at = '')", (label,)).fetchall()
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return None
+    return [{"type": t, "created_at": c, "topic_key": k} for t, c, k in rows]
+
+
 def engram_line(binary, label):
     """One part for the audit line, or None when engram is within its thresholds."""
     pending_max = int(os.environ.get("HW_ENGRAM_PENDING_MAX") or 100)
@@ -198,6 +218,7 @@ def engram_line(binary, label):
     data = os.environ.get("ENGRAM_DATA_DIR") or os.path.expanduser("~/.engram")
     if not os.path.exists(os.path.join(data, "engram.db")):  # MUTATION-ANCHOR: 660-M16
         return None
+    obs = db_observations(data, label)  # None: the CLI's export is the read (a store it cannot open this way)
     try:
         st = subprocess.run([binary, "conflicts", "stats", "--project", label], capture_output=True, text=True,
                             timeout=30)
@@ -205,11 +226,12 @@ def engram_line(binary, label):
         if st.returncode != 0 or not m:
             raise ValueError("conflicts stats gave no pending count")
         pending = int(m.group(1))
-        with tempfile.TemporaryDirectory() as tmp:
-            dump = os.path.join(tmp, "export.json")
-            subprocess.run([binary, "export", dump, "--project", label], capture_output=True, text=True,
-                           timeout=60, check=True)
-            obs = [o for o in json.load(open(dump)).get("observations", []) if not o.get("deleted_at")]
+        if obs is None:
+            with tempfile.TemporaryDirectory() as tmp:
+                dump = os.path.join(tmp, "export.json")
+                subprocess.run([binary, "export", dump, "--project", label], capture_output=True, text=True,
+                               timeout=60, check=True)
+                obs = [o for o in json.load(open(dump)).get("observations", []) if not o.get("deleted_at")]
     except FileNotFoundError:
         return None  # MUTATION-ANCHOR: 660-M15 — no engram on this machine is not an engram that failed to answer
     except (OSError, ValueError, subprocess.SubprocessError) as e:
@@ -267,12 +289,16 @@ def main(argv):
             cfgs.append(os.path.expanduser(os.environ["CLAUDE_CONFIG_DIR"]))
     cfgs = list(dict.fromkeys(os.path.realpath(c) for c in cfgs if os.path.isdir(c)))
 
+    # engram is the slow part (the CLI's export of the whole project): it runs while the files are audited
+    pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+    engram_part = pool.submit(engram_line, engram, engram_label)
     over, retired, stores = [], [], []
     today = datetime.date.today().isoformat()
     lines = rule_lines(root)
     badfile, orphans, crowded, dupes = [], [], [], []
+    roots = harness_roots(root)  # one `git rev-parse` per lane: asked once, not once per account
     for cfg in cfgs:
-        for r in harness_roots(root):
+        for r in roots:
             mem = os.path.join(cfg, "projects", store_key(r), "memory")
             idx = os.path.join(mem, "MEMORY.md")
             if not os.path.isfile(idx) or os.path.realpath(mem) in [s for s, _ in stores]:
@@ -352,7 +378,7 @@ def main(argv):
     if dupes:
         more = " …+%d" % (len(dupes) - CAP) if len(dupes) > CAP else ""
         parts.append("%d memory file(s) repeat a rule that has an owner: %s%s" % (len(dupes), ", ".join(dupes[:CAP]), more))
-    eng = engram_line(engram, engram_label)
+    eng = engram_part.result()
     if eng:
         parts.append(eng)
     if not parts:

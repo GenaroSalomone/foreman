@@ -170,6 +170,9 @@ func (l *lch) hwEnvArgs(cwd string) []string {
 	if lock := l.env("HW_LOCK_DIR"); lock != "" {
 		p(" --env HW_LOCK_DIR=%s", lock)
 	}
+	if root := l.env("HW_BRAIN_ROOT"); root != "" {
+		p(" --env HW_BRAIN_ROOT=%s", root)
+	}
 	p(" --env HW_EXECUTOR_VENDOR=%s", l.agent)
 	// Emitted only when the redirect applies, so a pane never carries a config dir its vendor will not read.
 	if l.accountApplies && l.accountConfigDir != "" { // # MUTATION-ANCHOR: 847-A1-05
@@ -277,6 +280,7 @@ func (l *lch) exportHwEnv(cwd string) {
 		secureRunTmpRoot(runTmp, l.warn)
 	}
 	l.setEnv("HW_LOCK_DIR", sharedLockDir(l.getenv))
+	l.setEnv("HW_BRAIN_ROOT", brainRoot(l.getenv)) // the agent definitions name $HW_BRAIN_ROOT/tools/<name>/<name>; a brainer pane has it, an executor did not
 	l.setEnv("HW_RUN", l.hwRun)
 	l.setEnv("HW_INVOKER_VENDOR", l.hwInvokerVendor)
 	l.setEnv("HW_INVOKER_SESSION", l.hwInvokerSession)
@@ -607,6 +611,7 @@ func (l *lch) writeRunEnv(workdir, invoker string) {
 		"HW_ARTIFACTS":                    env("HW_ARTIFACTS"),
 		"TMPDIR":                          env("HW_EXECUTOR_TMPDIR"),
 		"HW_LOCK_DIR":                     env("HW_LOCK_DIR"),
+		"HW_BRAIN_ROOT":                   env("HW_BRAIN_ROOT"),
 		"ENGRAM_PROJECT":                  l.engramLabel(l.proj),
 		"HW_EXECUTOR_VENDOR":              env("HW_EXECUTOR_VENDOR"),
 		"HW_INVOKER_VENDOR":               env("HW_INVOKER_VENDOR"),

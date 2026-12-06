@@ -200,6 +200,17 @@
             }
           }
         },
+        "review_of": {
+          "type": ["object", "null"],
+          "description": "The build a review run judges, from the run's receipt `review_of_t1` (`<project>:<task>@<sha>`, written by `hw review`); null for a run that is no review. The queue groups reviews under their build by it, never by the task name (hw cuts a long one). Optional, added without a change of `schema`: a v1 reader ignores it.",
+          "additionalProperties": false,
+          "required": ["project", "task", "sha"],
+          "properties": {
+            "project": { "type": "string" },
+            "task": { "type": "string" },
+            "sha": { "type": "string", "pattern": "^[0-9a-f]{7,64}$" }
+          }
+        },
         "ask": {
           "oneOf": [
             { "type": "null" },

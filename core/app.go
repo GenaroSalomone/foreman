@@ -242,7 +242,10 @@ func runWith(args []string, stdout, stderr io.Writer, color bool, getenv func(st
 	return 0
 }
 
-func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
+func main() {
+	args := os.Args[1:]
+	os.Exit(traced(realGetenv, args, func() int { return run(args, os.Stdout, os.Stderr) }))
+}
 
 // outsideAppGate refuses, before the verb runs, an app terminal address (`t3`, `machine/t3`) named from a process that is
 // not an app terminal. Without HC_TERMINAL_ID the caller names no app, and every herdr call of the verb would land on the

@@ -46,6 +46,9 @@ func (a *app) cmdReapApply() int {
 			a.die("missing required command: " + tool)
 		}
 	}
+	if !hasApply(a.args) { // the plan asks git the same question of a worktree more than once. --apply re-reads on purpose, right before it removes (ext_memo.go)
+		defer memoReads()()
+	}
 	r := &reapApplyRun{wtEngine: newWtEngine(a, true)}
 	return r.cmdReap()
 }

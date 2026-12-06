@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="foreman-source" content="docs/HOW-TO.md sha256:262cf6dd12c529a98f1ea578a845a2f07012340bf8447dfd138cbef174fa187a">
+<meta name="foreman-source" content="docs/HOW-TO.md sha256:2f2a5cf3e687d7358c9160e8cd65eace1f872a2308542c03bb1ddab01c844172">
 <title>How-to guides — foreman</title>
 <link rel="canonical" href="https://foremanhq.genarosalomone.workers.dev/docs/how-to.html">
 <link rel="icon" href="../favicon.svg" type="image/svg+xml">
@@ -34,7 +34,7 @@ simplest: as ordered
 model: sonnet
 effort: high
 ---</code></pre>
-<ul><li><code>kind:</code> is <code>build</code>, <code>explore</code>, <code>audit</code>, <code>review</code> or <code>design</code>. Only a build owes a <a href="concepts.html#review">review</a>.</li><li>A <code>kind: build</code> brief is refused without <code>simplest:</code>: <code>as ordered</code> when the request names the solution, or the change followed by the simpler option you rejected.</li><li><code>model:</code> is a check against the dispatch, never a source. <code>effort:</code> is the level <code>hw</code> launches when you type no <code>--effort</code>; a <code>--effort</code> that differs from it is refused. A disagreement is refused before anything is built.</li><li><code>hw help flags</code> prints every key and what it does.</li></ul>
+<ul><li><code>kind:</code> is <code>build</code>, <code>explore</code>, <code>audit</code>, <code>review</code> or <code>design</code>. Only a build owes a <a href="concepts.html#review">review</a>.</li><li>A <code>kind: build</code> brief is refused without <code>simplest:</code>: <code>as ordered</code> when the request names the solution, or the change followed by the simpler option you rejected.</li><li><code>model:</code> is a check against the dispatch, never a source. <code>effort:</code> and <code>base:</code> are what <code>hw</code> launches when you type no <code>--effort</code> or <code>--base</code>; a flag that differs from the brief is refused. A disagreement is refused before anything is built.</li><li><code>hw help flags</code> prints every key and what it does.</li></ul>
 <p>Put the check that proves the work in Verification. <code>hw</code> pins that command at dispatch and runs it again in <code>hw done</code>.</p>
 <h2 id="dispatch-a-task">Dispatch a task</h2>
 <p>You have a brief and want an <a href="concepts.html#executor">executor</a> on it.</p>

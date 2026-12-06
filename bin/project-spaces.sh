@@ -143,33 +143,12 @@ lane_path() {
   _lane_expand "$_t"
 }
 
-# Does the lane put its worktrees where its plain work directories go
-# ({work}/{lane}/<task>)? Then a directory there may be either, and only the
-# directory itself — a `.git` or not — can say which. bin/hw keys the artifacts
-# location and the close's verification directory on this, never on a name.
-lane_worktree_is_workdir() {  # $1 = lane
-  local _r
-  _r="$(lane_path "$1" worktree_root)"
-  [ -n "$_r" ] && [ "$_r" = "${WORK:-}/$1" ]
-}
-
 # lane_alias <hw|brain> <word> — the lane an alias names, or nothing.
 lane_alias() {
   case "$2" in ''|*[!a-z0-9-]*) return 1 ;; esac
   case "$1" in hw|brain) ;; *) return 1 ;; esac
   local _v="_LA_$1__${2//-/_}"
   eval "printf '%s' \"\${$_v-}\""
-}
-
-# "a|x | b | c" — the same list with the aliases a lane's `hint_aliases`
-# names, the spelling the status and reports refusals print.
-lane_names_hint() {
-  local _l _h _out=""
-  for _l in ${HW_LANES:-}; do
-    _h="$(lane_get "$_l" hint_aliases)" || _h=""
-    _out="$_out${_out:+ | }$_l${_h:+|$_h}"
-  done
-  printf '%s' "$_out"
 }
 
 # lane_build_hook <lane> — the file that builds a task's worktree for that lane,
@@ -180,151 +159,6 @@ lane_build_hook() {
   _b="$(lane_get "$1" build)" || return 0
   [ -n "$_b" ] || return 0
   case "$_b" in /*) printf '%s' "$_b" ;; *) printf '%s/%s' "$(dirname "${HW_LANE_TABLE:-.}")" "$_b" ;; esac
-}
-
-# The workspace label for a project. Lowercase, no prefix — it is the space's
-# name as a human reads it in herdr, not a namespace.
-project_space_label() {
-  lane_known "$1" || return 1
-  lane_get "$1" space
-}
-
-# The vendor a project's brainer actually runs: the lane's own `vendor`, claude
-# when it names none. A default that contradicts the project is not a default.
-project_default_kind() {
-  local v; v="$(lane_get "$1" vendor)" || v=""
-  printf '%s' "${v:-claude}"
-}
-
-# The provider a lane's own decision pins, for the vendor above. A product lane's
-# lane decision may require a provider (`openai/gpt-5.6-sol`), and for a while
-# that decision lived only in memory and in whoever remembered to type it — so
-# an abbreviated command silently launched something else and the manifest
-# called it `(default)`. A default that matches the decision is the decision;
-# a default that contradicts it is a trap. Empty means "no pinned provider,
-# let the vendor choose"; --model always wins.
-# WHICH MODELS ARE FOR BUILDING, AND ONLY BUILDING.
-#
-# `openai/gpt-5.6-sol` is a BUILD model — its own runner labels every turn
-# "Build". A product lane pins it as the lane default, and on 2026-08-25 that pin
-# carried it into ten tasks that were not builds at all: bar-browser-diagnosis,
-# classic-browser-diagnosis, classic-browser-diag-r2, elegant-browser-diag-r2,
-# grid-compact-browser-audit, grid-compact-browser-diag-gpt,
-# grid-compact-browser-diag-tab and three more. The same lane ran the SAME class
-# of task on opus (grid-compact-browser-diagnosis, grid-opus-final-audit,
-# three preapproval tasks), so the lane was not even consistent with
-# itself — the pin simply reached whatever hw launched next.
-#
-# A lane default is the right answer for the work the lane mostly does. It is
-# the wrong answer for the work that is deciding WHAT to build.
-model_is_build_only() {
-  case "$1" in
-    openai/gpt-5.6-sol|openai/gpt-5.6-sol-*) return 0 ;;
-    *) return 1 ;;
-  esac
-}
-
-# THE CLAUDE TIER LADDER, AND NOTHING ELSE.
-#
-# The global rule is "empezar por el modelo mas barato que pueda hacer el
-# trabajo" and "ante la duda entre dos tiers, el menor". Obeying it needs an
-# ORDER, so one lives here beside the other model facts rather than being
-# re-derived by each caller.
-#
-# Matched on the LAST path segment, so a provider-prefixed
-# `anthropic/claude-sonnet-5` ranks the same as claude's `sonnet`.
-#
-# EMPTY OUTPUT MEANS UNRANKABLE, and that is a real answer, not a gap:
-# `openai/gpt-5.6-sol` and `fable` are not points on this ladder, and a caller
-# that gets nothing back must make no claim: this knows the claude tier ladder
-# and claims nothing else.
-model_tier() {
-  case "${1##*/}" in
-    haiku|haiku-*|*haiku*)   printf '1' ;;
-    sonnet|sonnet-*|*sonnet*) printf '2' ;;
-    opus|opus-*|*opus*)      printf '3' ;;
-    *) : ;;
-  esac
-}
-
-# THE TOP TIER OF A VENDOR, AS FAR AS hw CAN RANK IT — the ceiling's counterpart of the ladder above. A `kind:
-# build` task is implementation: its decisions were made upstream, and the top model reads files it should hand to
-# a cheap explorer (road-pace-build, 2026-10-14: opus, `kind: build`, read the code itself). Claude's opus and
-# fable qualify, on the LAST path segment like the ladder (so a provider-prefixed `anthropic/claude-opus-5` does too).
-# Models hw cannot rank (openai/gpt-5.6-sol is a build-only pin by its own decision; gpt-6-astra, deepseek-v4-pro)
-# are NOT top tier here: UNESTABLISHED, named in docs/KNOWN-LIMITATIONS, not guessed.
-model_is_top_tier() {
-  case "${1##*/}" in
-    *opus*|*fable*) return 0 ;;
-  esac
-  return 1
-}
-
-project_default_model() {
-  lane_get "$1" model || true
-}
-
-# THE LOWEST TIER A LANE LAUNCHES WITHOUT A STATED REASON, on the ladder above.
-# Empty means the lane declares no floor and nothing about its model changes.
-# The first is opus: the operator rejected sonnet executors in that lane on
-# 2026-09-22, 09-24 and 09-28, and the `--model` note was only informative
-# (setup/decisions.md, 2026-09-28). The ladder is Claude's: "above opus" is not a question it
-# can answer about `openai/gpt-5.6-sol`.
-project_model_floor() {
-  lane_get "$1" model_floor || true
-}
-
-# ── the Claude Code ACCOUNT a lane runs under ───────────────────────────────
-#
-# The operator's standing instruction: in a product lane, both brainers and executors
-# default to the operator's personal account, and only for that project. One
-# lane, both roles, by default — so it belongs in this table beside the vendor and the
-# model, and not in a `.envrc` nobody sees.
-#
-# The ONLY mechanism is CLAUDE_CONFIG_DIR, which is why every consumer of this
-# table also has to check the VENDOR: pi does not read it, so
-# naming an account for it would be a field that claims a redirect that never
-# happens. That belief — an executor that thinks it is on the personal account
-# and is not — is the failure this table exists to make impossible, so the
-# callers state APPLIED or NOT APPLIED rather than just the name.
-#
-# two more lanes joined it on the operator's standing
-# instruction that every agent they launch runs under the personal account.
-# For one of them it also closes an asymmetry that was already on
-# disk: its brainer was started by hand with a personal CLAUDE_CONFIG_DIR,
-# so `default` here would have handed its executors a different account than the
-# brainer that dispatches them. The other is the operator's own personal project and its repo
-# will be created under their personal GitHub account, so `personal` is coherent
-# end to end there too.
-# The first lane's `personal` is the operator's standing call;
-# the other two stay on `default`, also theirs.
-project_default_account() {
-  local v; v="$(lane_get "$1" account)" || v=""
-  printf '%s' "${v:-default}"
-}
-
-# WHERE A LANE'S EXECUTORS MAY PUBLISH claude.ai ARTIFACTS: `deny`, or the one
-# account whose gallery receives them. Absent, it is the lane's own `account`.
-#
-# MEASURED 2026-09-29 (setup/decisions.md): the Artifact tool publishes into the
-# gallery of the claude.ai login CLAUDE_CONFIG_DIR names — the same Claude Code,
-# asked for `list`, showed the Teams gallery under ~/.claude and the personal
-# one under ~/.claude-personal. So `--account` alone decides where an artifact
-# lands, and an override of it moves the artifact with it. hw denies the tools
-# whenever the account an executor runs under is not this one.
-project_artifacts() {
-  local v; v="$(lane_get "$1" artifacts)" || v=""
-  printf '%s' "${v:-default}"
-}
-
-# The config directory an account name resolves to. Empty means "whatever this
-# machine's default is" — the launcher inherits nothing and sets nothing.
-account_config_dir() {
-  case "$1" in
-    default)  printf '' ;;
-    personal) printf '%s/.claude-personal' "$HOME" ;;
-    *) return 1 ;;
-  esac
 }
 
 # The command that OWNS the capability-parity check for an account.
@@ -452,104 +286,6 @@ $ALL_KNOWN_PROJECTS
 EOF
 }
 
-# Where bin/runenv lives: beside this file, however it was sourced.
-_PS_BIN_DIR="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-
-# WHERE A RUN'S REPORT WAS SENT, from disk alone. `env` is the authoritative
-# record — it is what the executor process actually received — and the dispatch
-# manifest is the fallback for runs written before hw kept an env file.
-#
-# Shared rather than private to `hw` since 2026-09-14: `brain --reset` has to ask
-# the same question about the same files, and a second reader of a format is the
-# classic place for a quiet disagreement.
-run_invoker_pane() {  # $1 = run directory
-  local rundir="$1" pane=""
-  if [ -r "$rundir/env" ]; then
-    # bin/runenv is the one reader of this file. Exit 1 is "no such key" and
-    # silent; anything else (a file it cannot read, runenv itself missing) is
-    # named, because an empty pane here sends a report nowhere.
-    local rc=0
-    pane="$("$_PS_BIN_DIR/runenv" --lenient get "$rundir" HW_INVOKER_PANE)" || rc=$?
-    if [ "$rc" -ne 0 ]; then
-      pane=""
-      [ "$rc" -eq 1 ] || printf 'run_invoker_pane: %s/env could not be read (runenv exit %s)\n' "$rundir" "$rc" >&2
-    fi
-  fi
-  if [ -z "$pane" ] && [ -r "$rundir/dispatch" ]; then
-    pane="$(sed -n 's/^ *invoker  *\([A-Za-z0-9]*:[A-Za-z0-9]*\).*$/\1/p' "$rundir/dispatch" 2>/dev/null | tail -1 || true)"
-  fi
-  printf '%s' "$pane"
-}
-
-# THE RUNS OF A LANE THAT NEVER REPORTED, and it is the SAME test `hw reports`
-# prints as "never reported": a run directory that has a receipt on disk — so it
-# was really dispatched — and no `done` marker, which is the only durable proof
-# that a report was delivered. Not a second calculation; the one `cmd_reports`
-# already makes, lifted so a second caller cannot disagree with it.
-#
-# One line per run:   <task>\t<run>\t<invoker pane or empty>\t<work directory>
-lane_unreported_runs() {  # $1 = project
-  local proj="$1" bases base dir rundir task
-  bases="$(lane_work_bases "$proj")" || return 1
-  for base in $bases; do
-    [ -d "$base" ] || continue
-    for dir in "$base"/*; do
-      [ -d "$dir/.hw" ] || continue
-      task="$(basename "$dir")"
-      for rundir in "$dir"/.hw/*; do
-        [ -d "$rundir" ] || continue
-        case "$(basename "$rundir")" in
-          2[0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]-*) ;;
-          *) continue ;;
-        esac
-        [ -r "$rundir/receipt.jsonl" ] || continue
-        if [ -f "$rundir/done" ]; then continue; fi
-        printf '%s\t%s\t%s\t%s\n' \
-          "$task" "$(basename "$rundir")" "$(run_invoker_pane "$rundir")" "$dir"
-      done
-    done
-  done
-}
-
-# ONE COPY OF THE PANE-IDENTITY PREDICATE, and it stays one copy.
-#
-# Three readers ask this question now: `hw`'s launch guard, which REFUSES a
-# foreign route; `hw reports`, which EXPLAINS a route a historical run already
-# took; and `brain`, which until 2026-09-14 asked nothing at all and focused a
-# brainer standing in the wrong directory as if it were fine. That asymmetry was
-# the defect — `hw` refused to dispatch from `w7G:p1` (label=brain,
-# cwd=<brain root>, expected <brain root>/setup) while `brain setup`
-# focused it without a word.
-#
-# Prints `ok`, or `mismatch<TAB>label=… cwd=…`, or NOTHING when the pane is not
-# in the list at all. The empty case is deliberate and load-bearing for the
-# guard: at launch the pane was resolved FROM this list, so an absence there is
-# an inconsistency rather than a verdict, and it must not read as a mismatch.
-# `hw reports` reads a pane id baked months ago and treats empty as "gone".
-lane_brainer_verdict() {  # $1 = pane id, $2 = expected brain cwd; stdin = herdr pane list
-  HW_CHECK_PANE="$1" HW_CHECK_CWD="$2" python3 -c '
-import json, os, sys
-def canon(path):
-    return os.path.realpath(path).rstrip("/").casefold()
-try:
-    panes = json.load(sys.stdin)["result"]["panes"]
-except Exception:
-    sys.exit(0)
-want_id = os.environ["HW_CHECK_PANE"]
-want = os.environ["HW_CHECK_CWD"]
-for p in panes:
-    if p.get("pane_id") != want_id:
-        continue
-    label_ok = p.get("label") == "brain"
-    cwd_ok = canon(p.get("cwd") or "") == canon(want)
-    if label_ok and cwd_ok:
-        print("ok")
-    else:
-        print("mismatch\tlabel=%s cwd=%s" % (p.get("label") or "<none>", p.get("cwd") or "<none>"))
-    sys.exit(0)
-' 2>/dev/null
-}
-
 # ── Claude Code's first run, in an account nobody has used yet ──────────────
 #
 # MEASURED 2026-09-24 on a new macOS user: the installer, the guard, `brain` and
@@ -638,31 +374,6 @@ claude_first_run_command() {  # $1 = account config dir, empty for the default
   fi
 }
 
-# A CLAUDE LAUNCHED BY brain/hw IS NEVER A CHILD SESSION. A pane's shell inherits the herdr server's
-# environment, and a server started from inside a Claude session carries CLAUDE_CODE_CHILD_SESSION=1:
-# every claude started there says "Transcript saving is off" and `--resume` then finds nothing.
-# `herdr agent start` types the executable itself, so the only seam is the pane's shell, which the
-# command inherits from: this types `unset` + the force variable into it. Called ONCE before
-# `herdr agent start --kind claude`, by every launcher (brain, hw `_agent_start`). A pane that already
-# runs an agent is left alone: typing into it would land in that agent's prompt, and `agent start`
-# refuses it anyway.
-# The same line turns Claude Code's bashEditDiff off (CLAUDE_CODE_BASH_EDIT_DIFF=0; project settings cannot):
-# it snapshots the WHOLE git repo of the cwd around every Bash call and shows every change in that window as
-# the command's own, so a brainer under the shared brain checkout displayed another lane's concurrent write
-# (MEASURED 2026-10-14, setup/tests/810). UI and transcript only, never the model's context.
-claude_session_env_prep() {  # $1 = pane, $2 = optional shell text typed after the settings (hw: the explorer's function)
-  local pane="${1:-}" prep
-  [ -n "$pane" ] || return 0
-  if herdr agent get "$pane" 2>/dev/null | _hw_json "${BRAIN:-${HW_BRAIN_ROOT:-.}}" get .result.agent >/dev/null 2>&1; then return 0; fi
-  prep="unset CLAUDE_CODE_CHILD_SESSION"  # MUTATION-ANCHOR: 810-M03
-  prep="$prep; export CLAUDE_CODE_FORCE_SESSION_PERSISTENCE=1"  # MUTATION-ANCHOR: 810-M04
-  prep="$prep; export CLAUDE_CODE_BASH_EDIT_DIFF=0"  # MUTATION-ANCHOR: 810-M05
-  [ -z "${2:-}" ] || prep="$prep; $2"  # MUTATION-ANCHOR: 1007-M03
-  herdr pane run "$pane" "$prep" >/dev/null 2>&1 \
-    || echo "claude: could not clear CLAUDE_CODE_CHILD_SESSION in $pane; Claude may report 'Transcript saving is off'." >&2
-  return 0
-}
-
 # claude_startup_dialog — stdin is what a Claude Code pane shows; prints the
 # first-run screen it is sitting on, or nothing. Matched on the dialog's own
 # title text, as Claude Code 2.1.281 prints it.
@@ -675,31 +386,4 @@ claude_startup_dialog() {
     *"Is this a project you created or one you trust"*)    printf 'trust' ;;
     *"Choose the text style"*|*"Select login method"*)     printf 'onboarding' ;;
   esac
-}
-
-# What the person does about each screen, in one line.
-claude_dialog_advice() {  # $1 = dialog, $2 = account config dir (may be empty)
-  case "$1" in
-    bypass)     printf 'the Bypass Permissions warning is waiting, and accepting it is yours: run `%s` once in a terminal, accept it, /exit, and try again' "$(claude_first_run_command "${2:-}")" ;;
-    onboarding) printf 'Claude Code'"'"'s welcome (theme, then login) has never been completed in this account: run `%s` once in a terminal, finish it and accept the Bypass Permissions warning, /exit, and try again — `claude auth login` alone does not complete it' "$(claude_first_run_command "${2:-}")" ;;
-    trust)      printf 'the folder-trust question is waiting: this directory is not marked trusted in %s' "$(claude_account_json "${2:-}")" ;;
-    fullscreen-offer) printf 'the fullscreen-renderer offer is waiting; "Not now" (Esc) keeps the renderer as it is' ;;
-  esac
-}
-
-# ── what every command of this toolchain says about itself ──────────────────
-# `--version` is the same answer from hw and from brain, so it is one function.
-# An installed brain reports what install.sh recorded in its marker; a tree that
-# was never installed (a clone, or the brain itself) reports the tag HEAD sits
-# on, else the short sha. Written for bash 3.2 and zsh: this file is sourced by both.
-cli_version() {  # $1 = the root the command lives in
-  local root="$1" v=""
-  if [ -f "$root/.brain-install.json" ]; then
-    v="$(_hw_json "$root" get -f "$root/.brain-install.json" .version 2>/dev/null || true)"
-    [ -n "$v" ] || { v="$(_hw_json "$root" get -f "$root/.brain-install.json" .commit 2>/dev/null || true)"; v="${v:0:7}"; }
-  fi
-  if [ -z "$v" ] || [ "$v" = null ]; then
-    v="$(git -C "$root" describe --tags --exact-match 2>/dev/null || git -C "$root" rev-parse --short HEAD 2>/dev/null || true)"
-  fi
-  printf '%s' "${v:-unknown}"
 }

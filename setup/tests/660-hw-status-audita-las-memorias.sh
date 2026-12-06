@@ -11,7 +11,9 @@
 # Extended 2026-10-18 (memoria-mecanismo): the audit also checks each memory file's
 # `type:`/`expires:`, index <-> files, the file cap, a description that repeats a
 # rule's heading or line, and engram (pending conflicts, observations without a
-# topic_key) read through its CLI. Every check has its single-defect fixture
+# topic_key): engram is written only through its CLI/MCP, a read may be mode=ro
+# (1473 holds the mode=ro read; here the placeholder engram.db has no table, so the
+# audit falls back to the CLI stub). Every check has its single-defect fixture
 # here, and a mutant that must go silent on it (660-M06..M14). engram is a stub:
 # the real store is never asked.
 #

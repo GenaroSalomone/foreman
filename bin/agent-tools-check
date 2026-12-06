@@ -102,6 +102,10 @@ class Oracle:
             self.cache = json.load(open(self.cache_file)) if cached else {}
         except (OSError, ValueError):
             self.cache = {}
+        # an entry past CACHE_TTL is never read again: dropping it keeps the file the size of one run, not of every run
+        # (62k entries, 17 MB, was read and rewritten whole by each `hw status`)
+        now = time.time()
+        self.cache = {k: v for k, v in self.cache.items() if now - v["t"] < CACHE_TTL}
         self.mcp = None
         self.sessions = {}
         self.lock = threading.Lock()
@@ -122,15 +126,35 @@ class Oracle:
             self.mcp = path
         return self.mcp
 
-    def probe(self, agent, cwd, config_dir, stamp):
-        key = hashlib.sha1("\0".join((agent, cwd, config_dir, stamp)).encode()).hexdigest()
+    def _cached(self, parts, run):
+        # key: sha1(agent or "session", probe dir (the agent file for a staged one), config dir, the agent file's mtime:size, mtime:size of the settings and .mcp.json the probe reads); TTL 900 s
+        key = hashlib.sha1("\0".join(parts).encode()).hexdigest()
         hit = self.cache.get(key)
         if hit and time.time() - hit["t"] < CACHE_TTL:
             return hit["r"]
-        r = self._run(agent, cwd, config_dir)
+        r = run()
         if r is not None:
             self.cache[key] = {"t": time.time(), "r": r}
         return r
+
+    @staticmethod
+    def reads(cwd, config_dir):
+        """mtime:size of what a probe's session loads besides the agent file: the project's .mcp.json and settings, the account's
+        settings (enabledPlugins). Not .claude.json: every claude run rewrites it, and the cache would never hit."""
+        out = []
+        for p in (os.path.join(cwd, ".mcp.json"), os.path.join(cwd, ".claude", "settings.json"),
+                  os.path.join(cwd, ".claude", "settings.local.json"), os.path.join(config_dir, "settings.json")):
+            try:
+                st = os.stat(p)
+                out.append("%d:%d" % (st.st_mtime_ns, st.st_size))
+            except OSError:
+                out.append("-")
+        return ",".join(out)
+
+    def probe(self, agent, cwd, config_dir, stamp, where=None):
+        # `where` names the probe's directory in the key when `cwd` is a scratch one that is new every run (a staged
+        # `_agents` file: its cwd is a fresh mkdtemp, so keyed by it the probe never hit and ran `claude -p` each time)
+        return self._cached((agent, where or cwd, config_dir, stamp, self.reads(cwd, config_dir)), lambda: self._run(agent, cwd, config_dir))
 
     def _run(self, agent, cwd, config_dir):
         # A probe is a real session in a directory whose project config is repo content. Measured 2026-11-10: with no
@@ -166,11 +190,13 @@ class Oracle:
             p.kill()
             p.wait()
 
-    def session(self, cwd, config_dir):
-        """the whole session's toolset (no --agent): what the servers really serve"""
+    def session(self, cwd, config_dir, where=None):
+        """the whole session's toolset (no --agent): what the servers really serve. Kept like a probe's (same key, same TTL):
+        the one `claude -p` per run it cost was the slowest thing left once the probes hit."""
         k = (cwd, config_dir)
         if k not in self.sessions:
-            self.sessions[k] = self._run(None, cwd, config_dir) or {"tools": [], "servers": []}
+            r = self._cached(("session", where or cwd, config_dir, self.reads(cwd, config_dir)), lambda: self._run(None, cwd, config_dir))
+            self.sessions[k] = r or {"tools": [], "servers": []}
         return self.sessions[k]
 
     def save(self):
@@ -279,7 +305,9 @@ def main():
     def staged_cwd(t):
         if os.path.dirname(t["real"]) != os.path.join(brain, "_agents"):
             return t["cwd"]
-        d = stage.setdefault(t["real"], tempfile.mkdtemp(prefix="stage.", dir=oracle.tmp))
+        if t["real"] not in stage:
+            stage[t["real"]] = tempfile.mkdtemp(prefix="stage.", dir=oracle.tmp)
+        d = stage[t["real"]]
         os.makedirs(os.path.join(d, ".claude", "agents"), exist_ok=True)
         link = os.path.join(d, ".claude", "agents", os.path.basename(t["real"]))
         try:
@@ -287,6 +315,10 @@ def main():
         except FileExistsError:
             pass
         return d
+
+    def where_of(t, cwd):
+        """what names a probe's directory in the cache key: the agent file itself when cwd is a scratch staging dir"""
+        return t["real"] if cwd != t["cwd"] else None
 
     def work(t):
         fm = frontmatter(t["real"])
@@ -300,7 +332,7 @@ def main():
             st = "%d:%d" % (os.stat(t["real"]).st_mtime_ns, os.stat(t["real"]).st_size)
         except OSError:
             st = ""
-        t["res"] = oracle.probe(fm[0], cwd, cd, st)
+        t["res"] = oracle.probe(fm[0], cwd, cd, st, where_of(t, cwd))
         t["plugins"] = enabled_plugins(cd)
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
@@ -320,7 +352,7 @@ def main():
         actual, servers = t["res"]["tools"], t["res"]["servers"]
         for tool in tools:
             miss = tool.startswith("mcp__") and re.sub(r"\(.*\)$", "", tool) not in actual
-            sess = oracle.session(staged_cwd(t), cfg[t["account"]]) if miss else {"tools": []}
+            sess = oracle.session(staged_cwd(t), cfg[t["account"]], where_of(t, staged_cwd(t))) if miss else {"tools": []}
             cls = classify(tool, tools, actual, servers or sess.get("servers", []), t["plugins"], sess["tools"])
             if cls:
                 rows.append({"lane": t["lane"], "path": t["file"], "line": tline, "agent": name, "tool": tool,

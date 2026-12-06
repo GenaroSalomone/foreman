@@ -277,17 +277,4 @@ CHECKS = {f.__name__: f for f in (statusline_is_the_source, unknown_percent_is_t
 if __name__ == "__main__":
     BIN = os.path.abspath(sys.argv[1])
     names = sys.argv[2:] or [n for n in CHECKS if not n.startswith("pi_")]  # the pi_ checks are subject 985's: `985` names them
-    failed = 0
-    for n in names:
-        try:
-            CHECKS[n]()
-            print("ok %s" % n)
-        except AssertionError as e:
-            failed += 1
-            print("FAIL %s: %s" % (n, e))
-        except Exception as e:  # a crash is a failure with its type named, never a pass
-            failed += 1
-            print("FAIL %s: %s: %s" % (n, type(e).__name__, e))
-    for d in TMPS:
-        shutil.rmtree(d, ignore_errors=True)
-    sys.exit(1 if failed else 0)
+    cw.run_checks(CHECKS, TMPS, names)

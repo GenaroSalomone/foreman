@@ -25,17 +25,18 @@ for _t in herdr git; do command -v "$_t" >/dev/null 2>&1 || die "missing require
 # locate the real brain/bin through the ~/bin symlink: hop by hop (`readlink -f` reached macOS only in 12.3); a relative link is
 # relative to the directory of the link itself
 _src="${BASH_SOURCE[0]}"
+_dn() { case "$1" in */*) _d="${1%/*}"; [ -n "$_d" ] || _d=/ ;; *) _d=. ;; esac; }   # dirname without the fork
 while [ -L "$_src" ]; do
-  _dir="$(cd -P "$(dirname "$_src")" && pwd)"
+  _dn "$_src"; _dir="$(cd -P "$_d" && pwd)"
   _src="$(readlink "$_src")"
   case "$_src" in /*) ;; *) _src="$_dir/$_src" ;; esac
 done
-HW_BIN_DIR="$(cd -P "$(dirname "$_src")" && pwd)"
+_dn "$_src"; HW_BIN_DIR="$(cd -P "$_d" && pwd)"
 # THE SPELLING IS KEPT, not canonicalised: a root reached through a symlinked parent (or a $HOME with a `//` in it) must print
 # exactly as it was reached. $_src is the script after every link was followed; only a relative one needs a `cd`.
 case "$_src" in
   /*) _brain_root="${_src%/*/*}" ;;
-  *)  _brain_root="$(cd "$(dirname "$_src")/.." && pwd)" ;;
+  *)  _dn "$_src"; _brain_root="$(cd "$_d/.." && pwd)" ;;
 esac
 BRAIN="${HW_BRAIN_ROOT:-$_brain_root}"
 
@@ -43,12 +44,15 @@ _core=""
 if [ -n "${HW_CORE:-}" ]; then
   [ ! -x "$HW_CORE" ] || _core="$HW_CORE"
 else
-  _os="$(uname -s | tr 'A-Z' 'a-z')"; _arch="$(uname -m)"
+  # bash's own OSTYPE/HOSTTYPE, not `uname | tr` (three forks on every call): darwin25.5.0 -> darwin, linux-gnu -> linux
+  _os="${OSTYPE%%[-0-9]*}"; _arch="$HOSTTYPE"
   case "$_arch" in x86_64) _arch=amd64 ;; aarch64) _arch=arm64 ;; esac
   for _c in "$HW_BIN_DIR/hw-core" "$HW_BIN_DIR/../core/dist/$_os-$_arch/hw-core"; do
     [ ! -x "$_c" ] || { _core="$_c"; break; }
   done
-  # stale: a source in core/ is newer than the binary (the test contract_core_bin makes too)
+  # stale: a source in core/ is newer than the binary (the test contract_core_bin makes too). One `find`: measured 2026-12-04, a
+  # builtin `-nt` loop over the ~460 sources costs 3x the CPU of this fork, and a stamp that skips the walk would run a stale
+  # hw-core after an in-place edit.
   if [ -n "$_core" ] && [ -d "$HW_BIN_DIR/../core" ] \
      && [ -n "$(find "$HW_BIN_DIR/../core" -path '*/dist' -prune -o \( -name '*.go' -o -name '*.txt' -o -name go.mod \) -newer "$_core" -print -quit 2>/dev/null)" ]; then
     _rc=0; _msg="$("$HW_BIN_DIR/core-rebuild" "$HW_BIN_DIR" "$_core" hw 2>&1)" || _rc=$?   # 0: fresh now and silent; else one line, once per state

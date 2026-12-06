@@ -35,9 +35,6 @@ import (
 
 var reProjectDirChar = regexp.MustCompile(`[^A-Za-z0-9]`)
 
-// restoreLastLane is restored after every other lane.
-const restoreLastLane = "setup"
-
 // restoreDetachedEnv marks the detached half of `brain restore --on-start`.
 const restoreDetachedEnv = "BRAIN_RESTORE_DETACHED"
 
@@ -89,19 +86,20 @@ func (b *brainRun) newestSession(lane string) (id string) {
 	return id
 }
 
-// restoreOrder is lanes with the setup lane moved last, the others in their order.
-func restoreOrder(lanes []string) []string {
+// restoreOrder is lanes with the self lane (the one that works on foreman) moved last, the others in their order.
+func restoreOrder(t *table, lanes []string) []string {
+	selfLane := t.selfLane()
 	out := make([]string, 0, len(lanes))
 	last := false
 	for _, l := range lanes {
-		if l == restoreLastLane {
+		if l == selfLane {
 			last = true
 			continue
 		}
 		out = append(out, l)
 	}
 	if last {
-		out = append(out, restoreLastLane)
+		out = append(out, selfLane)
 	}
 	return out
 }
@@ -190,7 +188,7 @@ func (b *brainRun) restore(args []string) int {
 	if len(lanes) == 0 {
 		lanes = b.tab.names
 	}
-	lanes = restoreOrder(lanes)
+	lanes = restoreOrder(b.tab, lanes)
 	if onStart {
 		return b.restoreOnStart(args, lanes, dry)
 	}
@@ -285,7 +283,7 @@ func (b *brainRun) restoreOnStart(args, lanes []string, dry bool) int {
 		return rc
 	}
 	rows := []string{holder} // every lane settled for this holder, named in this run or not
-	for _, l := range restoreOrder(b.tab.names) {
+	for _, l := range restoreOrder(b.tab, b.tab.names) {
 		if settled[l] || done[l] {
 			rows = append(rows, l)
 		}

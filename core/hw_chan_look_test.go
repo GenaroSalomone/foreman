@@ -7,6 +7,7 @@ package main
 
 import (
 	"bytes"
+	"hwcore/internal/warmexec"
 	"io"
 	"os"
 	"os/exec"
@@ -40,7 +41,7 @@ func newLeaveT(t *testing.T) *leaveT {
 	os.WriteFile(l.kc, nil, 0o600)
 	shim := func(name, body string) string {
 		p := filepath.Join(h.stubBin, name)
-		if err := os.WriteFile(p, []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
+		if err := warmexec.WriteFile(p, []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		return p
@@ -370,6 +371,10 @@ func TestHwSecretGiveAsksTheNameWhenNoneIsGiven(t *testing.T) {
 	answers = []string{"Not A Name", leaveSentinel}
 	if rc := l.run("give", "setup/ta"); rc == 0 || !strings.Contains(l.err.String(), "not a name") {
 		t.Fatalf("a bad name: rc=%d err=%q", rc, l.err)
+	}
+	answers = []string{""} // an empty name cancels: quiet, non-zero, nothing asked after it
+	if rc := l.run("give", "setup/ta"); rc == 0 || !strings.Contains(l.err.String(), "cancelled, nothing stored") || len(answers) != 0 {
+		t.Fatalf("an empty name: rc=%d err=%q", rc, l.err)
 	}
 	l.w.typeIn = func(string, bool) (string, bool) { return "", false }
 	if rc := l.run("give", "setup/ta"); rc == 0 || !strings.Contains(l.err.String(), "no terminal") {

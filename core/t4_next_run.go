@@ -98,7 +98,7 @@ func (a *app) nextDeliver(s *nextState, nextSeq string) int {
 		a.die("cannot create " + tdir)
 	}
 	bin := a.nextBinDir()
-	cmd := exec.Command(bin+"/channel-send", s.route, s.target, s.endpoint, msg)
+	cmd := exec.Command(bin+"/channel-send", "--wait", s.route, s.target, s.endpoint, msg)
 	cmd.Stderr = a.err
 	sendRC := exitStatus(cmd.Run()) // stdout to /dev/null, as bash sends it
 	delivered, uncertain := mux.DeliveredRC(s.route, sendRC)

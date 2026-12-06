@@ -12,6 +12,7 @@ so the writer reads real file shapes, not a mock of its own reading.
 import json
 import os
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -219,3 +220,26 @@ def stdout_state(world, bin_dir):
     if r.returncode != 0:
         sys.exit("cockpit-state --stdout exited %d: %s" % (r.returncode, r.stderr))
     return json.loads(r.stdout)
+
+
+def run_checks(checks, tmps, names, cleanup=None):
+    """The runner every _cockpit_*_checks.py ends in: `ok <name>` or `FAIL <name>: <why>` per check, the tmp dirs removed
+    (after `cleanup()`, when the file started processes), exit 1 on any failure. A crash is a failure with its type named, never a pass."""
+    failed = 0
+    try:
+        for n in names:
+            try:
+                checks[n]()
+                print("ok %s" % n)
+            except AssertionError as e:
+                failed += 1
+                print("FAIL %s: %s" % (n, e))
+            except Exception as e:
+                failed += 1
+                print("FAIL %s: %s: %s" % (n, type(e).__name__, e))
+    finally:
+        if cleanup:
+            cleanup()
+        for d in tmps:
+            shutil.rmtree(d, ignore_errors=True)
+    sys.exit(1 if failed else 0)

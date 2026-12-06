@@ -5,9 +5,7 @@ package main
 // who is working in a stray worktree, and moves a free one only under --migrate.
 
 import (
-	"bytes"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"runtime"
@@ -81,13 +79,11 @@ func onePath(p string, win bool) string {
 
 // agentList is `herdr agent list`, read: its reply, or why it could not be.
 func (o *occupantsReader) agentList() (jmap, string) {
-	cmd := exec.Command("herdr", "agent", "list")
-	var out, errb bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &errb
-	if err := cmd.Run(); err != nil {
-		return nil, "herdr agent list exited " + itoa(exitStatus(err)) + ": " + trimTR(errb.String(), 200)
+	r := extRun(extCall{Name: "herdr", Args: []string{"agent", "list"}, KeepErr: true})
+	if r.RC != 0 {
+		return nil, "herdr agent list exited " + itoa(r.RC) + ": " + trimTR(r.Err, 200)
 	}
-	raw := bashSub(out.String())
+	raw := bashSub(r.Out)
 	v, ok := pyLoads(raw)
 	m, isMap := v.(jmap)
 	if !ok || !isMap || !eqStr(pyDict(m["result"])["type"], "agent_list") {
@@ -217,6 +213,9 @@ func (a *app) cmdWorktrees() int {
 	}
 	strays, moved := 0, 0
 	occ := &occupantsReader{h: herdrClient{getenv: a.getenv}, win: windowsPaths(a.getenv)}
+	if !migrate { // --migrate moves worktrees between reads: it reads one at a time, as it always did
+		a.warmWorktreeReads(filter)
+	}
 	for _, proj := range a.c.t.survey {
 		main := a.c.checkout(proj)
 		if main == "" { // _repo_lanes: a lane with a checkout
@@ -341,6 +340,41 @@ func (a *app) cmdWorktrees() int {
 		a.info(itoa(strays) + " outside the canonical root. Add --migrate to move the free ones.")
 	}
 	return 0
+}
+
+// warmWorktreeReads asks, side by side, the git reads cmdWorktrees makes one after another — each lane's worktree list, then the
+// status and branch of every worktree outside its canonical root (a stray costs a `git status` of a whole tree) — so the loop
+// below finds them in the memo. The loop stays the authority: a path warmed here that it skips is only a read nobody uses.
+func (a *app) warmWorktreeReads(filter string) {
+	type lane struct{ main, root string }
+	var lanes []lane
+	for _, proj := range a.c.t.survey {
+		main := a.c.checkout(proj)
+		wtDir := a.c.lanePath(proj, "worktree", "__probe__")
+		if main == "" || (filter != "" && filter != proj) || wtDir == "" || !isDir(main) {
+			continue
+		}
+		lanes = append(lanes, lane{main, filepath.Dir(wtDir)})
+	}
+	listings := make([]string, len(lanes))
+	var reads []func()
+	for i, l := range lanes {
+		reads = append(reads, func() { listings[i], _ = gitOut(l.main, "worktree", "list", "--porcelain") })
+	}
+	warmReads(warmWidth, reads)
+	reads = nil
+	for i, l := range lanes {
+		for _, line := range strings.Split(listings[i], "\n") {
+			p, ok := strings.CutPrefix(line, "worktree ")
+			if !ok || p == l.main || strings.HasPrefix(p, l.root+"/") || strings.HasPrefix(p, l.main+"/.git/") {
+				continue
+			}
+			reads = append(reads,
+				func() { gitOutErr(p, "status", "--short") },
+				func() { gitOut(p, "rev-parse", "--abbrev-ref", "HEAD") })
+		}
+	}
+	warmReads(warmWidth, reads)
 }
 
 // gitOutErr is `git -C dir <args> 2>file`: stdout on success, the diagnostic on failure.

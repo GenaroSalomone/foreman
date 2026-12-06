@@ -209,49 +209,77 @@ func (a *app) reapChannel(proj, task string) {
 
 const hsGiveUsage = "usage: hw secret give <project>/<task> [<name>] [--why \"<text>\"] [--multiline]   (a person, typed with no echo in a terminal; no name: it is asked there first)"
 
-// readTTY reads one line, or up to EOF when multiline, from the controlling terminal with the echo off.
-func readTTY(f *os.File, multiline, echo bool) string {
-	off := exec.Command("stty", "-echo")
-	off.Stdin = f
-	if !echo && off.Run() == nil {
+// readTTY reads one line, or up to Ctrl-D when multiline, from the controlling terminal. The line discipline is switched to
+// non-canonical so an Escape byte is seen at once (cancelled is true) instead of being echoed as ^[ until Enter; the echo is
+// done here (a name shows, a value does not) and the tty mode is restored on every exit.
+func readTTY(f *os.File, multiline, echo bool) (text string, cancelled bool) {
+	save := exec.Command("stty", "-g")
+	save.Stdin = f
+	if saved, err := save.Output(); err == nil {
 		defer func() {
-			on := exec.Command("stty", "echo")
-			on.Stdin = f
-			on.Run()
+			back := exec.Command("stty", strings.TrimSpace(string(saved)))
+			back.Stdin = f
+			back.Run()
 		}()
+		raw := exec.Command("stty", "-echo", "-icanon", "min", "1", "time", "0")
+		raw.Stdin = f
+		raw.Run()
 	}
 	var b []byte
 	one := make([]byte, 1)
 	for {
 		n, err := f.Read(one)
 		if n == 1 {
-			if one[0] == '\n' && !multiline {
-				break
+			switch c := one[0]; {
+			case c == 0x1b:
+				return "", true
+			case c == '\n' && !multiline:
+				return string(b), false
+			case c == 0x04 && multiline:
+				return strings.TrimSuffix(string(b), "\n"), false
+			case c == 0x7f || c == 0x08:
+				if len(b) > 0 && b[len(b)-1] != '\n' {
+					b = b[:len(b)-1]
+					if echo {
+						f.WriteString("\b \b")
+					}
+				}
+			default:
+				b = append(b, c)
+				if echo {
+					f.Write(one)
+				}
 			}
-			b = append(b, one[0])
 		}
 		if err != nil {
 			break
 		}
 	}
-	return strings.TrimSuffix(string(b), "\n")
+	return strings.TrimSuffix(string(b), "\n"), false
 }
 
 // ask asks the person on the terminal: the seam, else /dev/tty, the echo off for a value and on for a NAME (give with no name:
-// the cockpit's Give a value); ok is false where there is no terminal.
-func (w *hsWorld) ask(prompt string, multi, echo bool) (string, bool) {
+// the cockpit's Give a value); ok is false where there is no terminal, cancelled where the person pressed Escape.
+func (w *hsWorld) ask(prompt string, multi, echo bool) (v string, ok, cancelled bool) {
 	if w.typeIn != nil {
-		return w.typeIn(prompt, multi)
+		v, ok = w.typeIn(prompt, multi)
+		return v, ok, false
 	}
 	tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
 	if err != nil || !isTerminal(tty) {
-		return "", false
+		return "", false, false
 	}
 	defer tty.Close()
-	fmt.Fprint(tty, prompt)
-	v := readTTY(tty, multi, echo)
+	fmt.Fprint(tty, "\x1b[2mEsc to cancel · Enter to confirm\x1b[0m\r\n", prompt)
+	v, cancelled = readTTY(tty, multi, echo)
 	fmt.Fprintln(tty)
-	return v, true
+	return v, true, cancelled
+}
+
+// cancelled is the end of a give the person walked away from (Escape, or no name): quiet, non-zero, nothing stored.
+func (w *hsWorld) cancelled() int {
+	fmt.Fprintln(w.err, "cancelled, nothing stored")
+	return 1
 }
 
 func (w *hsWorld) cmdGive(args []string) int {
@@ -287,11 +315,13 @@ func (w *hsWorld) cmdGive(args []string) int {
 	}
 	proj, task := parts[0], parts[1]
 	if name == "" { // nothing asked for it: the person names the value, then types it
-		typedName, ok := w.ask("name of the value for "+target+" (a-z 0-9 . _ -, shown): ", false, true)
+		typedName, ok, esc := w.ask("name of the value for "+target+" (a-z 0-9 . _ -, shown): ", false, true)
 		if !ok {
 			w.die("no terminal: a value is typed by a person at a terminal, never piped")
 		}
-		name = strings.TrimSpace(typedName)
+		if name = strings.TrimSpace(typedName); esc || name == "" {
+			return w.cancelled()
+		}
 	}
 	if !hsChanName.MatchString(name) {
 		w.die("not a name: " + name)
@@ -304,9 +334,12 @@ func (w *hsWorld) cmdGive(args []string) int {
 	if multi {
 		end = "Ctrl-D"
 	}
-	value, ok := w.ask(fmt.Sprintf("value of %s for %s (hidden; empty declines), then %s: ", name, target, end), multi, false)
+	value, ok, esc := w.ask(fmt.Sprintf("value of %s for %s (hidden; empty declines), then %s: ", name, target, end), multi, false)
 	if !ok {
 		w.die("no terminal: a value is typed by a person at a terminal, never piped")
+	}
+	if esc {
+		return w.cancelled()
 	}
 	acct := w.chanAccount(proj, task, name)
 	// what the task asked for under this name, if it did: its read flag, its reason and the hold to wake all carry over

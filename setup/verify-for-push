@@ -50,10 +50,13 @@ verdict_impl_is_current() {
 # — the three after the headline make it an incremental verdict, `chain_depth` hops off a recorded real full run
 # (setup/verdict-incremental caps the chain; setup/release/cut accepts only depth 1). `platform` names where the
 # suite ran when it was not this Mac: setup/linux/run-suite.sh writes `linux`, and setup/release/cut accepts only that.
+# `replayed_n`/`replayed_at`/`replayed_from`, when the runner replayed greens of an earlier RED run of this same tree and mode (setup/test-hw HW_TEST_REPLAYED, rerun-only-reds):
+# the verdict says `replayed=<n>`, `replayed_from_tree=<the tree the SOURCE run was started with: HW_TEST_TREE, set below>`, `replayed_from_at=<epoch of the oldest>` and
+# `replayed_age_seconds`; setup/release/cut verdict_is_cold accepts those only when the run was cold, the source tree is this one and the replay under 24 h old.
 # `cold` is `1` when the run read no cache at all (HW_TEST_NO_CACHE set and not 0: the job cache, the Go mutant runners and verdict-cache all treat it as cold) and `0`
 # when it could have replayed anything; the release cut accepts a verdict that is not `cold=0` (setup/release/cut verdict_is_cold). No line = not recorded.
 write_verdict() {
-  local commit="$1" tree="$2" elapsed="$3" headline="$4" base_tree="${5:-}" jobs="${6:-}" depth="${7:-1}" platform="${8:-}" cold="${9:-}"
+  local commit="$1" tree="$2" elapsed="$3" headline="$4" base_tree="${5:-}" jobs="${6:-}" depth="${7:-1}" platform="${8:-}" cold="${9:-}" replayed_n="${10:-}" replayed_at="${11:-}" replayed_from="${12:-}"
   local dir cache_file tmp_cache_file
   dir="$(git rev-parse --git-common-dir)/hw-push-verified"
   mkdir -p "$dir"
@@ -70,6 +73,12 @@ write_verdict() {
     echo "impl=go"
     [ -z "$platform" ] || echo "platform=$platform"
     [ -z "$cold" ] || echo "cold=$cold"
+    if [ -n "$replayed_n" ]; then
+      echo "replayed=$replayed_n"
+      echo "replayed_from_tree=${replayed_from:--}"
+      echo "replayed_from_at=$replayed_at"
+      echo "replayed_age_seconds=$(( $(date +%s) - replayed_at ))"
+    fi
     if [ -n "$base_tree" ]; then
       # A full verdict that names the run it stands on, `depth` hops from a real full run.
       # setup/release/cut accepts it only at depth 1, while `chain` still proves that.
@@ -288,7 +297,8 @@ rc=0
 # headline below; pipefail makes the status test-hw's, not tee's.
 log="$(mktemp "${TMPDIR:-/tmp}/verify-for-push.XXXXXX")"
 results="$(mktemp "${TMPDIR:-/tmp}/verify-for-push-results.XXXXXX")"
-trap 'rm -f "$log" "$results" "$only_file"' EXIT
+replayed="$(mktemp "${TMPDIR:-/tmp}/verify-for-push-replayed.XXXXXX")"   # what the runner replayed from an earlier red run of this tree, if anything
+trap 'rm -f "$log" "$results" "$replayed" "$only_file"' EXIT
 # HW_TEST_GATE IS PINNED, NOT INHERITED. An ambient `HW_TEST_GATE=fast` used to
 # reach the runner from here, and its green was cached as a FULL verdict — the
 # one thing main must never accept (2026-09-30, tests/250). The same goes for
@@ -303,8 +313,7 @@ timings="${HW_TEST_TIMINGS:-${TMPDIR:-/tmp}/verify-for-push-timings.$tree.tsv}"
 # stopped at its first red cost one ~13-minute run per red — 0.3.0-rc.1 needed
 # three in a row, each showing one problem. Every job runs, every red is listed
 # at the end, and the exit is still red, so nothing is cached below.
-HW_TEST_ONLY="$only_file" HW_TEST_RESULTS="$results" HW_TEST_TIMINGS="$timings" HW_TEST_GATE=full bash setup/test-hw --keep-going 2>&1 | tee "$log" || rc=$?
-out="$(cat "$log")"
+HW_TEST_ONLY="$only_file" HW_TEST_RESULTS="$results" HW_TEST_REPLAYED="$replayed" HW_TEST_TREE="$tree" HW_TEST_TIMINGS="$timings" HW_TEST_GATE=full bash setup/test-hw --keep-going 2>&1 | tee "$log" || rc=$?
 elapsed=$(( $(date +%s) - started ))
 # A FULL RUN LEAVES ITS PER-JOB RECORD WHETHER IT WAS GREEN OR RED: it is what
 # the next, nearby tree starts from. A GREEN incremental run leaves one too, made of
@@ -328,11 +337,12 @@ if [ -n "$only_file" ]; then
   # The runner's own line says what it counted and that it is not the whole
   # suite; the verdict keeps that sentence, in the shape every reader of
   # `headline=` already parses, and names the run it stands on.
-  _n="$(printf '%s\n' "$out" | sed -n 's/^INCREMENTAL: \([0-9][0-9]*\) tests passed.*/\1/p' | tail -1)"
+  _n="$(sed -n 's/^INCREMENTAL: \([0-9][0-9]*\) tests passed.*/\1/p' "$log" | tail -1)"
   _jobs="$(grep -c . "$only_file" || true)"
   headline="${_n:-0} tests passed  (TRACKED only — INCREMENTAL: the $_jobs jobs a recorded full run (tree $base_tree) cannot vouch for; the rest are that run's)"
 else
-  headline="$(printf '%s\n' "$out" | grep -E '^[0-9]+ tests passed' | tail -1 || true)"
+  headline="$(grep -E '^[0-9]+ tests passed' "$log" | tail -1 || true)"
 fi
-write_verdict "$commit" "$tree" "$elapsed" "$headline" "$base_tree" "${_jobs:-}" "$chain_depth" "" "$_cold"
+write_verdict "$commit" "$tree" "$elapsed" "$headline" "$base_tree" "${_jobs:-}" "$chain_depth" "" "$_cold" \
+  "$(sed -n 's/^n=//p' "$replayed")" "$(sed -n 's/^at=//p' "$replayed")" "$(sed -n 's/^from_tree=//p' "$replayed")"
 echo "verify-for-push: PASSED${only_file:+ (INCREMENTAL on $base_tree)} in ${elapsed}s — cached for tree $tree. setup/hooks/pre-push will now let this exact tree through instantly." >&2

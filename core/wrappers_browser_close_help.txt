@@ -19,6 +19,13 @@ that lacks the marker, and signals nothing while a non-browser process of the ru
 is still alive (exit 3, named). Exit 0 closed or none, 1 a browser outlived the
 settle window. `hw done` and `hw reap --apply` run it for every run they close.
 
+--max-rss-mb <N> (with --run) is the size cap: it closes the run's browsers ONLY when
+their summed resident memory is over N MB, and then even while the run's executor is
+alive (a runaway browser of a working run is what it is for). Exit 0 under the cap
+(nothing touched), 4 over it and closed (BLOCKED: report the run blocked), 1 a
+browser outlived the close. `hw status` applies it to every run it can attribute
+browsers to, at HW_BROWSER_MAX_MB (default 4096).
+
 WHY THIS EXISTS.
 
 `agent-browser close` prints "✓ Browser closed" and that sentence is not

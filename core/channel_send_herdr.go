@@ -78,7 +78,7 @@ func (c *chanSend) awaitingChildWarning(t string) (string, bool) {
 // awaitingChildShorten is _awaiting_child_shorten: the warning to cite when the wait is to be cut to a probe.
 func (c *chanSend) awaitingChildShorten(t string, full string) (string, bool) {
 	w, ok := c.awaitingChildWarning(t)
-	if !ok {
+	if !ok || c.getenv(csOutcomeEnv) != "" { // the detached copy has no caller timeout to protect: it waits the whole budget
 		return "", false
 	}
 	fullMS, okN := csMS(full)

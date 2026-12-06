@@ -338,6 +338,19 @@ func (d *dsp) effortFromBrief() {
 	}
 }
 
+// baseFromBrief takes the brief's `base:` as the base when --base was not typed (brief dispatch-flags-from-brief, 2026-12-03): a
+// brief that declares a base and a dispatch that passes none resolved the lane's own and was refused, a contradiction the
+// brainer cleared by retyping the brief's own word (10 of 14 days' refusals, the last 12-03). A --base that differs still
+// reaches checkBriefContract's refusal (2026-08-24). A repo-less lane keeps its own refusal there: it has no base to take.
+func (d *dsp) baseFromBrief() {
+	if d.baseOverride != "" || d.laneBase() == "" {
+		return
+	}
+	if b := d.briefDecl("base"); b != "" { // the reader the comparison below uses, so what is taken is what is compared
+		d.baseOverride, d.baseSrc = b, "brief"
+	}
+}
+
 // consultantEffort is the consultant's reasoning level: low unless --effort or the brief's `effort:` raises it. A level the
 // vendor cannot take is left for the brief door to refuse (checkBriefContract), in the same words.
 func (d *dsp) consultantEffort() {

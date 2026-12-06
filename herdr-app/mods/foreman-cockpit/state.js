@@ -108,7 +108,8 @@ function okRow(r) {
       ["delivered", "undelivered"].includes(a.state) && orNull(isStr)(a.pending_reply) &&
       (a.secret === undefined || (isObj(a.secret) && isStr(a.secret.name) && typeof a.secret.read === "boolean" && (a.secret.why === undefined || isStr(a.secret.why)))))(r.ask) &&
     (r.left === undefined || (Array.isArray(r.left) && r.left.every((e) => isObj(e) && isStr(e.name) && isStr(e.what) && isStr(e.at) && (e.seen === undefined || typeof e.seen === "boolean")))) &&
-    (r.subagents === undefined || (Array.isArray(r.subagents) && r.subagents.every(okSub)));
+    (r.subagents === undefined || (Array.isArray(r.subagents) && r.subagents.every(okSub))) &&
+    (r.review_of === undefined || r.review_of === null || (isObj(r.review_of) && isStr(r.review_of.project) && isStr(r.review_of.task) && isStr(r.review_of.sha)));
 }
 
 // One state file's text → its document, or null when a reader treats it as dead.
@@ -251,46 +252,88 @@ const WAITS = new Set(["challenge", "ask", "blocked", "report"]);
 // What an agent left for the person: [{ name, what, at, seen }], [] when the writer sent none. A looked-at value (`seen`) stays
 // offered until `hw done` (OLD: the writer dropped it, and its Look vanished from the row).
 export const leftOf = (r) => (Array.isArray(r.left) ? r.left : []);
-export const waitsOnPerson = (r) => WAITS.has(r.attention) || leftOf(r).length > 0;
+// A report the brainer already admitted (the done marker: report.state "delivered") is the brainer's to read, not the person's:
+// it stays in the lane list as `reported` with its Done, but it is not in the queue.
+const admitted = (r) => r.attention === "report" && r.report?.state === "delivered";
+const waits = (r) => WAITS.has(r.attention) && !admitted(r);
+export const waitsOnPerson = (r) => waits(r) || leftOf(r).length > 0;
 // The word beside a queue entry's project: what it waits for. A row that only has something left for the person says `left`.
 // A row that is in the queue only for that (the executor is still working or idle) is `onlyLeft`.
-export const onlyLeft = (r) => !WAITS.has(r.attention) && leftOf(r).length > 0;
-export const waitWord = (r) => (r.ask?.kind === "secret" ? "secret" : r.attention === "report" ? "reported" : WAITS.has(r.attention) ? r.attention : "left");
+export const onlyLeft = (r) => !waits(r) && leftOf(r).length > 0;
+export const waitWord = (r) => (r.ask?.kind === "secret" ? "secret" : waits(r) ? (r.attention === "report" ? "reported" : r.attention) : "left");
 
 // Since when a row has held its state; null when nothing says.
 export const heldSince = (r) => (r.attention === "working" ? r.dispatched_at : r.report?.at ?? r.attention_since ?? r.dispatched_at);
 
-// What needs the person, across brainers, oldest first (ties by task so the order never jumps).
-// `rows`: [{ row, ... }] or plain rows; returns the same items sorted.
+// A queue row's level, by fact and not by age: `stop` — the executor ended its turn and waits on the person (blocked, a challenge,
+// a secret asked, any other kind the queue keeps); `left` — something was left for the person and the executor keeps working.
+export const queueTier = (r) => (onlyLeft(r) ? "left" : "stop");
+const TIER_RANK = { stop: 0, left: 1 };
+
+// What needs the person, across brainers: what stopped on them first, then what was left for them; oldest first inside a level
+// (ties by task so the order never jumps). `rows`: [{ row, ... }] or plain rows; returns the same items sorted.
 export function waitingQueue(items, rowOf = (x) => x) {
   return items.filter((x) => waitsOnPerson(rowOf(x)))
-    .sort((a, b) => (heldSince(rowOf(a)) ?? Infinity) - (heldSince(rowOf(b)) ?? Infinity) || rowOf(a).task.localeCompare(rowOf(b).task));
+    .sort((a, b) => TIER_RANK[queueTier(rowOf(a))] - TIER_RANK[queueTier(rowOf(b))] ||
+      (heldSince(rowOf(a)) ?? Infinity) - (heldSince(rowOf(b)) ?? Infinity) || rowOf(a).task.localeCompare(rowOf(b).task));
 }
 
-// The queue block's title: what waits, counted the way a person reads it. A secret asked is not an ask to answer
-// (it has no Reply: a person gives the value), and a value left for the person counts once per entry.
-export function queueTitle(rows) {
+// The queue block's title: what waits, counted the way a person reads it, as [{ text, stop }] (`stop`: it stopped on the person;
+// C colors those). A secret asked is not an ask to answer (it has no Reply: a person gives the value), and a value left for the
+// person counts once per entry.
+export function queueTitleParts(rows) {
   const n = (f) => rows.filter(f).length;
   const s = (k) => (k === 1 ? "" : "s");
   return [
-    [n((r) => r.attention === "report"), (k) => `${k} report${s(k)} to read`],
+    [n((r) => r.attention === "report" && waits(r)), (k) => `${k} report${s(k)} to read`],
     [n((r) => r.attention === "ask" && r.ask?.kind !== "secret"), (k) => `${k} ask${s(k)} to answer`],
     [n((r) => r.ask?.kind === "secret"), (k) => `${k} secret${s(k)} asked`],
     [n((r) => r.attention === "challenge"), (k) => `${k} challenge${s(k)} to rule`],
     [n((r) => r.attention === "blocked"), (k) => `${k} blocked`],
-    [rows.reduce((k, r) => k + leftOf(r).length, 0), (k) => `${k} left for you`],
-  ].filter(([k]) => k > 0).map(([k, say]) => say(k)).join(" · ");
+    [rows.reduce((k, r) => k + leftOf(r).length, 0), (k) => `${k} left for you`, false],
+  ].filter(([k]) => k > 0).map(([k, say, stop = true]) => ({ text: say(k), stop }));
 }
+export const queueTitle = (rows) => queueTitleParts(rows).map((p) => p.text).join(" · ");
 
-// The queue block's fold, kept by the app across restarts: { folded, seen } where `seen` is the ids the person
-// has been shown. A row not in `seen` is news, and news reopens a folded block. Returns the next state and
-// whether it differs from `saved` (the caller writes only then).
+// The queue's rows as items, in their order: reviews of one build (`review_of`, from the run's receipt; never the task's name,
+// which hw cuts and which can be another task's stem) go under one group, `{ build, reviews, rows }`, standing where its first
+// member stands, with the build's own row first when it waits too. A build with one review and no row of its own is no group.
+// Any other row is a loose `{ row }`. Every item carries its `tier` (a group: `stop` when any of its rows stopped).
+export function queueGroups(rows) {
+  const of = (r) => (isObj(r.review_of) ? `${r.review_of.project}/${r.review_of.task}` : null);
+  const self = (r) => `${r.project}/${r.task}`;
+  const reviews = new Map();
+  for (const r of rows) if (of(r) !== null) (reviews.get(of(r)) ?? reviews.set(of(r), []).get(of(r))).push(r);
+  const groups = new Map();
+  for (const [k, rs] of reviews) {
+    const build = rows.find((r) => of(r) === null && self(r) === k);
+    const kids = build === undefined ? rs : [build, ...rs];
+    if (kids.length > 1) groups.set(k, { build: rs[0].review_of, reviews: rs.length, rows: kids, tier: kids.some((r) => queueTier(r) === "stop") ? "stop" : "left" });
+  }
+  const out = [];
+  const placed = new Set();
+  for (const r of rows) {
+    const k = of(r) ?? self(r);
+    if (!groups.has(k)) out.push({ row: r, tier: queueTier(r) });
+    else if (!placed.has(k)) { placed.add(k); out.push(groups.get(k)); }
+  }
+  return out;
+}
+// A review's name under its build: `review <sha7>`, or `review-at <sha7>` for a review cut at a given head.
+export const reviewLabel = (r) => `${/-review-at-/.test(r.task) ? "review-at" : "review"} ${r.review_of.sha.slice(0, 7)}`;
+
+// The queue block's fold, kept by the app across restarts: { folded, seen, expanded } where `seen` is the ids the person has
+// been shown and `expanded` that they unfolded the rows past the cut («+N más»). A row not in `seen` is news, and news reopens
+// a folded block; folding resets `expanded`. A saved { folded, seen } (before `expanded`) loads as not expanded. Returns the
+// next state and whether it differs from `saved` (the caller writes only then).
 export function queueFold(saved, ids) {
   const was = saved !== null && typeof saved === "object" && Array.isArray(saved.seen) ? saved : { folded: false, seen: [] };
   const known = new Set(was.seen);
   const fresh = ids.some((id) => !known.has(id));
-  const next = { folded: was.folded === true && !fresh, seen: [...ids].sort() };
-  const same = next.folded === (was.folded === true) && JSON.stringify(next.seen) === JSON.stringify([...was.seen].sort());
+  const folded = was.folded === true && !fresh;
+  const next = { folded, seen: [...ids].sort(), expanded: !folded && was.expanded === true };
+  const same = next.folded === (was.folded === true) && next.expanded === (was.expanded === true) &&
+    JSON.stringify(next.seen) === JSON.stringify([...was.seen].sort());
   return { state: next, changed: !same };
 }
 
@@ -316,7 +359,7 @@ export const FILTERS = [{ id: "all", label: "all" }, { id: "needs", label: "need
 export const filterId = (x) => (FILTERS.some((f) => f.id === x) ? x : "all");
 export function keeps(filter, r) {
   switch (filterId(filter)) {
-    case "needs": return WAITS.has(r.attention);
+    case "needs": return waits(r);
     case "working": return r.attention === "working";
     case "done": return r.attention === "report" && r.report?.status !== "blocked";
     default: return true;

@@ -10,12 +10,19 @@
     verdict-cache hit  <key>                 the stored log on stdout, exit 0; exit 1 on a miss
     verdict-cache put  <key> <rc> <log> [job]   store a GREEN verdict (rc 0); a red is refused (exit 3) and nothing is written
     verdict-cache forget <key>               drop one
+    verdict-cache tree                       the digest of the checkout a red run is keyed to (core/dist, rebuilt mid-run, left out)
+    verdict-cache runplan  <mode> <tree> <jobs-file> <outdir>   a red run's kept greens, less than 24 h old: print `idx<TAB>time<TAB>epoch<TAB>source-tree` for every job
+                                             of <jobs-file> the red run of this tree and mode passed; its log goes to <outdir>/<idx>.out
+    verdict-cache runstore <mode> <tree> <jobs-file> <jobdir>   the run ended red: keep every green job's log (<jobdir>/<idx>.green) under (tree, mode, job),
+                                             unless the tree is no longer <tree>; the entry names HW_TEST_TREE, the tree the run was started with (`-` when unset)
+    verdict-cache runclear <mode> <tree> <jobs-file>            the run ended green: drop what a red run of this tree and mode kept
 
 THE KEY IS CONTENT, NEVER A NAME OR A COMMIT. sha256 over: the job's id; its own file; the bytes of every file it reads (a subject:
 setup/suite-data/subject-deps.txt, MEASURED by setup/measure/subject-deps.py with the access-time method of go-test-deps.py; a go-test partition:
 setup/suite-data/go-test-deps.txt, measured the same way, through the same rules `go-test-core.sh --affected` applies); the machinery every job rides
 on (the runner, the mutation-coverage check and its tables); the NAMES of each directory a read file lives in (a file ADDED to one moves the
-key — a subject that globs would read it); the toolchain (go, bash, python, the herdr binary's bytes, the platform); and an allowlist of
+key — a subject that globs would read it), except setup/tests, whose names key only a subject that ENUMERATES it (it read ENUM_MIN or more of its
+files, or ran a script of LISTERS), so adding setup/tests/NNNN replays the subjects that read a few of its files by name; the toolchain (go, bash, python, the herdr binary's bytes, the platform); and an allowlist of
 HW_* knobs that change what a job checks. A subject nobody measured is keyed to the WHOLE tree: it misses on any change anywhere, which is
 today's behaviour, never a smaller one.
 
@@ -29,6 +36,12 @@ An entry is written beside its name and renamed in; it carries the sha256 of its
 
 `# cache: never — <why>` in a subject's header block (the reading rules of `# suite-lane:`) keeps it out: it always runs. HW_TEST_NO_CACHE=1
 makes every lookup a miss and every put a no-op (a cold run). HW_VERDICT_CACHE=<dir> moves the store; `off` disables it.
+
+A RED RUN KEEPS ITS GREENS FOR THE SAME TREE (rerun-only-reds): a run that ends red stores each green job's log under sha256(tree, mode, job, toolchain,
+knobs), `mode` being the gate and whether the run was cold (`full-cold`, `fast-warm`...). A later run of the same tree and mode replays them and runs
+only the rest, cold or not: the cold full gate replays only from a cold full run, so its verdict is still only cold passes. A different tree has other keys.
+What it never keeps or replays: a job that declared `# cache: never`; anything older than 24 h by the epoch it was earned at (a read does not renew it, and a
+run that replays keeps nothing: one hop); anything from a run whose tree changed while it ran. A later green run of the same tree and mode clears them.
 """
 import hashlib
 import os
@@ -55,6 +68,16 @@ RUN_STATE = {".hw", ".artifacts"}
 RUN_STATE_PREFIXES = (".hw-reap-", ".hw-db-ledger-")
 NOISE = {".git", "__pycache__", ".DS_Store"}
 KEEP_DAYS = 30
+REPLAY_MAX_AGE = 24 * 3600   # a red run's greens, by the epoch they were first earned at
+# The NAMES of a directory key every subject that read a file of it; setup/tests alone is narrowed to the subjects that ENUMERATE it. MEASURED
+# (subject-deps.txt, 2026-12-04): a subject read 2-5 files of setup/tests by name (486 of 541 subjects) or 571-589 of them (it copied or walked
+# it, 70) bar three that read 8, 79 and 80, so one that read ENUM_MIN of them walked it. That evidence covers setup/tests ONLY: a subject that
+# walks the root or every lane with git (606, 114) reads few files of those directories, so there the names stay in the key. A subject that
+# lists setup/tests and reads none of its files is invisible to the access-time method, so the scripts known to list it are named here
+# (the planner's own blind spot, verdict-incremental: gate-select names a new test file's own subject, not what counts the tests).
+NARROWED = "setup/tests"
+ENUM_MIN = 8
+LISTERS = ("setup/next-test-number", "setup/test-hw", "setup/verdict-incremental", "setup/export/narrow_budgets.py")
 
 
 def run_state(name):
@@ -140,6 +163,15 @@ def listing(rel_dir, recursive=False):
     h = hashlib.sha256(("\n".join(names) + "\n").encode()).hexdigest()
     _memo[k] = h
     return h
+
+
+def run_tree():
+    """the digest a run is keyed to: every file of the checkout, bar core/dist, which gtc_fresh_core rebuilds mid-run (setup/test-hw-snapshot.py inventory leaves it out too)"""
+    h = hashlib.sha256()
+    for rel in all_files():
+        if not rel.startswith("core/dist/"):
+            h.update(("%s\0%s\n" % (rel, file_digest(rel))).encode())
+    return h.hexdigest()
 
 
 def tree_digest():
@@ -373,6 +405,16 @@ def add(h, *parts):
     h.update(b"\n")
 
 
+def enumerated(files):
+    """the directories whose names key a subject that read <files>: all of them, but NARROWED only when it read ENUM_MIN of its files or ran a lister"""
+    dirs = {os.path.dirname(x) for x in files}
+    if sum(os.path.dirname(x) == NARROWED for x in files) < ENUM_MIN and not any(x in files for x in LISTERS):
+        dirs.discard(NARROWED)
+    else:
+        dirs.add(NARROWED)
+    return sorted(dirs)
+
+
 def job_key(kind, rel, arg):
     """(key, note) — key is `never` for a job that declared it; note says what the key could not be measured by"""
     h = hashlib.sha256()
@@ -405,7 +447,7 @@ def job_key(kind, rel, arg):
             files = sorted(parse_subject_deps()[1].get(name, set()))
             for rel_f in files:
                 add(h, rel_f, file_digest(rel_f))
-            for d in sorted({os.path.dirname(x) for x in files}):
+            for d in enumerated(files):
                 add(h, "ls", d, listing(d))
         else:
             add(h, "whole-tree", tree_digest())
@@ -415,6 +457,25 @@ def job_key(kind, rel, arg):
     add(h, "toolchain", toolchain())
     add(h, "env", env_knobs())
     return h.hexdigest(), note
+
+
+def run_key(mode, tree, kind, rel, arg):
+    """the key of a green job in a red run: the tree, the mode and the job — never its measured reads (the whole tree is the same)"""
+    h = hashlib.sha256()
+    add(h, "verdict-cache red-run v1", mode, tree, kind, os.path.basename(rel), arg or "", toolchain(), env_knobs())
+    return h.hexdigest()
+
+
+def job_lines(jobs):
+    for line in open(jobs).read().splitlines():
+        f = line.split("\t")
+        if len(f) >= 3:
+            yield f[0], f[1], rel_of(f[2]), (f[3] if len(f) > 3 else "")
+
+
+def keepable_jobs(jobs):
+    """the jobs a red run may keep: not one that declared `# cache: never` (job_key: it always runs)"""
+    return ((i, k, r, a) for i, k, r, a in job_lines(jobs) if k == "go-test" or not never_declared(r))
 
 
 def rel_of(path):
@@ -444,10 +505,10 @@ def entry(key):
     return os.path.join(d, key) if d and re.fullmatch(r"[0-9a-f]{64}", key) else ""
 
 
-def load(key):
-    """the stored log, or None: a missing, torn or hand-edited entry is a miss"""
+def read_entry(key, force=False):
+    """(its job text, the stored log), or None: a missing, torn or hand-edited entry is a miss (`force`: even under HW_TEST_NO_CACHE)"""
     p = entry(key)
-    if not p or disabled():
+    if not p or (disabled() and not force):
         return None
     try:
         raw = open(p, "rb").read()
@@ -457,18 +518,25 @@ def load(key):
     m = re.fullmatch(rb"hw-verdict v1 rc=0 sha256=([0-9a-f]{64})( .*)?", head)
     if not nl or not m or hashlib.sha256(log).hexdigest().encode() != m.group(1):
         return None
-    try:
-        os.utime(p, None)   # a hit keeps its entry out of the prune
-    except OSError:
-        pass
-    return log
+    if not force:   # a hit keeps its entry out of the prune; a kept green of a red run is not renewed by being read
+        try:
+            os.utime(p, None)
+        except OSError:
+            pass
+    return (m.group(2) or b"").decode(errors="replace").strip(), log
 
 
-def store(key, rc, log_path, job=""):
+def load(key):
+    """the stored log, or None"""
+    r = read_entry(key)
+    return r[1] if r else None
+
+
+def store(key, rc, log_path, job="", force=False):
     if rc != 0:
         sys.stderr.write("verdict-cache: a red is never stored (rc %s)\n" % rc)
         return 3
-    if disabled():
+    if disabled() and not force:
         return 0
     p = entry(key)
     if not p:
@@ -486,6 +554,16 @@ def store(key, rc, log_path, job=""):
     except OSError as e:
         sys.stderr.write("verdict-cache: cannot store %s: %s\n" % (key[:12], e))
     return 0
+
+
+def forget(key):
+    """drop one entry (none is not an error)"""
+    p = entry(key)
+    try:
+        if p:
+            os.unlink(p)
+    except OSError:
+        pass
 
 
 def prune():
@@ -544,13 +622,8 @@ def main(argv):
         if not disabled():
             prune()
         hits = misses = nevers = 0
-        for line in open(jobs).read().splitlines():
-            f = line.split("\t")
-            if len(f) < 3:
-                continue
-            idx, kind, path = f[0], f[1], f[2]
-            arg = f[3] if len(f) > 3 else ""
-            key, _ = job_key(kind, rel_of(path), arg)
+        for idx, kind, rel, arg in job_lines(jobs):
+            key, _ = job_key(kind, rel, arg)
             if key == "never" or disabled() or not entry(key if key != "never" else "x" * 64):
                 print("%s\t%s\t%s" % (idx, "never" if key == "never" else "miss", key))
                 nevers += key == "never"
@@ -567,6 +640,43 @@ def main(argv):
             hits += 1
         sys.stderr.write("verdict-cache: %d hit, %d miss, %d never\n" % (hits, misses, nevers))
         return 0
+    if cmd == "tree" and not a:
+        print(run_tree())
+        return 0
+    if cmd == "runplan" and len(a) == 4:
+        mode, tree, jobs, outdir = a
+        os.makedirs(outdir, exist_ok=True)
+        for idx, kind, rel, arg in keepable_jobs(jobs):
+            r = read_entry(run_key(mode, tree, kind, rel, arg), force=True)
+            m = re.match(r"red-run (\d+) (\S+) ", r[0] + " ") if r else None
+            if not m or time.time() - int(m.group(1)) > REPLAY_MAX_AGE:
+                continue
+            with open(os.path.join(outdir, idx + ".out"), "wb") as f_out:
+                f_out.write(r[1])
+            print("%s\t%s\t%s\t%s" % (idx, time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(int(m.group(1)))), m.group(1), m.group(2)))
+        return 0
+    if cmd == "runstore" and len(a) == 4:
+        mode, tree, jobs, jobdir = a
+        if run_tree() != tree:
+            sys.stderr.write("runner: this run is red and its tree changed while it ran (a job wrote into it): kept nothing\n")
+            return 0
+        kept = total = 0
+        for idx, kind, rel, arg in keepable_jobs(jobs):
+            total += 1
+            green = os.path.join(jobdir, idx + ".green")
+            if os.path.isfile(green):
+                store(run_key(mode, tree, kind, rel, arg), 0, green,
+                      "red-run %d %s %s" % (time.time(), os.environ.get("HW_TEST_TREE") or "-", os.path.basename(rel) + (":" + arg if arg else "")), force=True)
+                kept += 1
+        if kept and cache_dir():
+            sys.stderr.write("runner: this run is red: kept %d of %d green jobs for a re-run of this same tree (%s); it will run only the other %d\n"
+                             % (kept, total, mode, total - kept))
+        return 0
+    if cmd == "runclear" and len(a) == 3:
+        mode, tree, jobs = a
+        for idx, kind, rel, arg in keepable_jobs(jobs):
+            forget(run_key(mode, tree, kind, rel, arg))
+        return 0
     if cmd == "hit" and len(a) == 1:
         log = load(a[0])
         if log is None:
@@ -581,12 +691,7 @@ def main(argv):
             return 2
         return store(a[0], rc, a[2], a[3] if len(a) == 4 else "")
     if cmd == "forget" and len(a) == 1:
-        p = entry(a[0])
-        try:
-            if p:
-                os.unlink(p)
-        except OSError:
-            pass
+        forget(a[0])
         return 0
     sys.stderr.write(__doc__)
     return 2

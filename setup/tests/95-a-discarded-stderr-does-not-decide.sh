@@ -76,7 +76,7 @@ silent '[ ! -d "$wt" ] || dirty="$(git -C "$wt" status --porcelain 2>/dev/null |
   || fail "unmeasured: flagged a read gated on a negated existence test"
 pass "a read gated on an existence test on the same line is not flagged"
 
-silent '[ "$AGENT" != "$(project_default_kind "$P" 2>/dev/null || printf "claude")" ] && x=1' \
+silent '[ "$AGENT" != "$(lane_get "$P" vendor 2>/dev/null || printf "claude")" ] && x=1' \
   || fail "unmeasured: flagged a substitution whose fallback supplies a real value — the empty case never reaches the test"
 pass "a fallback that supplies a real value is not flagged"
 

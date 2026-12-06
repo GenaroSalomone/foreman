@@ -5,7 +5,6 @@ package main
 // channel-send and removes what it delivered), so it stays bash: the shim sends only the list here.
 
 import (
-	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -100,6 +99,52 @@ func (a *app) outboxRoots(proj string) []string {
 	return roots
 }
 
+// outboxReadHook is called as each directory of the walk is read (nil outside a test).
+var outboxReadHook func(dir string)
+
+// outboxScan is the walk of outboxMetas below dir (rootDepth: the slashes of the walk's root), the way filepath.WalkDir took it but with
+// the subdirectories of the first `par` levels read side by side: nothing is ordered by the walk (the caller sorts), so the answer is
+// the same set. Every task's directory and its `.hw` runs are read, and there are hundreds of them.
+func outboxScan(rootDepth int, dir string, par int) []string {
+	if outboxReadHook != nil {
+		outboxReadHook(dir)
+	}
+	ents, _ := os.ReadDir(dir) // a directory that fails half way still yields what it read, as WalkDir went on with it
+	var found, subs []string
+	for _, e := range ents {
+		path, name := filepath.Join(dir, e.Name()), e.Name()
+		depth := strings.Count(strings.TrimRight(path, "/"), "/") - rootDepth
+		if e.IsDir() {
+			if depth > 0 && (name == "node_modules" || name == ".git") {
+				continue
+			}
+			if depth >= 3 && name != ".hw" && !strings.Contains(path, "/.hw/") { // # MUTATION-ANCHOR: 826-G29
+				continue
+			}
+			if depth >= 8 {
+				continue
+			}
+			subs = append(subs, path)
+			continue
+		}
+		if e.Type().IsRegular() && strings.HasSuffix(name, ".meta") && reOutboxPath.MatchString(path) {
+			found = append(found, path)
+		}
+	}
+	if par <= 0 || len(subs) < 2 {
+		for _, d := range subs {
+			found = append(found, outboxScan(rootDepth, d, par-1)...)
+		}
+		return found
+	}
+	each := make([][]string, len(subs))
+	forEachWide(warmWidth, len(subs), func(i int) { each[i] = outboxScan(rootDepth, subs[i], par-1) })
+	for _, f := range each {
+		found = append(found, f...)
+	}
+	return found
+}
+
 // outboxMetas is _outbox_metas: every `*.meta` under `.hw/<run>/outbox/`, oldest first. The walk is `find
 // <root> -maxdepth 8 ( -name node_modules -o -name .git ) -prune -o ( -type d -path '<root>/*/*/*' ! -name .hw
 // ! -path '*/.hw/*' -prune ) -o -type f -name '*.meta' -path '*/.hw/*/outbox/*' -print`: below the third level
@@ -107,33 +152,9 @@ func (a *app) outboxRoots(proj string) []string {
 func (a *app) outboxMetas(proj string) []string {
 	set := map[string]bool{}
 	for _, root := range a.outboxRoots(proj) {
-		rootDepth := strings.Count(strings.TrimRight(root, "/"), "/")
-		filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-			if err != nil {
-				return nil
-			}
-			depth := strings.Count(strings.TrimRight(path, "/"), "/") - rootDepth
-			if path == root {
-				depth = 0
-			}
-			name := d.Name()
-			if d.IsDir() {
-				if depth > 0 && (name == "node_modules" || name == ".git") {
-					return filepath.SkipDir
-				}
-				if depth >= 3 && name != ".hw" && !strings.Contains(path, "/.hw/") { // # MUTATION-ANCHOR: 826-G29
-					return filepath.SkipDir
-				}
-				if depth >= 8 {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-			if d.Type().IsRegular() && strings.HasSuffix(name, ".meta") && reOutboxPath.MatchString(path) {
-				set[path] = true
-			}
-			return nil
-		})
+		for _, m := range outboxScan(strings.Count(strings.TrimRight(root, "/"), "/"), root, warmDepth) {
+			set[m] = true
+		}
 	}
 	// sort -u, then `<mtime> <path>` lines through `sort -n` and `cut`: ties are broken by the line, as the shell does
 	paths := make([]string, 0, len(set))

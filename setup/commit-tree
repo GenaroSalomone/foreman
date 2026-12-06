@@ -153,6 +153,21 @@ root="$(git rev-parse --show-toplevel)" || ct_refuse "cannot resolve the reposit
 prefix="$(git rev-parse --show-prefix)"
 cd -- "$root" || ct_refuse "cannot enter $root"
 
+# ── NO AI ATTRIBUTION IN THE MESSAGE: the check merge-task and pre-push run, asked before anything is written ──────
+# commit-tree runs no hook, so commit-msg never saw these messages: a column-1 `Co-Authored-By: Claude …` committed here was refused
+# only at the train advance, after a green 47-min suite (2026-12-03). The detection is setup/hooks/attribution-pattern.sh, the one
+# the hooks and setup/merge-task source; the repository's copy first, this script's own beside it when the repository has none.
+# No auto-strip: the refusal names the line and the author drops it.
+NL=$'\n'
+for ct_ap in "$root/setup/hooks/attribution-pattern.sh" "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hooks/attribution-pattern.sh"; do
+  [ -f "$ct_ap" ] || continue
+  # shellcheck source=/dev/null
+  . "$ct_ap"
+  if [ -n "$msgfile" ]; then ct_attr="$(attribution_offending_lines '  ' < "$msgfile")"; else ct_attr="$(attribution_offending_lines '  ' <<< "$msg")"; fi
+  [ -z "$ct_attr" ] || ct_refuse "the message carries AI attribution as a TRAILER (column 1). Drop the line(s); an indented quotation is not refused. The ref was not moved.${NL}${ct_attr}"  # MUTATION-ANCHOR: 1458-M01
+  break
+done
+
 # ── AN EXECUTOR COMMITS IN ITS OWN WORKTREE, NEVER IN THE BRAINER'S CHECKOUT ─
 # 2026-11-04: a setup executor read a brief whose wording said "edit … under <brain root>", ran
 # `cd <brain root> && setup/commit-tree …`, and put a task commit on the brainer's `main` — outside any merge. This
@@ -753,21 +768,22 @@ Run it alone for the whole output: bash setup/tests/<n>-*.sh. Is the red the bra
 }
 ct_subjects_check
 
-# ── a test number another branch already owns is WARNED, never refused ─────────────────────────────
-# Same warning setup/hooks/pre-commit prints for `git commit`, which this tool never runs: three setup/tests/1262-* reached main
-# because parallel branches each saw the number free. A NEW named setup/tests/N-*.sh is compared with main and every local task/*
-# branch (the tree each one holds, not the working checkout); this branch's own ref is skipped.
+# ── a test number another branch already owns is REFUSED ───────────────────────────────────────────
+# setup/hooks/pre-commit only warns for `git commit`, which this tool never runs: three setup/tests/1262-* reached main because
+# parallel branches each saw the number free. A NEW named setup/tests/N-*.sh is compared with main, every local task/* and every train*
+# branch (the tree each one holds, not the working checkout; train-setup held 1453-1456 after its task branches were gone); this
+# branch's own ref is skipped. A clash is a refusal naming the holder and setup/next-test-number (retro 2026-12-03).
 ct_number_warn() {
   local p num ref clash
   for p in "${paths[@]}"; do
     case "$p" in setup/tests/[0-9]*-*.sh) ;; *) continue ;; esac
     git cat-file -e "$old:$p" 2>/dev/null && continue
     num="${p#setup/tests/}"; num="${num%%-*}"
-    for ref in refs/heads/main $(git for-each-ref --format='%(refname)' refs/heads/task/ 2>/dev/null); do
+    for ref in refs/heads/main $(git for-each-ref --format='%(refname)' refs/heads/task/ 'refs/heads/train*' 2>/dev/null); do
       [ "$ref" = "$full" ] && continue
       git rev-parse --verify -q "$ref^{tree}" >/dev/null 2>&1 || continue
       clash="$(git ls-tree -r --name-only "$ref" -- setup/tests/ 2>/dev/null | grep -E "^setup/tests/${num}-[^/]*\.sh$" | grep -vxF "$p" | head -1 || true)"
-      [ -z "$clash" ] || printf 'commit-tree: WARNING: %s takes test number %s, and %s already has %s under that number. Two subjects with one number collide at the merge; take the next free one. (A warning, not a refusal.)\n' "$p" "$num" "${ref#refs/heads/}" "$clash" >&2
+      [ -z "$clash" ] || ct_refuse "$p takes test number $num, and ${ref#refs/heads/} already has $clash under that number. Two subjects with one number collide at the merge: take the next free one with setup/next-test-number. The ref was not moved."
     done
   done
 }

@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+#
+# memguard — is this machine out of memory? ONE reading, read by setup/heavy (before it hands out a slot) and by the dispatch gate
+# (core/t5_loadgate.go, beside the load cap), and callable by any lane script that is about to start something big (a browser).
+#
+#   memguard            prints one line naming the reading and exits 1 when the machine is FULL; prints nothing and exits 0 when it
+#                       is clear, or when this machine cannot say (a machine that cannot report its memory is not held)
+#
+# FULL = swap used >= HW_SWAP_MAX_PCT (80) percent of swap total AND the kernel's memory-pressure level is warn or worse (macOS
+# `kern.memorystatus_vm_pressure_level` >= 2). MEASURED 2026-12-04 13:15: swap 56.7 of 58.4 GB, load1 264, the force-quit dialog
+# twice, while `setup/heavy --status` read "needs >= 20% memory free; now 24%": the free-memory figure ignores swap. Swap alone is
+# not the test: macOS keeps swapped pages until something touches them, so swap stays high after the culprit has gone and a gate
+# on it alone would hold a quiet machine for hours (a design choice, not measured); the pressure level is the live half. A host
+# with no pressure level (Linux) is judged by swap alone.
+#
+# Test seams: HW_SWAP_PCT pins the swap-used percent, HW_VM_PRESSURE the level (1 normal, 2 warn, 4 critical); HW_SWAP_MAX_PCT the cap.
+set -u
+
+cap="${HW_SWAP_MAX_PCT:-80}"
+case "$cap" in ''|*[!0-9]*) cap=80 ;; esac
+
+# swap: "<used percent> <used GB> <total GB>", empty when there is no swap or it cannot be read
+if [ -n "${HW_SWAP_PCT:-}" ]; then
+  swap="$HW_SWAP_PCT"
+  case "$swap" in *[!0-9]*) swap="" ;; esac
+  [ -z "$swap" ] || swap="$swap - -"
+elif [ -r /proc/meminfo ]; then
+  swap="$(awk '/^SwapTotal/{t=$2} /^SwapFree/{f=$2} END{if (t>0) printf "%d %.1f %.1f", (t-f)*100/t, (t-f)/1048576, t/1048576}' /proc/meminfo)"
+else
+  swap="$(sysctl -n vm.swapusage 2>/dev/null | awk '{ for (i = 1; i < NF; i++) { v = $(i+2) + 0; if ($i == "total") t = v; if ($i == "used") u = v } if (t > 0) printf "%d %.1f %.1f", u*100/t, u/1024, t/1024 }')"
+fi
+[ -n "$swap" ] || exit 0
+read -r pct used total <<EOF
+$swap
+EOF
+[ "$pct" -ge "$cap" ] || exit 0
+
+level="${HW_VM_PRESSURE:-$(sysctl -n kern.memorystatus_vm_pressure_level 2>/dev/null)}"
+case "$level" in
+  ''|*[!0-9]*) why="" ;;                                  # no level on this host: swap alone decides
+  1) exit 0 ;;
+  2) why=", memory pressure warn" ;;
+  *) why=", memory pressure critical" ;;
+esac
+if [ "$used" = - ]; then of=""; else of=", $used of $total GB"; fi
+
+# WHO holds it: the three biggest processes by memory, by name. MEASURED 2026-12-04 15:20 (top -o mem): fseventsd 52 GB (46 GB compressed)
+# and mds_stores (Spotlight) 25 GB, from the file churn of the suites (millions of files made and deleted under ~/.cache/hw-test-501,
+# hw-run-tmp, the Go caches and the worktrees); the one Chrome of 19.8 GB was not alone. Those two are named for what they are. It only
+# names the holder: it adds nothing to the gate, because fseventsd gives its memory back only on a restart and holding the machine for it
+# would hold every dispatch until then. Seam: HW_MEMGUARD_TOP names a file of "<command> <mem>" lines in place of top.
+who=""
+if [ -n "${HW_MEMGUARD_TOP:-}" ]; then top_out="$(cat "$HW_MEMGUARD_TOP" 2>/dev/null)"
+else top_out="$(top -l1 -o mem -n 3 -stats command,mem 2>/dev/null | awk 'f{print} /^COMMAND/{f=1}')"; fi
+who="$(printf '%s\n' "$top_out" | awk 'NF >= 2 {
+  m = $NF; name = $1; for (i = 2; i < NF; i++) name = name " " $i
+  if (m !~ /^[0-9.]+[MG]$/ || n++ >= 3) next
+  note = (name == "fseventsd") ? " (file-event log: file churn)" : (name == "mds_stores" ? " (Spotlight index: file churn)" : "")
+  out = out (out ? ", " : "") name " " m note }
+  END { print out }')"
+[ -z "$who" ] || who="; biggest: $who"
+printf 'swap %s%% used%s (cap %s%%)%s%s\n' "$pct" "$of" "$cap" "$why" "$who"
+exit 1

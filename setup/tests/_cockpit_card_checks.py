@@ -236,24 +236,40 @@ def model_without_diagnostic():
     assert row(s, "read")["model"] == "claude-opus-5-5", "a model that was read stands: %r" % row(s, "read")["model"]
 
 
-CHECKS = {f.__name__: f for f in (model_without_diagnostic, title_after_frontmatter, commits_over_base, commits_cache, gate_from_slot, gate_from_process)}
+def review_of_from_receipt():
+    """A review run names its build through the receipt's `review_of_t<task>`, as hw review (t1) and hw next (t<n>) write it, for
+    the pane's CURRENT task; a run without it, or with a value of another shape, has none. The task's name says nothing: a cut
+    stem is no link."""
+    w = cw.World(tmpdir())
+    a = w.executor(task="build-x-review-abcdef1")
+    receipt(a, "review_of_t1", "setup:build-x@abcdef1234567")
+    w.executor(task="build-x-review-at-1234567")  # the name looks like a review of build-x; nothing says it is
+    c = w.executor(task="odd")
+    receipt(c, "review_of_t1", "not a build")
+    # hw next re-tasks a reviewer: its task 2 judges another build, written as review_of_t2 in the same receipt
+    d = w.executor(task="rechecker", seq=2)
+    receipt(d, "review_of_t1", "setup:build-x@abcdef1234567")
+    receipt(d, "review_of_t2", "setup:build-y@1234567abcdef")
+    e = w.executor(task="next-is-no-review", seq=2)
+    receipt(e, "review_of_t1", "setup:build-x@abcdef1234567")
+    w.publish()
+    s = state(w)
+    assert row(s, "build-x-review-abcdef1")["review_of"] == {"project": "setup", "task": "build-x", "sha": "abcdef1234567"}, \
+        "the receipt names the build: %r" % row(s, "build-x-review-abcdef1").get("review_of")
+    assert row(s, "build-x-review-at-1234567")["review_of"] is None, "a name is not a link: %r" % row(s, "build-x-review-at-1234567").get("review_of")
+    assert row(s, "odd")["review_of"] is None, "a value of another shape is none: %r" % row(s, "odd").get("review_of")
+    assert row(s, "rechecker")["review_of"] == {"project": "setup", "task": "build-y", "sha": "1234567abcdef"}, \
+        "a re-tasked reviewer judges its current task's build: %r" % row(s, "rechecker").get("review_of")
+    assert row(s, "next-is-no-review")["review_of"] is None, \
+        "a task 2 that is no review keeps no build of task 1: %r" % row(s, "next-is-no-review").get("review_of")
+
+
+CHECKS = {f.__name__: f for f in (review_of_from_receipt, model_without_diagnostic, title_after_frontmatter, commits_over_base, commits_cache, gate_from_slot, gate_from_process)}
 
 if __name__ == "__main__":
     BIN = os.path.abspath(sys.argv[1])
     names = sys.argv[2:] or list(CHECKS)
-    failed = 0
-    try:
-        for n in names:
-            try:
-                CHECKS[n]()
-                print("ok %s" % n)
-            except AssertionError as e:
-                failed += 1
-                print("FAIL %s: %s" % (n, e))
-            except Exception as e:  # a crash is a failure with its type named, never a pass
-                failed += 1
-                print("FAIL %s: %s: %s" % (n, type(e).__name__, e))
-    finally:
+    def kill_procs():
         for p in PROCS:
             try:
                 if hasattr(os, "killpg"):
@@ -263,6 +279,4 @@ if __name__ == "__main__":
                 p.wait(timeout=5)
             except (OSError, subprocess.SubprocessError):
                 pass
-        for d in TMPS:
-            shutil.rmtree(d, ignore_errors=True)
-    sys.exit(1 if failed else 0)
+    cw.run_checks(CHECKS, TMPS, names, kill_procs)

@@ -7,6 +7,7 @@ package main
 
 import (
 	"encoding/base64"
+	"hwcore/internal/warmexec"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -55,7 +56,7 @@ func newChanT(t *testing.T) *chanT {
 
 func (c *chanT) shim(path, body string) {
 	c.t.Helper()
-	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
+	if err := warmexec.WriteFile(path, []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
 		c.t.Fatal(err)
 	}
 }
@@ -420,7 +421,7 @@ func TestChanAFailedDeleteSaysFAILEDAndKeepsTheIndex(t *testing.T) {
 func TestChanHelperIsPinnedToAppleAndNotToPath(t *testing.T) {
 	h := newHsT(t)
 	fake := filepath.Join(h.stubBin, "python3")
-	if err := os.WriteFile(fake, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+	if err := warmexec.WriteFile(fake, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	h.w.env = envSet(envSet(h.w.env, "PATH", h.stubBin+":"+os.Getenv("PATH")), "HW_BW_KEYCHAIN", "") // newHsT names a keychain that does not exist

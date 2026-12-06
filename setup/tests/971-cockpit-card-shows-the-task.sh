@@ -73,7 +73,7 @@ print(name)
 PY
 )" || fail "971: a mutant's target text is not in its file — it tests nothing: ${line%% @@*}"
   if run_tests "$TMP/m" "$TMP/m.out"; then fail "971: mutant '$name' survived: claude plugin test stayed green"; fi
-  rg '^\(fail\) ' "$TMP/m.out" | rg -qF -- "$want" || fail "971: mutant '$name' went red, but not on the test that names its rule ('$want'): $(rg '^\(fail\)' "$TMP/m.out" | head -3 | tr '\n' ' ')"
+  rg -qF -- "$want" < <(rg '^\(fail\) ' "$TMP/m.out") || fail "971: mutant '$name' went red, but not on the test that names its rule ('$want'): $(rg '^\(fail\)' "$TMP/m.out" | head -3 | tr '\n' ' ')"
   pass "mutant killed: 971 $name (saw: (fail) …${want}…)"
   n=$((n + 1))
 done < "$TMP/mutants"

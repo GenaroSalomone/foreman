@@ -48,8 +48,7 @@ pass "gate: the fixture does not parse, which is the condition both gates must c
 # _common.sh, and a fixture that guesses which of those matter answers a
 # different question every time one of them moves.
 root="$TMP/fakeroot"; mkdir -p "$root/setup"
-cp -R "$ROOT/setup/." "$root/setup/"
-rm -f "$root/setup/tests"/[0-9]*.sh
+runner_fixture "$root"   # setup/ without briefs/ and the numbered subjects: the nested runner copies it three times a run
 # the copy carries the real setup/suite-data/retired-subjects.txt, whose globs match none of the stubs below, and the runner refuses a glob that matches no subject
 rm -f "$root/setup/suite-data/retired-subjects.txt"
 # nor the real time-budget gate: the runner asks setup/test-budget-gate only where the file exists ("a fixture with no gate asks nothing"), and a one-subject fixture estimates 0 s, so the real SUITE ceiling reads as stale and refuses a run this subject is not about

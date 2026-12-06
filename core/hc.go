@@ -23,6 +23,15 @@ import (
 
 // hcOut is herdrOut's hc twin: what `hc <args>` printed, and whether it succeeded.
 func hcOut(timeout time.Duration, args ...string) (string, bool) {
+	run := func() extResult { return hcExec(timeout, args) }
+	r, shared := memoRun("hc", args, func() string { return callKey(extCall{Name: "hc", Args: args, Timeout: timeout}) }, run)
+	if !shared {
+		r = run()
+	}
+	return r.Out, r.RC == 0
+}
+
+func hcExec(timeout time.Duration, args []string) extResult {
 	ctx := context.Background()
 	if timeout > 0 {
 		var cancel context.CancelFunc
@@ -35,8 +44,10 @@ func hcOut(timeout time.Duration, args ...string) (string, bool) {
 	cmd.Env = childEnv()
 	var out bytes.Buffer
 	cmd.Stdout = &out
-	err := cmd.Run()
-	return out.String(), err == nil
+	if err := cmd.Run(); err != nil {
+		return extResult{Out: out.String(), RC: 1}
+	}
+	return extResult{Out: out.String()}
 }
 
 // herdrNoServer says whether text (a herdr reply or its stderr) is herdr's "no server is running" answer: the one failure

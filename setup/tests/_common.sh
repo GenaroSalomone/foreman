@@ -466,6 +466,9 @@ export HW_HOUSEKEEPING=0
 # NO SUBJECT'S DISPATCH IS REFUSED BY THE MACHINE'S LOAD (core/t5_loadgate.go): the gate runs at load1 40+ and a
 # fresh launch reads the real load otherwise. The subject that tests the gate pins its own HW_LOAD1.
 export HW_LOAD1=0
+# NOR BY THE MACHINE'S MEMORY (bin/memguard, read by setup/heavy and the same gate): swap 80%+ with pressure refuses a
+# launch and holds a heavy slot. The subjects that test it pin their own HW_SWAP_PCT/HW_VM_PRESSURE.
+export HW_SWAP_PCT=0
 # NO SUBJECT RUNS bin/agent-tools-check FROM hw status/dispatch: it launches `claude --agent`
 # against the real lanes. 193 turns it back on, against its own fixture and a stub claude.
 export HW_AGENT_TOOLS=off
@@ -913,6 +916,21 @@ PYREC
 # Use as the extra body of a stub: `stub "$R/setup/test-hw" test-hw "$FAST_VERDICT_STUB; echo '3 tests passed  (TRACKED only — x)'"`.
 FAST_VERDICT_STUB='if [ "${HW_TEST_GATE:-}" = fast ] && [ "${CUT_STUB_NO_FAST_VERDICT:-}" != 1 ]; then t="$(git rev-parse --verify -q "HEAD^{tree}" 2>/dev/null)" && d="$(git rev-parse --git-common-dir 2>/dev/null)/hw-push-verified" && mkdir -p "$d" && printf "commit=%s\ntree=%s\nsource=head\ngate=fast\nimpl=go\nheadline=3 tests passed\nhost=stub\n" "$(git rev-parse HEAD)" "$t" > "$d/$t.fast"; fi'
 
+# runner_fixture <dest-root>: <dest-root>/setup/ is a copy of this setup/ for a NESTED test-hw to run over, WITHOUT
+# what a nested run over stub subjects never reads: briefs/ and the numbered subjects and tests/ subtrees (contract-hw/
+# alone is 8k files). The nested runner inventories and copies the whole fixture three times a run (setup/test-hw-snapshot.py),
+# so under a loaded gate those 12k files were what 131 and 440 spent their 60 s on (MEASURED 2026-12-05).
+runner_fixture() {
+  local dest="$1/setup" e
+  mkdir -p "$dest/tests"
+  for e in "$ROOT"/setup/* "$ROOT"/setup/.[!.]*; do
+    case "${e##*/}" in tests|briefs) ;; *) cp -R "$e" "$dest/" ;; esac
+  done
+  for e in "$ROOT"/setup/tests/*; do
+    [ -f "$e" ] || continue
+    case "${e##*/}" in [0-9]*.sh) ;; *) cp "$e" "$dest/tests/" ;; esac
+  done
+}
 # mutate_anchor <id> <file> <replacement>
 #
 # A MUTANT IS ANCHORED ON A MARKER THE SOURCE DECLARES, NEVER ON ITS PROSE.

@@ -14,6 +14,7 @@
 #   · gate_from_slot           the task's live slot (or hw done's verification of it); not another task's,
 #                              not a dead holder's
 #   · gate_from_process        a `bash setup/test-hw` in the worktree; not one in another tree
+#   · review_of_from_receipt   a review run's build from the receipt's review_of_t1; never from the task's name
 #
 # and each rule has a mutant of the writer that the checks must kill, naming the check that does.
 # The card itself, and the mod's mutants, are 971's.
@@ -50,4 +51,5 @@ mutant_dir 970-M03; mutate_anchor 970-M03 "$MD/cockpit-state" 'if True:'; kill_m
 mutant_dir 970-M04; mutate_anchor 970-M04 "$MD/cockpit-state" 'if hit and 0 <= now - hit[0] < 3600 * 1000:'; kill_mutant 970-M04 commits_cache "a new commit is counted within the TTL"
 mutant_dir 970-M05; mutate_anchor 970-M05 "$MD/cockpit-state" 'if True:'; kill_mutant 970-M05 gate_from_process "a run in another tree is not this task's gate"
 mutant_dir 970-M06; mutate_anchor 970-M06 "$MD/cockpit-state" 'if not isinstance(v, str) or not v.strip():'; kill_mutant 970-M06 model_without_diagnostic "the diagnostic is not a model"
-pass "970: 6 mutants of the writer, each killed by the check that names its rule"
+mutant_dir 970-M07; mutate_anchor 970-M07 "$MD/cockpit-state" 'return None'; kill_mutant 970-M07 review_of_from_receipt "the receipt names the build"
+pass "970: 7 mutants of the writer, each killed by the check that names its rule"

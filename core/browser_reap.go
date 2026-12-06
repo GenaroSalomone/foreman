@@ -44,6 +44,7 @@ type brHost struct {
 	envOf  func(pids []int) map[int]string // the environment of each pid as space-separated KEY=value text; "" when unreadable
 	cmdOf  func(pid int) string            // the command line now, "" when the process is gone
 	signal func(pid int, kill bool)
+	rssOf  func(pids []int) map[int]int // resident KB of each pid; nil when this host cannot say (the size cap then never fires)
 	sleep  func(time.Duration)
 	self   int
 }
@@ -110,6 +111,37 @@ func realBrHost() *brHost {
 			return ""
 		}
 		return strings.TrimRight(string(out), "\n")
+	}
+	h.rssOf = func(pids []int) map[int]int {
+		res := map[int]int{}
+		csv := make([]string, 0, len(pids))
+		for _, p := range pids {
+			csv = append(csv, strconv.Itoa(p))
+		}
+		out, _ := runBounded(10*time.Second, "ps", "-o", "pid=,rss=", "-p", strings.Join(csv, ","))
+		for _, l := range strings.Split(string(out), "\n") {
+			if f := strings.Fields(l); len(f) == 2 {
+				p, e1 := strconv.Atoi(f[0])
+				kb, e2 := strconv.Atoi(f[1])
+				if e1 == nil && e2 == nil {
+					res[p] = kb
+				}
+			}
+		}
+		// MEASURED 2026-12-04 15:5x at swap 98%: a stand-in holding 80 MB read 1 MB of `ps` rss, because macOS had compressed its pages.
+		// A cap on rss alone would stay quiet exactly when the machine is full. top's MEM is the footprint (resident plus compressed,
+		// the Activity Monitor figure); a pid it names takes the larger of the two. Failing to run top leaves the rss as it was.
+		out, _ = runBounded(10*time.Second, "top", "-l", "1", "-o", "mem", "-n", "300", "-stats", "pid,mem") // a stalled top on a full machine must not hang the sampler
+		for _, l := range strings.Split(string(out), "\n") {
+			if f := strings.Fields(l); len(f) == 2 {
+				p, e1 := strconv.Atoi(f[0])
+				kb, ok := topMemKB(f[1])
+				if _, mine := res[p]; e1 == nil && ok && mine && kb > res[p] {
+					res[p] = kb
+				}
+			}
+		}
+		return res
 	}
 	h.signal = func(pid int, kill bool) {
 		sig := syscall.SIGTERM
@@ -336,23 +368,18 @@ func brLine(b brBrowser) string {
 // while a non-browser process of the run is alive. The process table is read in full a fixed number of times (first look, after
 // a hold, last look); the waits only ask `ps` about the pids already known.
 func (h *brHost) reapRun(run string, settle time.Duration) (brReport, error) {
+	return h.reapRunOpt(run, settle, false)
+}
+
+// closeRun is reapRun for a run that is ENDING (hw done, hw reap --apply): after the settle window its browsers go whatever else of the run
+// is still alive. A dev server that outlived its pane carries the run's marker and used to hold the close, so the browser outlived the run
+// it belonged to (L37 case 3); a browser of a run whose task is closed is never wanted. The careful one stays for a hand-typed browser-close.
+func (h *brHost) closeRun(run string, settle time.Duration) (brReport, error) {
+	return h.reapRunOpt(run, settle, true)
+}
+
+func (h *brHost) reapRunOpt(run string, settle time.Duration, force bool) (brReport, error) {
 	rep := brReport{run: run}
-	const tick = 100 * time.Millisecond
-	wait := func(until func() bool) {
-		t0 := time.Now()
-		for waited := time.Duration(0); !until() && waited < settle && time.Since(t0) < settle; waited += tick {
-			h.sleep(tick)
-		}
-	}
-	still := func(p brProc) bool { cur := h.cmdOf(p.pid); return cur != "" && cur == p.cmd } // the pid is still the process we listed
-	anyStill := func(ps []brProc) bool {
-		for _, p := range ps {
-			if still(p) {
-				return true
-			}
-		}
-		return false
-	}
 	snap, err := h.snapshotOf(run, false, false)
 	if err != nil || len(snap.browsers) == 0 {
 		return rep, err
@@ -360,27 +387,52 @@ func (h *brHost) reapRun(run string, settle time.Duration) (brReport, error) {
 	// the run still has a process that is not a browser: its executor, or a child of it. It may be about to exit (hw done has
 	// just closed the pane): give it the settle window, then hold.
 	if len(snap.alive) > 0 {
-		wait(func() bool { return !anyStill(snap.alive) })
+		h.wait(settle, func() bool { return !h.anyStill(snap.alive) })
 		if snap, err = h.snapshotOf(run, false, false); err != nil {
 			return rep, err
 		}
-		if len(snap.alive) > 0 {
+		if len(snap.alive) > 0 && !force {
 			rep.held = snap.alive
 			return rep, nil
 		}
 	}
+	return h.closeBrowsers(run, snap, settle)
+}
+
+func (h *brHost) wait(settle time.Duration, until func() bool) {
+	const tick = 100 * time.Millisecond
+	t0 := time.Now()
+	for waited := time.Duration(0); !until() && waited < settle && time.Since(t0) < settle; waited += tick {
+		h.sleep(tick)
+	}
+}
+
+func (h *brHost) still(p brProc) bool { cur := h.cmdOf(p.pid); return cur != "" && cur == p.cmd } // the pid is still the process we listed
+
+func (h *brHost) anyStill(ps []brProc) bool {
+	for _, p := range ps {
+		if h.still(p) {
+			return true
+		}
+	}
+	return false
+}
+
+// closeBrowsers signals the browser stack of snap (SIGTERM, then SIGKILL) and reports what is gone and what survived.
+func (h *brHost) closeBrowsers(run string, snap brSnapshot, settle time.Duration) (brReport, error) {
+	rep := brReport{run: run}
 	targets := make([]brProc, 0, len(snap.browsers))
 	for _, b := range snap.browsers {
 		targets = append(targets, b.brProc)
 	}
 	for _, kill := range []bool{false, true} {
 		for _, p := range targets {
-			if still(p) {
+			if h.still(p) {
 				h.signal(p.pid, kill)
 			}
 		}
-		wait(func() bool { return !anyStill(targets) })
-		if !anyStill(targets) {
+		h.wait(settle, func() bool { return !h.anyStill(targets) })
+		if !h.anyStill(targets) {
 			break
 		}
 	}
@@ -400,6 +452,48 @@ func (h *brHost) reapRun(run string, settle time.Duration) (brReport, error) {
 		}
 	}
 	return rep, nil
+}
+
+// brMaxMB is the most resident memory one run's browser stack may hold (HW_BROWSER_MAX_MB, default 4096). MEASURED 2026-12-04: a
+// `Google Chrome for Testing` of an hw run's agent-browser held 19.84 GB beside a full swap and macOS asked the operator to quit apps.
+func brMaxMB(getenv func(string) string) int {
+	if n, err := strconv.Atoi(getenv("HW_BROWSER_MAX_MB")); err == nil && n > 0 {
+		return n
+	}
+	return 4096
+}
+
+// browserKB is the summed resident memory (KB) of a run's browser stack processes; 0 when this host cannot say (no rssOf).
+func (h *brHost) browserKB(bs []brBrowser) int {
+	if h.rssOf == nil || len(bs) == 0 {
+		return 0
+	}
+	pids := make([]int, 0, len(bs))
+	for _, b := range bs {
+		pids = append(pids, b.pid)
+	}
+	kb := 0
+	for _, v := range h.rssOf(pids) {
+		kb += v
+	}
+	return kb
+}
+
+// closeOverCap closes the browser stack of run when its resident memory is over capKB, and ONLY then; kb is what it held, seen how many browser processes it has. Unlike reapRun it
+// does not hold for the run's own live processes: a runaway browser of a run that is still working is exactly what it is for. It
+// signals only processes that carry this run's marker and are browsers by command line (the same rule as reapRun).
+func (h *brHost) closeOverCap(run string, capKB int, settle time.Duration) (rep brReport, kb, seen int, err error) {
+	rep = brReport{run: run}
+	snap, err := h.snapshotOf(run, false, false)
+	if err != nil || len(snap.browsers) == 0 {
+		return rep, 0, 0, err
+	}
+	seen = len(snap.browsers)
+	if kb = h.browserKB(snap.browsers); kb <= capKB {
+		return rep, kb, seen, nil
+	}
+	rep, err = h.closeBrowsers(run, snap, settle)
+	return rep, kb, seen, err
 }
 
 // allBrowserRuns lists, by the run each carries, every browser stack process in the table: the browsers `hw status` can attribute
@@ -435,8 +529,8 @@ func (h *brHost) allBrowserRuns() (map[string][]brBrowser, error) {
 }
 
 // reapBrowsersOfDir closes the browsers of every run recorded under <wt>/.hw — what `hw done` and `hw reap --apply` run for a
-// task they close. A held run or a survivor is a warning with the command to retry, never a failed close: the pane and the
-// worktree are closed either way. Idempotent: the second call finds nothing.
+// task they close, whatever else of the run is still alive (closeRun). A survivor is a warning with the command to retry, never a failed
+// close: the pane and the worktree are closed either way. Idempotent: the second call finds nothing.
 func (a *app) reapBrowsersOfDir(wt string) {
 	if !isDir(wt + "/.hw") {
 		return
@@ -444,7 +538,7 @@ func (a *app) reapBrowsersOfDir(wt string) {
 	const settle = 3 * time.Second
 	h := bcHost()
 	for _, run := range RunIDs(wt + "/.hw") {
-		rep, err := h.reapRun(run, settle)
+		rep, err := h.closeRun(run, settle)
 		if err != nil {
 			a.warn("could not read the process table to close the browsers of run " + run + ": " + err.Error())
 			continue
@@ -452,11 +546,22 @@ func (a *app) reapBrowsersOfDir(wt string) {
 		for _, b := range rep.closed {
 			a.info("closed browser of run " + run + ": " + brLine(b))
 		}
-		if len(rep.held) > 0 {
-			a.warn("run " + run + " still has a live process (pid " + strconv.Itoa(rep.held[0].pid) + "), so its browsers were NOT closed; once it is gone: browser-close --run " + run)
-		}
 		for _, b := range rep.survived {
 			a.warn("browser of run " + run + " outlived SIGTERM and SIGKILL: " + brLine(b) + " — browser-close --run " + run)
 		}
 	}
+}
+
+// topMemKB reads top's MEM column ("512K", "80M", "1.5G", "27M+", "3G-") as KB.
+func topMemKB(v string) (int, bool) {
+	v = strings.TrimRight(v, "+-")
+	if len(v) < 2 {
+		return 0, false
+	}
+	mult := map[byte]float64{'K': 1, 'M': 1024, 'G': 1024 * 1024, 'T': 1024 * 1024 * 1024}[v[len(v)-1]]
+	n, err := strconv.ParseFloat(v[:len(v)-1], 64)
+	if mult == 0 || err != nil || n < 0 {
+		return 0, false
+	}
+	return int(n * mult), true
 }

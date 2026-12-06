@@ -213,6 +213,10 @@ def settle_fast_verdict(handoff, valid):
         print('runner: could not write the fast-gate verdict at %s — a task/* push will ask for one' % final,
               file=sys.stderr, flush=True)
         return
+    if os.path.basename(os.path.dirname(final)) == 'hw-cmd-verified':  # an executor's own pinned verification (setup/test-hw)
+        print('runner: verification verdict cached for tree %s — `hw done` reuses it instead of running the pinned line again' % tree,
+              file=sys.stderr, flush=True)
+        return
     print('runner: fast-gate verdict cached for tree %s (gate=fast) — pre-push accepts it for '
           'refs/heads/task/* only, never main' % tree, file=sys.stderr, flush=True)
 

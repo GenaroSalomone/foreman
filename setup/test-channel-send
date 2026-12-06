@@ -347,7 +347,7 @@ MOCK
   chmod +x "$GATE_BIN/herdr-rpc"
   env PATH="$GATE_MOCK:$PATH" TMPDIR="$TMP" HW_INVOKER_WAIT_MS="$2" \
       WITNESS_SLICE_MS=1000 WITNESS_SAMPLES=2 WITNESS_INTERVAL_S=0 \
-      timeout 60 "$GATE_BIN/channel-send" herdr wG:p1 - "a message that must not be sent" 2>&1 || true
+      timeout 60 "$GATE_BIN/channel-send" --wait herdr wG:p1 - "a message that must not be sent" 2>&1 || true
 }
 
 # UNKNOWN MUST COST THE CALLER NOTHING IT DID NOT ALREADY PAY. With the screen

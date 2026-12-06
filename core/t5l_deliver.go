@@ -137,7 +137,7 @@ func (l *lch) deliverBrief(pane string) int {
 		l.warn("submission is not proof of admission; replay remains subject to the delivery checks below")
 		// ONE EXACT REPLAY, AUTOMATICALLY: exactly once, and exactly the same bytes.
 		l.warn("replaying the exact brief once over herdr")
-		rOut, rRC := l.channelSend("herdr", pane, "-", l.briefText)
+		rOut, rRC := l.channelSend("--wait", "herdr", pane, "-", l.briefText)
 		if paneVendor == "pi" && rRC == 0 && l.turnOpened(pane) {
 			if l.piAdmit(pane, "replayed once over herdr", nbytes, piBase) {
 				return 0

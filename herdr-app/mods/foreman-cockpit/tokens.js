@@ -33,6 +33,16 @@ export const button = (id, label, t, active = false, look = lookOf(props())) =>
     .when(!active, (el) => el.text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)))
     .child(label);
 
+// A button that looks like one (the secure-channel sheet's .btn): always bordered, 22 px (D 24), the look's radius, the text in
+// the foreground; G sits it on `raised` with its `border`, C and D on the dock with `input`. `quiet`: muted text on a hairline,
+// no fill (the lane list's Done).
+export const action = (id, label, t, look = lookOf(props()), quiet = false) =>
+  div().id(id).h(look.id === "d" ? 24 : 22).flex_none().px(9).rounded(look.id === "g" ? 4 : RADIUS).flex().items_center().cursor_pointer()
+    .text_size(look.id === "c" ? TEXT.label : 12).font_weight(500).border_1()
+    .border_color(quiet || look.id === "g" ? t.border : t.input).text_color(quiet ? t.muted : t.foreground)
+    .when(!quiet, (el) => el.bg(look.id === "g" ? t.raised : t[look.dock])).hover((s) => s.bg(t.hover).text_color(t.foreground))
+    .child(label);
+
 // Something failed: a blocked-colored line, its detail under it, a hairline below.
 export const alarm = (title, detail, t) =>
   v_flex().w_full().min_w(0).flex_none().px(SPACE.md).py(SPACE.sm).gap(2).border_b(1).border_color(t.border)

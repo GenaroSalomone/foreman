@@ -72,10 +72,10 @@ export function offers(row, table) {
 // What a row's card offers under it when the row is not in the queue (the queue entry carries its buttons): its terminal verbs.
 export const cardOffers = (row, table) => (waitsOnPerson(row) ? [] : offers(row, table).filter((o) => o.tty));
 
-
-// What a queue entry offers: a row that is in the queue only for a value left for the person (it is still working) offers Look,
-// not the Rule a working executor also gets: the queue lists what waits on the person.
-export const queueOffers = (row, table) => offers(row, table).filter((o) => !(o.verb === "ruling" && onlyLeft(row)));
+// What a queue entry offers: never Done (it lives on the lane list's `reported` row, behind its confirm), and a row that is
+// in the queue only for a value left for the person (it is still working) offers Look, not the Rule a working executor also
+// gets: the queue lists what waits on the person.
+export const queueOffers = (row, table) => offers(row, table).filter((o) => o.verb !== "done" && !(o.verb === "ruling" && onlyLeft(row)));
 
 // The argv a verb runs: the template with every `<name>` (a word, or inside one: `<project>/<task>`) replaced by exactly
 // one element of `params`, a `[--flag]` word kept only when `params.flag` is true, and for a verb that takes text, the

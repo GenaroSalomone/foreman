@@ -30,9 +30,11 @@ OTHER COMMANDS
                                     setup/suite-data/test-budgets.json conflict is resolved, any other
                                     is named with the task that should resolve it
     hw train status <lane>          the tasks the train carries over the base
-    hw train push <lane>            full suite (setup/verify-for-push) on the train, then
+    hw train push <lane> [--cold]   full suite (setup/verify-for-push) on the train, then
                                     advance the base keeping uncommitted edits in the
-                                    checkout; prints the remote pushes, does not run them
+                                    checkout; prints the remote pushes, does not run them.
+                                    --cold: the suite is the cold full gate the release cut
+                                    accepts (verify-for-push --full): no second one
     hw done <lane> <task> [--drop-db] [--force]
         Refuses a pane it cannot establish is free: a task that never reported,
         a pane WORKING right now, or turns that ended in it after its report

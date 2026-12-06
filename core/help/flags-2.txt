@@ -25,8 +25,9 @@ BRIEF KEYS (front-matter; docs/BRIEF-TEMPLATE.md lists the ones in use, this is 
     requested_by: "<who, date: the request, quoted>"  and  asked: investigate|build
                        what was asked for. hw refuses a dispatch without it where the lane
                        requires one and warns elsewhere; `investigate` does not implement.
-    base: <branch>     the branch the worktree is built on; declare it on any task whose
-                       result is measured. A check, never a source.
+    base: <branch>     the branch the worktree is built on when --base is not typed (shown
+                       as "(brief)"); a --base that differs is refused before anything is
+                       built. Declare it on any task whose result is measured.
     agent: claude|pi|antigravity   a check against the resolved vendor, like model:.
     requires: browser|subagents|repo|database  (comma-separated)
                        what the task NEEDS. hw warns, never refuses, when the target may

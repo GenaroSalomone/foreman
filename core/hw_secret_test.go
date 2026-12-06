@@ -7,6 +7,7 @@ package main
 
 import (
 	"bytes"
+	"hwcore/internal/warmexec"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -32,7 +33,7 @@ func hsCopy(t *testing.T, from, to string) {
 	if err != nil {
 		t.Skipf("no %s here: %v", from, err)
 	}
-	if err := os.WriteFile(to, b, 0o755); err != nil {
+	if err := warmexec.WriteFile(to, b, 0o755); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -645,7 +646,7 @@ func TestHwSecretJSON(t *testing.T) {
 
 func TestHwSecretLookPathAndExec(t *testing.T) {
 	dir := t.TempDir()
-	os.WriteFile(filepath.Join(dir, "tool"), []byte("#!/bin/sh\nexit 0\n"), 0o755)
+	warmexec.WriteFile(filepath.Join(dir, "tool"), []byte("#!/bin/sh\nexit 0\n"), 0o755)
 	os.WriteFile(filepath.Join(dir, "plain"), []byte("x"), 0o644)
 	env := []string{"PATH=" + dir}
 	if hsLookPath("tool", env) != dir+"/tool" || hsLookPath("plain", env) != "" || hsLookPath("nothing", env) != "" {
@@ -738,9 +739,9 @@ func alertWorld(t *testing.T, panes string, sendRC string) (*hsT, string) {
 	h := newHsT(t)
 	os.WriteFile(filepath.Join(h.sec, "item"), []byte("MASTER-STUB-PW"), 0o644)
 	rec := filepath.Join(h.home, "sent")
-	os.WriteFile(filepath.Join(h.stubBin, "herdr"), []byte("#!/bin/sh\nprintf '%s' \"$HERDR_PANES\"\n"), 0o755)
-	os.WriteFile(filepath.Join(h.stubBin, "channel-send"), []byte("#!/bin/sh\nprintf '%s\\n' \"$*\" >> \""+rec+"\"; printf 'env %s %s\\n' \"$HERDR_SOCKET_PATH\" \"${BW_SESSION:-none}\" >> \""+rec+".env\"; cat >> \""+rec+"\"; exit "+sendRC+"\n"), 0o755)
-	h.w.env = append(h.w.env, "HERDR_PANES="+panes, "HW_BRAIN_ROOT="+filepath.Join(h.home, "brain"))
+	warmexec.WriteFile(filepath.Join(h.stubBin, "herdr"), []byte("#!/bin/sh\nprintf '%s' \"$HERDR_PANES\"\n"), 0o755)
+	warmexec.WriteFile(filepath.Join(h.stubBin, "channel-send"), []byte("#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$HS_REC\"; printf 'env %s %s\\n' \"$HERDR_SOCKET_PATH\" \"${BW_SESSION:-none}\" >> \"$HS_REC.env\"; cat >> \"$HS_REC\"; exit \"$HS_SEND_RC\"\n"), 0o755)
+	h.w.env = append(h.w.env, "HERDR_PANES="+panes, "HW_BRAIN_ROOT="+filepath.Join(h.home, "brain"), "HS_REC="+rec, "HS_SEND_RC="+sendRC)
 	return h, rec
 }
 
@@ -834,7 +835,7 @@ func TestHwSecretAlertRetriesUntilTheSendLands(t *testing.T) {
 	h.w.env = append(h.w.env, "HERDR_PANES="+panesJSON(h, `{"pane_id":"w7G:p1","label":"brain","cwd":"`+filepath.Join(h.home, "brain", "setup")+`"}`))
 	os.Remove(filepath.Join(h.sec, "item"))
 	h.run("unlock", "--auto") // the send fails (exit 1)
-	os.WriteFile(filepath.Join(h.stubBin, "channel-send"), []byte("#!/bin/sh\ncat >> \""+rec+".ok\"\n"), 0o755)
+	warmexec.WriteFile(filepath.Join(h.stubBin, "channel-send"), []byte("#!/bin/sh\ncat >> \"$HS_REC.ok\"\n"), 0o755)
 	h.run("unlock", "--auto") // same failure, the brainer is reachable now
 	if b, _ := os.ReadFile(rec + ".ok"); !strings.Contains(string(b), "vault: --auto failed") {
 		t.Fatalf("a failed send must be retried by the next run: %q\n%s", b, h.alertLog())

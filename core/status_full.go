@@ -96,6 +96,7 @@ func (a *app) cmdStatusFull() int {
 		}
 		args = args[1:]
 	}
+	defer memoReads()() // one `hw status` reads herdr, hc and git once however many sections ask (ext_memo.go)
 	one := sameStream(a.term.out, a.term.err)
 	// the sections that read nothing the table writes start now
 	release := a.startJob(one, nil, (*app).releaseQuiet)
@@ -142,7 +143,7 @@ func (a *app) cmdStatusFull() int {
 	}
 	// THE RETRO THE REPORT DID NOT RUN: a reminder, checked here because this is the
 	// screen a brainer opens. It clears itself when engram holds setup/retro/<task>.
-	if project == "" || project == retroLane {
+	if project == "" || project == a.retroLane() {
 		a.retroQuiet()
 	}
 	// A NEW VERB NOBODY FINDS IS A VERB NOBODY READS: the command that says what those runs REPORTED

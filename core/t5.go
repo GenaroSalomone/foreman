@@ -191,6 +191,7 @@ func (d *dsp) run(argv []string) {
 	}
 	d.checkModelFloor()
 	d.effortFromBrief()
+	d.baseFromBrief()
 	d.checkBriefMeasuredEvidence()
 	if !d.permissionsResolve(d.permissionsFlag) {
 		d.die(d.permissionsErr)

@@ -13,16 +13,10 @@
 #
 # BRAIN_SOURCE runs it against another bin/brain, for the old/new evidence.
 . "$(dirname "${BASH_SOURCE[0]}")/_common.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/_brain_relaunch_fixture.bash"
 
-BH="$TMP/tree/brain"
-mkdir -p "$BH/bin" "$BH/setup" "$TMP/stub" "$TMP/state"
+brain_relaunch_fixture "$TMP/tree/brain"
 cp "$TMP/bin/claude-personal" "$TMP/stub/claude-personal"
-cp "${BRAIN_SOURCE:-$ROOT/bin/brain}" "$BH/bin/brain"
-cp "$ROOT/bin/engram-label-proxy" "$ROOT/bin/project-spaces.sh" "$ROOT/bin/runenv" "$BH/bin/"
-cp "$ROOT/projects.json" "$BH/"
-chmod +x "$BH/bin/brain"
-printf '# setup brainer\n' > "$BH/setup/CLAUDE.md"
-LANE_DIR="$BH/setup"
 SPACE="$(jq -r '.lanes.setup.space' "$BH/projects.json")"
 # the writer, as a recorder: brain only has to START it
 cat > "$BH/bin/cockpit-state" <<'W'
@@ -44,11 +38,7 @@ case "$1 $2" in
   *) printf '{"result":{}}\n' ;;
 esac
 STUB
-cat > "$TMP/stub/claude" <<'STUB'
-#!/usr/bin/env bash
-[ "${1:-}" = --version ] && { printf '2.1.291 (Claude Code)\n'; exit 0; }
-exit 0
-STUB
+brain_claude_stub
 chmod +x "$TMP/stub/herdr" "$TMP/stub/claude"
 printf '{"result":{"panes":[{"pane_id":"wX:p1","tab_id":"wX:t1","workspace_id":"wX","label":"brain","cwd":"%s","agent":"","agent_status":"unknown"}]}}' \
   "$LANE_DIR" > "$TMP/state/panes.json"

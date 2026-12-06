@@ -88,6 +88,7 @@ type chanSend struct {
 
 	required, deliveryKey, replyHold, reportState string
 	allowTurnEnded, isReport, isRuling, queue     bool
+	wait                                          bool // --wait: no detaching, the caller needs the proof inline
 	holdProven, reportProven                      bool
 	vendor, tgt, endpoint, message                string
 	witnessDetail, pane                           string
@@ -145,6 +146,7 @@ func (c *chanSend) runGuarded(args []string) (rc int) {
 		}
 		c.releaseLock() // # MUTATION-ANCHOR: 66-G02
 		c.exitGuard(rc) // # MUTATION-ANCHOR: 66-G01
+		c.outcomeLine(rc)
 	}()
 	c.body(args)
 	return 0
@@ -308,6 +310,9 @@ parse:
 		case "--queue":
 			c.queue = true
 			args = args[1:]
+		case "--wait":
+			c.wait = true
+			args = args[1:]
 		case "--report-state":
 			if len(args) < 2 {
 				c.die("--report-state needs the absolute task state directory written by hw")
@@ -349,7 +354,7 @@ parse:
 		args = append(args, "-")
 	}
 	if len(args) < 4 {
-		c.die("usage: channel-send [--require admitted|processed] [--id logical-id] [--allow-turn-ended] [--queue] [--report|--ruling] [--report-state absolute-directory] [--reply-hold absolute-file] <claude|herdr|hc> <session-or-pane-or-directory> <endpoint|-> <message|-> (a lone '-' for the message reads it from stdin — the way for text with backticks, $, quotes or newlines that argv would mangle)")
+		c.die("usage: channel-send [--require admitted|processed] [--id logical-id] [--allow-turn-ended] [--queue] [--wait] [--report|--ruling] [--report-state absolute-directory] [--reply-hold absolute-file] <claude|herdr|hc> <session-or-pane-or-directory> <endpoint|-> <message|-> (a lone '-' for the message reads it from stdin — the way for text with backticks, $, quotes or newlines that argv would mangle)")
 	}
 	c.vendor, c.tgt, c.endpoint = args[0], args[1], args[2]
 	// An app terminal named on the herdr route is an hc terminal: stall-watch, setup/heavy's FROZEN alert and hw secret's vault
@@ -395,6 +400,9 @@ parse:
 	defer stop()
 	c.sanitizeProbe()
 	if c.queue && c.queueToExecutor() {
+		return
+	}
+	if c.detachIfBusy() {
 		return
 	}
 	c.route()

@@ -80,28 +80,37 @@ def org_root(brain):
     return os.path.realpath(os.environ.get("HW_ORG_ROOT") or os.path.dirname(brain))
 
 
-def label_from_cwd(cwd, brain):
-    """The lane label for cwd, from projects.json; None when nothing matches."""
+def lane_roots(brain):
+    """[(realpath of a lane root, its label)] in projects.json order; none when the table cannot be read."""
     path = os.environ.get("HW_PROJECTS_JSON") or os.path.join(brain, "projects.json")
     try:
         with open(path) as fh:
             table = json.load(fh)
     except (OSError, ValueError):
-        return None
+        return []
     root = table.get("root")
     work = _expand(table.get("work") or (root + "/work" if isinstance(root, str) else "{brain}/../work"), brain, None)
-    best, best_len = None, -1
-    cwd = os.path.realpath(cwd)
+    out = []
     for lane, conf in (table.get("lanes") or {}).items():
         checkout = _expand(conf.get("checkout"), brain, work)
         roots = [os.path.join(brain, lane), os.path.join(work, lane) if work else None, checkout,
                  _expand(conf.get("worktree_root"), brain, work, checkout, lane)]
         for r in roots:
-            if not r:
-                continue
-            r = os.path.realpath(r)
-            if (cwd == r or cwd.startswith(r + os.sep)) and len(r) > best_len:
-                best, best_len = conf.get("engram") or "brain", len(r)
+            if r:
+                out.append((os.path.realpath(r), conf.get("engram") or "brain"))
+    return out
+
+
+def label_from_cwd(cwd, brain, roots=None):
+    """The lane label for cwd, from projects.json; None when nothing matches. `roots` is lane_roots(brain), for a
+    caller that labels many directories and reads the table once."""
+    if roots is None:
+        roots = lane_roots(brain)
+    best, best_len = None, -1
+    cwd = os.path.realpath(cwd)
+    for r, label in roots:
+        if (cwd == r or cwd.startswith(r + os.sep)) and len(r) > best_len:
+            best, best_len = label, len(r)
     return best
 
 
@@ -208,11 +217,12 @@ def audit(argv):
         print("engram labels  NOT CHECKED — %s: %s" % (db, e))
         return 1
     cache, seen, bad = {}, 0, []
+    roots = lane_roots(BRAIN)
     for oid, proj, directory in rows:
         if not directory:
             continue
         if directory not in cache:
-            cache[directory] = label_from_cwd(directory, BRAIN)
+            cache[directory] = label_from_cwd(directory, BRAIN, roots)
         want = cache[directory]
         if not want:
             continue

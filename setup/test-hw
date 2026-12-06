@@ -184,11 +184,11 @@ fi
 ALL=("$TESTS"/*.sh)
 shopt -u nullglob
 [ "${#FILES[@]}" -gt 0 ] || { printf 'not ok - runner: no subject files in %s\n' "$TESTS" >&2; exit 1; }
-# the two libraries a subject sources are the only unnumbered files: _common.sh, and _guard.sh (the one way out of the test-run guard: 1131, 1368, 1400)
+# the libraries a subject sources are the only unnumbered files: _common.sh, _guard.sh (the one way out of the test-run guard: 1131, 1368, 1400) and _cut_fixture.sh (the release-cut subjects' fixture)
 _stray=0
 for f in "${ALL[@]}"; do
   case "${f##*/}" in
-    _common.sh|_guard.sh|[0-9][0-9]*-*.sh) ;;
+    _common.sh|_guard.sh|_cut_fixture.sh|[0-9][0-9]*-*.sh) ;;
     *) printf 'not ok - runner: %s is in tests/ but the NN[N]-<subject>.sh glob does not match it, so it never runs\n' "${f##*/}" >&2; _stray=1 ;;
   esac
 done
@@ -378,6 +378,55 @@ _exec_touched_form() {
 }
 # AN EXECUTOR'S PRE-COMMIT: a selected gate (GATE_SELECTED, set below) inside an executor that is not the touched form above (its paths file is pre-commit's mktemp).
 _exec_precommit() { [ -n "${HW_TASK:-}" ] && [ "${GATE_SELECTED:-0}" = 1 ] && ! _exec_touched_form; }
+# ── THE EXECUTOR'S OWN VERIFICATION LEAVES THE VERDICT `hw done` READS (done-reverify-at-report) ─────────────────────────────────────────────
+# `hw done` re-ran the pinned line (83 s) after the executor had already run it green on the same tree: nothing observed the executor's run.
+# This is that observation, for the one line setup's briefs pin (setup/CLAUDE.md): it stages `hw-cmd-verified/<sha256 of the pin>.<tree>`
+# (the file core/t4_done_verify.go recordGreen writes and verifyShortcut reads) and the snapshot wrapper settles it, as it does the fast
+# verdict, only if the candidate held and this run exited 0. EXEC_VERDICT_TREE stays empty — nothing is recorded — unless, at the START:
+#   · this is the touched form (HW_TASK, paths file = $HW_ARTIFACTS/changed) of the fast gate,
+#   · the live checkout is clean, and its HEAD tree is the tree named,
+#   · the paths file is byte-equal to a fresh `git diff --name-only $(git merge-base HEAD main)` (a stale file selected other subjects),
+#   · this run's own command line is the single line of this run's `verify` pin, byte for byte.
+# and, at the END, the exit is 0 and HEAD and the clean tree are still the ones named.
+EXEC_VERDICT_TREE=""; EXEC_VERDICT_HEAD=""; EXEC_VERDICT_PIN=""; EXEC_VERDICT_LIVE=""
+_exec_verdict_clean() { # <live> → the HEAD commit, when the checkout has nothing uncommitted
+  local live="$1" head
+  head="$(git -C "$live" rev-parse --verify -q 'HEAD^{commit}' 2>/dev/null)" || return 1
+  [ -z "$(git -C "$live" status --porcelain --untracked-files=normal 2>/dev/null)" ] || return 1
+  printf '%s' "$head"
+}
+_exec_verdict_prepare() {
+  local live="${TEST_HW_LIVE_ROOT:-}" pin line want base
+  [ "$HW_TEST_GATE" = fast ] && _exec_touched_form && [ -n "$live" ] || return 0
+  [ "$HW_TEST_CHANGED" = "$HW_ARTIFACTS/changed" ] || return 0
+  pin="${HW_WORKDIR:-}/.hw/${HW_RUN:-}/verify"; [ -f "$pin" ] || return 0
+  line="$(awk 'NF' "$pin")"
+  case "$line" in *$'\n'*|'') return 0 ;; esac
+  line="${line#"${line%%[![:space:]]*}"}"; line="${line%"${line##*[![:space:]]}"}"
+  want='git diff --name-only "$(git merge-base HEAD main)" > "$HW_ARTIFACTS/changed"; HW_TEST_CHANGED="$HW_ARTIFACTS/changed" HW_TEST_GATE=fast bash setup/test-hw'
+  [ "${HW_TEST_KEEP_GOING:-}" != 1 ] || want="$want --keep-going"
+  [ "$line" = "$want" ] || return 0
+  base="$(git -C "$live" merge-base HEAD main 2>/dev/null)" || return 0
+  cmp -s <(git -C "$live" diff --name-only "$base" 2>/dev/null) "$HW_TEST_CHANGED" || return 0   # the paths file is the fresh diff, byte for byte
+  EXEC_VERDICT_HEAD="$(_exec_verdict_clean "$live")" || { EXEC_VERDICT_HEAD=""; return 0; }
+  EXEC_VERDICT_TREE="$(git -C "$live" rev-parse --verify -q 'HEAD^{tree}' 2>/dev/null)" || { EXEC_VERDICT_TREE=""; return 0; }
+  EXEC_VERDICT_PIN="$line"; EXEC_VERDICT_LIVE="$live"
+}
+_exec_verdict_prepare
+_exec_verdict_stage() { # <the run's exit status>
+  local live="$EXEC_VERDICT_LIVE" common sum dir f tmp
+  [ "$1" -eq 0 ] && [ -n "$EXEC_VERDICT_TREE" ] || return 0
+  [ "$(_exec_verdict_clean "$live")" = "$EXEC_VERDICT_HEAD" ] || return 0   # the checkout moved or was dirtied while it ran
+  common="$(git -C "$live" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 0
+  sum="$(printf '%s' "$EXEC_VERDICT_PIN" | shasum -a 256 2>/dev/null | cut -d' ' -f1)"; [ -n "$sum" ] || return 0
+  dir="$common/hw-cmd-verified"; f="$dir/$sum.$EXEC_VERDICT_TREE"; tmp="$f.tmp.$$"
+  mkdir -p "$dir" 2>/dev/null || return 0
+  { printf 'tree=%s\n' "$EXEC_VERDICT_TREE"; printf 'cmd=%s\n' "$EXEC_VERDICT_PIN"; printf 'verified_at=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"; } > "$tmp" 2>/dev/null \
+    || { rm -f "$tmp"; return 0; }
+  # the snapshot wrapper (which sets TEST_HW_LIVE_ROOT with this handoff) renames it only after its candidate check and an rc 0
+  printf '%s\n%s\n%s\n' "$tmp" "$f" "$EXEC_VERDICT_TREE" > "${TEST_HW_FAST_VERDICT_HANDOFF:-/dev/null}" 2>/dev/null || rm -f "$tmp"
+}
+
 # A SLOW SUBJECT THAT NAMES THE DIFF AND DID NOT RUN IS NAMED AT THE END (suite-15-first-try; Judgment Day found it CRITICAL): the selected form runs only
 # the fast subjects and the pinned references, the touched form cuts the slow ones over its budget, and the closing lines said "the rest are deferred" without
 # saying WHICH, so 1283 and the layouts went unrun by an executor who believed the gate had covered his diff. One line each, copy-pasteable.
@@ -422,6 +471,34 @@ _defer_add() { # <subject file name>
   DEFERRED_N=$((DEFERRED_N + 1))
   DEFERRED_LINES="$DEFERRED_LINES
 DEFERRED, names your diff: ${n%%-*} -> bash setup/tests/$n  $(_run_hint "$n")"
+}
+# THE EXECUTOR'S TOUCHED FORM RUNS WHAT IT NAMES (touched-gate-runs-deferred; 7 of 10 runs of 2026-12-03 got exit 75 and hand-wrote this loop, 22 and 31 min,
+# one died on a subject that read stdin): the subjects <names> within touched_budget_seconds, serially, each through setup/heavy (--short only under 60 s), stdin
+# closed, every one run (--keep-going is this form's only mode); the ones over the budget are named as the brainer's. One verdict line; its exit is 0 or 1.
+_run_named() { # <subject file name>... → the verdict line on stdout; exit 0 when every subject run passed, else 1
+  local cap n sec lane cmd rc t0 passed=0 failed=0 reds="" over="" out_dir="$HW_ARTIFACTS/touched-run"
+  cap="$(python3 -I -c 'import json,sys
+try: print(int(json.load(open(sys.argv[1])).get("touched_budget_seconds", 90)))
+except Exception: print(90)' "$BUDGETS" 2>/dev/null)"
+  mkdir -p "$out_dir"
+  for n in "$@"; do
+    sec="$(_budget_secs "$n")"
+    [ -z "$sec" ] || [ "$sec" -le "$cap" ] || { over="$over $n(${sec}s)"; continue; }  # MUTATION-ANCHOR: 1457-M02
+    # setup/heavy takes the short lane BY ITSELF for a lone `bash <subject>` budgeted within its 120 s cap, and kills it there at 120 s: at load 25 a 70 s subject
+    # (1350) died that way. The brief wants --short only under 60 s, so the rest go through `env`, which that rule does not match: they take a slot.
+    lane=""; cmd="env bash"; [ -z "$sec" ] || [ "$sec" -ge 60 ] || { lane="--short"; cmd=bash; }
+    t0=$SECONDS; rc=0
+    "$HERE/heavy" $lane -- $cmd "$TESTS/$n" < /dev/null > "$out_dir/$n.out" 2>&1 || rc=$?  # MUTATION-ANCHOR: 1457-M01
+    if [ "$rc" -eq 0 ]; then passed=$((passed + 1)); printf 'ok - touched-run: %s (%ss)\n' "$n" "$((SECONDS - t0))" >&2
+    else
+      failed=$((failed + 1)); reds="$reds $n"
+      printf 'not ok - touched-run: %s (rc %s, %ss), its last lines (all of it: %s):\n' "$n" "$rc" "$((SECONDS - t0))" "$out_dir/$n.out" >&2
+      tail -n 15 "$out_dir/$n.out" >&2
+    fi
+  done
+  printf 'touched-run: %s passed, %s failed%s; not run, over the %ss executor budget (the brainer'"'"'s batch gate runs them):%s\n' \
+    "$passed" "$failed" "${reds:+ (${reds# })}" "$cap" "${over:- none}"
+  [ "$failed" -eq 0 ]
 }
 _skipped_collect() { # <gate-select touched output>: the touched-skipped lines, uncapped (DEFERRED is cut at DEFERRED_CAP)
   local k n sec rest
@@ -486,17 +563,18 @@ if [ "$HW_TEST_GATE" = fast ] && [ -n "${HW_TEST_CHANGED:-}" ]; then
   # $HW_ARTIFACTS is how the form is told apart from pre-commit's (a mktemp file, which keeps its whole-gate fallback: a commit has no other gate).
   if [ -n "$_gs_why" ] \
      && _exec_touched_form; then  # MUTATION-ANCHOR: 1294-M01
-    printf 'not ok - runner: the touched form would run the WHOLE fast gate — %s. That gate is the brainer'"'"'s, once per batch on the merge tree (setup/CLAUDE.md), so an executor gets exit 75 here and nothing ran. Run what the change reaches, one at a time: the subjects that name it (`rg -l <path> setup/tests`), each as `bash setup/tests/<n>.sh` (`setup/heavy --short --` when longer than seconds); the Go partitions with `bash setup/go-test-core.sh --affected %s --run`. A slow subject gate-select names runs by hand too:\n' \
+    printf 'not ok - runner: the touched form would run the WHOLE fast gate — %s. That gate is the brainer'"'"'s, once per batch on the merge tree (setup/CLAUDE.md), so an executor does not run it. It runs what the change reaches: the reference subjects below that fit touched_budget_seconds, one at a time (the ones over it are named, not run); the subjects that name the path (`rg -l <path> setup/tests`) are yours, each as `bash setup/tests/<n>.sh` (`setup/heavy --short --` when longer than seconds); the Go partitions with `bash setup/go-test-core.sh --affected %s --run`. A slow subject gate-select names runs by hand too:\n' \
       "$_gs_why" "$HW_TEST_CHANGED" >&2
     # each reference names its budget and the command that runs it (retro-gate-ux)
     while read -r _gs_k _gs_n _gs_r; do
       if [ "$_gs_k" = reference ]; then printf '    reference  bash setup/tests/%s  %s  <- %s\n' "$_gs_n" "$(_run_hint "$_gs_n")" "$_gs_r" >&2; fi
     done <<< "${_gs_out:-}"
-    # THE REFERENCE SUBJECTS COME WITH A LINE TO PASTE (suite-15-first-try): the list above named them and left the loop to the executor.
     _gs_refs="$(printf '%s\n' "${_gs_out:-}" | sed -n 's/^reference \([^ ]*\) .*/\1/p' | paste -sd' ' -)"  # MUTATION-ANCHOR: 1350-M04
-    _gs_lane="--short "; for _gs_n in $_gs_refs; do _fits_short "$(_budget_secs "$_gs_n")" || _gs_lane=""; done  # the short lane only when every one fits its cap
-    [ -z "$_gs_refs" ] || printf '    run them: for t in %s; do setup/heavy %s-- bash setup/tests/$t || break; done\n' "$_gs_refs" "$_gs_lane" >&2
-    exit 75
+    [ -n "$_gs_refs" ] || { printf 'runner: no subject names it, so nothing ran (exit 75): the Go partitions and the subjects you pick by hand are what is left.\n' >&2; exit 75; }
+    # shellcheck disable=SC2086 — the names are file names without spaces
+    _run_named $_gs_refs && _rc=0 || _rc=$?
+    _exec_verdict_stage "$_rc"   # the named-subjects form leaves the executor's verdict too
+    exit "$_rc"
   fi
   if [ -n "$_gs_why" ]; then
     printf 'runner: the WHOLE fast gate — %s\n' "$_gs_why" >&2
@@ -1799,7 +1877,7 @@ if [ -f "$HERE/go-test-core.sh" ] && [ -f "$SOURCE_ROOT/core/go.mod" ]; then
       if _exec_touched_form; then
         # THE TOUCHED FORM RUNS ITS BASH SUBJECTS AND NAMES THE GO IT LEAVES (verdict-cache-replay: 13 of 33 runs of the brief's Verification line got exit 75 and
         # nothing run, then hand-looped the subjects). Exit 75 comes at the END, only when these Go partitions are all that is left and the bash subjects were green.
-        printf 'runner: the touched form does not queue %s: that batch is the brainer'"'"'s, once per merge tree (setup/CLAUDE.md); the bash subjects run, then the exit is 75 for the Go left over. The one focused test the change reaches: setup/heavy --short -- sh -c '"'"'cd core && go test -count=1 -timeout 5m -run <TestName> .'"'"' (from the repo root, in the background, never piped to tail); `bash setup/go-test-core.sh --affected %s` names the partitions the paths reach, and `--affected %s --run` prints the case slices of each.\n' \
+        printf 'runner: the touched form does not queue %s: that batch is the brainer'"'"'s, once per merge tree (setup/CLAUDE.md); the bash subjects run, then the exit is 75 for the Go left over. The one focused test the change reaches: setup/heavy --tag <t> -- sh -c '"'"'cd core && go test -count=1 -timeout 400s -run <TestName> .'"'"' (from the repo root, in the background, never piped to tail); `bash setup/go-test-core.sh --affected %s` names the partitions the paths reach, and `--affected %s --run` prints the case slices of each.\n' \
           "$_gt_over" "$HW_TEST_CHANGED" "$HW_TEST_CHANGED" >&2
         DEFERRED_GO="NOT RUN (batch gate), names your diff: Go partitions $_gt_defer -> bash setup/go-test-core.sh +$_gt_defer  (exit 75: the brainer's batch gate runs them)  est ${_gt_est}s, run it yourself: setup/heavy -- bash setup/go-test-core.sh --affected $HW_TEST_CHANGED --run"
         GO_NOT_RUN=1
@@ -1930,7 +2008,13 @@ if [ -n "${HW_TEST_ONLY:-}" ]; then
     case "$_on" in go-test-core.sh:*) continue ;; esac   # a partition: judged where the table is built, against the table
     case "$_only_kept" in *$'\n'"$_on"$'\n'*) ;; *) printf 'not ok - runner: HW_TEST_ONLY names %s, which is no job of this run\n' "$_on" >&2; exit 1 ;; esac
   done < "$HW_TEST_ONLY"
-  [ "${#_only_p[@]}" -gt 0 ] || { printf 'not ok - runner: HW_TEST_ONLY=%s names no job\n' "$HW_TEST_ONLY" >&2; exit 1; }
+  if [ "${#_only_p[@]}" -eq 0 ]; then
+    # Every name was a retired subject or a partition this gate does not queue (checked above): nothing is left to run, and that is
+    # green, not a refusal (2026-12-04: a plan of eight retired subjects and 21 release-gate partitions stopped the train). A file
+    # with no `go-test-core.sh:` line never gets here: the in-process suite is kept whole then.
+    printf 'runner: INCREMENTAL — nothing to run: every name in HW_TEST_ONLY=%s is a retired subject or a partition this gate does not queue\n' "$HW_TEST_ONLY" >&2
+    exit 0
+  fi
   JOB_PATH=("${_only_p[@]}"); JOB_KIND=("${_only_k[@]}"); JOB_LANE=("${_only_l[@]}"); JOB_HINT=("${_only_h[@]}"); JOB_ARG=("${_only_a[@]}")
   printf 'runner: INCREMENTAL — %s of the full gate'"'"'s jobs, named by HW_TEST_ONLY=%s; this is not the whole suite\n' "${#JOB_PATH[@]}" "$HW_TEST_ONLY" >&2
 fi
@@ -2109,6 +2193,9 @@ _main_checkout() {
   common="$(git -C "${TEST_HW_LIVE_ROOT:-$SOURCE_ROOT}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 1
   case "$common" in */.git) printf '%s' "${common%/.git}" ;; *) return 1 ;; esac
 }
+# _flaky_ledger — the flakes the suite absorbed, kept with the suite's other run state (the verdict cache's parent; named `.v1` so setup/hw-test-prune, which empties that root of anything older than 24 h, keeps it as it keeps verdicts.v1), NEVER in the checkout under test: a row
+# appended to the tracked tree made the cold gate dirty its own checkout and the release cut refuse it (`candidate: checkout differs`, rc.2, 6 attempts).
+_flaky_ledger() { printf '%s' "${HW_TEST_FLAKY_LEDGER:-${XDG_CACHE_HOME:-$HOME/.cache}/hw-test-$(id -u)/flaky-ledger.v1}"; }
 _gate_runs_row() { # <the run's exit status>
   local rc="$1" res=green first="-" i live root file tree wall batch n_red=0 n_flake=0
   _whole_batch_gate || return 0
@@ -2161,7 +2248,7 @@ _subject_deps_refresh() { # <the run's exit status>
     "$log" env SUBJECT_DEPS_VERIFIED="$verified" bash "$clone/setup/measure/subject-deps-refresh" "$clone" "$main" $stale || { rm -rf "$(dirname "$clone")"; return 0; }
   printf 'runner: %s stale subject-deps row(s) — re-measured on their own under setup/heavy, then committed on main; log %s\n' "$(printf '%s\n' "$stale" | grep -c .)" "$log" >&2
 }
-trap '_gate_rc=$?; _gate_runs_row "$_gate_rc"; _subject_deps_refresh "$_gate_rc"; _reap_job_groups; rm -f "$TALLY" "$TALLY.subject"; [ -z "$WITNESS_PID" ] || kill "$WITNESS_PID" 2>/dev/null || true; rm -rf "$JOBDIR"; [ -z "${LABEL_BASE:-}" ] || label_base_drop; _pool_release_all; _gocache_trim_at_exit; _queue_release; _gate_release' EXIT  # MUTATION-ANCHOR: 1004-M07
+trap '_gate_rc=$?; _gate_runs_row "$_gate_rc"; _exec_verdict_stage "$_gate_rc"; _subject_deps_refresh "$_gate_rc"; _reap_job_groups; rm -f "$TALLY" "$TALLY.subject"; [ -z "$WITNESS_PID" ] || kill "$WITNESS_PID" 2>/dev/null || true; rm -rf "$JOBDIR"; [ -z "${LABEL_BASE:-}" ] || label_base_drop; _pool_release_all; _gocache_trim_at_exit; _queue_release; _gate_release' EXIT  # MUTATION-ANCHOR: 1004-M07
 
 # ── THE PANE A FULL RUN IS STARTED FROM IS A WITNESS, NOT A TARGET ──────────
 #
@@ -2463,19 +2550,47 @@ NONEXCL_LEFT=$((JOB_TOTAL - EXCLUSIVE_OWED))
 # and a mutant whose anchor, test, cases and golden did not change is not re-judged (core/mutant_verdict_test.go).
 # A change elsewhere that would let an old mutant survive is unseen until a cold run (HW_TEST_NO_CACHE=1).
 CACHE_ON=0; JOB_CKEY=(); JOB_CHIT=(); CACHE_STORED=""
-if [ -x "$HERE/verdict-cache" ] && [ -z "${_RUNNER_STARTED_NESTED:-}" ] && [ "${HW_TEST_NO_CACHE:-0}" = 0 ] && [ "${HW_VERDICT_CACHE:-}" != off ] \
+# A RED RUN KEEPS ITS GREENS FOR THE SAME TREE (rerun-only-reds; 49 of ~70 h of gate wall in 7 days ended red, and a re-run re-paid every job): a run that
+# ends red keeps each green job's log under (tree, mode, job) (`_keep_greens`), and a run of the same tree and mode replays those and runs only the rest,
+# cold or not. The mode is the gate and whether the run is cold, so the cold full gate replays only from a cold full run: its verdict is still only cold passes.
+RUN_REPLAY=0; RUN_MODE=""; RUN_TREE=""; RUN_REPLAYED=0
+_mark_replayed() { # <idx> — a job whose log is already in $JOBDIR/<idx>.out and that must not run: its status is written HERE (a cache hit, a kept green)
+  printf 'parse_rc=0\nrc=0\ncov_rc=0\nelapsed=0\nwall_ms=0\ncpu_ms=0\nfirst_ms=0\nrerun_rc=0\nretried=0\nfirst_rc=0\nstarted_at=0\nended_at=0\n' > "$JOBDIR/$1.status.part"
+  mv -f "$JOBDIR/$1.status.part" "$JOBDIR/$1.status"
+  JOB_CHIT[$1]=1; JOB_LAUNCHED[$1]=1
+  if [ "${JOB_LANE[$1]}" = exclusive ]; then EXCLUSIVE_OWED=$((EXCLUSIVE_OWED - 1)); else NONEXCL_LEFT=$((NONEXCL_LEFT - 1)); fi
+}
+_keep_greens() { # the run ended red: keep what passed, unless a red belongs to no job (a hit on the witness socket voids every green: the offender is among them)
+  [ "$RUN_REPLAY" = 1 ] && [ "$RUN_REPLAYED" = 0 ] || return 0   # a run that replayed seeds nothing: one hop, no chain
+  if [ -s "${WITNESS_LOG:-}" ] || [ "${WITNESS_RED:-0}" = 1 ]; then
+    printf 'runner: this run is red and a job reached the herdr witness socket: kept no green for a re-run\n' >&2; return 0
+  fi
+  python3 "$HERE/verdict-cache" runstore "$RUN_MODE" "$RUN_TREE" "$JOBDIR/jobs.in" "$JOBDIR" || true
+}
+_clear_greens() { # the run ended green: what an earlier red run of this tree kept is spent
+  [ "$RUN_REPLAY" != 1 ] || python3 "$HERE/verdict-cache" runclear "$RUN_MODE" "$RUN_TREE" "$JOBDIR/jobs.in" || true
+}
+if [ -x "$HERE/verdict-cache" ] && [ -z "${_RUNNER_STARTED_NESTED:-}" ] && [ "${HW_VERDICT_CACHE:-}" != off ] \
    && [ "$JOB_TOTAL" -gt 0 ] && command -v python3 >/dev/null 2>&1; then
+  _i=0
+  : > "$JOBDIR/jobs.in"
+  while [ "$_i" -lt "$JOB_TOTAL" ]; do
+    printf '%s\t%s\t%s\t%s\n' "$_i" "${JOB_KIND[$_i]}" "${JOB_PATH[$_i]}" "${JOB_ARG[$_i]:-}" >> "$JOBDIR/jobs.in"
+    _i=$((_i + 1))
+  done
+  RUN_MODE="$HW_TEST_GATE-$([ "${HW_TEST_NO_CACHE:-0}" = 0 ] && echo warm || echo cold)"
+  # A NARROWED RUN (HW_TEST_ONLY: setup/verdict-incremental) neither keeps nor replays: the cut's replay rule is two FULL runs, and a mode of gate and cold alone cannot tell them apart
+  if [ -z "${HW_TEST_ONLY:-}" ]; then
+    RUN_TREE="$(python3 "$HERE/verdict-cache" tree 2>/dev/null || true)"
+    [ -z "$RUN_TREE" ] || RUN_REPLAY=1
+  fi
+fi
+if [ -n "$RUN_MODE" ] && [ "${HW_TEST_NO_CACHE:-0}" = 0 ]; then
   CACHE_ON=1
   # the Go mutant runners (core/mutant_verdict_test.go) keep their per-anchor verdicts in the same store
   HW_VERDICT_CACHE="$(python3 "$HERE/verdict-cache" dir 2>/dev/null || true)"
   if [ -n "$HW_VERDICT_CACHE" ] && [ "$HW_VERDICT_CACHE" != off ]; then export HW_VERDICT_CACHE; else unset HW_VERDICT_CACHE; fi
-  _i=0
-  : > "$JOBDIR/cache.in"
-  while [ "$_i" -lt "$JOB_TOTAL" ]; do
-    printf '%s\t%s\t%s\t%s\n' "$_i" "${JOB_KIND[$_i]}" "${JOB_PATH[$_i]}" "${JOB_ARG[$_i]:-}" >> "$JOBDIR/cache.in"
-    _i=$((_i + 1))
-  done
-  _c_plan="$(python3 "$HERE/verdict-cache" plan "$JOBDIR/cache.in" "$JOBDIR" 2> "$JOBDIR/cache.err")" || _c_plan=""
+  _c_plan="$(python3 "$HERE/verdict-cache" plan "$JOBDIR/jobs.in" "$JOBDIR" 2> "$JOBDIR/cache.err")" || _c_plan=""
   _c_hit=0; _c_never=0
   while IFS=$'\t' read -r _c_i _c_v _c_k; do
     [ -n "${_c_i:-}" ] || continue
@@ -2484,14 +2599,32 @@ if [ -x "$HERE/verdict-cache" ] && [ -z "${_RUNNER_STARTED_NESTED:-}" ] && [ "${
       miss) JOB_CKEY[$_c_i]="$_c_k" ;;
       hit)
         [ -f "$JOBDIR/$_c_i.out" ] || continue
-        printf 'parse_rc=0\nrc=0\ncov_rc=0\nelapsed=0\nwall_ms=0\ncpu_ms=0\nfirst_ms=0\nrerun_rc=0\nretried=0\nfirst_rc=0\nstarted_at=0\nended_at=0\n' > "$JOBDIR/$_c_i.status.part"
-        mv -f "$JOBDIR/$_c_i.status.part" "$JOBDIR/$_c_i.status"
-        JOB_CHIT[$_c_i]=1; JOB_LAUNCHED[$_c_i]=1; _c_hit=$((_c_hit + 1))
-        if [ "${JOB_LANE[$_c_i]}" = exclusive ]; then EXCLUSIVE_OWED=$((EXCLUSIVE_OWED - 1)); else NONEXCL_LEFT=$((NONEXCL_LEFT - 1)); fi ;;
+        _mark_replayed "$_c_i"; _c_hit=$((_c_hit + 1)) ;;
     esac
   done <<< "$_c_plan"
   printf 'runner: verdict cache — %s of %s jobs replayed from a green with the same inputs, %s never cached, %s run (HW_TEST_NO_CACHE=1 runs cold)\n' \
     "$_c_hit" "$JOB_TOTAL" "$_c_never" "$((JOB_TOTAL - _c_hit - _c_never))" >&2
+fi
+
+# THE GREENS OF A RED RUN OF THIS SAME TREE AND MODE are replayed next, whatever the cache said (a cold run too): `replayed <n> ...; running <k>`.
+# Less than 24 h old by the epoch they were earned at (verdict-cache runplan). HW_TEST_REPLAYED=<file> (setup/verify-for-push) gets `n=`, the oldest `at=` epoch and
+# `from_tree=`, the HW_TEST_TREE the SOURCE run was started with (`-` when it had none, `mixed` when the greens came from runs of different trees), so the verdict can say
+# how much of it was replayed and from what (the cut reads it). A run that replayed keeps nothing (`_keep_greens`): one hop.
+if [ "$RUN_REPLAY" = 1 ]; then
+  _rr_n=0; _rr_at=""; _rr_old=""; _rr_src=""
+  while IFS=$'\t' read -r _rr_i _rr_t _rr_e _rr_g; do
+    [ -n "${_rr_i:-}" ] && [ -z "${JOB_CHIT[$_rr_i]:-}" ] && [ -f "$JOBDIR/rr/$_rr_i.out" ] || continue
+    mv -f "$JOBDIR/rr/$_rr_i.out" "$JOBDIR/$_rr_i.out"
+    _mark_replayed "$_rr_i"; _rr_n=$((_rr_n + 1))
+    if [ -z "$_rr_old" ] || [ "$_rr_e" -lt "$_rr_old" ]; then _rr_old="$_rr_e"; _rr_at="$_rr_t"; fi
+    [ -z "$_rr_src" ] || [ "$_rr_src" = "$_rr_g" ] || _rr_g=mixed   # greens of runs of different trees: the cut refuses a source it cannot name
+    _rr_src="$_rr_g"
+  done < <(python3 "$HERE/verdict-cache" runplan "$RUN_MODE" "$RUN_TREE" "$JOBDIR/jobs.in" "$JOBDIR/rr" 2>/dev/null)
+  if [ "$_rr_n" -gt 0 ]; then
+    RUN_REPLAYED="$_rr_n"
+    printf 'runner: replayed %s green jobs from the red run of %s; running %s\n' "$_rr_n" "$_rr_at" "$((NONEXCL_LEFT + EXCLUSIVE_OWED))" >&2
+    [ -z "${HW_TEST_REPLAYED:-}" ] || printf 'n=%s\nat=%s\nfrom_tree=%s\n' "$_rr_n" "$_rr_old" "$_rr_src" > "$HW_TEST_REPLAYED"
+  fi
 fi
 
 # THE SUBJECTS THAT NEED THE MACHINE ALONE RUN LAST, ALWAYS (goal of 2026-10-16:
@@ -2748,7 +2881,7 @@ _job_red() {
   JOB_RED[${_i:-0}]=1
   JOB_REDLINE[${_i:-0}]="$2"   # the final labelled list reads it for EVERY red, not only the deferred ones
   if [ "$KEEP_GOING" != 1 ] && [ "$_defer" != 1 ]; then
-    _stop_everything; _report_unretried
+    _stop_everything; _keep_greens; _report_unretried
     [ -z "$RED_LINES" ] || printf '\nnot ok - suite: red job(s) found earlier, not retried because the run stopped on another red:%s\n' "$RED_LINES" >&2
     _tm_run; abort_marker; exit "$1"
   fi
@@ -2932,6 +3065,7 @@ while [ "$_i" -lt "$JOB_TOTAL" ]; do
     python3 "$HERE/verdict-cache" put "${JOB_CKEY[$_i]}" 0 "$JOBDIR/$_i.out" "${JOB_KIND[$_i]}:$(_job_name "$_i")" 2>/dev/null \
       && CACHE_STORED="$CACHE_STORED ${JOB_CKEY[$_i]}" || true
   fi
+  [ "$RUN_REPLAY" != 1 ] || mv -f "$JOBDIR/$_i.out" "$JOBDIR/$_i.green" 2>/dev/null || true   # a green: kept if the run ends red (_keep_greens)
   rm -f "$JOBDIR/$_i.out" "$JOBDIR/$_i.err" "$JOBDIR/$_i.cov" "$JOBDIR/$_i.parse"
   _i=$((_i + 1))
   NEXT_EMIT="$_i"
@@ -3051,7 +3185,7 @@ _retry_job() { # <idx> → the job's own command run again into $JOBDIR/<idx>.rt
   fi
 }
 if [ "$DEFER_N" -gt 0 ] && [ "$RED_COUNT" -eq "$DEFER_N" ] && [ "$DEFER_N" -le "$RETRY_MAX" ]; then
-  _ledger="${HW_TEST_FLAKY_LEDGER:-${TEST_HW_LIVE_ROOT:-$SOURCE_ROOT}/setup/suite-data/flaky-ledger.tsv}"
+  _ledger="$(_flaky_ledger)"; mkdir -p "$(dirname "$_ledger")" 2>/dev/null || true
   _still=""
   for _d in $DEFER_RED; do
     f="${JOB_PATH[$_d]}"; _i="$_d"; _jn="$(_job_name "$_d")"
@@ -3226,8 +3360,8 @@ label_base_drop() { # the base worktree is a temporary: take it out of the live 
   }
   LABEL_BASE=""
 }
-_flake_listed() { # <subject file name> — is it a row of setup/suite-data/flaky-ledger.tsv (date commit subject first_failing_line; the subject by file name or by number)
-  local b="$1" f="$SOURCE_ROOT/setup/suite-data/flaky-ledger.tsv"
+_flake_listed() { # <subject file name> — is it a row of the flaky ledger (date commit subject first_failing_line; the subject by file name or by number)
+  local b="$1" f; f="$(_flaky_ledger)"
   [ -f "$f" ] || return 1
   awk -F'\t' -v b="$b" -v n="${b%%-*}" 'NR > 1 && $0 !~ /^#/ && ($3 == b || $3 == n) { found = 1 } END { exit found ? 0 : 1 }' "$f"
 }
@@ -3276,7 +3410,7 @@ red_label_pass() {
         lab="STALE-AT-BASE"
         # RED ON THE BASE TOO AND RECORDED AS A FLAKE: not this batch's defect (suite-15-first-try). Only the ledger can say it; a red that is
         # merely red at the base stays STALE-AT-BASE, and a red the ledger lists that passes at the base is REAL.
-        _flake_listed "$(basename "$rel")" && lab="known flake (in setup/suite-data/flaky-ledger.tsv and red at the merge base too: not this batch's)"  # MUTATION-ANCHOR: 1350-M05
+        _flake_listed "$(basename "$rel")" && lab="known flake (in the flaky ledger and red at the merge base too: not this batch's)"  # MUTATION-ANCHOR: 1350-M05
       else
         lab="REAL"
       fi
@@ -3294,6 +3428,7 @@ labels_for() { # <idx> → its label, or UNLABELLED when the pass could not tell
 }
 
 if [ "$RED_COUNT" -gt 0 ]; then
+  _keep_greens
   [ "${HW_TEST_NO_LABEL:-0}" = 1 ] || red_label_pass
   printf '\nnot ok - suite: %s red job(s) in this --keep-going run, in print order:%s\n' "$RED_COUNT" "$RED_LINES" >&2
   # THE LABEL IS PART OF THE FINAL LIST, on both streams: a reader greps `not ok` and gets the verdict with it.
@@ -3307,7 +3442,7 @@ if [ "$RED_COUNT" -gt 0 ]; then
   printf '\nKEEP-GOING RUN FAILED — %s red job(s):%s\n' "$RED_COUNT" "$RED_LINES"
   _kf_n=0; for _lb_i in "${!JOB_PATH[@]}"; do [ -z "${JOB_RED[$_lb_i]:-}" ] || case "$(labels_for "$_lb_i")" in "known flake"*) _kf_n=$((_kf_n + 1)) ;; esac; done
   GATE_KNOWN_FLAKE_N="$_kf_n"
-  [ "$_kf_n" -eq 0 ] || printf 'known flake: %s of the %s red job(s) are recorded in setup/suite-data/flaky-ledger.tsv and red at the merge base too — not this batch'"'"'s defect, and counted as `known-flake` in gate-runs.tsv; the gate itself stays red\n' "$_kf_n" "$RED_COUNT"
+  [ "$_kf_n" -eq 0 ] || printf 'known flake: %s of the %s red job(s) are recorded in the flaky ledger and red at the merge base too — not this batch'"'"'s defect, and counted as `known-flake` in gate-runs.tsv; the gate itself stays red\n' "$_kf_n" "$RED_COUNT"
   _defer_print
   [ -z "$LABEL_FILE" ] || rm -f "$LABEL_FILE"
   abort_marker; exit "$RED_RC"
@@ -3322,6 +3457,7 @@ if [ "$((TRACKED_OK + UNTRACKED_OK + UNKNOWN_OK))" -ne "$TOTAL_OK" ]; then  # MU
     "$TRACKED_OK" "$UNTRACKED_OK" "$UNKNOWN_OK" "$TOTAL_OK" >&2
   abort_marker; exit 1
 fi
+_clear_greens   # no red, and the numbers add up: what an earlier red run of this tree kept is spent (a third run must not replay from the first)
 
 # THE QUALIFICATION TRAVELS ON THE SAME STREAM AS THE CLAIM. THAT IS THE RULE.
 #

@@ -5,6 +5,7 @@ package main
 // say exactly what those bw's said; no real vault, no Keychain, every value a fixture.
 
 import (
+	"hwcore/internal/warmexec"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,7 +21,7 @@ const (
 func (h *hsT) wrapBw(body string) {
 	real := filepath.Join(h.stubBin, "bw")
 	os.Rename(real, real+"-real")
-	os.WriteFile(real, []byte("#!/bin/bash\n"+body+"\nexec "+real+"-real \"$@\"\n"), 0o755)
+	warmexec.WriteFile(real, []byte("#!/bin/bash\n"+body+"\nexec \"$0\"-real \"$@\"\n"), 0o755)
 }
 
 func (h *hsT) autoStatus() string {

@@ -26,7 +26,7 @@ import (
 	"time"
 )
 
-const trainUsage = "usage: hw train add <lane> <task> | status <lane> | push <lane>"
+const trainUsage = "usage: hw train add <lane> <task> | status <lane> | push <lane> [--cold]"
 
 // trainBudgetsPath is the one file whose conflict the train resolves.
 const trainBudgetsPath = "setup/suite-data/test-budgets.json"
@@ -36,6 +36,7 @@ type trainRun struct {
 	co, base, proj string // HW_TRAIN_CHECKOUT, HW_TRAIN_BASE, the canonical project
 	taskBranch     string // HW_TRAIN_TASK_BRANCH
 	taskWT         string // HW_TRAIN_TASK_WT
+	cold           bool   // push --cold: the suite is the cold full gate the release cut accepts
 	t, tref        string // train-<lane>, refs/heads/train-<lane>
 	state          string // <git common dir>/hw-train
 	lockDir, pushL string
@@ -55,11 +56,14 @@ func (a *app) cmdTrain() int {
 	default:
 		a.die(trainUsage)
 	}
+	suffix := ""
+	switch verb {
+	case "add":
+		suffix = " <task>"
+	case "push":
+		suffix = " [--cold]"
+	}
 	if len(args) < 2 {
-		suffix := ""
-		if verb == "add" {
-			suffix = " <task>"
-		}
 		a.die("usage: hw train " + verb + " <lane>" + suffix)
 	}
 	proj := a.c.t.canonProject(args[1])
@@ -78,8 +82,10 @@ func (a *app) cmdTrain() int {
 		(&dsp{app: a}).checkTask(args[2])
 		r.taskBranch = a.c.lanePath(proj, "branch", args[2])
 		r.taskWT = a.c.lanePath(proj, "worktree", args[2])
+	} else if verb == "push" && len(args) == 3 && args[2] == "--cold" {
+		r.cold = true
 	} else if len(args) != 2 {
-		a.die("usage: hw train " + verb + " <lane>")
+		a.die("usage: hw train " + verb + " <lane>" + suffix)
 	}
 	r.base = a.c.t.get(proj, "base_ref_prefix") + a.c.t.get(proj, "base")
 	return r.main(verb, args[2:])
@@ -685,30 +691,43 @@ func (r *trainRun) cmdPush() {
 	// The suite runs in the train's own detached worktree under the shared git dir: the verdict cache
 	// setup/verify-for-push writes is then the checkout's, and `hw worktrees` lists it as internal, not as a stray.
 	w := r.state + "/" + r.proj
-	if _, err := os.Stat(w + "/.git"); err == nil {
-		res := extRun(extCall{Name: "git", Args: []string{"-C", w, "checkout", "-q", "--detach", "-f", c}, KeepErr: true})
-		r.writeErr(res)
-		if res.RC != 0 {
-			panic(exitNow{res.RC})
-		}
-	} else {
-		r.gx("worktree", "prune")
-		r.gx("worktree", "add", "-q", "--detach", w, c)
-	}
-	if st, err := os.Stat(w + "/setup/verify-for-push"); err != nil || !st.Mode().IsRegular() {
-		r.refuse("%s has no setup/verify-for-push, so there is no full suite to run — nothing moved", r.t)
-	}
 	tool := w + "/setup/merge-task"
-	if !isExecutable(tool) {
-		r.refuse("%s has no executable setup/merge-task, which the advance of the checkout runs — nothing moved", r.t)
-	}
-	r.say("full suite on %s at %s in %s", r.t, r.short(c), w)
-	if r.runSuite(w) != 0 {
-		r.refuse("VERIFY FAILED on %s — %s did not move", r.short(c), r.base)
-	}
-	h, _ := r.tip("refs/heads/" + r.base)
-	if !r.has(h, c) {
-		r.refuse("MAIN MOVED: %s is at %s, not in the verified %s — run hw train push %s again", r.base, r.short(h), r.short(c), r.proj)
+	var h string
+	// A brief committed at dispatch moves main during a 45-minute suite almost every time: the train takes the moved main in
+	// and verifies once more (the second run is incremental); a second move ends as before, and nothing lands unverified.
+	for retake := false; ; retake = true {
+		if _, err := os.Stat(w + "/.git"); err == nil {
+			res := extRun(extCall{Name: "git", Args: []string{"-C", w, "checkout", "-q", "--detach", "-f", c}, KeepErr: true})
+			r.writeErr(res)
+			if res.RC != 0 {
+				panic(exitNow{res.RC})
+			}
+		} else {
+			r.gx("worktree", "prune")
+			r.gx("worktree", "add", "-q", "--detach", w, c)
+		}
+		if st, err := os.Stat(w + "/setup/verify-for-push"); err != nil || !st.Mode().IsRegular() {
+			r.refuse("%s has no setup/verify-for-push, so there is no full suite to run — nothing moved", r.t)
+		}
+		if !isExecutable(tool) {
+			r.refuse("%s has no executable setup/merge-task, which the advance of the checkout runs — nothing moved", r.t)
+		}
+		r.say("full suite on %s at %s in %s", r.t, r.short(c), w)
+		if r.runSuite(w) != 0 {
+			r.refuse("VERIFY FAILED on %s — %s did not move", r.short(c), r.base)
+		}
+		h, _ = r.tip("refs/heads/" + r.base)
+		if r.has(h, c) {
+			break
+		}
+		if retake {
+			r.refuse("MAIN MOVED: %s is at %s, not in the verified %s — run hw train push %s%s again", r.base, r.short(h), r.short(c), r.proj, r.coldFlag())
+		}
+		r.say("MAIN MOVED during the suite (%s is at %s): taking it in and verifying once more", r.base, r.short(h))
+		r.lock()
+		r.syncBase()
+		r.unlock()
+		c, _ = r.tip(r.tref)
 	}
 	merged := r.trainTasks() // read before the advance: once main holds the train, base..train is empty
 	r.advance(h, c, tool)
@@ -783,11 +802,28 @@ func (r *trainRun) closeOpen(d *doneRun, task string) {
 	}
 }
 
-// runSuite is `(cd "$W" && bash setup/verify-for-push)`: streamed, the suite takes minutes.
+func (r *trainRun) coldFlag() string {
+	if r.cold {
+		return " --cold"
+	}
+	return ""
+}
+
+// runSuite is `(cd "$W" && setup/heavy --tag <lane>-train -- bash setup/verify-for-push)`, or with --cold `HW_TEST_NO_CACHE=1 ... verify-for-push --full`, the
+// one verdict setup/release/cut accepts: the train's tree becomes main's tip, so the cut finds it and pays no second suite. Streamed, the suite takes
+// minutes. It holds a heavy slot like every other suite (queueing, WAITING lines in the train log, the cold-gate wait, which detects the cold gate by
+// what it runs); a train already inside a slot (HW_HEAVY_RUNNING) does not queue behind itself, as setup/merge-task does.
 func (r *trainRun) runSuite(w string) int {
-	cmd := exec.Command("bash", "setup/verify-for-push")
+	args, env := []string{"bash", "setup/verify-for-push"}, []string{"HW_TRAIN_CHECKOUT=" + r.co, "HW_TRAIN_BASE=" + r.base}
+	if r.cold {
+		args, env = append(args, "--full"), append(env, "HW_TEST_NO_CACHE=1")
+	}
+	if heavy := w + "/setup/heavy"; os.Getenv("HW_HEAVY_RUNNING") != "1" && isExecutable(heavy) {
+		args = append([]string{heavy, "--tag", r.proj + "-train", "--"}, args...)
+	}
+	cmd := exec.Command(args[0], args[1:]...)
 	cmd.Dir = w
-	cmd.Env = append(os.Environ(), "HW_TRAIN_CHECKOUT="+r.co, "HW_TRAIN_BASE="+r.base)
+	cmd.Env = append(os.Environ(), env...)
 	cmd.Stdout, cmd.Stderr, cmd.Stdin = r.out, r.err, r.stdin
 	return exitStatus(cmd.Run())
 }

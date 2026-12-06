@@ -8,6 +8,7 @@ package main
 // terminal with other labels is somebody else's and is not touched.
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -44,6 +45,73 @@ func hcOwned(proj, task string) (addrs []string, ok bool) {
 	return addrs, true
 }
 
+// hcLabelled is one live terminal of the app's core and the labels it carries.
+type hcLabelled struct {
+	Addr   string
+	Labels map[string]string
+}
+
+// hcLiveLabelled is every live terminal with its labels, for a verb that switched the read memo on (`hw status`, reap's plan):
+// `hc ls` then `hc get` of each terminal (side by side), made ONCE per call and held by the memo like any read, so a write drops it.
+// `hc ls --label k=v…` carries every label it is given, so asking it for each of 285 tasks is the same answer as matching these
+// in Go. answered is false when the memo is off, or when any of the reads failed: the caller then asks `hc ls --label` itself.
+func hcLiveLabelled() (live []hcLabelled, answered bool) {
+	r, shared := memoRun("hc", []string{"ls", "--json"}, func() string { return "hc:live-labelled" }, func() extResult {
+		raw, ok := hcOut(hcReadTimeout, "ls", "--json")
+		list, listed := hcLsTerminals(raw)
+		if !ok || !listed {
+			return extResult{RC: 1}
+		}
+		got := make([]*hcLabelled, len(list))
+		forEachWide(warmWidth, len(list), func(i int) {
+			m, isMap := list[i].(jmap)
+			if !isMap || hcStr(m, "address") == "" {
+				return
+			}
+			one, ok := hcOut(hcReadTimeout, "get", hcStr(m, "address"), "--json")
+			g, isGet := bjParseMap(one, ok)
+			if !isGet {
+				return
+			}
+			t := &hcLabelled{Addr: hcStr(m, "address"), Labels: map[string]string{}}
+			labels, _ := g["labels"].(jmap)
+			for k, v := range labels {
+				t.Labels[k] = pyStr(v)
+			}
+			got[i] = t
+		})
+		var out []hcLabelled
+		for i, t := range got {
+			if t == nil {
+				if m, isMap := list[i].(jmap); isMap && hcStr(m, "address") == "" {
+					continue // a listing entry with no address names nothing
+				}
+				return extResult{RC: 1} // a terminal that was listed and could not be read: not answered, never "no labels"
+			}
+			out = append(out, *t)
+		}
+		b, _ := json.Marshal(out)
+		return extResult{Out: string(b)}
+	})
+	if !shared || r.RC != 0 {
+		return nil, false
+	}
+	if json.Unmarshal([]byte(r.Out), &live) != nil {
+		return nil, false
+	}
+	return live, true
+}
+
+// hcOwnedFrom is hcOwned over a listing already read: the terminals carrying this project+task.
+func hcOwnedFrom(live []hcLabelled, proj, task string) (addrs []string) {
+	for _, t := range live {
+		if t.Labels["hw_project"] == proj && t.Labels["hw_task"] == task {
+			addrs = append(addrs, t.Addr)
+		}
+	}
+	return addrs
+}
+
 // closeHC ends the run's hc terminals: kill, then remove. It answers like closeObject: a terminal `hc ls`
 // no longer lists is closed, one it still lists after kill is a failure.
 func (d *doneRun) closeHC(proj, task string) bool {
@@ -78,6 +146,8 @@ func hcLiveLine(addr string) string { return addr + " (hc, live)" }
 // recorded and `hc ls` could not say.
 func hcOwnedIn(dir string) (addrs []string, observed bool, why string) {
 	recs, _ := filepath.Glob(dir + "/.hw/*/hc")
+	var live []hcLabelled
+	asked, answered := false, false // the listing is read at the first hc run recorded here, never for a dir with none
 	seen := map[string]bool{}
 	for _, r := range recs {
 		proj, task, _, ok := hcRunRecord(filepath.Dir(r))
@@ -85,7 +155,17 @@ func hcOwnedIn(dir string) (addrs []string, observed bool, why string) {
 			continue
 		}
 		seen[proj+"/"+task] = true
-		got, ok := hcOwned(proj, task)
+		if !asked {
+			live, answered = hcLiveLabelled() // under a verb of pure reading: one listing for every task, matched here (else hcOwned asks)
+			asked = true
+		}
+		var got []string
+		ok = true
+		if answered {
+			got = hcOwnedFrom(live, proj, task)
+		} else {
+			got, ok = hcOwned(proj, task)
+		}
 		if !ok {
 			return nil, false, "hc ls could not answer for " + proj + ":" + task
 		}
@@ -125,13 +205,20 @@ func hcCwdOccupants(dir string, win bool) (addrs, unplaced []string, answered bo
 
 // addHCPanes makes an hc run's live terminals the live panes of its task, as herdr's pane list does for a TUI run.
 // An `hc ls` that cannot answer adds nothing: status then shows what herdr says, as before.
+// One `hc ls --label` per task, 285 of them in a busy world: asked side by side (their answers are independent), applied in task order.
 func (d *statusData) addHCPanes() {
-	for _, key := range d.taskOrder {
+	owned := make([][]string, len(d.taskOrder))
+	answered := make([]bool, len(d.taskOrder))
+	forEachWide(warmWidth, len(d.taskOrder), func(i int) {
+		owned[i], answered[i], _ = hcOwnedIn(d.tasks[d.taskOrder[i]].workdir)
+	})
+	for i, key := range d.taskOrder {
+		if !answered[i] {
+			continue
+		}
 		t := d.tasks[key]
-		if addrs, ok, _ := hcOwnedIn(t.workdir); ok {
-			for _, addr := range addrs {
-				d.panesByTask[key] = append(d.panesByTask[key], jmap{"pane_id": addr, "label": t.task, "cwd": t.workdir})
-			}
+		for _, addr := range owned[i] {
+			d.panesByTask[key] = append(d.panesByTask[key], jmap{"pane_id": addr, "label": t.task, "cwd": t.workdir})
 		}
 	}
 }

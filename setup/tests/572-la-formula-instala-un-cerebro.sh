@@ -22,6 +22,7 @@
 #
 # Run alone:  bash setup/tests/572-la-formula-instala-un-cerebro.sh
 . "$(dirname "${BASH_SOURCE[0]}")/_common.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/_install_prereqs.bash"
 unset HW_BRAIN_ROOT HW_PROJECTS_JSON CLAUDE_CONFIG_DIR
 SUBJECT="${SUBJECT_ROOT:-$ROOT}"
 export ENGRAM_PORT=9 ENGRAM_DATA_DIR="$TMP/engram"   # never 7437
@@ -41,22 +42,9 @@ keg_sum() { (cd "$KEG" && find . -type f -exec cksum {} + | sort); }
 keg_before="$(keg_sum)"
 
 # ── a HOME with the prerequisites met (480's stubs) ─────────────────────────
-STUBS="$TMP/prereq-bin"; mkdir -p "$STUBS"
-cat > "$STUBS/herdr" <<'STUB'
-#!/usr/bin/env bash
-[ "$1 $2" = "integration status" ] && { echo "claude: current (x)"; exit 0; }
-exit 0
-STUB
-cat > "$STUBS/claude" <<'STUB'
-#!/usr/bin/env bash
-[ "$1 $2" = "auth status" ] && echo '{"loggedIn":true}'
-exit 0
-STUB
-chmod +x "$STUBS/herdr" "$STUBS/claude"
+install_prereq_stubs
 export PATH="$KEG/bin:$STUBS:$PATH"
-printf '{"hasCompletedOnboarding":true}' > "$HOME/.claude.json"
-mkdir -p "$HOME/.claude"; printf '{"skipDangerousModePermissionPrompt":true}' > "$HOME/.claude/settings.json"
-git config --global user.email t@t; git config --global user.name t
+install_prereq_home
 REPO="$HOME/code/myapp"; mkdir -p "$REPO"
 ( cd "$REPO" && git init -q -b main && echo hi > README.md && git add . && git commit -q -m base )
 

@@ -1,4 +1,4 @@
-usage: channel-send [--require admitted|processed] [--id logical-id] [--allow-turn-ended] [--queue] [--report|--ruling] [--report-state absolute-directory] [--reply-hold absolute-file] <claude|herdr|hc> <session-or-pane-or-directory> <endpoint|-> <message|->
+usage: channel-send [--require admitted|processed] [--id logical-id] [--allow-turn-ended] [--queue] [--wait] [--report|--ruling] [--report-state absolute-directory] [--reply-hold absolute-file] <claude|herdr|hc> <session-or-pane-or-directory> <endpoint|-> <message|->
 
 Deliver one message with the requested receiver-owned receipt, or use Herdr's gate.
 
@@ -8,7 +8,16 @@ done-invoker if it reports first: the boundary the gate waits for, never mid-tur
 "delivered"; the line says where it sits (pending-ruling.<n>, ruling-delivered.<n> once it landed). Any other target (idle,
 not an hw executor) is sent as usual. For a message that changes the task use `hw ruling` / `hw next`.
 
-EXIT CODES, because callers branch on them:
+A PLAIN MESSAGE TO A RECEIVER THAT IS WORKING DOES NOT BLOCK YOU, to any receiver (a brainer, an executor, a pi pane): a
+detached copy of this command waits for the receiver's idle (up to 540 s) and delivers then, with the proof an inline send
+gives, and this call returns at once with exit 0 saying QUEUED. Exit 0 there is "handed over", not "delivered": the line
+names the outcome file (hw-send-<epoch>-<pid>.out under HW_LOCK_DIR, TMPDIR or /tmp), whose last line is
+`OUTCOME exit=<n>` with the table below (0 delivered, 1 NOT DELIVERED — it never idled in 540 s, 4, 5). An idle receiver is
+sent to inline, as before. --wait keeps the old behaviour for the caller that needs the proof in its own exit code (hw next,
+the brief delivery and a resumed ruling pass it); --report, --ruling, --reply-hold, --id, --allow-turn-ended and
+--require processed never detach.
+
+EXIT CODES, because callers branch on them (inline, or in the outcome file for a detached send):
   0  delivered (and processed, if --require processed)
   1  NOT delivered — nothing landed, nothing was lost, retry is free
   4  delivered and provably in the receiver's session; its TURN failed.
