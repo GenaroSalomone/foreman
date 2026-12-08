@@ -17,8 +17,19 @@
 # (`hw-go-cache.v2`) so that the old, enormous one is never cloned; `gocache_trim` removes it the first time the
 # machine is quiet.
 
+# tmp_is_dirhelper_cleaned <dir> — on macOS, <dir> is the user's /private/var/folders/*/T or under it: com.apple.bsd.dirhelper deletes
+# what is older than 3 days there at 03:35 daily (tests/961, 1474). THE ONE SHELL COPY of the rule: gocache_default and test-hw use it.
+# Twins that cannot: tests/_common.sh (961 runs its block alone; 145 copies only that file) and test-hw-snapshot.py (Python).
+tmp_is_dirhelper_cleaned() {
+  [ "$(uname -s)" = Darwin ] || return 1
+  case "$(cd -P "$1" 2>/dev/null && pwd)" in
+    /private/var/folders/*/T|/private/var/folders/*/T/*) return 0 ;;
+  esac
+  return 1
+}
+
 # gocache_default — the shared cache directory when the caller did not set GOCACHE. Subjects run with TMPDIR already
-# moved off /var/folders (tests/_common.sh), test-hw does not: the rule is repeated here, so the two agree.
+# moved off /var/folders (tests/_common.sh), test-hw does not: the same rule (tmp_is_dirhelper_cleaned) is applied here, so the two agree.
 gocache_default() {
   local root="${TMPDIR:-/tmp}" safe art
   # hw's per-run TMPDIR is <cache>/hw-run-tmp/<run> (core/run_tmp.go; older runs: $HW_ARTIFACTS/tmp): per run, so a cache there is
@@ -36,12 +47,9 @@ gocache_default() {
         if mkdir -p "$safe" 2>/dev/null && chmod 700 "$safe" 2>/dev/null && [ -w "$safe" ]; then printf '%s/hw-go-cache.v2' "$safe"; return 0; fi ;;
     esac
   fi
-  if [ "$(uname -s)" = Darwin ]; then
-    case "$(cd -P "$root" 2>/dev/null && pwd)" in
-      /private/var/folders/*/T|/private/var/folders/*/T/*)
-        safe="${HW_TEST_TMPROOT:-${XDG_CACHE_HOME:-$HOME/.cache}/hw-test-$(id -u)}"
-        if mkdir -p "$safe" 2>/dev/null && chmod 700 "$safe" 2>/dev/null && [ -w "$safe" ]; then root="$safe"; fi ;;
-    esac
+  if tmp_is_dirhelper_cleaned "$root"; then
+    safe="${HW_TEST_TMPROOT:-${XDG_CACHE_HOME:-$HOME/.cache}/hw-test-$(id -u)}"
+    if mkdir -p "$safe" 2>/dev/null && chmod 700 "$safe" 2>/dev/null && [ -w "$safe" ]; then root="$safe"; fi
   fi
   printf '%s/hw-go-cache.v2' "$root"
 }

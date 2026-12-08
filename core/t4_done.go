@@ -321,6 +321,7 @@ func (d *doneRun) run(proj, task string) int {
 	}
 	// the pane is closed: every browser the run started goes with it, even one a lane script put in its own profile and namespace
 	a.reapBrowsersOfDir(wt)
+	a.dockerHoldTask(wt) // its containers stop (a worktree kept for a fix round keeps its database, not its memory); removal stays with the worktree
 	a.reapChannel(proj, task) // what a person gave this task through the channel dies with it
 
 	if d.x.get(proj, "repoless") == "1" {

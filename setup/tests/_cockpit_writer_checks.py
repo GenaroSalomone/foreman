@@ -241,6 +241,21 @@ def done_tokens_outlive_the_task():
     assert st["report"]["state"] == "undelivered" and st["attention"] == "report", "a stranded report must show: %s" % st["report"]
 
 
+def report_unconfirmed():
+    """channel-send exit 5 leaves the done marker `state=uncertain` while the done token still says undelivered: the report MAY be with the
+    brainer, so the card says unconfirmed, never undelivered. Once the outbox flush settles it the marker is rewritten (empty) and the
+    token flips: the report is delivered, one state only."""
+    w = cw.World(tmpdir())
+    now = time.time()
+    tok = lambda st: {"done_status": "done", "done_state": st, "done_at": cw.iso(now - 60), "sum": "approve, 0 blockers", "artifacts": "0"}
+    w.executor(task="unc", status="idle", tokens=tok("undelivered"), done="state=uncertain\nenvelope=e:done\nroute=hc\nat=x\n")
+    w.executor(task="settled", status="idle", tokens=tok("delivered"), done=True)
+    w.publish()
+    s = state(w)
+    assert row(s, "unc")["report"]["state"] == "unconfirmed", "an uncertain report must say unconfirmed: %s" % row(s, "unc")["report"]
+    assert row(s, "settled")["report"]["state"] == "delivered", "a settled report must say delivered: %s" % row(s, "settled")["report"]
+
+
 def row_order():
     """hw's order: attention rank, then attention_since ascending, then id."""
     w = cw.World(tmpdir())
@@ -955,7 +970,7 @@ def timing_40():
     assert ts[0] < 300 * scale, "best of 7 is %.0f ms, the budget is %d (300 x load scale %d)" % (ts[0], 300 * scale, scale)
 
 
-CHECKS = {f.__name__: f for f in (classes, secret_ask, left_for_person, done_tokens_outlive_the_task, row_order, private_files, killed_writer, loop_survives_a_failed_write, herdr_down, rows_cap, size_cap, summary_rejoin, effort_published, strings_are_clean, atomic, debounce,
+CHECKS = {f.__name__: f for f in (classes, secret_ask, left_for_person, done_tokens_outlive_the_task, report_unconfirmed, row_order, private_files, killed_writer, loop_survives_a_failed_write, herdr_down, rows_cap, size_cap, summary_rejoin, effort_published, strings_are_clean, atomic, debounce,
                                   loop_dies_with_parent, loop_binds_to_pane, loop_reloads_its_code, dead_writers_files_are_swept, ctx_from_transcript, ctx_live, cut_rule, timing_40, kick_names_its_brainer, lane_published, kick_of_a_gone_brainer_leaves_no_file)}
 
 if __name__ == "__main__":

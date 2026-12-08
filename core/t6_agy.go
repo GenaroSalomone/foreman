@@ -11,17 +11,21 @@ package main
 // The worktree gets one file, .agents/plugins.json, naming that directory, and the checkout's info/exclude names it.
 // MEASURED on agy 1.5.19 (docs/antigravity-vendor.md): the plugin a workspace plugins.json names must sit INSIDE the
 // workspace (one outside is logged "escapes workspace root" and runs no hook), which is why it lives under <workdir>/.hw;
-// a hook's deny holds under --dangerously-skip-permissions; agy fails closed on a hook's non-zero exit, bad JSON and timeout.
+// a hook's deny holds under --dangerously-skip-permissions. agy 1.5.19 failed closed on a hook's non-zero exit, bad JSON and
+// timeout; agy >= 1.5.25 FAILS OPEN on them (MEASURED 2026-12-07, a workspace plugin), so agy_hook.py pre answers its own deny
+// inside agyPreBudget.
 
 import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const (
@@ -29,21 +33,98 @@ const (
 	agyExe    = "agy"         // the executable, herdr's kind and hc's agent name
 )
 
-// agyModels is `agy models` on agy 1.5.19 (2026-11-28): the roster an antigravity --model is checked against.
-var agyModels = []string{
-	"gemini-4-hydrogen-low", "gemini-4-hydrogen-medium", "gemini-4-hydrogen-high", "gemini-4-hydrogen-xhigh",
-	"gemini-3.8-flash-low", "gemini-3.8-flash-medium", "gemini-3.8-flash-high",
-	"claude-sonnet-4-6", "claude-opus-4-6-thinking", "gpt-oss-120b-medium",
+// agyModelsFallback is the roster of `agy models` on agy 1.5.25 (2026-12-07), used ONLY when agy cannot be asked (agyRoster):
+// the live roster is what a dispatch checks --model against and takes its default from, because a static list went stale once in
+// 8 days (1.5.19 → 1.5.25 dropped gemini-3.8-flash-* and the Claude/GPT slugs) and refused every default dispatch at launch.
+var agyModelsFallback = []string{"gemini-4-hydrogen-low", "gemini-4-hydrogen-medium", "gemini-4-hydrogen-high", "gemini-4-hydrogen-xhigh"}
+
+// agyAsk runs `agy <args>` and returns its stdout and whether it ran clean; a variable so tests answer it without agy.
+var agyAsk = func(args ...string) (string, bool) {
+	r := extRun(extCall{Name: agyExe, Args: args, Timeout: 30 * time.Second})
+	return r.Out, r.RC == 0
 }
 
-// THE DEFAULT is the cheapest agy model (setup/decisions.md 2026-11-29: test agy on the cheapest model): agy's own default, gemini-4-hydrogen-high (MEASURED 2026-11-28, a headless `agy -p` with no --model, transcript
-// step 1), spent the account's Gemini quota on a probe (429, ~138 h). The slug carries its level (low), so no --effort is added;
-// agyDefaultEffort is the level of a slug that names none. The non-Gemini slugs agy bills (Claude, GPT-OSS) run only when the
-// operator asks, and so does any dearer Gemini slug: an explicit --model always wins.
-const (
-	agyDefaultModel  = "gemini-3.8-flash-low"
-	agyDefaultEffort = "high"
-)
+// agyListedSlugs reads the slugs of `agy models` output: the first tab-separated field of each line that has one (agy's
+// "Fetching available models..." line has none).
+func agyListedSlugs(out string) []string {
+	var slugs []string
+	for _, ln := range strings.Split(out, "\n") {
+		if slug, _, ok := strings.Cut(ln, "\t"); ok && strings.TrimSpace(slug) != "" {
+			slugs = append(slugs, strings.TrimSpace(slug))
+		}
+	}
+	return slugs
+}
+
+// agyRoster is the models agy lists, and where they came from. `agy models` goes to the network (~2 s), so the answer is kept
+// per agy version in <XDG_CACHE_HOME or ~/.cache>/hw/agy-models (first line the version, then one slug a line); a dry run reads
+// that file and never writes it. When agy cannot be asked (no agy, no version, no slugs) the roster is agyModelsFallback and
+// asked is false.
+func agyRosterOf(env func(string) string, dry bool) (roster []string, src string, asked bool) {
+	ver, ok := agyAsk("--version")
+	ver = strings.TrimSpace(ver)
+	if !ok || ver == "" {
+		return agyModelsFallback, "the static fallback roster (agy could not be asked for its version)", false
+	}
+	cache := orDefaultStr(env("XDG_CACHE_HOME"), env("HOME")+"/.cache") + "/hw/agy-models"
+	if body, err := os.ReadFile(cache); err == nil {
+		head, rest, _ := strings.Cut(string(body), "\n")
+		if slugs := strings.Fields(rest); head == ver && len(slugs) > 0 {
+			return slugs, "`agy models` of agy " + ver + " (cached)", true
+		}
+	}
+	out, ok := agyAsk("models")
+	slugs := agyListedSlugs(out)
+	if !ok || len(slugs) == 0 {
+		return agyModelsFallback, "the static fallback roster (`agy models` of agy " + ver + " gave no roster)", false
+	}
+	if !dry {
+		os.MkdirAll(filepath.Dir(cache), 0o755)
+		os.WriteFile(cache, []byte(ver+"\n"+strings.Join(slugs, "\n")+"\n"), 0o644)
+	}
+	return slugs, "`agy models` of agy " + ver, true
+}
+
+// agyCheapest is the listed gemini slug of the lowest level (low < medium < high < xhigh; a slug naming none counts as
+// agyDefaultEffort), the first listed among equals; "" when agy lists no gemini slug.
+func agyCheapest(roster []string) string {
+	best := ""
+	for _, slug := range roster {
+		if strings.HasPrefix(slug, "gemini-") && (best == "" || agyLevelRank(slug) < agyLevelRank(best)) {
+			best = slug
+		}
+	}
+	return best
+}
+
+// agyTopTier is the slug an agy BRAINER runs on (the setup brainer's ruling of 2026-12-07: its judgment drives every lane, so it
+// is not the cheapest): the first listed gemini slug at agyDefaultEffort, today gemini-4-hydrogen-high, which is agy's own
+// default (xhigh is the effort an operator asks for, never a default); a roster with none at that level gives its highest.
+func agyTopTier(roster []string) string {
+	best := ""
+	for _, slug := range roster {
+		switch {
+		case !strings.HasPrefix(slug, "gemini-"):
+		case agyLevelRank(slug) == agyLevelRank(""):
+			return slug
+		case best == "" || agyLevelRank(slug) > agyLevelRank(best):
+			best = slug
+		}
+	}
+	return best
+}
+
+// agyLevelRank orders a slug by the level it carries (low < medium < high < xhigh; none counts as agyDefaultEffort).
+func agyLevelRank(slug string) int {
+	return strings.Index("low medium high xhigh", orDefaultStr(agySlugLevel(slug), agyDefaultEffort))
+}
+
+// THE DEFAULT is the cheapest gemini slug agy lists (setup/decisions.md 2026-11-29: test agy on the cheapest model): agy's own
+// default, gemini-4-hydrogen-high (MEASURED 2026-11-28, a headless `agy -p` with no --model, transcript step 1), spent the
+// account's Gemini quota on a probe (429, ~138 h). The slug carries its level, so no --effort is added; agyDefaultEffort is the
+// level of a slug that names none. The non-Gemini slugs agy bills run only when the operator asks, and so does any dearer
+// Gemini slug: an explicit --model always wins.
+const agyDefaultEffort = "high"
 
 // canonVendor is hw's vendor word for the agent name herdr and hc publish: `agy` is antigravity (vendorExe's inverse).
 func canonVendor(v string) string {
@@ -101,11 +182,18 @@ func (d *dsp) agyBuildArgs(perm string) {
 	if perm == "skip" {
 		d.agentArgs = "--dangerously-skip-permissions"
 	}
-	if d.model == "" {
-		d.model, d.modelSrc = agyDefaultModel, "default; the cheapest agy model (setup/decisions.md 2026-11-29)"
+	roster, rosterSrc, asked := agyRosterOf(d.env, d.dispatchDry)
+	if !asked {
+		d.warn("antigravity: " + rosterSrc + ": --model is checked against a list that may be stale")
 	}
-	if !has(agyModels, d.model) {
-		d.die("antigravity --model must be one of `agy models`: " + strings.Join(agyModels, " ") + " (got: " + d.model + "). A Claude alias (opus, sonnet) or a provider/id is another vendor's form. Nothing was built or sent.")
+	if d.model == "" {
+		if d.model = agyCheapest(roster); d.model == "" {
+			d.die("antigravity: " + rosterSrc + " lists no gemini-* slug (" + strings.Join(roster, " ") + "), so there is no default model. Nothing was built or sent.")
+		}
+		d.modelSrc = "default; the cheapest gemini slug of " + rosterSrc + " (setup/decisions.md 2026-11-29)"
+	}
+	if !has(roster, d.model) {
+		d.die("antigravity --model must be one of " + rosterSrc + ": " + strings.Join(roster, " ") + " (got: " + d.model + "). A Claude alias (opus, sonnet) or a provider/id is another vendor's form, and a slug an older agy listed may be gone. Nothing was built or sent.")
 	}
 	if !strings.HasPrefix(d.model, "gemini-") {
 		d.die("antigravity --model " + d.model + " is a model agy bills that is not Gemini: foreman runs it only when the operator asks for it (setup/decisions.md 2026-11-28). Dispatch a gemini-* slug of `agy models`, or --agent claude. Nothing was built or sent.")
@@ -140,11 +228,22 @@ func agyTrustWords(cwd string) []string {
 	return []string{"--settings", string(b)}
 }
 
+// agyPreTimeout is the timeout (s) hooks.json registers for the PreToolUse hook, and agyPreBudget the whole answer agy_hook.py pre
+// gives inside it (--budget). agy >= 1.5.25 lets a hook through that reached no verdict, a timeout included (MEASURED
+// 2026-12-07), so the translator's own deny has to arrive first: one constant, the budget derived from the timeout.
+const (
+	agyPreTimeout = 180
+	agyPreBudget  = agyPreTimeout - 30
+)
+
 // agyHookCommand is one hooks.json command: the translator in the dispatching checkout, with its mode and plugins.
 func (l *lch) agyHookCommand(mode string) string {
 	cmd := "python3 -I " + l.vdRoot() + "/setup/guards/agy_hook.py " + mode
 	if mode == "pre" && l.brainGuardOn() {
 		cmd += " --plugin " + l.brainGuardClaudePlugin()
+	}
+	if mode == "pre" {
+		cmd += " --budget " + strconv.Itoa(agyPreBudget)
 	}
 	return cmd
 }
@@ -153,7 +252,12 @@ func (l *lch) agyHookCommand(mode string) string {
 // CLAUDE.md, then CLAUDE.md and .claude/CLAUDE.md of every directory from / down to cwd, then the lane's executor rules
 // when cwd has no .claude/CLAUDE.md of its own (laneRules links it there for claude).
 func (l *lch) agyRuleSources(cwd string) []string {
-	cfg := orDefaultStr(l.env("CLAUDE_CONFIG_DIR"), l.env("HOME")+"/.claude")
+	return agyRuleSourcesOf(l.env, l.c.brain, l.proj, cwd)
+}
+
+// agyRuleSourcesOf is agyRuleSources for any launcher: an executor's (lch) or a brainer's (brainRun).
+func agyRuleSourcesOf(env func(string) string, brain, proj, cwd string) []string {
+	cfg := orDefaultStr(env("CLAUDE_CONFIG_DIR"), env("HOME")+"/.claude")
 	out := []string{}
 	add := func(p string) {
 		if isFile(p) && !has(out, p) {
@@ -172,7 +276,7 @@ func (l *lch) agyRuleSources(cwd string) []string {
 		add(filepath.Join(d, "CLAUDE.md"))
 		add(filepath.Join(d, ".claude", "CLAUDE.md"))
 	}
-	if lane := laneRulesFile(l.c.brain, l.proj); lane != "" && !isFile(filepath.Join(cwd, ".claude", "CLAUDE.md")) {
+	if lane := laneRulesFile(brain, proj); lane != "" && !isFile(filepath.Join(cwd, ".claude", "CLAUDE.md")) {
 		add(lane)
 	}
 	return out
@@ -207,6 +311,29 @@ func agyRuleChunks(text string, max int) []string {
 	return out
 }
 
+// agyRuleFile is one generated rules/ file of an agy plugin.
+type agyRuleFile struct {
+	name string
+	body []byte
+}
+
+// agyRuleFiles is the plugin's rules/ for the given sources, in order: every source split under agyRuleMax, each part an
+// always_on rule naming where it came from (an executor's plugin and a brainer's are generated the same way).
+func agyRuleFiles(sources []string) []agyRuleFile {
+	var out []agyRuleFile
+	for _, src := range sources {
+		data, err := os.ReadFile(src)
+		if err != nil {
+			continue
+		}
+		for i, chunk := range agyRuleChunks(string(data), agyRuleMax) {
+			head := "---\ntrigger: always_on\n---\n<!-- generated by hw at launch from " + src + " (part " + strconv.Itoa(i+1) + "); edit the source, never this copy -->\n"
+			out = append(out, agyRuleFile{strconv.Itoa(101+len(out)) + ".md", []byte(head + chunk)})
+		}
+	}
+	return out
+}
+
 // agyPrepare writes the run's agy plugin and the worktree's .agents/plugins.json, and names the latter in the checkout's
 // info/exclude. false (with a warning) when a file could not be written: agy would start with no guard.
 func (l *lch) agyPrepare(cwd string) bool {
@@ -223,49 +350,148 @@ func (l *lch) agyPrepare(cwd string) bool {
 		return put(p, append(b, '\n'))
 	}
 	hooks := map[string]any{"foreman": map[string]any{
-		"PreToolUse":    []any{map[string]any{"matcher": agyHookMatcher, "hooks": []any{map[string]any{"type": "command", "command": l.agyHookCommand("pre"), "timeout": 180}}}},
+		"PreToolUse":    []any{map[string]any{"matcher": agyHookMatcher, "hooks": []any{map[string]any{"type": "command", "command": l.agyHookCommand("pre"), "timeout": agyPreTimeout}}}},
 		"PreInvocation": []any{map[string]any{"type": "command", "command": l.agyHookCommand("invocation"), "timeout": 60}},
 		"Stop":          []any{map[string]any{"type": "command", "command": l.agyHookCommand("stop"), "timeout": 60}},
 	}}
 	if !putJSON(plug+"/plugin.json", map[string]string{"name": "foreman"}) || !putJSON(plug+"/hooks.json", hooks) {
 		return false
 	}
-	n := 0
-	for _, src := range l.agyRuleSources(cwd) {
-		data, err := os.ReadFile(src)
-		if err != nil {
-			continue
-		}
-		for i, chunk := range agyRuleChunks(string(data), agyRuleMax) {
-			n++
-			head := "---\ntrigger: always_on\n---\n<!-- generated by hw at launch from " + src + " (part " + strconv.Itoa(i+1) + "); edit the source, never this copy -->\n"
-			if !put(plug+"/rules/"+strconv.Itoa(100+n)+".md", []byte(head+chunk)) {
-				return false
-			}
-		}
-	}
-	// THE LANE'S SPECIALISTS, as agy's own agents: the worktree's .claude/agents (a repo-less lane has the brain's linked there at
-	// launch) become the plugin's agents/. agy reads no .claude/agents (MEASURED 1.5.20: `agy agent` lists a plugin's agents/ and
-	// nothing of .claude/agents), and its loader skips a file whose `tools:` is not a list, so only name and description travel.
-	nAgents := 0
-	files, _ := filepath.Glob(filepath.Join(cwd, ".claude", "agents", "*.md")) // sorted by Glob
-	for _, src := range files {
-		data, err := os.ReadFile(src)
-		if err != nil {
-			continue
-		}
-		nAgents++
-		if !put(plug+"/agents/"+filepath.Base(src), []byte(agyAgentFile(strings.TrimSuffix(filepath.Base(src), ".md"), string(data)))) {
+	rules := agyRuleFiles(l.agyRuleSources(cwd))
+	n := len(rules)
+	for _, r := range rules {
+		if !put(plug+"/rules/"+r.name, r.body) {
 			return false
 		}
 	}
+	// THE LANE'S SPECIALISTS, SKILLS AND THE CHEAP EXPLORER, as the plugin's own agents/ and skills/ (agy reads no .claude/agents and
+	// no .claude/skills, MEASURED 1.5.20/1.5.25: only a plugin's). The worktree's .claude (a repo-less lane has the brain's linked there
+	// at launch) and the brief's `skills:` become the plugin's; the explorer is hw's own role file.
+	agents := agyAgentFiles(filepath.Join(cwd, ".claude", "agents"))
+	skills := agySkillFiles(append(agySkillsIn(filepath.Join(cwd, ".claude", "skills")), l.briefSkills()...))
+	extras := append(append(agents, skills...), agyExplorerFile(l.explorer())...)
+	for _, f := range extras {
+		if !put(plug+"/"+f.name, f.body) {
+			return false
+		}
+	}
+	nAgents, nSkills := len(agents), agyCountSkills(skills)
 	// the pointer last: a worktree never names a plugin that is not whole
 	if !putJSON(cwd+"/.agents/plugins.json", map[string]any{"entries": []any{map[string]string{"path": l.agyRunDir()}}}) {
 		return false
 	}
-	l.receipt("agy_plugin", plug, "hooks.json, rules/ ("+strconv.Itoa(n)+" files from the CLAUDE.md chain), agents/ ("+strconv.Itoa(nAgents)+" specialists of .claude/agents) — loaded through "+cwd+"/.agents/plugins.json")
+	l.receipt("agy_plugin", plug, "hooks.json, rules/ ("+strconv.Itoa(n)+" files from the CLAUDE.md chain), agents/ ("+strconv.Itoa(nAgents)+" specialists of .claude/agents, "+strconv.Itoa(nSkills)+" skills of .claude/skills and the brief's skills:, and the cheap explorer when its role file reads) — loaded through "+cwd+"/.agents/plugins.json")
 	l.agyExclude(cwd)
 	return true
+}
+
+// agyAgentFiles are the plugin's agents/ for the specialists in dirs (a .claude/agents each; the first directory naming a file
+// wins), as agyAgentFile writes them: agy's loader skips a file whose `tools:` is not a list, so only name and description travel.
+func agyAgentFiles(dirs ...string) []agyRuleFile {
+	var out []agyRuleFile
+	seen := map[string]bool{}
+	for _, dir := range dirs {
+		files, _ := filepath.Glob(filepath.Join(dir, "*.md")) // sorted by Glob
+		for _, src := range files {
+			data, err := os.ReadFile(src)
+			if base := filepath.Base(src); err == nil && !seen[base] {
+				seen[base] = true
+				out = append(out, agyRuleFile{"agents/" + base, []byte(agyAgentFile(strings.TrimSuffix(base, ".md"), string(data)))})
+			}
+		}
+	}
+	return out
+}
+
+// agySkill is one skill of a plugin's skills/: its name and the directory that holds its SKILL.md.
+type agySkill struct{ name, dir string }
+
+// agySkillsIn lists the skills under dir (<dir>/<name>/SKILL.md; an entry may be a link), in name order.
+func agySkillsIn(dir string) []agySkill {
+	ents, _ := os.ReadDir(dir)
+	var out []agySkill
+	for _, e := range ents {
+		if n := e.Name(); !strings.HasPrefix(n, ".") && isFile(filepath.Join(dir, n, "SKILL.md")) {
+			out = append(out, agySkill{n, filepath.Join(dir, n)})
+		}
+	}
+	return out
+}
+
+// agySkillFiles are the plugin's skills/ for the given skills, each directory copied whole (a skill carries its scripts and
+// references; it is run by reading its SKILL.md, MEASURED), the first skill of a name winning. Copies, not links: the plugin is
+// the run's, and what agy reads must not move under it.
+func agySkillFiles(skills []agySkill) []agyRuleFile {
+	var out []agyRuleFile
+	seen := map[string]bool{}
+	for _, sk := range skills {
+		root, err := filepath.EvalSymlinks(sk.dir)
+		if err != nil || seen[sk.name] {
+			continue
+		}
+		seen[sk.name] = true
+		filepath.WalkDir(root, func(p string, e fs.DirEntry, err error) error {
+			rel, rerr := filepath.Rel(root, p)
+			if err != nil || rerr != nil {
+				return nil
+			}
+			if e.IsDir() {
+				if rel != "." && strings.HasPrefix(e.Name(), ".") {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if data, rerr := os.ReadFile(p); rerr == nil { // a link to a file is read through
+				out = append(out, agyRuleFile{"skills/" + sk.name + "/" + filepath.ToSlash(rel), data})
+			}
+			return nil
+		})
+	}
+	return out
+}
+
+// agyCountSkills is how many skills the files of agySkillFiles make (one SKILL.md each).
+func agyCountSkills(files []agyRuleFile) int {
+	n := 0
+	for _, f := range files {
+		if strings.HasSuffix(f.name, "/SKILL.md") && strings.Count(f.name, "/") == 2 {
+			n++
+		}
+	}
+	return n
+}
+
+// agyExplorerFile is cheap-explorer as the plugin's agents/ file, none when hw's role file is missing or malformed. Its `model:`
+// is dropped, so the subagent runs on the executor's own model: MEASURED agy 1.5.25, no `model:` ran on the parent's slug
+// (gemini-4-hydrogen-low), and `model: flash` under a high parent ran on gemini-4-hydrogen-tiered-high, neither cheap nor
+// the parent's. An executor's default model is the cheapest slug listed, so the inherited one is the cheap tier.
+func agyExplorerFile(x explorerSrc) []agyRuleFile {
+	if _, ok := x.roleParse(); !ok {
+		return nil
+	}
+	data, _ := os.ReadFile(x.roleFile())
+	return []agyRuleFile{{"agents/" + explorerName + ".md", []byte(agyAgentFile(explorerName, string(data)))}}
+}
+
+// briefSkills are the skills a brief's `skills:` names, resolved where the executor would find them (its work dir, the lane's
+// checkout, the account's user-level skills): a Claude executor loads them from there, an agy one from its plugin. A revive carries
+// no brief and so none.
+func (d *dsp) briefSkills() []agySkill {
+	if d.brief == "" {
+		return nil
+	}
+	var out []agySkill
+	for _, l := range strings.Split(brBriefDeclares(d.brief), "\n") {
+		if f := strings.SplitN(l, "\t", 2); f[0] == "skills" && len(f) == 2 {
+			names, _ := parseSecretsValue(f[1])
+			for _, n := range names {
+				if p, ok := d.skillSource(n); ok {
+					out = append(out, agySkill{n, filepath.Dir(p)})
+				}
+			}
+		}
+	}
+	return out
 }
 
 var agyFmKey = regexp.MustCompile(`^([A-Za-z_-]+):`)

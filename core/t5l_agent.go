@@ -2,7 +2,7 @@ package main
 
 // Area B2 — starting the agent (bin/hw: _agent_start,
 // _claude_startup_ready, _claude_start_failure_screen, _agent_step, _agent_ready_state,
-// _dispatch_publish; bin/project-spaces.sh: claude_startup_dialog, claude_dialog_advice). OWNER: the B2 track.
+// _dispatch_publish; the startup dialog and its advice). OWNER: the B2 track.
 
 import (
 	"strings"
@@ -29,7 +29,7 @@ func (l *lch) lHwWorkdir() string {
 	return l.env("HW_WORKDIR")
 }
 
-// ── claude_startup_dialog / claude_dialog_advice (bin/project-spaces.sh:801) ────────────────────────────────
+// ── claude startup dialog and its advice ────────────────────────────────
 
 // claudeStartupDialog: what a Claude Code pane shows, matched on the dialog's own title; "" when none.
 func claudeStartupDialog(screen string) string {

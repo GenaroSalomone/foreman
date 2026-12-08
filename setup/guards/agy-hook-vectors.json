@@ -482,5 +482,28 @@
    }
   },
   "verdict": "allow"
+ },
+ {
+  "id": "a-hook-past-the-budget-is-a-deny",
+  "budget": 1,
+  "reason_has": "no verdict in 1 s",
+  "agy": {
+   "hookEventName": "PreToolUse",
+   "cwd": "{{ws}}",
+   "conversationId": "c-1",
+   "toolCall": {
+    "name": "run_command",
+    "args": {
+     "CommandLine": "echo SLEEPME"
+    }
+   }
+  },
+  "claude": {
+   "tool_name": "Bash",
+   "tool_input": {
+    "command": "echo SLEEPME"
+   }
+  },
+  "verdict": "deny"
  }
 ]

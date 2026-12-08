@@ -4,6 +4,73 @@ All notable changes to this project are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/) with pre-release labels.
 
+## [1.6.0] — 2026-12-08
+
+foreman 1.6.0 is the efficiency release: hw answers faster, the gates spend less, a red is a defect rather than noise, and a brainer is no longer tied to one vendor.
+
+- **The cold release gate in 38 minutes.** The full, uncached pre-cut suite (11,910 tests) passed in 2,296 s on the 1.6.0 candidate; on 2026-12-01 its p50 was 166 minutes. A red re-run repeats only the reds, and its verdict is reused by tree.
+- **`hw status` in well under a second per lane.** Label reads, file walks, the engram count and brief-archive reads were cut with byte-identical output (`hw status setup` p50 1,023 → 484 ms), and a task in a shared checkout is listed once.
+- **Fewer false reds.** Early-quitting readers, macOS's temp cleaner, empty Go sub-packages and whole-tree copies no longer fail or slow a gate; a fixture edit no longer runs the whole suite.
+- **Any vendor can be the brainer.** `brain <lane> --agent antigravity` opens a Gemini brainer with the same ledger, write guard and handback refusal as a Claude one, and antigravity executors carry the lane's skills and guard.
+- **Measured, not guessed.** `HW_TRACE`, the hw-latency and pipeline-stages evals, and a `## Measured` section in these notes compare 1.6.0 against its baseline.
+- **Less code to carry.** Duplicate test harnesses, mutant drivers, fixtures and date parsers were merged and dead functions removed, with no behaviour change.
+
+Includes everything in [1.6.0-rc.3](#160-rc3--2026-12-05), plus:
+
+### Upgrade notes
+- Replace `qa_target: true` in `projects.json` with `qa_note` naming how your lane's QA uses the URL (for example "pass it to the qa-tester").
+
+### Added
+- `waits.log` in the heavy dir: one line per heavy job (queue wait, run, why it waited) from `setup/heavy`, and one `refuse`/`launch` line per dispatch from the load gate. Trimmed at 30 days; `heavy.log` unchanged.
+- `setup/evals/waits.sh --days N`: waits per lane and cause, and each refusal's minutes to its next launch.
+- `hw <lane> <task> --wait[=MIN]`: when the load cap would refuse a launch, hold up to MIN minutes (default 60), re-reading the same gate every 30 s, and launch once it clears. `hw review` takes it too; not with `--ignore-load`.
+- A new `-marketing` lane (`hw <lane> <task>`): a plain git worktree of its own checkout on the personal account, no database, no dependencies. Every lane guards its checkout.
+- A task that reported stops its Docker containers (never removes them) and `hw next` or a ruling starts them again; `hw status` names one still running for a finished task.
+- The website docs page explains how foreman improves itself: capture, decide, enforce and measure.
+- `brain <lane> --agent antigravity` opens an agy brainer on the herdr app with a Claude brainer's ledger, write guard and handback refusal; `--resume` and `brain relaunch` resume it. It runs on the top listed slug, not the cheapest.
+- An antigravity executor's plugin carries the lane's skills, the brief's `skills:` and `cheap-explorer` (manifest: REGISTERED); the brainer's carries the lane's and brain's skills and agents. agy reads no `.claude/skills`.
+- `qa-planner`, a vendored plugin (softaworks/agent-toolkit `qa-test-planner`, MIT, pinned at 3027f20): a brief loads it with `plugins: [qa-planner]` to write test plans and expected results before a QA walk. Markdown only; its interactive scripts are left out.
+
+### Changed
+- A lane's `qa_target: true` is now `qa_note`, a string: the text after the QA target URL in the executor's prompt. Without it the prompt carries no QA target line. ([REFERENCE](docs/REFERENCE.md#customizing-a-lane-projectsjson))
+- A setup review's worktree is cut sparse (no contract goldens, no other lane's briefs). A runner widens it only once it runs something that reads them; a bare `go test` in `core/` runs `setup/sparse-widen` first.
+- `go-test-core.sh --affected` names one case job for `c843` or `c848` when only a `contract-hw/golden*` case moved, and the fast gate runs just those cases. Other changes, the full and incremental gates and the release cut run the whole corpus.
+- A Go test partition other than `rest` and `rest-N` runs `go test .` instead of `./...`, so it no longer links and runs six empty sub-package test binaries (about 1 s each). `tests/1014` P06 guards it.
+- `hw status <lane>` and `hw briefs archive <lane>` read a lane's brief archive once, not once per brief: `hw status setup` p50 1023 → 484 ms on 867 briefs. Output unchanged.
+- `bin/memguard`: memory pressure at warn now holds a dispatch only when load1 reaches the core count (`HW_MEMGUARD_WARN_LOAD`), so stale fseventsd swap no longer blocks a quiet machine. Critical pressure always holds.
+- The executor sleep/poll guard opens every refusal with the fix (a `run_in_background` command notifies you when it exits: end the turn), and its Monitor route names `ToolSearch select:Monitor` and the required `description` parameter.
+- The FAQ: each question is one short line and each answer one or two short sentences, with every source link kept.
+- `--agent antigravity` reads its model roster from `agy models`, cached per agy version. The default is the cheapest `gemini-*` slug listed, and a slug agy dropped is refused at dispatch.
+- `hw status` is about 2x faster with stray worktrees: `hc read` no longer drops the read memo (each stray `git status` ran twice), and `memory-audit` keeps its engram part while `engram.db` has not moved. Output unchanged.
+- `hw train push --cold`: when main moves during the suite, the retake runs a cold incremental (cache off, no `--full`) instead of a second full suite; the cut still accepts its verdict.
+
+### Deprecated
+- A lane's `qa_target` is retired for `qa_note`: a `projects.json` that still carries it loads and the key is ignored, for one release.
+
+### Fixed
+- Cockpit looks D and G now show what C shows: the meta line, the subagents fold, the status word, and the warning a report's summary used to hide.
+- The "no specialists" line in an executor's prompt no longer names specialists your lane may not have.
+- A read-only prod CLI selects its database container by a label that survives a redeploy (the service uuid) instead of a numeric service id that a platform upgrade dropped; its precheck no longer refuses with "the target matched 0 containers".
+- The gate's private candidate is no longer made under macOS's `/var/folders/*/T`, whose daily 03:35 cleaner deleted unread files mid-run and aborted a green gate; it is made in the suite's root.
+- Editing a fixture or golden under `setup/tests/fixtures/` or `setup/tests/contract-hw/` no longer runs the whole suite: the plan runs the subjects and Go partitions that read it. `_common.sh` and `lib*` still run everything.
+- A pane that reported while its background shell ran no longer reads busy for good: the child watch outlives the report and clears the stale claim once the shell is gone. A live shell still holds it.
+- A guarded root now matches on a path boundary: a lane checkout named like another root plus a suffix is no longer refused as the shorter root's tree.
+- `ledger done` works over the byte cap: a write that shrinks the file is never refused, and a refused `add` names the 3 oldest entries.
+- `ledger`: one date tail, read from the end of the line, decides the "3 oldest" in a cap refusal and what expires or retires, so a date inside an entry's own text (`x (2026-01-01) — y`) no longer keys it.
+- A review brief for a lane other than the setup lane now names the build brief's own `## Verification` commands instead of `setup/go-test-core.sh`, and its `gh-attach` line has the repo and PR number resolved first and passed literally.
+- `review: [qa]` no longer refuses a lane whose `qa-tester` is linked from the brain's `<lane>/.claude/agents/` instead of living in the repo; a lane without a dev server is still refused.
+- The website lane's worktrees now link the lane's `agents` and `skills`, as the other brain-specialist lanes do, so a reviewer can reach its `qa-tester`.
+- stall-watch no longer alerts while an executor's own `setup/heavy` job is queued behind another's slot: a live `heavy.queue` ticket for the run re-arms the watch. A dead pid or another run's ticket still alerts.
+- `hw next` names the mistake when its first argument is a lane (`hw next setup <task>`) or its task text is the bare name of a brief: it takes a PANE, and a re-task passes `--brief <path>`.
+- `hw review --model/--effort` work on a re-check: the delta brief always declared `model: opus`, so the dispatch refused it as disagreeing with the flags and built nothing.
+- The nested test runner fixture copies only git-tracked files of `setup/`, so a checkout's ignored caches no longer push `131` and `440` past their time limit.
+- `hw status` listed a task under every lane that shares its checkout; it now shows under the one lane whose run recorded it as `HW_PROJECT`, or the first lane of the table when none did.
+- `hw done` on a `kind: review` task no longer prints `NOT VERIFIED: … no command hw could run`; a build without commands still does.
+- An antigravity executor's guard still denies when its hooks reach no verdict, which agy 1.5.25 lets through: `agy_hook.py pre` answers deny inside a budget below the hook's timeout.
+- stall-watch no longer alerts on an executor waiting on its own live heavy run; a run that ends or stops printing for `HW_STALL_MIN` still alerts.
+- A report held `uncertain` (channel-send exit 5) now settles itself at `hw outbox flush` (which `brain <lane>` runs on open): its envelope in the brainer's transcript means delivered; absent after its turn, redelivered once.
+- The cockpit card and `hw status` say «delivery unconfirmed», not «report undelivered», until that report settles.
+
 ## [1.6.0-rc.3] — 2026-12-05
 
 ### Added
@@ -4038,6 +4105,7 @@ by the suite but not yet on a live herdr and agent, and WSL2 is the proven way
 on Windows; Codex is not set up by the installer and
 its write tool is unguarded; OpenCode background subagents are experimental.
 
+[1.6.0]: https://github.com/GenaroSalomone/foreman/compare/v1.5.0...v1.6.0
 [1.6.0-rc.3]: https://github.com/GenaroSalomone/foreman/compare/v1.6.0-rc.2...v1.6.0-rc.3
 [1.6.0-rc.2]: https://github.com/GenaroSalomone/foreman/compare/v1.6.0-rc.1...v1.6.0-rc.2
 [1.6.0-rc.1]: https://github.com/GenaroSalomone/foreman/compare/v1.5.0...v1.6.0-rc.1

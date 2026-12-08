@@ -48,14 +48,17 @@ func hcMoved(before, now hcState) bool {
 // hcSession is the claude session id of the program in terminal t, "" when it cannot be established (not claude, or no
 // record): the pid `hc get` names for the terminal's foreground program (a shell the core revived and a person typed
 // `claude --resume` into), else the terminal's own, looked up in every account's sessions folder.
-func (c *chanSend) hcSession(t string) string {
+func (c *chanSend) hcSession(t string) string { return hcSessionOf(c.getenv, t) }
+
+// hcSessionOf is hcSession for a caller that is not channel-send (the outbox resolver).
+func hcSessionOf(getenv func(string) string, t string) string {
 	raw, ok := hcOut(hcReadTimeout, "get", t, "--json")
 	m, isMap := bjParseMap(raw, ok)
 	if !isMap {
 		return ""
 	}
-	home := c.getenv("HOME")
-	dirs := claudeAccountDirs(home, c.getenv("CLAUDE_CONFIG_DIR"))
+	home := getenv("HOME")
+	dirs := claudeAccountDirs(home, getenv("CLAUDE_CONFIG_DIR"))
 	fg, _ := m["foreground"].(jmap)
 	for _, pid := range []string{bjRaw(fg["pid"]), bjRaw(m["pid"])} {
 		if sid := claudeSessionOf(pid, hcStr(m, "cwd"), dirs...); sid != "" {

@@ -56,7 +56,8 @@ WHAT IT CANNOT SEE, AND THE ANSWER FOR IT: a path built at runtime
 pattern, setup/hooks/suite-trigger-pattern.sh) that reaches NO fast subject
 is not "nothing to run": it is `all`, the whole fast gate of today. The
 runner's own machinery (setup/test-hw and what it loads, and everything under
-setup/tests/ that is not a subject) is `all` by rule.
+setup/tests/ that is not a subject, except a contract golden: setup/tests/contract-hw/golden*
+is data of the Go partitions, which `go-test-core.sh --affected` maps, case by case) is `all` by rule.
 
 A path OUTSIDE the trigger (a README, CLAUDE.md, an export overlay) never ran
 the gate and never makes it `all`: it adds only the subjects that name it by
@@ -72,7 +73,7 @@ SUBJECT = re.compile(r"^setup/tests/[0-9][0-9]*-[^/]*\.sh$")
 # The runner and everything it loads: a change here can move any verdict.
 RUNNER = re.compile(
     r"^setup/(test-hw|test-hw-snapshot\.py|fast-gate-budget\.sh"
-    r"|mutation/mutation-coverage|gate-select|suite-data/retired-subjects\.txt|go-test-core\.sh)$|^setup/tests/")
+    r"|mutation/mutation-coverage|gate-select|suite-data/retired-subjects\.txt|go-test-core\.sh)$|^setup/tests/(?!contract-hw/golden)")
 GUARD = re.compile(
     r"^setup/guards/|^([^/]+/)?\.claude/hooks/deny-repo-writes\.py$")
 # Where the code a subject can run lives: the closure is taken over these.

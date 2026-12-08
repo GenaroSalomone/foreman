@@ -13,7 +13,8 @@
 # on it alone would hold a quiet machine for hours (a design choice, not measured); the pressure level is the live half. A host
 # with no pressure level (Linux) is judged by swap alone.
 #
-# Test seams: HW_SWAP_PCT pins the swap-used percent, HW_VM_PRESSURE the level (1 normal, 2 warn, 4 critical); HW_SWAP_MAX_PCT the cap.
+# Test seams: HW_SWAP_PCT pins the swap-used percent, HW_VM_PRESSURE the level (1 normal, 2 warn, 4 critical); HW_SWAP_MAX_PCT the cap;
+# HW_MEMGUARD_LOAD1 the load1 a warn is weighed against, HW_MEMGUARD_WARN_LOAD the load1 at which warn holds (default: the core count).
 set -u
 
 cap="${HW_SWAP_MAX_PCT:-80}"
@@ -39,7 +40,15 @@ level="${HW_VM_PRESSURE:-$(sysctl -n kern.memorystatus_vm_pressure_level 2>/dev/
 case "$level" in
   ''|*[!0-9]*) why="" ;;                                  # no level on this host: swap alone decides
   1) exit 0 ;;
-  2) why=", memory pressure warn" ;;
+  2) # warn holds only a BUSY machine: fseventsd/mds keep their churn memory until a restart (below), which leaves the level at warn on a
+     # quiet machine for hours. MEASURED 2026-12-07 11:50: swap 89%, pressure warn, load1 6.2 on 14 cores, fseventsd 4.2 GB: every
+     # dispatch on every lane refused for over an hour. A measured warn is FULL only at load1 >= the core count (HW_MEMGUARD_WARN_LOAD);
+     # a pinned HW_VM_PRESSURE without HW_MEMGUARD_LOAD1 (the suite's seam) keeps the old reading. Critical always holds.
+     l1="${HW_MEMGUARD_LOAD1:-}"
+     [ -n "$l1" ] || [ -n "${HW_VM_PRESSURE:-}" ] || l1="$(sysctl -n vm.loadavg 2>/dev/null | awk '{print $2}')"
+     wl="${HW_MEMGUARD_WARN_LOAD:-$(sysctl -n hw.ncpu 2>/dev/null)}"
+     if [ -n "$l1" ] && [ -n "$wl" ] && awk -v a="$l1" -v b="$wl" 'BEGIN{exit !(a+0 < b+0)}'; then exit 0; fi
+     why=", memory pressure warn${l1:+ at load1 $l1}" ;;
   *) why=", memory pressure critical" ;;
 esac
 if [ "$used" = - ]; then of=""; else of=", $used of $total GB"; fi

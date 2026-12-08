@@ -57,10 +57,11 @@ IT FALLS BACK TO A FULL RUN, saying why, when any of these holds:
   · the diff touches the runner or anything it loads — the list is READ from
     setup/test-hw (every `$HERE/<file>` and `$SOURCE_ROOT/<file>` it names,
     plus what those scripts source), not kept by hand — or anything under
-    setup/tests/ that is not a subject (_common.sh, lib*), EXCEPT the three
-    paths that have a dependency proof (is_mapped: the budgets, projects.json, setup/tests/_*_checks.py): the plan runs what
-    setup/suite-data/subject-deps.txt says reads them, and every subject that
-    has no fresh row there (no proof is no skip);
+    setup/tests/ that is not a subject (_common.sh, lib*), EXCEPT the paths that have a dependency proof (is_mapped: the budgets,
+    projects.json, setup/tests/_*_checks.py, and the data under setup/tests/fixtures/ and setup/tests/contract-hw/ unless a runner script
+    sources it): the plan runs what setup/suite-data/subject-deps.txt says reads them (a fixture ADDED or DELETED: the readers of any file
+    of its directory), the Go partitions go-test-deps.txt maps them to, and every subject that has no fresh row there (no proof is no
+    skip). A data file no subject and no partition reads, nor anything of its directory, is a full run;
   · gate-select FAILS (an error is not an answer).
 
 A path gate-select cannot map (`all`: built at runtime, named by no fast
@@ -112,6 +113,9 @@ BUDGETS = "setup/suite-data/test-budgets.json"
 # runner rule catches them (a helper beside the subjects). Their verdicts move only the subjects that read them, and
 # subject-deps.txt is the measured proof of which those are. NOT go-test-core.sh nor setup/heavy: they run every job.
 CHECKS_PY = re.compile(r"^setup/tests/_[A-Za-z0-9_]+_checks\.py$")
+# Data under setup/tests that subjects and Go partitions read and nothing loads as code (2026-12-07: three merge gates ran the whole suite,
+# 6018 s and 2840 s, for a fixtures/ro/helpers.sh and a golden edit that subject-deps.txt says 12 and 9 subjects read).
+DATA_DIRS = ("setup/tests/fixtures/", "setup/tests/contract-hw/")
 
 
 def git(root, *args, check=True):
@@ -383,17 +387,24 @@ def only_anchor_markers_changed(root, base, tree, path):
 
 
 def is_runner_path(path, shared):
-    if path in shared:
-        return True
-    if any(fnmatch.fnmatch(path, g) for g in shared if "*" in g):
+    if in_shared(path, shared):
         return True
     if path.startswith("setup/tests/") and not re.match(r"^setup/tests/[0-9]+-[^/]*\.sh$", path):
         return True  # _common.sh, lib*, fixtures: every subject can read them
     return False
 
 
-def is_mapped(path):
-    return path in (BUDGETS, "projects.json") or CHECKS_PY.match(path) is not None
+def in_shared(path, shared):
+    return path in shared or any(fnmatch.fnmatch(path, g) for g in shared if "*" in g)
+
+
+def is_data_path(path, shared):
+    """A fixture or golden: data a subject (or a Go partition) reads. One the runner loads (a library a runner script sources) is not."""
+    return path.startswith(DATA_DIRS) and not in_shared(path, shared)
+
+
+def is_mapped(path, shared=()):
+    return path in (BUDGETS, "projects.json") or CHECKS_PY.match(path) is not None or is_data_path(path, shared)
 
 
 def budget_rows_moved(root, base, tree):
@@ -415,10 +426,13 @@ def budget_rows_moved(root, base, tree):
     return {n for n in set(old) | set(new) if old.get(n) != new.get(n)}
 
 
-def subject_readers(root, paths, tests):
-    """{subject: why} for mapped runner paths: what setup/suite-data/subject-deps.txt says read one of them, and every subject whose
-    row there is not fresh (unmeasured, or its stamp moved): nobody proved it does not read them. None when there is no
-    proof at all (no verdict-cache, or no rows in subject-deps.txt)."""
+def subject_readers(root, paths, tests, dirs=()):
+    """({subject: why}, [data paths nothing reads]) for mapped runner paths: what setup/suite-data/subject-deps.txt says read one of them
+    (a data path added or deleted, i.e. its directory in <dirs>, or one no subject reads by name: any file of its directory, since the
+    names of a directory key the subjects that read a file of it), and every subject whose row there is not fresh (unmeasured, or its
+    stamp moved): nobody proved it does not read them. None when there is no proof at all (no verdict-cache, or no rows in
+    subject-deps.txt). The unread are data paths no subject reads, itself or by its directory, and no Go partition lists
+    (go-test-deps.txt): no proof either way."""
     path = os.path.join(root, "setup", "verdict-cache")
     if not os.path.isfile(path):
         return None
@@ -431,15 +445,27 @@ def subject_readers(root, paths, tests):
     _measured, reads = vc.parse_subject_deps()
     if not reads:
         return None
+    by_dir = {}  # directory -> the files of it a subject reads
+    for rs in reads.values():
+        for q in rs:
+            by_dir.setdefault(os.path.dirname(q), set()).add(q)
+    named = set().union(*by_dir.values())
+    want = {}  # path -> the paths that stand for it
+    for p in paths:
+        want[p] = {p}
+        if p.startswith(DATA_DIRS) and (os.path.dirname(p) in dirs or p not in named):
+            want[p] |= by_dir.get(os.path.dirname(p), set())
     out = {}
     for n in tests:
         state = vc.row_state(n, "setup/tests/" + n)
-        hit = sorted(p for p in paths if p in reads.get(n, ()))
+        hit = sorted(q for p in paths for q in want[p] if q in reads.get(n, ()))
         if state != "fresh":
             out[n] = "a mapped runner path changed (%s) and its subject-deps row is %s: no proof it does not read it" % (", ".join(sorted(paths)), state)
         elif hit:
             out[n] = "subject-deps: it reads %s" % ", ".join(hit)
-    return out
+    go_dirs = {os.path.dirname(l.split("\t")[0]) for l in read(os.path.join(root, "setup", "suite-data", "go-test-deps.txt")).split("\n") if "\t" in l}
+    unread = sorted(p for p in paths if p.startswith(DATA_DIRS) and not (want[p] & named) and os.path.dirname(p) not in go_dirs)
+    return out, unread
 
 
 # ── records ──────────────────────────────────────────────────────────────────
@@ -769,6 +795,9 @@ def cmd_plan(root, full, out, expect_tree=None, platform="", only_base=None):
         return fallback("the recorded run %s names a commit this repository does not have, so its distance is unknown" % base[:9])
     marked = set()  # runner paths changed only by anchor markers: not code, so not a reason for a full run
     mapped_paths = set()  # runner paths with a dependency proof (is_mapped): the subjects that read them run, nothing else
+    # fixtures/goldens added or deleted: the names of their directory moved, so the readers of any file there run
+    added_deleted = set(x for x in git(root, "diff", "--name-only", "--no-renames", "--diff-filter=AD", "-z", base, tree, check=False).stdout.split("\0") if x)
+    data_dirs = set()
     run = {}  # name -> why
     for p in changed:
         if not is_runner_path(p, shared):
@@ -776,7 +805,9 @@ def cmd_plan(root, full, out, expect_tree=None, platform="", only_base=None):
         if only_anchor_markers_changed(root, base, tree, p):
             marked.add(p)
             continue
-        if is_mapped(p):
+        if is_mapped(p, shared):
+            if p in added_deleted and is_data_path(p, shared):
+                data_dirs.add(os.path.dirname(p))
             moved = budget_rows_moved(root, base, tree) if p == BUDGETS else set()
             if moved is None:
                 return fallback("%s changed beyond its rows (a threshold): any subject can be re-classified" % p)
@@ -787,9 +818,12 @@ def cmd_plan(root, full, out, expect_tree=None, platform="", only_base=None):
         return fallback("%s is the runner or something it loads: any verdict can move" % p)  # MUTATION-ANCHOR: 820-M02
 
     if mapped_paths:
-        readers = subject_readers(root, mapped_paths, tests)
-        if readers is None:
+        found = subject_readers(root, mapped_paths, tests, data_dirs)
+        if found is None:
             return fallback("%s changed and setup/suite-data/subject-deps.txt cannot say what reads it" % ", ".join(sorted(mapped_paths)))
+        readers, unread = found
+        if unread:
+            return fallback("%s: no subject (subject-deps.txt) and no Go partition (go-test-deps.txt) is recorded as reading it or its directory" % ", ".join(unread[:3]))
         for n, why in readers.items():
             run.setdefault(n, why)
 

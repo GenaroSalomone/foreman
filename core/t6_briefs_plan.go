@@ -248,6 +248,7 @@ func (a *app) briefsPlan(lane string) []briefsPlanRow {
 		}
 	}
 	now := briefsNow().Unix()
+	archived := briefsArchivedNames(bdir)
 
 	var plan []briefsPlanRow
 	skip := func(name, why string) { plan = append(plan, briefsPlanRow{task: name, reason: why}) }
@@ -339,7 +340,7 @@ func (a *app) briefsPlan(lane string) []briefsPlanRow {
 		case dirty[rel]:
 			skip(name, "modified")
 		default:
-			if m, _ := filepath.Glob(bdir + "/archive/*/" + name + ".md"); len(m) > 0 {
+			if archived[name+".md"] {
 				skip(name, "name-taken")
 				continue
 			}
@@ -351,6 +352,24 @@ func (a *app) briefsPlan(lane string) []briefsPlanRow {
 		}
 	}
 	return plan
+}
+
+// briefsArchivedNames is every file name held in a month directory of bdir/archive: what `archive/*/<name>.md` finds, read
+// once. A Glob per brief re-read the whole archive for each one (measured 2026-12-07: 0.7 s of `hw status <lane>` on 867 briefs).
+func briefsArchivedNames(bdir string) map[string]bool {
+	names := map[string]bool{}
+	months, _ := os.ReadDir(bdir + "/archive")
+	for _, m := range months {
+		dir := bdir + "/archive/" + m.Name()
+		if !isDir(dir) {
+			continue
+		}
+		ents, _ := os.ReadDir(dir)
+		for _, e := range ents {
+			names[e.Name()] = true
+		}
+	}
+	return names
 }
 
 func briefsShort(sha string) string {

@@ -7,7 +7,7 @@ FLAGS
                        antigravity runs on the herdr app only.
     --model <m>        claude: an alias (opus, sonnet, haiku, fable) or claude-*.
                        antigravity: a gemini-* slug of `agy models` (default
-                       gemini-3.8-flash-low); the slug's suffix is its level.
+                       is the cheapest it lists); the slug's suffix is its level.
     --model-why <s>    name the OPEN DECISION this task has to work out. The
                        manifest suggests sonnet by default and opus only where
                        one is declared, and prints the model beside the

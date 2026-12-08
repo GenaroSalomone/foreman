@@ -142,7 +142,7 @@ class World:
             td = rd if seq == 1 else os.path.join(rd, "t%d" % seq)
             os.makedirs(td, exist_ok=True)
             if done:
-                open(os.path.join(td, "done"), "w").write("done\n")
+                open(os.path.join(td, "done"), "w").write(done if isinstance(done, str) else "done\n")  # a str is the marker's own content (`state=uncertain…`)
             if reopened:
                 open(os.path.join(td, "reopened"), "w").write("\n")
             if blocked_waiting:

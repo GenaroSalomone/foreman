@@ -45,7 +45,7 @@ const (
 var dockerListTimeout = 5 * time.Second
 
 // dockerCtr is one container, as `docker ps -a` lists it.
-type dockerCtr struct{ id, name, project, workDir, run string }
+type dockerCtr struct{ id, name, project, workDir, run, state string }
 
 // dockerCall runs the docker CLI; rc 127 is "could not run it".
 func dockerCall(timeout time.Duration, args ...string) (string, int) {
@@ -59,13 +59,13 @@ func dockerList() (list []dockerCtr, ok bool, why string) {
 		return nil, false, "docker is not installed"
 	}
 	out, rc := dockerCall(dockerListTimeout, "ps", "-a", "--format",
-		`{{.ID}}\t{{.Names}}\t{{.Label "`+dockerProjectLabel+`"}}\t{{.Label "`+dockerWorkdirLabel+`"}}\t{{.Label "`+dockerRunLabel+`"}}`)
+		`{{.ID}}\t{{.Names}}\t{{.Label "`+dockerProjectLabel+`"}}\t{{.Label "`+dockerWorkdirLabel+`"}}\t{{.Label "`+dockerRunLabel+`"}}\t{{.State}}`)
 	if rc != 0 {
 		return nil, false, "the docker daemon does not answer"
 	}
 	for _, l := range strings.Split(out, "\n") {
-		if f := strings.Split(l, "\t"); len(f) == 5 {
-			list = append(list, dockerCtr{f[0], f[1], f[2], f[3], f[4]})
+		if f := strings.Split(l, "\t"); len(f) == 6 {
+			list = append(list, dockerCtr{f[0], f[1], f[2], f[3], f[4], f[5]})
 		}
 	}
 	return list, true, ""
@@ -222,10 +222,7 @@ func (a *app) dockerRemove(cs []dockerCtr, runs []string, apply bool) {
 	if !ok {
 		return
 	}
-	var ids []string
-	for _, c := range cs {
-		ids = append(ids, c.id)
-	}
+	ids := dockerIDs(cs)
 	verb, nv, nn := "would remove", len(p.volumes), len(p.networks)
 	if apply {
 		if out, rc := dockerCall(dockerRmTimeout, append([]string{"rm", "-f", "-v"}, ids...)...); rc != 0 {
@@ -282,12 +279,8 @@ func (a *app) orphanWhy(c dockerCtr, roots []string, scratch *regexp.Regexp) str
 	return ""
 }
 
-// dockerOrphans reads Docker once: the containers hw can tie to a task that is gone, and why the first is.
-func (a *app) dockerOrphans() (orphans []dockerCtr, firstWhy string) {
-	list, ok, _ := dockerList()
-	if !ok {
-		return nil, ""
-	}
+// dockerOrphans is the containers of list hw can tie to a task that is gone, and why the first is.
+func (a *app) dockerOrphans(list []dockerCtr) (orphans []dockerCtr, firstWhy string) {
 	roots := a.dockerRoots()
 	scratch := dockerScratch(roots, true)
 	orphans = dockerWhere(list, func(c dockerCtr) bool {
@@ -300,21 +293,33 @@ func (a *app) dockerOrphans() (orphans []dockerCtr, firstWhy string) {
 	return orphans, firstWhy
 }
 
-// dockerOrphansQuiet is `hw status`'s line: silent with none. It removes nothing.
+// dockerOrphansQuiet is `hw status`'s Docker lines: orphans, and containers still running for a run that reported or whose pane is closed (docker_hold.go). Silent with none. It removes and stops nothing.
 func (a *app) dockerOrphansQuiet() int {
-	orphans, why := a.dockerOrphans()
-	if len(orphans) == 0 {
+	list, ok, _ := dockerList() // one `docker ps` for both lines
+	if !ok {
 		return 0
 	}
-	a.printf("\n")
-	a.warn(itoa(len(orphans)) + " Docker container(s) outlived their task: " + dockerNames(orphans) + " (e.g. " + orphans[0].name + ": " + why + ")")
-	a.info("`hw reap --apply` removes them, with the volumes and networks the task created")
+	orphans, why := a.dockerOrphans(list)
+	if len(orphans) > 0 {
+		a.printf("\n")
+		a.warn(itoa(len(orphans)) + " Docker container(s) outlived their task: " + dockerNames(orphans) + " (e.g. " + orphans[0].name + ": " + why + ")")
+		a.info("`hw reap --apply` removes them, with the volumes and networks the task created")
+	}
+	if kept, why := a.dockerKeptUp(list); len(kept) > 0 {
+		a.printf("\n")
+		a.warn(itoa(len(kept)) + " Docker container(s) still RUNNING for a task that is done with them: " + dockerNames(kept) + " (e.g. " + why + ")")
+		a.info("`docker stop " + strings.Join(dockerIDs(kept), " ") + "` stops them; `hw next` starts them again")
+	}
 	return 0
 }
 
 // dockerReapOrphans is the pass `hw reap` makes once, over every lane: the plan names them, --apply removes them.
 func (a *app) dockerReapOrphans(apply bool) {
-	orphans, _ := a.dockerOrphans()
+	list, ok, _ := dockerList()
+	if !ok {
+		return
+	}
+	orphans, _ := a.dockerOrphans(list)
 	if len(orphans) == 0 {
 		return
 	}

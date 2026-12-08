@@ -328,8 +328,8 @@ func (b *brainRun) accountEnv(proj, kind string) (string, bool) {
 	if dir == "" {
 		return "", true
 	}
-	if kind == "pi" { // the pi brainer's guard reads the account's settings.json, where a Claude brainer's hooks are (setup/pi/hw-brainer.ts)
-		b.errf("brain: account %s → CLAUDE_CONFIG_DIR=%s (%s, the settings the pi brainer's guard reads)\n", acct, dir, source)
+	if kind == "pi" || kind == agyVendor { // the pi and agy brainers' guard reads the account's settings.json, where a Claude brainer's hooks are (setup/pi/hw-brainer.ts, setup/guards/agy_hook.py)
+		b.errf("brain: account %s → CLAUDE_CONFIG_DIR=%s (%s, the settings the %s brainer's guard reads)\n", acct, dir, source, kind)
 		return "CLAUDE_CONFIG_DIR=" + dir, true
 	}
 	if !b.accountVerify(acct) {
@@ -341,14 +341,10 @@ func (b *brainRun) accountEnv(proj, kind string) (string, bool) {
 	return "CLAUDE_CONFIG_DIR=" + dir, true
 }
 
-// accountVerify is account_verify: 0 verified (or nothing to verify), the diagnosis on stderr.
+// accountVerify: true when verified (or nothing to verify), the diagnosis on stderr.
 func (b *brainRun) accountVerify(acct string) bool {
-	verifier := ""
-	switch acct {
-	case "default":
-	case "personal":
-		verifier = "claude-personal"
-	default:
+	verifier, ok := vdAccountVerifier(acct)
+	if !ok {
 		b.errf("unknown account: %s (known: default, personal)\n", acct)
 		return false
 	}
@@ -356,7 +352,7 @@ func (b *brainRun) accountVerify(acct string) bool {
 		return true
 	}
 	if b.a.lookPath(verifier) == "" {
-		b.errf("account %s is verified by `%s`, which is not on PATH — so capability parity cannot be established and the account is refused.\n", acct, verifier)
+		b.errf("%s", vdVerifierMissing(acct, verifier))
 		return false
 	}
 	return b.run(brainCmd{Name: verifier, Args: []string{"--check"}, AllErr: true}).RC == 0 // # MUTATION-ANCHOR: go-122-M01
@@ -414,7 +410,7 @@ func (b *brainRun) firstRunPending(cfgDir string) []string {
 	return out
 }
 
-// sessionEnvPrep is claude_session_env_prep: a claude launched here is never a child session.
+// sessionEnvPrep: a claude launched here is never a child session.
 func (b *brainRun) sessionEnvPrep(pane string) {
 	if pane == "" {
 		return

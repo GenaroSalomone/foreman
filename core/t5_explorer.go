@@ -191,7 +191,12 @@ func (d *dsp) explorerResolve() {
 	case "pi":
 		d.piExplorerResolve(m) // t6_pi.go
 	case agyVendor:
-		d.explorerLine = "NOT INJECTED — agy takes no --agents JSON and reads no .claude/agents, so " + explorerName + " is not delegable on antigravity (docs/antigravity-vendor.md)"
+		if _, ok := x.roleParse(); ok {
+			d.explorerInjected = true
+			d.explorerLine = explorerName + " REGISTERED — agents/" + explorerName + ".md of the run's agy plugin (agy takes no --agents JSON); it runs on the executor's own model, which an agy subagent with no `model:` inherits (docs/antigravity-vendor.md)"
+		} else {
+			d.explorerLine = "NOT INJECTED — " + x.roleFile() + " is missing or malformed, so no " + explorerName + " reached the run's agy plugin"
+		}
 	default:
 		d.explorerLine = "not applicable — unknown vendor '" + d.agent + "'"
 	}

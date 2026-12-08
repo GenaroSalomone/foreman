@@ -393,6 +393,9 @@ func (d *doneRun) verifyAtClose(rundir, workdir, vproj, vtask string) {
 	}
 	if st, err := os.Stat(pin); err == nil && st.Size() == 0 {
 		d.receiptInto(rundir, "verify_run", "none — the brief declared no runnable command", pin+", pinned from the brief at dispatch, is empty")
+		if nextKindForClose(a.reviewBuildBrief(vproj, vtask)) == "review" { // a review has nothing of its own to run
+			return
+		}
 		a.warn("NOT VERIFIED: this task's brief declared no command hw could run")
 		a.warn("nothing here says the work was checked — the report is the only claim there is")
 		return

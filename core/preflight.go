@@ -149,24 +149,19 @@ func cutRunes(s string, n int) string {
 // resolveAccount is _resolve_account's verdict for an account chosen on the command line: "ok", "refused" (with
 // the text of the refusal) or "n/a". The parity check is delegated to the account's verifier, as bash delegates it.
 func (a *app) resolveAccount(account, agent string) (verdict, refusal string) {
-	var dir, verifier string
-	switch account {
-	case "default":
-	case "personal":
-		dir, verifier = a.c.home+"/.claude-personal", "claude-personal"
-	default:
+	verifier, known := vdAccountVerifier(account)
+	if !known {
 		return "refused", "unknown account '" + account + "' (known: default, personal)"
 	}
-	if dir == "" || agent != "claude" {
+	if verifier == "" || agent != "claude" {
 		return "n/a", ""
 	}
 	var out []byte
 	var err error
 	if _, lerr := exec.LookPath(verifier); lerr != nil {
-		out = []byte("account " + account + " is verified by `" + verifier + "`, which is not on PATH — so capability parity cannot be established and the account is refused.\n")
-		err = lerr
+		out, err = []byte(vdVerifierMissing(account, verifier)), lerr
 	} else {
-		out, err = exec.Command(verifier, "--check").CombinedOutput()
+		out, err = vdVerifierRun(verifier, nil)
 	}
 	if err == nil {
 		return "ok", ""

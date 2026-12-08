@@ -19,9 +19,10 @@ func (b *brainRun) launch(args []string) int {
 	if b.kind == "" {
 		b.kind = "claude"
 	}
-	// A lane whose vendor is a retired one (opencode, codex: what the released install.sh --vendor wrote), antigravity
-	// (an executor vendor only: no brainer was measured on agy) or pi names who runs its EXECUTORS: the brainer is Claude Code
-	// unless this launch asks for pi (`--agent pi`), so no lane setting turns every brainer of a lane into pi at once.
+	// A lane whose vendor is a retired one (opencode, codex: what the released install.sh --vendor wrote), antigravity or pi
+	// names who runs its EXECUTORS: the brainer is Claude Code unless this launch asks for pi or antigravity (`--agent`), so no
+	// lane setting turns every brainer of a lane into pi or agy at once. Antigravity says so, as it is no retired word.
+	laneAgy := b.kind == agyVendor
 	if b.kind == "opencode" || b.kind == "codex" || b.kind == agyVendor || b.kind == "pi" {
 		b.kind = "claude"
 	}
@@ -36,13 +37,10 @@ func (b *brainRun) launch(args []string) int {
 				v = args[i]
 			}
 			switch v {
-			case "claude", "pi":
+			case "claude", "pi", agyVendor:
 				b.kind, b.agentAsked = v, v
-			case agyVendor:
-				b.errf("brain: --agent %s: no brainer measured on agy yet. antigravity runs executors (hw <lane> <task> --agent %s); an agy brainer is a later task. Nothing was started.\n", v, v)
-				return 64
 			default:
-				b.errf("brain: --agent takes claude or pi (got %q)\n", v)
+				b.errf("brain: --agent takes claude, pi or antigravity (got %q)\n", v)
 				return 64
 			}
 		case "--no-cockpit":
@@ -91,6 +89,9 @@ func (b *brainRun) launch(args []string) int {
 			return 64
 		}
 	}
+	if laneAgy && b.agentAsked == "" {
+		b.errf("brain: %s's vendor is %s, which names who runs its EXECUTORS: this brainer is Claude Code. `brain %s --agent %s` opens an agy brainer.\n", proj, agyVendor, proj, agyVendor)
+	}
 	if b.resume != "" && (b.reset || b.self || b.awaitPane != "") {
 		b.errf("--resume replaces the agent keeping its conversation; it does not combine with --reset, --self or --await-idle\n")
 		return 64
@@ -128,6 +129,10 @@ func (b *brainRun) launch(args []string) int {
 		if b.kind == "pi" {
 			if b.noConversation = b.piSessionFile(b.resume) == ""; b.noConversation {
 				b.errf("brain: %s is no pi session under %s, so there is no conversation to resume — starting a NEW one.\n", b.resume, piSessionsRootOf(b.getenv))
+			}
+		} else if b.kind == agyVendor {
+			if b.noConversation = !b.agyConversationExists(b.resume); b.noConversation {
+				b.errf("brain: %s is no agy conversation with a transcript under %s, so there is no conversation to resume — starting a NEW one.\n", b.resume, b.home+"/.gemini/antigravity-cli/brain")
 			}
 		} else if b.noConversation {
 			b.errf("brain: session %s has no transcript under any account on this machine (it never had a turn), so there is no conversation to resume — starting a NEW one in the same pane.\n", b.resume)
@@ -171,8 +176,8 @@ func (b *brainRun) launch(args []string) int {
 	if !listed {
 		b.exit(1)
 	}
-	if b.kind == "pi" {
-		b.errf("brain: a pi brainer runs on the herdr app (herdr-core): the herdr TUI types an agent's launch line into a shell and no pi brainer was measured there. Run brain from an app terminal. Nothing was started.\n")
+	if b.kind == "pi" || b.kind == agyVendor {
+		b.errf("brain: %s brainer runs on the herdr app (herdr-core): the herdr TUI types an agent's launch line into a shell and no %s brainer was measured there. Run brain from an app terminal. Nothing was started.\n", aOrAn(b.kind), b.kind)
 		return 1
 	}
 

@@ -297,6 +297,8 @@ func (b *brainRun) hcOpenIsAsked(addr string) bool {
 		argv, _ := m["argv"].([]any)
 		if piArgvSession(argv) != "" {
 			open = "pi"
+		} else if agyArgvOpen(argv) {
+			open = agyVendor
 		}
 	}
 	if ok && open == b.agentAsked {
@@ -415,9 +417,12 @@ func (b *brainRun) hcStartBrainer(plan brainerLaunch) (string, int) {
 		argv = append(argv, "HW_COCKPIT_CORE="+id)
 	}
 	argv = append(argv, hcPathWord(b.binDir, b.getenv("PATH")))
-	if b.kind == "pi" {
+	switch b.kind {
+	case "pi":
 		argv = append(argv, b.piProgram...)
-	} else {
+	case agyVendor:
+		argv = append(argv, b.agyProgram)
+	default:
 		argv = append(argv, b.kind)
 	}
 	argv = append(argv, agentArgs[1:]...) // agentArgs[0] is `agent start`'s `--`

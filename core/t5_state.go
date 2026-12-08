@@ -47,6 +47,8 @@ type dsp struct {
 	afterLine, ignoreAfterWhy                                    string // AFTER_LINE, IGNORE_AFTER_WHY (_check_after)
 	ignoreLoad, loadLine                                         string // --ignore-load's reason; the manifest row loadGate prints (t5_loadgate.go)
 	ignoreAfter                                                  bool   // IGNORE_AFTER
+	loadRelease                                                  func() // the --wait load-gate lock's release (t5_loadgate.go), nil when none is held
+	waitMin                                                      int    // --wait[=MIN]: minutes loadGate holds for the cap instead of refusing; 0 = refuse at once
 	explorerLine                                                 string // EXPLORER_LINE (_explorer_resolve)
 	explorerInjected                                             bool
 	explorerArm                                                  bool // EXPLORER_ARM: claude's launch writes the explorer's file and arms the pane

@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# sparse-widen [<dir> [<subject>]] — make a sparse review worktree whole; a no-op anywhere else. Never fails.
+#
+# `hw review` on the setup lane cuts the reviewer's worktree SPARSE (core/t5l_lanes.go laneSparseCheckout, patterns in core/t5l_lane_setup.go
+# reviewSparse): without the contract goldens (~8,200 files, half of the repo) nor the other lanes' briefs/, so a review that only reads does not
+# write ~18,800 files for fseventsd and mds to log (gate-fsevents-churn, 2026-12-07). What reads the goldens is a RUNNER, and it calls this once
+# it will RUN something — never before an argument check or a refusal (exit 2 / 75), which must leave the tree as it was: setup/go-test-core.sh
+# (after its budget), setup/test-hw (after its arguments; its snapshot copies what is on disk), tests/_common.sh (a subject run by hand: pass the
+# subject's file as <subject>, and one that setup/suite-data/subject-deps.txt measured NOT to read a golden, and whose own text names no contract-hw,
+# stays sparse). A bare `go test` in core/ is none of these: run this first.
+# `sparse-checkout reapply`, not `read-tree -mu HEAD`: that resets the index, so it reverted a staged edit and deleted a staged new file (a reviewer's
+# OLD/NEW revert, `git checkout <old> -- f`, undone before the test ran; git 2.50.1). The sparse state is a file in the worktree's own git dir, no config: `git sparse-checkout` would turn extensions.worktreeConfig on in the shared one.
+d="${1:-.}"; subject="${2:-}"
+gd="$(git -C "$d" rev-parse --absolute-git-dir 2>/dev/null)" || exit 0
+[ -f "$gd/info/sparse-checkout" ] || exit 0
+if [ -n "$subject" ] && [ -f "$subject" ] && ! grep -q 'contract-hw' "$subject" 2>/dev/null; then
+  name="${subject##*/}"
+  awk -F'\t' -v n="$name" '$1 == "SUBJECT" && $2 == n { m = 1 }
+    $1 ~ /^setup\/tests\/contract-hw\/golden/ { k = split($2, a, " "); for (i = 1; i <= k; i++) if (a[i] == n) g = 1 }
+    END { exit !(m && !g) }' "$d/setup/suite-data/subject-deps.txt" 2>/dev/null && exit 0
+fi
+printf '/*\n' > "$gd/info/sparse-checkout" \
+  && git -C "$d" -c core.sparseCheckout=true -c core.sparseCheckoutCone=false sparse-checkout reapply >/dev/null 2>&1 \
+  && rm -f "$gd/info/sparse-checkout" \
+  && printf 'sparse-widen: %s was a sparse review checkout; it is whole now (a runner reads the goldens)\n' "$d" >&2
+exit 0

@@ -1,7 +1,7 @@
 package main
 
 // Area A1 — the run's environment (bin/hw: _hw_env, _export_hw_env, _write_run_env, _trust_dir,
-// _ensure_artifacts_dir, _artifacts_dir_for, claude_session_env_prep from bin/project-spaces.sh), and the private
+// _ensure_artifacts_dir, _artifacts_dir_for, the session-env prep), and the private
 // helpers they call that no other file of the port holds: _review_base_ref, _subagent_model_applies and its two
 // receipt words, _brain_guard_on, _checks_gate_applies.
 //
@@ -343,9 +343,21 @@ func (l *lch) ensureArtifactsDir(wt string) {
 	l.info("artifacts → " + wt + "/.artifacts (excluded, so it never shows in git status)")
 }
 
-// ── claude_session_env_prep ──────────────────────────────────────────────────
+// ── claude session env prep ──────────────────────────────────────────────────
 
-// claudeSessionEnvPrep is `claude_session_env_prep <pane> [<fn>]`: a claude launched by hw is never a child session. The
+// claudeSessionEnvPrepText is the line typed into the pane's shell (here and by revive, t4_revive_start.go): the env of a
+// claude hw launches, then fn (hw: the explorer's function) when there is one.
+func claudeSessionEnvPrepText(fn string) string {
+	prep := "unset CLAUDE_CODE_CHILD_SESSION" // # MUTATION-ANCHOR: 863-G14
+	prep += "; export CLAUDE_CODE_FORCE_SESSION_PERSISTENCE=1"
+	prep += "; export CLAUDE_CODE_BASH_EDIT_DIFF=0"
+	if fn != "" { // # MUTATION-ANCHOR: 1007-G03
+		prep += "; " + fn
+	}
+	return prep
+}
+
+// claudeSessionEnvPrep: a claude launched by hw is never a child session. The
 // pane's shell is told to unset CLAUDE_CODE_CHILD_SESSION and to force session persistence before `agent start`, and
 // then runs fn (hw: the explorer's function) when there is one.
 // A pane that already runs an agent is left alone: typing into it would land in that agent's prompt.
@@ -357,13 +369,7 @@ func (l *lch) claudeSessionEnvPrep(pane, fn string) {
 	if ceJqAgentPresent(got) { // # MUTATION-ANCHOR: 847-A1-16
 		return
 	}
-	prep := "unset CLAUDE_CODE_CHILD_SESSION"
-	prep += "; export CLAUDE_CODE_FORCE_SESSION_PERSISTENCE=1"
-	prep += "; export CLAUDE_CODE_BASH_EDIT_DIFF=0"
-	if fn != "" { // # MUTATION-ANCHOR: 1007-G03
-		prep += "; " + fn
-	}
-	if _, rc := l.sh(cmdSpec{name: "herdr", args: []string{"pane", "run", pane, prep}, mut: true, merge: true}); rc != 0 { // # MUTATION-ANCHOR: 847-A1-17
+	if _, rc := l.sh(cmdSpec{name: "herdr", args: []string{"pane", "run", pane, claudeSessionEnvPrepText(fn)}, mut: true, merge: true}); rc != 0 { // # MUTATION-ANCHOR: 847-A1-17
 		l.errf("claude: could not clear CLAUDE_CODE_CHILD_SESSION in %s; Claude may report 'Transcript saving is off'.\n", pane)
 	}
 }

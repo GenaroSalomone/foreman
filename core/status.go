@@ -324,6 +324,7 @@ func (s *statusRun) load(wsJSON, panesJSON, agentsJSON string, exited []jmap, se
 			row(filepath.Base(filepath.Dir(dir)), filepath.Base(dir)).workdir = dir
 		}
 	}
+	claimed := map[string]bool{} // lanes sharing a checkout share its .worktrees: a dir belongs to one lane
 	for _, spec := range strings.Split(s.worktreeRoots(), "\n") {
 		if !strings.Contains(spec, ":") {
 			continue
@@ -331,9 +332,17 @@ func (s *statusRun) load(wsJSON, panesJSON, agentsJSON string, exited []jmap, se
 		i := strings.LastIndexByte(spec, ':')
 		root, project := spec[:i], spec[i+1:]
 		for _, dir := range pyGlobStarRoot(root) {
-			if pyIsDir(dir) {
-				row(project, filepath.Base(dir)).workdir = dir
+			if !pyIsDir(dir) {
+				continue
 			}
+			if owner := s.worktreeOwner(dir); owner != "" && owner != project && d.projects[owner] {
+				continue
+			}
+			if claimed[dir] {
+				continue
+			}
+			claimed[dir] = true
+			row(project, filepath.Base(dir)).workdir = dir
 		}
 	}
 
@@ -438,6 +447,18 @@ func (s *statusRun) hwLabel(label string) bool {
 		return false
 	}
 	return s.d.projects[strings.SplitN(label, ":", 2)[0]]
+}
+
+// worktreeOwner is the lane the newest run of a worktree recorded as HW_PROJECT, "" when none did.
+func (s *statusRun) worktreeOwner(dir string) string {
+	runs := pyGlobStar(filepath.Join(dir, ".hw"))
+	sort.Sort(sort.Reverse(sort.StringSlice(runs)))
+	for _, r := range runs {
+		if p := s.rd.envField(r, "HW_PROJECT"); p != "" {
+			return p
+		}
+	}
+	return ""
 }
 
 // worktreeRoots is _status_worktree_roots: "<worktree root>:<lane>" per product-repo lane.

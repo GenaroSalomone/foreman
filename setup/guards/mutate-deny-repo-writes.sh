@@ -278,10 +278,12 @@ mutate teardown-stays-lane-scoped "$GUARD_PY" \
 # mutant moves BOTH to the raw `probe`, so it is still exactly "the gate scans
 # heredoc bodies" and nothing else; moving only one would leave the other half
 # of the gate stripped and prove less than the pre-53eacc5 arm did.
+# Since 835686252 the gate is `_names(root, text)` (a root on a path boundary, not a bare
+# `root in text`); the search text below is that alternation, so the mutation still lands.
 mutate python-heredoc-gate "$GUARD_PY" \
-  'if root in no_heredoc or root in unescaped
-                       or root in no_heredoc_c or root in unescaped_c), None)' \
-  'if root in probe or root in re.sub(r"\\(.)", r"\1", probe)), None)'
+  'if _names(root, no_heredoc) or _names(root, unescaped)
+                       or _names(root, no_heredoc_c) or _names(root, unescaped_c)), None)' \
+  'if _names(root, probe) or _names(root, re.sub(r"\\(.)", r"\1", probe))), None)'
 
 # ── A content-only match must say so ────────────────────────────────────────
 # When the only signal is a protected path sitting inside a quoted argument,

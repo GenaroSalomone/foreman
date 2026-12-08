@@ -495,13 +495,16 @@ func (c *ctx) devServerMode(lane string) string {
 	return ""
 }
 
-// reviewQAMissing is what a lane lacks to run `qa`, "" when nothing: the product repo's own qa-tester agent
-// (<checkout>/.claude/agents/qa-tester.md, which the reviewer's worktree carries) and a dev server hw starts for a task
-// (projects.json devserver.start always, or opt-in, which `hw review` opts its reviewer into).
+// reviewQAMissing is what a lane lacks to run `qa`, "" when nothing: the lane's qa-tester agent, in the product repo
+// (<checkout>/.claude/agents/qa-tester.md) or where the lane keeps its own specialists and its build links them into the worktree
+// (<brain>/<lane>/.claude/agents/qa-tester.md), and a dev server hw starts for a task (projects.json
+// devserver.start always, or opt-in, which `hw review` opts its reviewer into).
 func (c *ctx) reviewQAMissing(lane string) string {
 	var miss []string
-	if co := c.checkout(lane); co == "" || !isFile(co+"/.claude/agents/"+reviewQAPiece+".md") {
-		miss = append(miss, "no qa-tester agent (looked for "+orDefaultStr(co, "<no checkout>")+"/.claude/agents/"+reviewQAPiece+".md)")
+	co := c.checkout(lane)
+	inRepo := co != "" && isFile(co+"/.claude/agents/"+reviewQAPiece+".md")
+	if !inRepo && !isFile(c.brain+"/"+lane+"/.claude/agents/"+reviewQAPiece+".md") {
+		miss = append(miss, "no qa-tester agent (looked for "+orDefaultStr(co, "<no checkout>")+"/.claude/agents/"+reviewQAPiece+".md and "+c.brain+"/"+lane+"/.claude/agents/"+reviewQAPiece+".md)")
 	}
 	if c.devServerMode(lane) == "" {
 		miss = append(miss, "no dev server (projects.json devserver.start is "+orDefaultStr(c.t.get(lane, "devserver"), "unset")+", not always or opt-in)")

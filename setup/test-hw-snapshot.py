@@ -221,9 +221,31 @@ def settle_fast_verdict(handoff, valid):
           'refs/heads/task/* only, never main' % tree, file=sys.stderr, flush=True)
 
 
+def snapshot_parent():
+    """Where the private candidate is made: TMPDIR, except on macOS under /var/folders/*/T, which dirhelper cleans.
+
+    com.apple.bsd.dirhelper runs daily at 03:35 and deletes what is older than 3 days in that directory. The candidate keeps its
+    files' times (copytree), so a gate that straddled 03:35 lost the files nothing opened while it ran: tracked empty ones
+    (a lane's briefs/.gitkeep, an empty decisions.md), and ended 'private candidate changed during execution' with 629 jobs
+    green (MEASURED 2026-12-06: the train's candidate was /var/folders/.../T/hw-source-i4kuh8tg/brain, dirhelper logged at
+    03:35:02 inside a 02:54-03:38 run). The suite's own root is where setup/test-hw already puts its jobs for the same reason.
+    The shell twin of this /var/folders test is tmp_is_dirhelper_cleaned in setup/gocache.sh (tests/_common.sh keeps a copy of its own).
+    """
+    if sys.platform != 'darwin' or not re.match(r'/private/var/folders/.+/T(/|$)', os.path.realpath(tempfile.gettempdir())):
+        return None
+    root = os.environ.get('HW_TEST_TMPROOT')
+    if not root:
+        done = subprocess.run(['bash', str(Path(__file__).resolve().parent / 'hw-test-prune'), '--print-root'], capture_output=True, text=True)
+        root = done.stdout.strip() if done.returncode == 0 else ''
+    if not root:
+        return None
+    os.makedirs(root, mode=0o700, exist_ok=True)
+    return root
+
+
 def main():
     root = Path(sys.argv[1]).resolve()
-    with tempfile.TemporaryDirectory(prefix='hw-source-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='hw-source-', dir=snapshot_parent()) as temporary:
         base = Path(temporary).resolve()
         if base == root or root in base.parents:
             raise RuntimeError('temporary snapshot directory is inside the source checkout; set TMPDIR outside it')

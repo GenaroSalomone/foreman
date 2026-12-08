@@ -143,63 +143,6 @@ lane_path() {
   _lane_expand "$_t"
 }
 
-# lane_alias <hw|brain> <word> — the lane an alias names, or nothing.
-lane_alias() {
-  case "$2" in ''|*[!a-z0-9-]*) return 1 ;; esac
-  case "$1" in hw|brain) ;; *) return 1 ;; esac
-  local _v="_LA_$1__${2//-/_}"
-  eval "printf '%s' \"\${$_v-}\""
-}
-
-# lane_build_hook <lane> — the file that builds a task's worktree for that lane,
-# or nothing when the lane names none. Relative to the table's own directory,
-# so a second checkout's table points at its own hooks.
-lane_build_hook() {
-  local _b
-  _b="$(lane_get "$1" build)" || return 0
-  [ -n "$_b" ] || return 0
-  case "$_b" in /*) printf '%s' "$_b" ;; *) printf '%s/%s' "$(dirname "${HW_LANE_TABLE:-.}")" "$_b" ;; esac
-}
-
-# The command that OWNS the capability-parity check for an account.
-#
-# ~/.local/bin/claude-personal already refuses to launch when `skills/` count or
-# `enabledPlugins` differ from the default account (setup/decisions.md,
-# 2026-09-09). Re-implementing that here would be a second copy of a check whose
-# whole value is that it is one — so hw and brain DELEGATE to it, and an account
-# whose verifier is not on PATH is refused rather than launched unverified.
-account_verifier() {
-  case "$1" in
-    default)  printf '' ;;
-    personal) printf 'claude-personal' ;;
-    *) return 1 ;;
-  esac
-}
-
-# account_verify <account> — 0 verified (or nothing to verify), 1 refused.
-# The diagnosis goes to stderr; the caller decides whether that is fatal.
-account_verify() {
-  local acct="$1" verifier
-  verifier="$(account_verifier "$acct")" || {
-    printf 'unknown account: %s (known: default, personal)\n' "$acct" >&2
-    return 1
-  }
-  [ -n "$verifier" ] || return 0
-  command -v "$verifier" >/dev/null 2>&1 || {
-    printf 'account %s is verified by `%s`, which is not on PATH — so capability parity cannot be established and the account is refused.\n' \
-      "$acct" "$verifier" >&2
-    return 1
-  }
-  # THE VERIFIER'S STDOUT GOES TO STDERR, and this is not cosmetic. `claude-personal
-  # --check` prints the config dir it verified; a caller that builds a value on
-  # stdout — bin/brain's `brain_account_env`, whose whole output is one
-  # `CLAUDE_CONFIG_DIR=...` flag — would otherwise splice that line into the
-  # flag it hands herdr. Measured while driving the function directly: the flag
-  # came back as "ok<newline>CLAUDE_CONFIG_DIR=…". The diagnosis stays visible
-  # either way, and hw captures it with 2>&1 for its refusal text.
-  "$verifier" --check >&2
-}
-
 # ── the roots a lane's work lives under ─────────────────────────────────────
 #
 # THE ONLY DEFINITION OF THESE THREE. They lived in `bin/hw` until 2026-09-14,
@@ -372,18 +315,4 @@ claude_first_run_command() {  # $1 = account config dir, empty for the default
   else
     printf 'claude --dangerously-skip-permissions'
   fi
-}
-
-# claude_startup_dialog — stdin is what a Claude Code pane shows; prints the
-# first-run screen it is sitting on, or nothing. Matched on the dialog's own
-# title text, as Claude Code 2.1.281 prints it.
-claude_startup_dialog() {
-  local screen
-  screen="$(cat)"
-  case "$screen" in
-    *"Try the new fullscreen renderer?"*)                  printf 'fullscreen-offer' ;;
-    *"running in Bypass Permissions mode"*)                printf 'bypass' ;;
-    *"Is this a project you created or one you trust"*)    printf 'trust' ;;
-    *"Choose the text style"*|*"Select login method"*)     printf 'onboarding' ;;
-  esac
 }

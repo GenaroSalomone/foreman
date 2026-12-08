@@ -4,7 +4,7 @@ import { exec, focused, hc, home, layout, openOverlay, props, readTextFile, run,
 import * as fs from "fs/promises";
 import {
   attentionParts, brainerLane, classify, cut, dur, metaText, noProgressAfterMs, parseState, progressText,
-  ctxLevel, filterId, FILTERS, READ_SAYS, folderError, keeps, leftOf, modelOf, modelsByPane, onlyLeft, queueFold, queueGroups, queueTier, queueTitleParts, reviewLabel, summaryText, scrub, statusText, subagentLine, subagentsSummary, terminalFor, waitingQueue, waitWord,
+  ctxLevel, filterId, FILTERS, READ_SAYS, folderError, keeps, leftOf, modelsByPane, onlyLeft, queueFold, queueGroups, queueTier, queueTitleParts, reviewLabel, summaryText, scrub, statusText, subagentLine, subagentsSummary, terminalFor, waitingQueue, waitWord,
 } from "./state.js";
 import { activeChild, LOOK_LAYOUTS, shownLook, SWITCH_ROW2, switchOf } from "./switcher.js";
 import { ageText, lineOf, parseUsage, sortAccounts } from "./usage.js";
@@ -43,7 +43,6 @@ const URGENT = ["blocked", "waits", "working", "idle"];
 const since = (r) => (r.attention === "working" ? r.dispatched_at : r.report?.at ?? r.attention_since ?? r.dispatched_at);
 const ago = (ms) => dur(ms).replace(/^(\d+[hd])\d+[mh]$/, "$1");
 const age = (r, now) => ago(now - since(r));
-const model = (r) => modelOf(r)?.split("/").pop().replace(/^claude-/, "") ?? "—";
 // A refusal's deciding line is usually its last: a long outcome keeps its end, not its head.
 const lastOf = (text, max) => { const flat = scrub(text); return flat.length <= max ? flat : `…${flat.slice(-(max - 1))}`; };
 // A button inside a row whose own click focuses the pane: its press must not reach the row.
@@ -53,9 +52,6 @@ const named = (o) => o.tty && o.params.name !== undefined;
 const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
 // The switch's live count: "3 brainers · 9 executors".
 const liveText = (brainers, executors) => `${plural(brainers, "brainer")} · ${plural(executors, "executor")}`;
-const commits = (r) => (r.commits === null ? null : r.commits.count);
-// The report's own words, or what waits: the one line D and G show under a row.
-const detailOf = (r, attention) => summaryText(r) ?? attention;
 
 export default class Cockpit extends View {
   init(_props, cx) {
@@ -197,9 +193,9 @@ export default class Cockpit extends View {
     setShared("foreman.cockpit", text);
   }
 
-  // One line of a C row, clipped at the panel's width; `wrap`: the whole text, wrapped (a report, what waits).
-  line(text, color, wrap = false) {
-    return div().w_full().min_w(0).when(!wrap, (e) => e.truncate()).text_size(TEXT.label).text_color(color).child(text);
+  // One line of a row, clipped at the panel's width; `wrap`: the whole text, wrapped (a report, what waits).
+  line(text, color, wrap = false, size = TEXT.label) {
+    return div().w_full().min_w(0).when(!wrap, (e) => e.truncate()).text_size(size).text_color(color).child(text);
   }
 
   // A brainer's counts as one line, in hw's order: "6 working · 1 reported".
@@ -231,65 +227,25 @@ export default class Cockpit extends View {
       .when(lv === "warn" || lv === "alarm", (e) => e.child(div().text_size(TEXT.label).text_color(color).font_semibold().child(`${Math.round(r.ctx.pct)}%`)));
   }
 
-  // One row. C: the task, its status and its lines (meta, progress, report, subagents, what waits),
-  // a left bar in the signal color when it waits. D: Linear's one-line row with a label and an age,
-  // the report under it. G: Zed's 24 px tree row under an indent guide, the report in a hover card.
-  card(r, now, t, dim, thresholdMs, look) {
+  // What a row tells, the same in every look (a look styles it, never drops it): the meta line, the report's summary, the
+  // subagents fold (a click opens it) and the warning, which a summary never hides. The look sets only the type size and the summary's color.
+  facts(r, now, t, dim, thresholdMs, look) {
     const kind = dim ? "idle" : kindOf(r.attention);
     const loud = !dim && LOUD.has(r.attention);
     const color = colorOf(kind, t);
-    const attention = attentionParts(r, now, thresholdMs).join(" · ");
-    const detail = detailOf(r, attention);
-    const name = (size, weight) => div().flex_1().min_w(0).truncate().text_size(size).font_weight(weight)
-      .text_color(dim || kind === "idle" ? t.muted : t.foreground).child(r.task);
-    const done = this.laneDone(r, t, look, dim);
-    const under = (box) => box.child(v_flex().w_full().min_w(0).gap(3).children(done.lines)); // what a pressed Done opened
-    if (look.id === "d") {
-      const label = commits(r) ? `${commits(r)} commits` : model(r);
-      return this.clickable(v_flex().id(`row-${r.id}`).w_full().min_w(0).flex_none().border_b(1).border_color(t.border), r)
-        .child(h_flex().h(36).px(14).gap(10).text_size(13)
-          .child(mark(look, kind, t, 12))
-          .child(name(13, 400))
-          .when(Boolean(label), (e) => e.child(div().flex_none().h(18).px(7).rounded(10).border_1().border_color(t.border)
-            .text_size(TEXT.label).text_color(t.muted).flex().items_center().child(label)))
-          .children([this.meter(r, t, dim)].filter((x) => x !== null))
-          .child(div().flex_none().w(34).text_right().text_size(12).text_color(t.dim).child(age(r, now)))
-          .children(done.button))
-        .when(detail !== "" && (loud || attention !== ""), (e) => e.child(div().pl(38).pr(14).pb(10).text_size(12).line_height(1.5)
-          .text_color(r.attention === "blocked" || r.attention === "challenge" ? t.blocked : t.muted).child(cut(detail, 200))))
-        .when(done.lines.length > 0, (e) => e.child(under(div().pl(38).pr(14).pb(8))));
-    }
-    if (look.id === "g") {
-      const meta = [model(r), commits(r) ? `${commits(r)}c` : null].filter(Boolean).join(" · ");
-      const at = terminalFor(r.pane, this.held);
-      const sel = at !== null && at === focused()?.terminal;
-      return v_flex().id(`row-${r.id}`).w_full().min_w(0).flex_none()
-        .child(this.clickable(h_flex().h(24).relative().pl(22).pr(12).gap(8).text_size(13).border_1()
-          .border_color(sel ? t.input : t[look.dock]).when(sel, (e) => e.bg(t.selected)).when(!sel, (e) => e.hover((s) => s.bg(t.hover))), r)
-          .child(div().absolute().top(0).bottom(0).left(10).w(1).bg(t.hover))
-          .child(mark(look, kind, t, 11))
-          .child(name(13, 400))
-          .child(div().flex_none().text_size(12).text_color(t.dim).child(meta))
-          .children([this.meter(r, t, dim)].filter((x) => x !== null))
-          .child(div().flex_none().w(34).text_right().text_size(12).text_color(t.dim).child(age(r, now)))
-          .children(done.button))
-        .when(detail !== "" && (loud || attention !== ""), (e) => e.child(div().ml(22).mr(12).mt(2).mb(6).px(8).py(6).rounded(4)
-          .bg(t.background).border_1().border_color(t.border).font_family(look.mono).text_size(12).line_height(1.5)
-          .text_color(r.attention === "blocked" || r.attention === "challenge" ? t.blocked : t.muted).child(cut(detail, 200))))
-        .when(done.lines.length > 0, (e) => e.child(under(div().ml(22).mr(12).mb(6))));
-    }
-    // C.
+    const size = look.id === "c" ? TEXT.label : TEXT.body;
     const lines = [];
     const meta = [metaText(r), progressText(r, now)].filter(Boolean).join(" · ");
-    lines.push(this.line(cut(meta, 200), t.muted));
-    if (summaryText(r) !== null) {
-      lines.push(this.line(cut(summaryText(r), 200), loud ? t.ansi7 : t.muted, true));
+    if (meta !== "") lines.push(this.line(cut(meta, 200), t.muted, false, size));
+    const summary = summaryText(r);
+    if (summary !== null) {
+      lines.push(this.line(cut(summary, 200), look.id === "c" ? (loud ? t.ansi7 : t.muted) : kind === "blocked" ? t.blocked : t.muted, true, size));
     }
     const subs = r.subagents ?? [];
     const folded = subagentsSummary(subs);
     if (folded !== null) {
       const unfolded = this.open.has(r.id);
-      lines.push(div().id(`subs-${r.id}`).w_full().min_w(0).truncate().text_size(TEXT.label).text_color(t.muted).cursor_pointer()
+      lines.push(div().id(`subs-${r.id}`).w_full().min_w(0).truncate().text_size(size).text_color(t.muted).cursor_pointer()
         .hover((s) => s.text_color(t.foreground))
         .on_click((_e, cx) => {
           cx.stop_propagation(); // the row's own click focuses the executor
@@ -298,20 +254,62 @@ export default class Cockpit extends View {
           cx.notify();
         })
         .child(`${unfolded ? "▾" : "▸"} ${folded}`));
-      if (unfolded) for (const x of subs) lines.push(this.line(subagentLine(x, now), x.state === "running" && !dim ? t.working : t.muted));
+      if (unfolded) for (const x of subs) lines.push(this.line(subagentLine(x, now), x.state === "running" && !dim ? t.working : t.muted, false, size));
     }
+    const attention = attentionParts(r, now, thresholdMs).join(" · ");
     if (attention !== "") {
-      lines.push(this.line(`⚠ ${cut(attention, 300)}`, dim ? t.dim : LOUD.has(r.attention) ? color : t.ansi3 ?? t.working, true)
+      lines.push(this.line(`⚠ ${cut(attention, 300)}`, dim ? t.dim : loud ? color : t.ansi3 ?? t.working, true, size)
         .when(loud, (e) => e.font_semibold()));
     }
+    return lines;
+  }
+
+  // One row. C: the task, its status and its facts, a left bar in the signal color when it waits. D: Linear's one-line row
+  // with a label and the status, the facts under it. G: Zed's 24 px tree row under an indent guide, the facts in a card under it.
+  card(r, now, t, dim, thresholdMs, look) {
+    const kind = dim ? "idle" : kindOf(r.attention);
+    const loud = !dim && LOUD.has(r.attention);
+    const color = colorOf(kind, t);
+    const status = (size, quiet) => div().flex_none().text_size(size).text_color(loud ? color : quiet).when(loud, (e) => e.font_bold()).child(statusText(r, now));
+    const name = (size, weight) => div().flex_1().min_w(0).truncate().text_size(size).font_weight(weight)
+      .text_color(dim || kind === "idle" ? t.muted : t.foreground).child(r.task);
+    const done = this.laneDone(r, t, look, dim);
+    const under = (box) => box.child(v_flex().w_full().min_w(0).gap(3).children(done.lines)); // what a pressed Done opened
+    if (look.id === "d") {
+      return this.clickable(v_flex().id(`row-${r.id}`).w_full().min_w(0).flex_none().border_b(1).border_color(t.border), r)
+        .child(h_flex().h(36).px(14).gap(10).text_size(13)
+          .child(mark(look, kind, t, 12))
+          .child(name(13, 400))
+          .children([this.meter(r, t, dim)].filter((x) => x !== null))
+          .child(status(TEXT.body, t.dim))
+          .children(done.button))
+        .child(v_flex().w_full().min_w(0).gap(2).pl(38).pr(14).pb(10).line_height(1.5).children(this.facts(r, now, t, dim, thresholdMs, look)))
+        .when(done.lines.length > 0, (e) => e.child(under(div().pl(38).pr(14).pb(8))));
+    }
+    if (look.id === "g") {
+      const at = terminalFor(r.pane, this.held);
+      const sel = at !== null && at === focused()?.terminal;
+      return v_flex().id(`row-${r.id}`).w_full().min_w(0).flex_none()
+        .child(this.clickable(h_flex().h(24).relative().pl(22).pr(12).gap(8).text_size(13).border_1()
+          .border_color(sel ? t.input : t[look.dock]).when(sel, (e) => e.bg(t.selected)).when(!sel, (e) => e.hover((s) => s.bg(t.hover))), r)
+          .child(div().absolute().top(0).bottom(0).left(10).w(1).bg(t.hover))
+          .child(mark(look, kind, t, 11))
+          .child(name(13, 400))
+          .children([this.meter(r, t, dim)].filter((x) => x !== null))
+          .child(status(TEXT.body, t.dim))
+          .children(done.button))
+        .child(v_flex().min_w(0).gap(2).ml(22).mr(12).mt(2).mb(6).px(8).py(6).rounded(4).bg(t.background).border_1().border_color(t.border)
+          .font_family(look.mono).line_height(1.5).children(this.facts(r, now, t, dim, thresholdMs, look)))
+        .when(done.lines.length > 0, (e) => e.child(under(div().ml(22).mr(12).mb(6))));
+    }
+    // C.
+    const lines = this.facts(r, now, t, dim, thresholdMs, look);
     const body = v_flex().w_full().min_w(0).gap(2).py(8).px(14)
       .child(h_flex().w_full().min_w(0).gap(10)
         .child(mark(look, kind, t, 12))
         .child(name(12.5, kind === "idle" ? 400 : 700))
         .children([this.meter(r, t, dim)].filter((x) => x !== null))
-        .child(div().flex_none().text_size(TEXT.label).text_color(loud ? color : t.muted)
-          .when(loud, (e) => e.font_bold())
-          .child(statusText(r, now)))
+        .child(status(TEXT.label, t.muted))
         .children(done.button))
       .child(v_flex().w_full().min_w(0).pl(24).gap(2).children(lines))
       .when(done.lines.length > 0, (e) => e.child(under(div().pl(24))));

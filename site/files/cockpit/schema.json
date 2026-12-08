@@ -177,7 +177,7 @@
               "properties": {
                 "envelope_id": { "type": "string" },
                 "status": { "enum": ["done", "blocked"] },
-                "state": { "enum": ["delivered", "undelivered"] },
+                "state": { "enum": ["delivered", "undelivered", "unconfirmed"], "description": "`unconfirmed`: done-invoker's delivery ended in channel-send exit 5 (the report MAY be with the brainer); the outbox flush settles it from the brainer's transcript into `delivered`. Added without a change of `schema`: a v1 reader that only tests for `undelivered` draws nothing for it." },
                 "at": { "$ref": "#/$defs/ms" },
                 "summary": { "type": "string", "maxLength": 640, "description": "The done-invoker summary, its token chunks rejoined by the writer. A pointer, not the report." },
                 "artifacts": { "type": "integer", "minimum": 0 },

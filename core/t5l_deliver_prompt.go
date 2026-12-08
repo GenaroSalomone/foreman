@@ -97,11 +97,11 @@ func (l *lch) promptFacts() *promptFacts {
 	f.model = orDefault2(l.env("HW_PI_ASKED_MODEL"), l.model)
 	if l.proj != "" {
 		f.laneNote = bashSub(l.c.t.get(l.proj, "brief_note"))
+		f.qaNote = bashSub(l.c.t.get(l.proj, "qa_note"))
 	}
 	if f.laneNote != "" {
 		f.laneQA = l.briefQaOverride()
 	}
-	f.qaTarget = l.proj != "" && l.c.t.get(l.proj, "qa_target") != ""
 	f.portWeb = l.env("HW_PORT_WEB")
 	f.build = l.checksGateApplies()
 	f.consultant = l.briefIsConsultant()

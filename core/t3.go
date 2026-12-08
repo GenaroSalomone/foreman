@@ -29,7 +29,7 @@ func t3NowUTC() time.Time { return time.Now().UTC() }
 var t3Verbs = map[string]bool{
 	"ruling": false, "human-boundary": true, "executor-turn-end": true,
 	"chaining-lease-start": true, "chaining-lease-expire": true,
-	"outbox-flush": false, "output": true, "stage": true,
+	"outbox-flush": false, "output": true, "stage": true, "docker-hold": true,
 }
 
 func isT3Verb(v string) bool { _, ok := t3Verbs[v]; return ok }
@@ -215,6 +215,11 @@ func (a *app) cmdT3(verb string) int {
 		return t.leaseExpire()
 	case "outbox-flush":
 		return t.outboxFlush()
+	case "docker-hold": // done-invoker's report: the run's containers stop (docker_hold.go)
+		if wd := t.getenv("HW_WORKDIR"); wd != "" && !t.fs.readonly {
+			t.dockerHoldTask(wd)
+		}
+		return 0
 	}
 	return 64
 }

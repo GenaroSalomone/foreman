@@ -73,6 +73,7 @@ type brainRun struct {
 	permissionsErr                   string
 	permsNoted                       bool // the `permissions: ask` notice was printed
 	piProgram                        []string // a pi brainer's program words (brain_pi.go), set with its argv
+	agyProgram                       string   // an antigravity brainer's program, agy by absolute path (brain_agy.go), set with its argv
 	agentAsked                       string   // the `--agent` this launch named, "" when it named none
 }
 

@@ -85,7 +85,8 @@ BRIEF KEYS (front-matter; docs/BRIEF-TEMPLATE.md lists the ones in use, this is 
                        Verification as cases, at 375 and 1440, captures in the
                        PR description's Review section; a failed case blocks.
                        The dispatch refuses qa in a lane with no qa-tester
-                       (<checkout>/.claude/agents) or no devserver. A diff that
+                       among the lane's specialists (in the repo or linked
+                       from the brain) or no devserver. A diff that
                        touches the lane's ui_paths (projects.json) gets qa added
                        to any review: list; only review: none turns it off.
                        A lane's review_default (projects.json) adds pieces to

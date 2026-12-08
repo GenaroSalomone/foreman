@@ -1,8 +1,8 @@
 package main
 
 // Train T5, area B: the account the executor runs under.
-// bin/hw: _resolve_account; bin/project-spaces.sh: account_config_dir, account_verifier, account_verify,
-// claude_account_json, claude_first_run_pending, claude_first_run_command.
+// bin/hw: _resolve_account; bin/project-spaces.sh: claude_account_json, claude_first_run_pending,
+// claude_first_run_command.
 
 import (
 	"os"
@@ -23,7 +23,7 @@ func (d *dsp) accountConfigDirOf(name string) (string, bool) {
 	return "", false
 }
 
-// vdAccountVerifier is account_verifier.
+// vdAccountVerifier: the command that verifies an account's capability parity ("" for default); false for an account hw does not know.
 func vdAccountVerifier(name string) (string, bool) {
 	switch name {
 	case "default":
@@ -34,7 +34,19 @@ func vdAccountVerifier(name string) (string, bool) {
 	return "", false
 }
 
-// vdAccountVerify is account_verify: its rc and what it printed, stdout and stderr together (2>&1).
+// vdVerifierMissing is the refusal of an account whose verifier is not on PATH (dispatch and `hw preflight` both say it).
+func vdVerifierMissing(account, verifier string) string {
+	return "account " + account + " is verified by `" + verifier + "`, which is not on PATH — so capability parity cannot be established and the account is refused.\n"
+}
+
+// vdVerifierRun is `<verifier> --check`, stdout and stderr together (2>&1); env nil is the process's own.
+func vdVerifierRun(verifier string, env []string) ([]byte, error) {
+	cmd := exec.Command(verifier, "--check")
+	cmd.Env = env
+	return cmd.CombinedOutput()
+}
+
+// vdAccountVerify: its rc and what it printed, stdout and stderr together (2>&1).
 func (d *dsp) vdAccountVerify(acct string) (string, bool) {
 	verifier, ok := vdAccountVerifier(acct)
 	if !ok {
@@ -45,15 +57,13 @@ func (d *dsp) vdAccountVerify(acct string) (string, bool) {
 	}
 	path := d.vdCommandV(verifier)
 	if path == "" { // # MUTATION-ANCHOR: 844-B88
-		return "account " + acct + " is verified by `" + verifier + "`, which is not on PATH — so capability parity cannot be established and the account is refused.\n", false
+		return vdVerifierMissing(acct, verifier), false
 	}
-	cmd := exec.Command(path, "--check")
-	cmd.Env = childEnv()
-	cmd.Env = os.Environ()
+	env := os.Environ()
 	for k, v := range d.envOver {
-		cmd.Env = append(cmd.Env, k+"="+v)
+		env = append(env, k+"="+v)
 	}
-	out, err := cmd.CombinedOutput()
+	out, err := vdVerifierRun(path, env)
 	return string(out), err == nil // # MUTATION-ANCHOR: 844-B89
 }
 

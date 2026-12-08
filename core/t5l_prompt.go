@@ -36,7 +36,7 @@ type promptFacts struct {
 	explorer                      *explorerTier // the cheap explorer on this executor (nil = not there)
 	laneNote                      string
 	laneQA                        string // "requires: browser", "deployed_check: required": why the brief overrides the lane's QA
-	qaTarget                      bool
+	qaNote                        string // the lane's qa_note: what its QA specialist does with the target URL
 	portWeb                       string
 	build                         bool // kind build or unset: closes with the behaviour rule and checks.md
 	consultant                    bool // kind design + asked investigate: closes with the consultant's delivery format
@@ -114,13 +114,13 @@ func piGuardText(*promptFacts) string {
 
 func noSpecialists(f *promptFacts) bool { return f.piNote == "" && f.specialists == "" }
 
-const noSpecialistsLine = "No specialist subagents in this lane (no ops-investigator, no qa-tester)."
+const noSpecialistsLine = "No specialist subagents in this lane."
 
 func noSpecialistsText(*promptFacts) string { return noSpecialistsLine } // # MUTATION-ANCHOR: 847-C-05
 
 func hasLaneNote(f *promptFacts) bool { return f.laneNote != "" } // # MUTATION-ANCHOR: 847-C-07
 
-func hasQATarget(f *promptFacts) bool { return f.qaTarget && f.portWeb != "" } // # MUTATION-ANCHOR: 847-C-08
+func hasQATarget(f *promptFacts) bool { return f.qaNote != "" && f.portWeb != "" } // # MUTATION-ANCHOR: 847-C-08
 
 func hasDesignGate(f *promptFacts) bool { return f.designGate } // # MUTATION-ANCHOR: 847-C-10
 
@@ -300,7 +300,7 @@ func laneQAOverrideText(f *promptFacts) string {
 }
 
 func qaTargetText(f *promptFacts) string {
-	return "QA target: http://localhost:" + f.portWeb + " — pass it as `pnpm qa <flow> --target <url>`, to qa-tester in its prompt, and to `harness open <url>`. Never staging, never :3001, unless the brief says so."
+	return "QA target: http://localhost:" + f.portWeb + " — " + f.qaNote
 }
 
 // closeJudgmentDayText is the close of a build with a Judgment Day. What hw knows decides what is written: a declared review has

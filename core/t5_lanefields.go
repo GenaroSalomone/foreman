@@ -92,7 +92,7 @@ func t5FillLaneFields(t *table, home string) {
 		}
 		set("agents_from", str("agents_from", ""))
 		set("brief_note", str("brief_note", ""))
-		set("qa_target", flag(v, "qa_target"))
+		set("qa_note", str("qa_note", ""))
 		set("deps_line", orDefault(sub("deps", "line"), ""))
 		set("deps_contention", flag(field(v, "deps"), "contention"))
 		set("db_line", orDefault(sub("db", "line"), ""))

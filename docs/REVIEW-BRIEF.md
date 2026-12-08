@@ -21,13 +21,10 @@ the builder's. Judge the bytes at `{{head}}`; change nothing and post nothing to
 - The builder's `checks.md`, PR body and test results are **claims, not evidence**. Re-derive what you rely on: run the
   tests yourself when one decides a finding, and read the files outside the diff that the diff depends on.
 - Read `git diff {{base}}..{{head}}` once, then whatever else of the tree you need. Not the builder's transcript.
-- **Tests: one command, in the background.** `git diff --name-only {{base}} > "$HW_ARTIFACTS/changed"`, then run
-  `setup/go-test-core.sh --affected "$HW_ARTIFACTS/changed" --run` with `run_in_background: true` and wait for its completion
-  notice: a foreground `go test` in `core/` is refused by `deny-executor-sleep-poll`, and so is a `sleep` poll. It runs the
-  partitions the diff reaches, not the whole suite: a test outside that list is yours to name, not to assume. When it refuses (`not ok … over the
-  … s budget`, exit 75), run the focused test of the change instead, from the repo root and in the background: `setup/heavy --tag <t> -- sh -c 'cd core && go test -count=1 -timeout 400s -run <T> .'`.
+{{tests}}
 - **Your tools:** `Glob` and `Grep` may be absent from this session. Search with `rg` and `fd` in Bash and read ranges with
   `sed -n 'A,Bp' file` (or `Read`, if you have it).
+- **The worktree is sparse** (the contract goldens and the other lanes' `briefs/` are not on disk; `git ls-files` still lists them). The test runners (`setup/test-hw`, a Go partition, a subject run by hand) widen it on their own once they will run something, not when they refuse; a bare `go test` in `core/` does not: run `setup/sparse-widen` first.
 - **Reading a skill's references** (`~/.claude/skills/judgment-day/references/*`): `cat` or `sed -n` them in a command with no
   `mkdir`, redirect or other write: the brain-checkout guard refuses a command that reads there and writes anywhere else.
 

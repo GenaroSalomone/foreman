@@ -38,3 +38,9 @@ ADVANCED
                        10 live executors, or swap 80%+ under memory pressure,
                        `bin/memguard`); <s> is the reason, recorded in the
                        manifest. Without it a fresh launch is refused.
+    --wait[=MIN]       when the cap would refuse, hold instead: re-read the same
+                       gate every 30 s for up to MIN minutes (default 60), launch
+                       the moment it is clear. One line when it starts waiting, one
+                       when it launches; at MIN it is the refusal, unchanged. Not
+                       with --ignore-load. A dry run does not wait. Run it with
+                       run_in_background: a foreground hw --wait holds your turn.

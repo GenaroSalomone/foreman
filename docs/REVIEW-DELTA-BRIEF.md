@@ -1,6 +1,6 @@
 ---
 kind: review
-model: opus
+model: {{model}}
 review: [{{review_list}}]
 review_of: {{review_of}}
 requested_by: "{{requested_by}}"

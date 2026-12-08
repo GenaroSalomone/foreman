@@ -13,6 +13,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -669,6 +670,7 @@ func (t *t3) resumeBlocked(pane, rundir, seq, text string, dry bool) int {
 		t.die("could not reopen task " + seq + " of " + t3Base(rundir) + " (its done marker would not move). Nothing was sent; it is still blocked-waiting.")
 	}
 	since := blockedField(claim, "since")
+	t.dockerResumeTask(filepath.Dir(filepath.Dir(rundir))) // the database it was blocked on is up before the ruling lands
 
 	route, target, ep := "herdr", pane, "-"
 	if mux.IsHCAddress(t.getenv, pane) {

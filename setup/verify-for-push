@@ -239,7 +239,8 @@ has_verdict=0
 if [ -z "$full_flag" ] && grep -qxF "tree=$tree" "$cache_file" 2>/dev/null \
    && grep -qxF "gate=full" "$cache_file" 2>/dev/null \
    && grep -q '^headline=[0-9][0-9]* tests passed  (TRACKED only' "$cache_file" 2>/dev/null \
-   && verdict_impl_is_current "$cache_file"; then
+   && verdict_impl_is_current "$cache_file" \
+   && { [ "$_cold" = 0 ] || ! grep -qxF "cold=0" "$cache_file" 2>/dev/null; }; then  # a cold run (HW_TEST_NO_CACHE) is satisfied by a cold verdict only
   has_verdict=1
 fi
 if [ "$has_verdict" = 1 ]; then  # MUTATION-ANCHOR: 850-M02
@@ -254,7 +255,8 @@ fi
 # green caches a full verdict that NAMES the run it stands on. Anything the
 # planner cannot vouch for — the runner changed, too big a diff, no record, a
 # gate-select `all` — is the full run of before, with the reason printed. A
-# fixture tree with no planner is that too.
+# fixture tree with no planner is that too. HW_VERDICT_BASE_TREE=<tree> pins the base to that run's record instead of
+# the nearest one (`hw train push --cold`'s retake stands on the first run's tree: the nearest may be a cache-on one the cut refuses).
 vi="$ROOT/setup/verdict-incremental"
 only_file=""
 base_tree=""
@@ -263,7 +265,7 @@ plan_why="no planner here"
 if [ -f "$vi" ]; then
   only_file="$(mktemp "${TMPDIR:-/tmp}/verify-for-push-only.XXXXXX")"
   plan_rc=0
-  plan_out="$(python3 "$vi" plan "$ROOT" $full_flag --tree "$tree" --out "$only_file" 2>&1)" || plan_rc=$?
+  plan_out="$(python3 "$vi" plan "$ROOT" $full_flag ${HW_VERDICT_BASE_TREE:+--base-tree "$HW_VERDICT_BASE_TREE"} --tree "$tree" --out "$only_file" 2>&1)" || plan_rc=$?
   plan_head="${plan_out%%$'\n'*}"   # not `| head -1`: under pipefail a long plan SIGPIPEs the printf and set -e ends this script silently
   case "$plan_rc:$plan_head" in
     0:incremental\ *)
@@ -337,7 +339,7 @@ if [ -n "$only_file" ]; then
   # The runner's own line says what it counted and that it is not the whole
   # suite; the verdict keeps that sentence, in the shape every reader of
   # `headline=` already parses, and names the run it stands on.
-  _n="$(sed -n 's/^INCREMENTAL: \([0-9][0-9]*\) tests passed.*/\1/p' "$log" | tail -1)"
+  _n="$(LC_ALL=C sed -n 's/^INCREMENTAL: \([0-9][0-9]*\) tests passed.*/\1/p' "$log" | tail -1)"
   _jobs="$(grep -c . "$only_file" || true)"
   headline="${_n:-0} tests passed  (TRACKED only — INCREMENTAL: the $_jobs jobs a recorded full run (tree $base_tree) cannot vouch for; the rest are that run's)"
 else

@@ -4,7 +4,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { brainerLane, classify, folderError, parseState, dur, laneOf, metaText, modelOf, modelsByPane, scrub, terminalFor, titleOf } from "./state.js";
+import { attentionParts, brainerLane, classify, folderError, parseState, dur, laneOf, metaText, modelOf, modelsByPane, scrub, terminalFor, titleOf } from "./state.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../../..");
 const fixtures = join(root, "cockpit/fixtures");
@@ -137,6 +137,22 @@ for (const [pane, want] of [["t7", "t7"], ["w1:p11", null], ["", null]]) {
   if (!got.includes("only under its own home (/tmp/h)")) fail("folderError names the app's home", got, "a message naming /tmp/h");
   checks += 1;
   if (folderError(new Error("boom"), "/tmp/h") !== "no state folder: Error: boom") fail("folderError leaves other errors alone", folderError(new Error("boom"), "/tmp/h"), "no state folder: Error: boom");
+}
+
+// B1 (review of 3a8b6ff): a report the writer says is `unconfirmed` (channel-send exit 5) is a live row drawn «delivery unconfirmed»,
+// never a dead lane; and it still waits (only `delivered` is admitted).
+{
+  const doc = JSON.parse(readFileSync(join(fixtures, "fresh.json"), "utf8"));
+  const i = doc.rows.findIndex((r) => r.report !== null && r.report.state === "delivered");
+  doc.rows[i].report.state = "unconfirmed";
+  checks += 3;
+  const got = parseState(JSON.stringify(doc));
+  if (got === null) fail("parseState of a report.state unconfirmed", "null (the whole lane drawn dead)", "the document");
+  else {
+    const parts = attentionParts(got.rows[i], 0, Infinity);
+    if (!parts.includes("delivery unconfirmed")) fail("the card of an unconfirmed report", JSON.stringify(parts), "delivery unconfirmed among the parts");
+    if (parts.includes("report undelivered")) fail("the card of an unconfirmed report", JSON.stringify(parts), "no «report undelivered»");
+  }
 }
 
 if (failed > 0) process.exit(1);

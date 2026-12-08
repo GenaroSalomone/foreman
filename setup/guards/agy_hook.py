@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """agy_hook — the one translator between the Antigravity CLI's hooks and the hooks foreman registers for Claude Code.
 
-    python3 -I agy_hook.py pre [--plugin <dir>]...   # agy PreToolUse → every Claude PreToolUse hook that applies
+    python3 -I agy_hook.py pre [--plugin <dir>]... [--budget <s>]   # agy PreToolUse → every Claude PreToolUse hook that applies
     python3 -I agy_hook.py stop                      # agy Stop       → bin/hw-stop-hook.sh stop
     python3 -I agy_hook.py invocation                # agy PreInvocation → session, inputs, bin/hw-stop-hook.sh post-tool
+    python3 -I agy_hook.py brainer-invocation --project <lane dir>  # a BRAINER's PreInvocation → the ledger (core/brain_agy.go)
+    python3 -I agy_hook.py brainer-stop --project <lane dir>        # a BRAINER's Stop → the handback refusal
     python3 -I agy_hook.py claude-pre [--project <dir>]  # a Claude PreToolUse payload, as it is → the same verdict (setup/pi/hw-brainer.ts)
 
 hw writes the hooks.json of the run's agy plugin naming this file for every antigravity executor (core/t6_agy.go). WHICH guards run
@@ -20,7 +22,9 @@ agy's shape, MEASURED on agy 1.5.19 (setup/guards/agy-hook-vectors.json carries 
   stdout {"decision":"deny","reason":…} hard-blocks the call ("tool call denied by pre-tool hook: <reason>")
   Stop   stdout {"decision":"continue","reason":…} keeps the agent going with reason as a system message; {} lets it stop.
 
-FAILS CLOSED: an unreadable payload or a crash of this file denies; so does a Claude hook that times out, cannot start,
+FAILS CLOSED: an unreadable payload or a crash of this file denies; so does a deadline that runs out (`--budget <s>`: the
+sum of the hooks' time, below the timeout hooks.json registers, since agy >= 1.5.25 fails OPEN on a hook's timeout, crash or
+bad JSON — MEASURED 2026-12-07); so does a Claude hook that times out, cannot start,
 exits other than 0 or 2, or answers a JSON line that does not parse (Claude Code would let some of those through unless the
 hook says `onFailure: block`; here no verdict is never an allow). Every agy tool comes here (hw registers the matcher "*"):
 one this file does not translate or know to be inert is denied. The `permissions.deny` rules of the same settings files are
@@ -34,6 +38,12 @@ import os
 import re
 import subprocess
 import sys
+import time
+
+START = time.monotonic()
+# The whole answer of `pre`, in seconds. hw passes `--budget` (core/t6_agy.go agyPreBudget), always below the timeout agy was
+# told in hooks.json: agy >= 1.5.25 lets a hook that reached no verdict (timeout included) through, so the deny must arrive first.
+DEFAULT_BUDGET = 150
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 BRAIN = os.path.dirname(os.path.dirname(HERE))
@@ -187,7 +197,7 @@ def matches(matcher, tool):
         return matcher == tool
 
 
-def hook_verdict(command, timeout, env, stdin, cwd):
+def hook_verdict(command, timeout, env, stdin, cwd, budget=None):
     """None when the hook lets the call through, else its reason: Claude Code's reading of a PreToolUse hook, except that a
     hook that reached no verdict (timeout, no start, a crash's exit code, an unparseable JSON answer) denies."""
     def none(why):
@@ -195,6 +205,8 @@ def hook_verdict(command, timeout, env, stdin, cwd):
     try:
         r = subprocess.run(["sh", "-c", command], input=stdin, capture_output=True, text=True, timeout=timeout, cwd=cwd, env=env)
     except subprocess.TimeoutExpired:
+        if budget is not None:  # the budget cut it short, not its own timeout
+            return "agy_hook: no verdict in %d s: %s was still running when the budget ran out (a deadline is a deny, never an allow)" % (budget, command)
         return none("ran past its %ss timeout" % timeout)
     except OSError as exc:
         return none("could not start (%s)" % exc)
@@ -237,7 +249,7 @@ def inert_verdict(agy):
     return None
 
 
-def pre(agy, plugins):
+def pre(agy, plugins, budget):
     payload = translate(agy)
     if payload is None:
         reason = inert_verdict(agy)
@@ -245,10 +257,10 @@ def pre(agy, plugins):
     if payload["tool_name"] == "Bash" and REMOTE.search(payload["tool_input"]["command"]):
         emit({"decision": "deny", "reason": "agy_hook: this command opens agy to another host (remote-control, --remote-agent or "
               "mic-serve): an antigravity executor stays on this machine. Denied."})
-    verdict(payload, plugins)
+    verdict(payload, plugins, budget=budget)
 
 
-def claude_pre(payload, plugins, project):
+def claude_pre(payload, plugins, project, budget):
     """A vendor that builds the Claude payload itself (the pi brainer, setup/pi/hw-brainer.ts) asks the same reading of the
     settings. `project` is the session's own directory (the brainer's lane), whose settings hold a call that stands elsewhere
     (a subagent's cwd); without it, the payload's cwd. A payload without a tool name, an input object and a cwd is unreadable:
@@ -256,11 +268,12 @@ def claude_pre(payload, plugins, project):
     ti, cwd = payload.get("tool_input"), payload.get("cwd")
     if not isinstance(payload.get("tool_name"), str) or not isinstance(ti, dict) or not isinstance(cwd, str) or not cwd:
         emit({"decision": "deny", "reason": "agy_hook: a claude-pre payload needs tool_name, tool_input and cwd: denied"})
-    verdict(dict(payload, hook_event_name="PreToolUse"), plugins, project)
+    verdict(dict(payload, hook_event_name="PreToolUse"), plugins, project, budget)
 
 
-def verdict(payload, plugins, project=None):
-    """Emits the session's verdict on a Claude PreToolUse payload: the permissions.deny rules first, then every hook."""
+def verdict(payload, plugins, project=None, budget=DEFAULT_BUDGET):
+    """Emits the session's verdict on a Claude PreToolUse payload: the permissions.deny rules first, then every hook, all
+    within `budget` seconds from the start of this process: a hook the budget cuts off, or one not yet started when it ends, denies."""
     project = project or os.environ.get("HW_WORKDIR") or payload["cwd"]
     settings = [(f, read_json(f)) for f in settings_files(project)]
     hit = permission_denied(payload, settings, project)
@@ -271,7 +284,10 @@ def verdict(payload, plugins, project=None):
     for matcher, command, timeout, extra in claude_hooks(settings, plugins):
         if not matches(matcher, payload["tool_name"]):
             continue
-        reason = hook_verdict(command, timeout, dict(base, **extra), stdin, cwd)
+        left = START + budget - time.monotonic()
+        if left <= 0:
+            emit({"decision": "deny", "reason": "agy_hook: no verdict in %d s: %s was not asked before the budget ran out (a deadline is a deny, never an allow)" % (budget, command)})
+        reason = hook_verdict(command, min(timeout, left), dict(base, **extra), stdin, cwd, budget if left < timeout else None)
         if reason is not None:
             emit({"decision": "deny", "reason": reason})
     emit({"decision": "allow"})
@@ -358,6 +374,121 @@ def stop(agy):
     emit({})
 
 
+# ── an agy BRAINER (`brain <lane> --agent antigravity`, core/brain_agy.go): the Claude brainer's ledger and handback refusal ──────────
+# No run dir (a brainer has no HW_RUN): what these modes keep sits in <lane dir>/.hw-agy/ — state/<conversation>.json (the last
+# input's sha256, the CHECKPOINT records seen and how far the transcript was read, the continuations of this turn) and session.json
+# (the root conversation `brain --resume` and `brain relaunch` resume). The guard is `pre` itself, registered with HW_WORKDIR=<lane
+# dir> so the lane's own .claude settings judge every call, as `claude-pre --project <lane dir>` does for the pi brainer.
+BRAINER_CONTINUES = 3  # handback refusals per user turn: a brainer that keeps handing back is let go on, as a Claude one is by its own cap
+
+
+def brainer_state(project, cid):
+    p = os.path.join(project, ".hw-agy", "state", cid + ".json")
+    return p, read_json(p)
+
+
+def write_json(path, doc):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(doc, f)
+    os.replace(tmp, path)
+
+
+def count_checkpoints(tp, seen, off):
+    """(CHECKPOINT records in the transcript, bytes read): agy writes a record of type CHECKPOINT (source SYSTEM) when it compacts a
+    conversation, and has no event for it (MEASURED, agy 1.5.25). Only what was appended since `off` is read."""
+    try:
+        size = os.path.getsize(tp)
+        if off > size:
+            seen, off = 0, 0
+        with open(tp, "rb") as f:
+            f.seek(off)
+            data = f.read()
+    except OSError:
+        return seen, off
+    whole = data[: data.rfind(b"\n") + 1]
+    for ln in whole.splitlines():
+        if b"CHECKPOINT" in ln:
+            try:
+                rec = json.loads(ln)
+            except ValueError:
+                continue
+            seen += isinstance(rec, dict) and rec.get("type") == "CHECKPOINT"
+    return seen, off + len(whole)
+
+
+def ledger_text(project):
+    """`bin/ledger hook`, as a brainer's SessionStart runs it: no HW_TASK/HW_RUN, the lane named by CLAUDE_PROJECT_DIR."""
+    env = {k: v for k, v in os.environ.items() if k not in ("HW_TASK", "HW_RUN")}
+    try:
+        r = subprocess.run(["python3", "-I", os.path.join(BRAIN, "bin", "ledger"), "hook"], capture_output=True, text=True,
+                           cwd=project if os.path.isdir(project) else None, env=dict(env, CLAUDE_PROJECT_DIR=project), timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return r.stdout.strip()
+
+
+def brainer_invocation(agy, project):
+    """PreInvocation of a brainer, before every model call: the ledger goes in as an injected system message at the first
+    invocation of a conversation, at each new user input (invocationNum 0, or other words than the last call's; a resume starts on
+    one: SessionStart does not fire on `--conversation`, MEASURED) and whenever a CHECKPOINT has appeared since the last injection, with no new input (a compaction inside a tool loop).
+    A subagent's invocation (another conversationId, the same root) is not the brainer's."""
+    cid = agy.get("conversationId", "")
+    if not cid or cid != (agy.get("rootConversationId") or cid):
+        emit({})
+    path, st = brainer_state(project, cid)
+    sha = hashlib.sha256((agy.get("lastUserInput") or "").encode()).hexdigest()
+    seen, off = count_checkpoints(agy.get("transcriptPath", ""), st.get("checkpoints", 0), st.get("offset", 0))
+    new_input = st.get("sha") != sha or agy.get("invocationNum") == 0  # invocationNum restarts at 0 on each input: the same words again are a new turn
+    inject = new_input or seen > st.get("checkpoints", 0)
+    st.update(sha=sha, checkpoints=seen, offset=off)
+    if new_input:
+        st["continues"] = 0
+    write_json(path, st)
+    write_json(os.path.join(project, ".hw-agy", "session.json"), {"conversationId": cid, "terminal": os.environ.get("HC_TERMINAL_ID", ""),
+                                                                   "transcriptPath": agy.get("transcriptPath", "")})
+    text = ledger_text(project) if inject else ""
+    emit({"injectSteps": [{"systemMessage": {"systemMessage": text}}]} if text else {})
+
+
+def last_planner_response(tp):
+    """The text of the last model reply in agy's transcript: its Stop payload carries none (MEASURED)."""
+    try:
+        with open(tp) as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return ""
+    for ln in reversed(lines):
+        if '"PLANNER_RESPONSE"' not in ln:
+            continue
+        try:
+            rec = json.loads(ln)
+        except ValueError:
+            continue
+        if isinstance(rec, dict) and rec.get("type") == "PLANNER_RESPONSE" and isinstance(rec.get("content"), str) and rec["content"].strip():
+            return rec["content"]
+    return ""
+
+
+def brainer_stop(agy, project):
+    """Stop of a brainer → bin/hw-stop-hook.sh stop with the last reply as last_assistant_message (core/stop_hook.go's brainer
+    branch refuses a handback with it); a block is agy's {"decision":"continue"}, at most BRAINER_CONTINUES times a turn.
+    A subagent's Stop (another conversationId, the same root) ends nothing."""
+    cid = agy.get("conversationId", "")
+    if not cid or cid != (agy.get("rootConversationId") or cid) or agy.get("terminationReason") == "ERROR":
+        emit({})
+    tp = agy.get("transcriptPath", "")
+    out = stop_hook("stop", {"hook_event_name": "Stop", "cwd": agy.get("cwd") or project, "transcript_path": tp,
+                             "stop_hook_active": bool(agy.get("continuationActive")), "last_assistant_message": last_planner_response(tp)})
+    path, st = brainer_state(project, cid)
+    if out.get("decision") == "block" and out.get("reason") and st.get("continues", 0) < BRAINER_CONTINUES:
+        st["continues"] = st.get("continues", 0) + 1
+        write_json(path, st)
+        emit({"decision": "continue", "reason": out["reason"]})
+    emit({})
+
+
 def main(argv):
     mode = argv[1] if len(argv) > 1 else ""
     try:
@@ -369,10 +500,14 @@ def main(argv):
             emit({"decision": "deny", "reason": "agy_hook: unreadable PreToolUse payload (%s)" % exc})
         emit({})
     plugins = [argv[i + 1] for i in range(2, len(argv) - 1) if argv[i] == "--plugin"]
+    budget = next((int(argv[i + 1]) for i in range(2, len(argv) - 1) if argv[i] == "--budget"), DEFAULT_BUDGET)
     if mode == "pre":
-        pre(agy, plugins)
+        pre(agy, plugins, budget)
     if mode == "claude-pre":
-        claude_pre(agy, plugins, next((argv[i + 1] for i in range(2, len(argv) - 1) if argv[i] == "--project"), None))
+        claude_pre(agy, plugins, next((argv[i + 1] for i in range(2, len(argv) - 1) if argv[i] == "--project"), None), budget)
+    if mode in ("brainer-invocation", "brainer-stop"):
+        project = next((argv[i + 1] for i in range(2, len(argv) - 1) if argv[i] == "--project"), agy.get("cwd") or os.getcwd())
+        (brainer_invocation if mode == "brainer-invocation" else brainer_stop)(agy, project)
     if mode == "stop":
         stop(agy)
     if mode == "invocation":

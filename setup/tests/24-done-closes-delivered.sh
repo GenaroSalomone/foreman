@@ -33,6 +33,7 @@ esac
 STUB
   cat > "$dir/bin/hw" <<'STUB'
 #!/usr/bin/env bash
+[ "${1:-}" = docker-hold ] && exit 0  # done-invoker stops the run's containers after the report (asserted by its goldens, 1150); this subject asserts the close's order
 printf 'close %s\n' "$*" >> "$STUB_EVENTS"
 printf 'artifacts %s\n' "${HW_ARTIFACTS:-<unset>}" >> "$STUB_EVENTS"
 if [ -f "$HW_WORKDIR/.hw/$HW_RUN/done" ]; then

@@ -24,7 +24,7 @@ func (a *app) workBases(lane string) []string {
 	return []string{root, a.c.work + "/" + lane}
 }
 
-// runInvokerPane is run_invoker_pane (bin/project-spaces.sh): where a run's report was sent, from its env file,
+// runInvokerPane: where a run's report was sent, from its env file,
 // else from the `invoker` line of its dispatch manifest.
 func (a *app) runInvokerPane(rundir string) string {
 	pane := ""

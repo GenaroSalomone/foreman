@@ -148,7 +148,7 @@ func runWith(args []string, stdout, stderr io.Writer, color bool, getenv func(st
 			}
 			break
 		}
-		fmt.Fprintf(stderr, "hw-core: %s is not a verb of hw-core (receipt, log, handle, help, status, status-full, executor-gate, worktrees, review-range, review-delta, preflight, outbox, reports, sweep, reap, wait, wait-one, wait-monitor, dispatch, done, next, revive, preview, and the T3 writers: ruling, human-boundary, executor-turn-end, chaining-lease-start, chaining-lease-expire, outbox-flush, output, stage)\n", verb)
+		fmt.Fprintf(stderr, "hw-core: %s is not a verb of hw-core (receipt, log, handle, help, status, status-full, executor-gate, worktrees, review-range, review-delta, preflight, outbox, reports, sweep, reap, wait, wait-one, wait-monitor, dispatch, done, next, revive, preview, and the T3 writers: ruling, human-boundary, executor-turn-end, chaining-lease-start, chaining-lease-expire, docker-hold, outbox-flush, output, stage)\n", verb)
 		return 64
 	}
 	if verb == "status" || verb == "worktrees" { // bin/hw's `need herdr`, not an empty "herdr unreachable: "

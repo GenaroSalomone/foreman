@@ -55,7 +55,7 @@ The program that runs a brainer or an executor: Claude Code, pi or the Antigravi
 A helper an agent starts inside its own session, such as `cheap-explorer` or a lane's `qa-tester`. Write "subagent", never just "agent".
 
 ### specialist
-A subagent that the lane's repository defines for one job, in its `.claude/agents/`, such as `qa-tester`.
+A subagent that one of the lane's specialists defines for one job, such as `qa-tester`: a file in the lane's specialists (in the repo's `.claude/agents/` or linked from the brain's `<lane>/.claude/agents/`).
 
 ### account
 The Claude Code configuration a session runs under (`CLAUDE_CONFIG_DIR`): `default`, or `personal` for a second login. It is set by the `account` key or by `--account`, and pi does not read it.

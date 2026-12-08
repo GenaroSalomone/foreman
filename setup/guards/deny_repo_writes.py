@@ -2491,13 +2491,17 @@ def _decide(cfg, command, cwd, unwrap, memo):
     # allowed). Removing backslash escapes only ever ADDS matches.
     unescaped = re.sub(r"\\(.)", r"\1", no_heredoc)
     no_heredoc_c, unescaped_c = _canon_text(no_heredoc), _canon_text(unescaped)
+    # ON A PATH BOUNDARY: a root is not named by a longer sibling that merely starts with it (a lane checkout
+    # `<root>-marketing` beside `<root>`; 2026-12-07, a bare `root in text` refused every command naming it).
+    def _names(root, text):
+        return re.search(re.escape(root) + r"(?![A-Za-z0-9_.\-])", text) is not None
     named_root = next((root for root in roots
-                       if root in no_heredoc or root in unescaped
-                       or root in no_heredoc_c or root in unescaped_c), None)
+                       if _names(root, no_heredoc) or _names(root, unescaped)
+                       or _names(root, no_heredoc_c) or _names(root, unescaped_c)), None)
     names_protected = named_root is not None
     stands_in_protected = _inside_protected(cfg, cwd)
     # `cd` into a protected tree counts even when cwd is elsewhere.
-    cds_pattern = r"cd\s+[\"']?(%s)" % "|".join(re.escape(r) for r in roots)
+    cds_pattern = r"cd\s+[\"']?(%s)(?![A-Za-z0-9_.\-])" % "|".join(re.escape(r) for r in roots)
     cds_into_protected = bool(re.search(cds_pattern, no_heredoc)
                               or re.search(cds_pattern, no_heredoc_c))
     # AND ANY `cd`/`pushd` THAT LANDS THERE, however it is spelled — relative,

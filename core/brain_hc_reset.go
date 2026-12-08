@@ -133,14 +133,18 @@ func (b *brainRun) relaunchHC(args []string) int {
 			continue
 		}
 		// a pi brainer names its session in its own argv (`--session-id`, brain_pi.go); a claude one is found by its pid
-		agent, piSid := jqRawOr(info, "", "result", "agent", "agent"), ""
-		if live && agent == "pi" {
+		// an agy brainer names its conversation in its argv (`--conversation`) or in the record its first PreInvocation wrote (brain_agy.go)
+		agent, piSid, agySid, isAgy := jqRawOr(info, "", "result", "agent", "agent"), "", "", false
+		if live && (agent == "pi" || agent == agyExe || agent == agyVendor) {
 			if m, ok := b.hcGet(t.addr); ok {
 				argv, _ := m["argv"].([]any)
 				piSid = piArgvSession(argv)
+				if isAgy = agyArgvOpen(argv); isAgy {
+					agySid = b.agyBrainerSession(t.addr, t.cwd, argv)
+				}
 			}
 		}
-		if !live || (agent != "claude-code" && piSid == "") {
+		if !live || (agent != "claude-code" && piSid == "" && !isAgy) {
 			continue
 		}
 		n++
@@ -149,6 +153,9 @@ func (b *brainRun) relaunchHC(args []string) int {
 			continue
 		}
 		sid := piSid
+		if isAgy {
+			sid = agySid
+		}
 		if sid == "" {
 			sid = b.hcSessionOf(t.addr, b.laneAccountDir(lane))
 		}
@@ -164,6 +171,8 @@ func (b *brainRun) relaunchHC(args []string) int {
 		var conv bool
 		if piSid != "" {
 			conv, args = b.piSessionFile(sid) != "", append(args, "--agent", "pi")
+		} else if isAgy {
+			conv, args = b.agyConversationExists(sid), append(args, "--agent", agyVendor)
 		} else {
 			_, conv = b.sessionTranscript(sid, b.laneAccountDir(lane))
 		}

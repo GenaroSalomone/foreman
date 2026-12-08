@@ -13,8 +13,11 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
+
+var swSlotRe = regexp.MustCompile(`^heavy\.lock(\.[0-9]+)?$`)
 
 var swLiveRe = regexp.MustCompile(`"state": *"live"`)
 
@@ -106,6 +109,7 @@ func swRun(w *wenv, args []string) int {
 	bin := w.ownDir()
 	os.MkdirAll(dir, 0o755)
 	start := time.Now()
+	since := start // the limit counts from here: the turn end, or the last look that found its own heavy run working
 	for {
 		time.Sleep(time.Duration(poll * float64(time.Second)))
 		if swDigits(state+"/turns") != turns { // MUTATION-ANCHOR: s6-sw-turn (a new turn: the wait is over)
@@ -115,11 +119,15 @@ func swRun(w *wenv, args []string) int {
 			return 0
 		}
 		now := time.Now()
-		if now.Unix()-start.Unix() < limit {
+		if now.Unix()-since.Unix() < limit {
 			continue
 		}
 		if !swPaneAlive(w) {
 			return 0
+		}
+		if swLiveHeavy(w, state, now, limit) { // a child that works is no stall: look again in HW_STALL_MIN
+			since = now
+			continue
 		}
 		// the marker is the claim (swClaim): exactly one of several watchers of one stall wins it. A marker of another turn is
 		// stale, and so is one that cannot be read: it goes and the claim below is made again (one duplicate alert at worst,
@@ -170,6 +178,54 @@ func swRun(w *wenv, args []string) int {
 	}
 }
 
+// swLiveHeavy: does this executor hold a setup/heavy slot whose run is still working? A slot's `run` file names the hw run that took it
+// (`<workdir>/.hw/<run>`, the dir stall-watch was started with), its `owner` file `tag pid start`, and the run's raw output is
+// <heavy dir>/heavy-out/.raw.<pid> while the command runs, written as the command prints. Working = the holder is alive and that file
+// grew within `limit` seconds: a holder that died, a command quiet for HW_STALL_MIN and a slot of another run (or none) are no
+// live child, and the alert stands. Cheapest signal there is: three small files, no process table, no match on the pane's tree.
+// A WAITER counts too: its ticket in heavy.queue/<ns>.<pid> (setup/heavy:242) names the run on its 2nd line, and a live pid is a
+// job that will start when its turn comes — a run queued behind another's slot is waiting, not stalled (t2y7, 12-06, 15 false alerts).
+func swLiveHeavy(w *wenv, state string, now time.Time, limit int64) bool {
+	dir := w.getenv("HW_HEAVY_DIR")
+	if dir == "" {
+		dir = w.getenv("HOME") + "/.cache/hw"
+	}
+	locks, _ := filepath.Glob(dir + "/heavy.lock*")
+	for _, lock := range locks {
+		if !swSlotRe.MatchString(filepath.Base(lock)) { // heavy.lock.stale.<pid> is not a slot
+			continue
+		}
+		if filepath.Clean(strings.TrimSpace(string(swRead(lock+"/run")))) != filepath.Clean(state) {
+			continue
+		}
+		owner := strings.Fields(string(swRead(lock + "/owner"))) // tag pid start-epoch
+		if len(owner) < 2 {
+			continue
+		}
+		if pid, err := strconv.Atoi(owner[1]); err == nil && swAlive(pid) {
+			if st, err := os.Stat(dir + "/heavy-out/.raw." + owner[1]); err == nil && now.Sub(st.ModTime()) < time.Duration(limit)*time.Second {
+				return true
+			}
+		}
+	}
+	tickets, _ := filepath.Glob(dir + "/heavy.queue/*")
+	for _, t := range tickets { // `<epoch ns>.<pid>`: tag, run dir, slots, class
+		lines := strings.Split(string(swRead(t)), "\n")
+		if len(lines) < 2 || filepath.Clean(strings.TrimSpace(lines[1])) != filepath.Clean(state) {
+			continue
+		}
+		n := filepath.Base(t)
+		if pid, err := strconv.Atoi(n[strings.LastIndex(n, ".")+1:]); err == nil && swAlive(pid) {
+			return true
+		}
+	}
+	return false
+}
+
+func swAlive(pid int) bool { return pid > 1 && syscall.Kill(pid, 0) != syscall.ESRCH }
+
+func swRead(path string) []byte { b, _ := os.ReadFile(path); return b }
+
 // swClaim creates marker holding content, or reports that one exists. The content is written BEFORE the marker appears (a temp file
 // linked into place: link(2) fails on an existing name): an O_EXCL create then write left the marker empty for a moment, and a second
 // watcher reading it in that gap took it for an unreadable one, removed it and claimed again: two alerts for one stall (1141 S1, 2/60 under load).
@@ -217,7 +273,11 @@ func swChildGone(w *wenv, state, turns string) {
 		return w.getenv(k)
 	}
 	t := &t3{app: &app{getenv: getenv}, fs: newFsx(getenv)}
-	if t.publish("ended_unreported", n, "children_running", "") { // the mark is written only once the claim is really lowered
+	end := "ended_unreported"
+	if swReported(state) { // a pane that reported while its shell ran is not an unreported end: the state a turn after the report publishes
+		end = "ended_after_report"
+	}
+	if t.publish(end, n, "children_running", "") { // the mark is written only once the claim is really lowered
 		os.WriteFile(state+"/child-gone", []byte(turns+"\n"), 0o644)
 	}
 }
@@ -254,17 +314,19 @@ func swPoll(w *wenv) float64 {
 // lived (t1c1, 2026-11-18: 20+ min, through an interrupt; `channel-send --ruling` refused it and `hw ruling` queued with no turn end
 // coming). The hook names the claude process; when it had background shells at this turn end and has none now, the claim is lowered
 // (swChildGone). One that had none to see (a claude that names its shells otherwise) is never lowered. It ends with the wait (a new
-// turn, the report) or with claude; it is no alert, so it outlives the stall watcher's and HW_STALL_MIN does not reach it.
+// turn, a re-task) or with claude; the REPORT does not end it: a pane that reported while its shell ran kept the claim for good when it
+// did (t327, 2026-12-07: `hw next` refused three times as busy with no child alive), and every reader of the tokens (`hw next`,
+// `channel-send --wait`, `hw done`) read it. It is no alert, so it outlives the stall watcher's and HW_STALL_MIN does not reach it.
 func swChildWatch(w *wenv, args []string) int {
 	state, turns := swArg(args, 0), swArg(args, 1)
 	pid, _ := strconv.Atoi(swArg(args, 2))
 	if st, err := os.Stat(state); err != nil || !st.IsDir() || turns == "" || pid <= 1 || t3ShellKids(t3ProcTable(), pid) <= 0 {
 		return 0
 	}
-	poll := swPoll(w)
+	poll, task := swPoll(w), swDigits(state+"/task")
 	for {
 		time.Sleep(time.Duration(poll * float64(time.Second)))
-		if swDigits(state+"/turns") != turns || swReported(state) {
+		if swDigits(state+"/turns") != turns || swDigits(state+"/task") != task { // a re-task moves the counter before it delivers: its turn is not this claim
 			return 0
 		}
 		switch t3ShellKids(t3ProcTable(), pid) {

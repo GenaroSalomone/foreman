@@ -26,7 +26,7 @@ type table struct {
 	names  []string // HW_LANES, in table order
 	lanes  map[string]*lane
 	aliasH map[string]string // hw alias -> lane
-	aliasB map[string]string // brain alias -> lane (lane_alias brain)
+	aliasB map[string]string // brain alias -> lane (read by brainRun.laneAlias and brain_hc_restore)
 	work   string            // _LC_WORK_DEFAULT
 	// T2: operator and retention (the _LC_OPERATOR_DEFAULT and _LC_RETENTION_* values, as the strings jq tostring prints)
 	operator                         string
@@ -47,9 +47,9 @@ var (
 
 var laneFields = []string{"product_repo", "hw_aliases", "brain_aliases", "space", "engram", "vendor", "model", "account", "artifacts", "repoless",
 	"checkout", "checkout_var", "base", "base_ref_prefix", "branch", "worktree_root", "worktree", "ports",
-	"hint_aliases", "build", "agents_from", "deps", "db", "devserver", "reap", "sweep", "brain_guard", "brief_note", "qa_target",
+	"hint_aliases", "build", "agents_from", "deps", "db", "devserver", "reap", "sweep", "brain_guard", "brief_note", "qa_note",
 	"model_floor", "model_pins", "subagent_model", "pi_subagent_models", "requested_by", "suite_lock", "org",
-	"review_default", "review_post", "ui_paths", "migrations", "self", "opencode_config_dir"} // opencode_config_dir: RETIRED (OpenCode left hw), accepted and ignored for one release; bin/project-spaces.sh agrees
+	"review_default", "review_post", "ui_paths", "migrations", "self", "opencode_config_dir", "qa_target"} // opencode_config_dir: RETIRED (OpenCode left hw), accepted and ignored for one release; bin/project-spaces.sh agrees. qa_target: RETIRED (it is qa_note now), same
 
 var laneSub = map[string][]string{
 	"model_floor": {"tier", "accepts"},

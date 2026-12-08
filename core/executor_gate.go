@@ -18,7 +18,7 @@ import "strings"
 var executorAllowed = map[string]bool{
 	"help": true, "status": true, "receipt": true, "handle": true, "secret": true, "preflight": true, "suite": true, // # MUTATION-ANCHOR: 826-G30
 	"human-boundary": true, "review-range": true, "review-delta": true, "output": true, "executor-turn-end": true,
-	"chaining-lease-start": true, "chaining-lease-expire": true, "reports": true, "stage": true, "worktrees": true,
+	"chaining-lease-start": true, "chaining-lease-expire": true, "docker-hold": true, "reports": true, "stage": true, "worktrees": true,
 	"shadow": true, "wait": true, "wait-one": true, "wait-monitor": true,
 }
 

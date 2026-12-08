@@ -2,10 +2,11 @@ package main
 
 // hw outbox flush (bin/hw cmd_outbox; the verb of hw-core is `outbox-flush`, the shim hands it what follows `flush`): redeliver the reports that never reached a
 // brainer. `outbox list` is a read verb and is not ported here. A report whose
-// delivery is UNCERTAIN (channel-send exit 5) is never redelivered: it may already
-// be in the brainer's session, and a second copy is the duplicate the exit exists to prevent.
+// delivery is UNCERTAIN (channel-send exit 5) is not redelivered blind: it may already be in the brainer's session, and a second
+// copy is the duplicate the exit exists to prevent. The flush settles it from the brainer's own transcript instead (outboxResolve).
 
 import (
+	"bytes"
 	"hwcore/internal/mux"
 	"os"
 	"os/exec"
@@ -163,10 +164,19 @@ func (t *t3) outboxFlush() int {
 			t.printf("  %s:%s  skipped — %s; left where it is\n", p, task, why)
 			continue
 		}
+		vendor := "herdr"
+		if mux.IsHCAddress(t.getenv, to) {
+			vendor = "hc"
+		}
+		landed := false
 		if st == "uncertain" { // # MUTATION-ANCHOR: 841-O01
-			t.printf("  %s:%s  %s  uncertain — NOT redelivered: it may already be in the brainer's session (channel-send exit 5); read that pane, then remove %s\n",
-				p, task, t3OutboxField(m, "status"), key+".msg")
-			continue
+			// channel-send could not say (exit 5): the receiver's own transcript can. Found: it landed. Not found, its turn over: send it once.
+			verdict, why := t.outboxResolve(m, vendor, to)
+			if verdict == "held" {
+				t.printf("  %s:%s  %s  delivery unconfirmed — NOT redelivered: %s\n", p, task, status, why)
+				continue
+			}
+			landed = verdict == "landed"
 		}
 		if pid := t3OutboxField(m, "pid"); pid != "" {
 			if n, err := strconv.Atoi(pid); err == nil && n > 0 && (t3PidAlive(n)) { // # MUTATION-ANCHOR: 841-O02
@@ -175,13 +185,12 @@ func (t *t3) outboxFlush() int {
 			}
 		}
 		msg := "[redelivered from the outbox: the pane this report was first sent to was gone or unreachable]\n" + mkReadSub(key+".msg")
-		vendor := "herdr"
-		if mux.IsHCAddress(t.getenv, to) {
-			vendor = "hc"
+		rc, delivered, uncertain := 0, landed, false
+		if !landed {
+			cmd := exec.Command(t.binDir()+"/channel-send", "--report", vendor, to, "-", msg)
+			rc = exitStatus(cmd.Run())
+			delivered, uncertain = mux.DeliveredRC(vendor, rc)
 		}
-		cmd := exec.Command(t.binDir()+"/channel-send", "--report", vendor, to, "-", msg)
-		rc := exitStatus(cmd.Run())
-		delivered, uncertain := mux.DeliveredRC(vendor, rc)
 		switch {
 		case delivered:
 			t.fs.remove(key + ".msg") // # MUTATION-ANCHOR: 841-O05
@@ -202,14 +211,23 @@ func (t *t3) outboxFlush() int {
 				t.fs.write(state+"/blocked-waiting", t3Lines(lines...), 0o666)
 			}
 			t.fs.remove(state + "/reopened") // # MUTATION-ANCHOR: 841-O07
+			t.fs.remove(state + "/delivery-uncertain")
 			t.fs.remove(state + "/queued")
 			t.transcriptAppend(state, "REPORT", envelope, msg) // done-invoker's own line: the transcript says the report landed
 			if vendor == "hc" {
 				t.hcMarkDelivered(p, task, to)
 			}
-			t.printf("  redelivered %s:%s to %s\n", p, task, to)
+			if landed {
+				t.printf("  %s:%s  delivery confirmed: the envelope is in %s's own transcript — settled, nothing redelivered\n", p, task, to)
+			} else {
+				t.printf("  redelivered %s:%s to %s\n", p, task, to)
+			}
 			t.outboxClose(state, status, p, task, closeBy)
 		case uncertain:
+			redelivered := t3OutboxField(m, "redelivered")
+			if redelivered == "" {
+				redelivered = t3IsoNow()
+			}
 			t.fs.writeAtomic(m, t3Lines(
 				"envelope="+t3OutboxField(m, "envelope"), // # MUTATION-ANCHOR: 841-O10
 				"project="+p,                         // # MUTATION-ANCHOR: 841-O11
@@ -218,6 +236,7 @@ func (t *t3) outboxFlush() int {
 				"status="+t3OutboxField(m, "status"), // # MUTATION-ANCHOR: 841-O14
 				"state=uncertain",                    // # MUTATION-ANCHOR: 841-O15
 				"at="+t3IsoNow(),                     // # MUTATION-ANCHOR: 841-O16
+				"redelivered="+redelivered,           // the one redelivery is spent: the next pass only reads the transcript
 			), 0o666)
 			t.warn("redelivering " + p + ":" + task + " to " + to + " is UNCERTAIN (channel-send exit 5): it may already be there; held, not retried")
 			fails++
@@ -230,6 +249,42 @@ func (t *t3) outboxFlush() int {
 		return 1
 	}
 	return 0
+}
+
+// outboxResolve settles an `uncertain` entry (channel-send exit 5) with the proof channel-send itself trusts: the receiving
+// brainer's own transcript (claude-delivery-receipt.py). "landed": the envelope is in it. "lost": it is not, the brainer's turn is
+// over and the one redelivery is still unspent. "held": anything else, with why (a herdr pane has no session to read, a turn still
+// running, a transcript not found, a redelivery already spent): never a guess, never a second redelivery.
+func (t *t3) outboxResolve(meta, vendor, to string) (verdict, why string) {
+	envelope := t3OutboxField(meta, "envelope")
+	switch {
+	case vendor != "hc":
+		return "held", "a herdr pane names no claude session whose transcript could be read"
+	case envelope == "":
+		return "held", "the entry names no envelope to look for"
+	}
+	sid := hcSessionOf(t.getenv, to)
+	if sid == "" {
+		return "held", "the claude session of " + to + " could not be established"
+	}
+	cmd := exec.Command("python3", t.binDir()+"/claude-delivery-receipt.py")
+	cmd.Env = append(os.Environ(), "CHANNEL_TARGET="+sid, "CHANNEL_MESSAGE=Envelope: "+envelope+".", "CHANNEL_LAND_MS=1", "CHANNEL_SINCE=none")
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if cmd.Run() == nil {
+		return "landed", ""
+	}
+	if !strings.Contains(stderr.String(), "not-found") {
+		return "held", "no transcript of session " + sid + " could be read"
+	}
+	if t3OutboxField(meta, "redelivered") != "" {
+		return "held", "it was already redelivered once and is still not in the transcript of session " + sid
+	}
+	info, live := hcAgentGetJSON(to)
+	if !live || jqRawOr(info, "", "result", "agent", "agent_status") == "working" {
+		return "held", to + " is mid-turn, so its transcript may not have caught up"
+	}
+	return "lost", ""
 }
 
 // hcMarkDelivered is what done-invoker's admission writes on the executor's terminal, for a report that landed late: the

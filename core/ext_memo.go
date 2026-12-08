@@ -112,7 +112,7 @@ func isReadOnly(name string, args []string) bool {
 	case "herdr":
 		return len(args) >= 2 && (args[1] == "list" || args[1] == "get" || args[1] == "read")
 	case "hc":
-		return len(args) >= 1 && (args[0] == "get" || args[0] == "ls")
+		return len(args) >= 1 && (args[0] == "get" || args[0] == "ls" || args[0] == "read") // `hc read` is a read: as a "write" it wiped the memo mid-`hw status` and every stray `git status` ran twice
 	case "git":
 		for len(args) >= 2 && args[0] == "-C" {
 			args = args[2:]

@@ -102,7 +102,7 @@ function okRow(r) {
     orNull(isStr)(r.children_running) &&
     isObj(r.ctx) && orNull(isMs)(r.ctx.pct) && orNull(isMs)(r.ctx.tokens) &&
     isObj(r.rulings_pending) && isMs(r.rulings_pending.count) && orNull(isMs)(r.rulings_pending.oldest_at) &&
-    orNull((p) => ["done", "blocked"].includes(p.status) && ["delivered", "undelivered"].includes(p.state) &&
+    orNull((p) => ["done", "blocked"].includes(p.status) && ["delivered", "undelivered", "unconfirmed"].includes(p.state) &&
       isMs(p.at) && isStr(p.summary))(r.report) &&
     orNull((a) => isStr(a.kind) && isStr(a.seq) &&
       ["delivered", "undelivered"].includes(a.state) && orNull(isStr)(a.pending_reply) &&
@@ -227,6 +227,7 @@ export function attentionParts(r, now, thresholdMs) {
   if (left > 0) parts.push(`${left} left for you`);
   if (r.report !== null && r.report.status === "blocked") parts.push(`blocked: ${cut(r.report.summary, 200)}`);
   if (r.report !== null && r.report.state === "undelivered") parts.push("report undelivered");
+  if (r.report !== null && r.report.state === "unconfirmed") parts.push("delivery unconfirmed");
   return parts;
 }
 

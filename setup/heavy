@@ -36,7 +36,7 @@
 # Every command setup/heavy runs sees HW_HEAVY_RUNNING=1, so a script that opts into the short lane on its own
 # (setup/build-core) does not queue a second time when it is already inside a slot or a short job.
 #
-# THE COLD GATE RUNS ALONE. A job running `verify-for-push --full` with HW_TEST_NO_CACHE=1 (what it runs, not its tag) marks its lock `cold`;
+# THE COLD GATE RUNS ALONE. A job running `verify-for-push` (with or without --full: the train's cold retake is the same gate, incremental) with HW_TEST_NO_CACHE=1 (what it runs, not its tag) marks its lock `cold`;
 # while it lives, every other job (slots 2-3 and the short lane) waits in its queue, naming it (tag, pid, started), and `--status` shows it.
 # A job already running is not killed; a job started by a heavy job (HW_HEAVY_RUNNING) never waits. 12-04: rc.3's cold gate went red at load 43.
 #
@@ -380,7 +380,7 @@ pick_drop() { [ "$PICKED" = 1 ] || return 0; rmdir "$PICK" 2>/dev/null || true; 
 
 # The cold gate runs alone (header): detected by what it runs; a job started by a heavy job (HW_HEAVY_RUNNING) never waits, or its parent
 # would hold a slot for a gate that waits on slots.
-is_cold_cmd() { [ "${HW_TEST_NO_CACHE:-}" = 1 ] && case " $* " in *verify-for-push*" --full "*) return 0 ;; esac; return 1; }
+is_cold_cmd() { [ "${HW_TEST_NO_CACHE:-}" = 1 ] || return 1; local a; for a in "$@"; do [ "${a##*/}" = verify-for-push ] && return 0; done; return 1; }   # an argv element that IS verify-for-push, not one that mentions it (1469 C05)
 cold_holder() {  # -> "tag pid N started HH:MM" of a live cold-gate holder, nothing when there is none
   local k L
   for k in $(slot_dirs); do
@@ -724,6 +724,7 @@ reclaim_at() {  # <lock dir> <what to call it>
 
 [ "$WHEN_IDLE" = 0 ] || acct_begin   # the wait for a slot is not the caller's running time either
 last=0; first=1
+BIRTH="${MYT%%.*}"; BIRTH="${BIRTH%?????????}"; WHY=none   # the ticket's birth in seconds (ticket_starved reads the name the same way); WHY is the last block reason printed below
 # A TICKET THAT IS GONE IS NEVER SERVED. The queue dir removed under a waiter (2026-11-16: ten short waiters slept ~4 h) leaves no
 # ticket to be head or to take a slot for: exit 75 at once, naming it. A queue that is merely long is not stuck, so there is no clock.
 while :; do
@@ -761,10 +762,12 @@ while :; do
     elif [ "$SHORT" = 1 ]; then echo "setup/heavy: $TAG is waiting for the short lane" >&2
     else echo "setup/heavy: $TAG is waiting for a heavy slot" >&2; fi
     status_text "$MYT" | sed 's/^/  /' >&2
+    if [ -n "$COLD" ]; then WHY=cold; elif [ "$SHORT" = 0 ] && [ -n "$(memfull)" ]; then WHY=mem; else WHY=queue; fi
   fi
   sleep "$POLL" & wait $!
 done
 
+TOOK="$(now)"   # the slot is taken: the queue wait ends here, not at `start` (a preflight and a `git add -A` of the tree sit between, seconds on a loaded Mac)
 printf '%s %s %s\n' "$TAG" "$$" "$(now)" > "$HOLD/owner"
 { run_of_env; printf '\n'; } > "$HOLD/run"
 [ "$WHEN_IDLE" = 0 ] || acct_end
@@ -979,6 +982,14 @@ end="$(now)"; end_iso="$(date +%Y-%m-%dT%H:%M:%S)"
 FROZEN_SEC=0; [ ! -s "$HOLD/frozen.sum" ] || read -r FROZEN_SEC < "$HOLD/frozen.sum"
 LOGTAG="$TAG"; [ "$SHORT" = 0 ] || LOGTAG="short:$TAG"
 printf '%s %s %s %s load1=%s/%s %s %s%s frozen=%s\n' "$start_iso" "$end_iso" $((end - start)) "$rc" "$LOAD0" "$(load1_reading)" "$LOGTAG" "$*" "${OUTLOG:+ out=$OUTLOG}" "$FROZEN_SEC" >> "$LOG"  # MUTATION-ANCHOR: 1040-H08
+# WAITS.LOG (bottleneck-1): one line per job beside the heavy.log line, whose shape tests/1040 pins and which is left alone. wait = the slot's take minus the ticket's
+# birth, why = the last block reason the queue printed (none | queue | cold | mem), run = seconds of the command, lane = HW_PROJECT (- when unset: a tag is a task name, not a lane). Lines older than 30 days go.
+case "$BIRTH" in ''|*[!0-9]*) BIRTH="$TOOK" ;; esac
+printf '%s wait=%s run=%s why=%s lane=%s tag=%s\n' "$start_iso" $((TOOK - BIRTH)) $((end - start)) "$WHY" "${HW_PROJECT:--}" "$LOGTAG" >> "$D/waits.log" 2>/dev/null || true
+_cut="$(date -v-30d +%Y-%m-%d 2>/dev/null || date -d '30 days ago' +%Y-%m-%d)"
+if IFS= read -r _w1 < "$D/waits.log" 2>/dev/null && [ "${_w1%%T*}" \< "$_cut" ]; then
+  awk -v c="$_cut" 'substr($1, 1, 10) >= c' "$D/waits.log" > "$D/waits.log.$$" 2>/dev/null && mv -f "$D/waits.log.$$" "$D/waits.log" 2>/dev/null || rm -f "$D/waits.log.$$"
+fi
 [ "$rc" != 0 ] || record_verdict "$TREE0" "$*"
 release
 exit "$rc"  # MUTATION-ANCHOR: 1040-H04

@@ -692,9 +692,9 @@ func (r *trainRun) cmdPush() {
 	// setup/verify-for-push writes is then the checkout's, and `hw worktrees` lists it as internal, not as a stray.
 	w := r.state + "/" + r.proj
 	tool := w + "/setup/merge-task"
-	var h string
+	var h, base string // base: the tree the first run verified, the retake's incremental base
 	// A brief committed at dispatch moves main during a 45-minute suite almost every time: the train takes the moved main in
-	// and verifies once more (the second run is incremental); a second move ends as before, and nothing lands unverified.
+	// and verifies once more (the retake is incremental, under --cold too: see runSuite); a second move ends as before, and nothing lands unverified.
 	for retake := false; ; retake = true {
 		if _, err := os.Stat(w + "/.git"); err == nil {
 			res := extRun(extCall{Name: "git", Args: []string{"-C", w, "checkout", "-q", "--detach", "-f", c}, KeepErr: true})
@@ -712,10 +712,11 @@ func (r *trainRun) cmdPush() {
 		if !isExecutable(tool) {
 			r.refuse("%s has no executable setup/merge-task, which the advance of the checkout runs — nothing moved", r.t)
 		}
-		r.say("full suite on %s at %s in %s", r.t, r.short(c), w)
-		if r.runSuite(w) != 0 {
+		r.say("suite on %s at %s in %s", r.t, r.short(c), w)
+		if r.runSuite(w, base) != 0 {
 			r.refuse("VERIFY FAILED on %s — %s did not move", r.short(c), r.base)
 		}
+		base = r.gv("rev-parse", c+"^{tree}")
 		h, _ = r.tip("refs/heads/" + r.base)
 		if r.has(h, c) {
 			break
@@ -810,13 +811,19 @@ func (r *trainRun) coldFlag() string {
 }
 
 // runSuite is `(cd "$W" && setup/heavy --tag <lane>-train -- bash setup/verify-for-push)`, or with --cold `HW_TEST_NO_CACHE=1 ... verify-for-push --full`, the
-// one verdict setup/release/cut accepts: the train's tree becomes main's tip, so the cut finds it and pays no second suite. Streamed, the suite takes
+// one verdict setup/release/cut accepts: the train's tree becomes main's tip, so the cut finds it and pays no second suite. The retake after main moved
+// drops --full: still cold, but incremental off the first run's record, pinned to it with HW_VERDICT_BASE_TREE (the nearest record may be a cache-on one the cut refuses): one hop, which the cut accepts, 1404c. Streamed, the suite takes
 // minutes. It holds a heavy slot like every other suite (queueing, WAITING lines in the train log, the cold-gate wait, which detects the cold gate by
 // what it runs); a train already inside a slot (HW_HEAVY_RUNNING) does not queue behind itself, as setup/merge-task does.
-func (r *trainRun) runSuite(w string) int {
+func (r *trainRun) runSuite(w, base string) int {
 	args, env := []string{"bash", "setup/verify-for-push"}, []string{"HW_TRAIN_CHECKOUT=" + r.co, "HW_TRAIN_BASE=" + r.base}
 	if r.cold {
-		args, env = append(args, "--full"), append(env, "HW_TEST_NO_CACHE=1")
+		env = append(env, "HW_TEST_NO_CACHE=1")
+		if base == "" {
+			args = append(args, "--full")
+		} else {
+			env = append(env, "HW_VERDICT_BASE_TREE="+base)
+		}
 	}
 	if heavy := w + "/setup/heavy"; os.Getenv("HW_HEAVY_RUNNING") != "1" && isExecutable(heavy) {
 		args = append([]string{heavy, "--tag", r.proj + "-train", "--"}, args...)

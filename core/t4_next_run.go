@@ -97,6 +97,7 @@ func (a *app) nextDeliver(s *nextState, nextSeq string) int {
 		release()
 		a.die("cannot create " + tdir)
 	}
+	a.dockerResumeTask(s.wtdir) // the database of the task it reported is up before the brief lands
 	bin := a.nextBinDir()
 	cmd := exec.Command(bin+"/channel-send", "--wait", s.route, s.target, s.endpoint, msg)
 	cmd.Stderr = a.err

@@ -2,7 +2,7 @@ package main
 
 // Train T5, area C (invoker): the brainer pane a dispatch reports to. bin/hw `_invoker_pane_init`,
 // `_invoker_pane`, `_invoker_how`, `_invoker_pane_resolve`, `_validate_invoker_lane`, `_resolve_invoker_context`
-// and `_check_agent_name_free`; bin/project-spaces.sh `lane_brainer_verdict`. The two Python programs of the
+// and `_check_agent_name_free`; bash `lane_brainer_verdict` (deleted from bin/project-spaces.sh). The two Python programs of the
 // bash (the resolver and the verdict) are ported with Python's own behaviour: json.load, truthiness, and a
 // traceback outside their `try`. The resolver runs inside `$( … )`, where errexit is off, so a traceback there
 // is an empty answer (UNRESOLVED); the verdict is read by a plain assignment in the main shell, where it ends hw

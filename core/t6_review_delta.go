@@ -169,7 +169,7 @@ func (a *app) reviewRoute(p *reviewPlan, account string) {
 		case a.nextAgentGet(pane) == "":
 			p.retaskWhy = "pane " + pane + " does not answer"
 		default:
-			p.retask = pane
+			p.retask, p.retaskModel = pane, nextDispatchModel(rundir)
 		}
 	}
 	if p.retask != "" {

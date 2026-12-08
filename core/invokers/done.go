@@ -597,6 +597,11 @@ loop:
 	if err := c.outboxPut(envelope, msg, status); err != nil {
 		c.errf("done-invoker: warning: could not write the outbox copy under %s; the report is only in the message and the tokens.\n", c.outboxDir())
 	}
+	// The run reported (or will, once `brain` delivers it): its containers stop, and `hw next` or a ruling starts them again.
+	// Best effort, and after the report is safe: a failure here never un-reports.
+	holdContainers := func() {
+		c.run(runOpts{stdout: c.Stdout, stderr: c.Stderr}, c.BinDir+"/hw", "docker-hold")
+	}
 	if brainerGone {
 		// The brainer is CLOSED, which is not a failed delivery: the report stays what it is (done or blocked), pending in the outbox, and
 		// `brain <lane>` hands it over when the brainer reopens. The pane is kept (the outbox lives in this run's worktree).
@@ -604,6 +609,7 @@ loop:
 			return die("the brainer %s is closed and the report could not be marked queued (%v). Nothing was reported; retry.", pane, err)
 		}
 		retaskKept = true
+		holdContainers()
 		if status == "blocked" {
 			c.printf(c.Stdout, "QUEUED, not delivered: the brainer at %s is closed. Your blocked report is held in %s and `brain %s` delivers it when the brainer reopens; then `hw ruling` resumes this task. Do NOT re-run done-invoker. Wait in this pane.\n", pane, c.outboxDir(), project)
 			return nil
@@ -660,6 +666,7 @@ loop:
 	os.Remove(stateDir + "/queued") // a direct delivery after the reopen supersedes the queued one
 	c.transcriptAppend(stateDir, "REPORT", envelope, summary)
 	publishDone("delivered")
+	holdContainers()
 	c.ledgerReported(project, task, status)
 	c.reviewAfterDelivery(hwBin, receipt, status, project, task) // the build's independent review is dispatched once its report is safe
 

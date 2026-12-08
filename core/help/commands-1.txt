@@ -9,13 +9,15 @@ OTHER COMMANDS
                                     account-override, cut-running and dep-floor. Exits 0
                                     whatever the level; only a malformed call exits 1.
     hw review <lane> <task> [--dry-run] [--here] [--no-report] [--at <sha>]
-              [--model <m>] [--effort <e>] [--lift-cap "<why>"]
+              [--model <m>] [--effort <e>] [--lift-cap "<why>"] [--wait[=MIN]]
                                     the independent review of a build's branch tip.
                                     The reviewer runs opus, effort medium on review tier S
                                     (high with judgment-day) and high on review tier L;
                                     --model and --effort override, checked by the dispatch.
                                     --lift-cap "<why>" dispatches a 4th review of one build
                                     (3 is the cap); the reason goes in the receipt.
+                                    --wait[=MIN] holds the reviewer's launch for the load cap
+                                    (see `hw help dispatch`) instead of leaving the review owed.
                                     --at <sha> reviews a past head instead (a benchmark):
                                     cut locally, no origin ref needed, the build's receipt is
                                     not touched, so it never satisfies `hw done`'s merge gate

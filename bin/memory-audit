@@ -43,6 +43,7 @@ import datetime
 import json
 import os
 import re
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -209,6 +210,74 @@ def db_observations(data, label):
     return [{"type": t, "created_at": c, "topic_key": k} for t, c, k in rows]
 
 
+def stat_sig(path):
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return [st.st_size, st.st_mtime_ns]
+
+
+def engram_cache_key(binary, label, data, days):
+    """What the engram part of the audit was computed from: the store's files (the db and its WAL move on every write), the
+    binary and the window. None when this run is not the plain `engram` on PATH (a stub, a flag, a test): those are never cached."""
+    if binary != "engram" or os.environ.get("HW_ENGRAM_BIN"):
+        return None
+    exe = shutil.which(binary)
+    return [exe, stat_sig(exe) if exe else None, label, days,
+            [stat_sig(os.path.join(data, f)) for f in ("engram.db", "engram.db-wal")]]
+
+
+def window_start(days):
+    return (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def engram_cache_file():
+    return os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "hw", "memory-audit-engram.json")
+
+
+def engram_read(binary, label, data, days):
+    """(pending, [(created_at, keyed), ...]) of the shaped observations: from the cache when the store has not moved since it was
+    written (the 18k-row read and `conflicts stats` cost ~1 s, measured 2026-12-06), else asked of engram, and written for the next
+    run. The cutoff is applied by the caller on every run, so a cached answer ages like a fresh one."""
+    key = engram_cache_key(binary, label, data, days)  # taken before the read: a store that moves mid-read misses next time
+    if key:
+        try:
+            with open(engram_cache_file()) as f:
+                hit = json.load(f)
+            if hit.get("key") == key:
+                return hit["pending"], [tuple(r) for r in hit["flow"]]
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+    obs = db_observations(data, label)  # None: the CLI's export is the read (a store it cannot open this way)
+    st = subprocess.run([binary, "conflicts", "stats", "--project", label], capture_output=True, text=True,
+                        timeout=30)
+    m = re.search(r"judgment_status:.*?pending:\s*(\d+)", st.stdout, re.S)
+    if st.returncode != 0 or not m:
+        raise ValueError("conflicts stats gave no pending count")
+    pending = int(m.group(1))
+    if obs is None:
+        with tempfile.TemporaryDirectory() as tmp:
+            dump = os.path.join(tmp, "export.json")
+            subprocess.run([binary, "export", dump, "--project", label], capture_output=True, text=True,
+                           timeout=60, check=True)
+            obs = [o for o in json.load(open(dump)).get("observations", []) if not o.get("deleted_at")]
+    flow = [(o.get("created_at"), bool(o.get("topic_key"))) for o in obs if shaped(o)]
+    if key:
+        cut = window_start(days)  # the window only moves forward: a row older than it now is older than it on every later run
+        flow = [r for r in flow if recent(r[0], cut)]
+        try:  # a cache that cannot be written is a miss next time, never a failure
+            path = engram_cache_file()
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            tmp = "%s.%d" % (path, os.getpid())
+            with open(tmp, "w") as f:
+                json.dump({"key": key, "pending": pending, "flow": flow}, f)
+            os.replace(tmp, path)
+        except OSError:
+            pass
+    return pending, flow
+
+
 def engram_line(binary, label):
     """One part for the audit line, or None when engram is within its thresholds."""
     pending_max = int(os.environ.get("HW_ENGRAM_PENDING_MAX") or 100)
@@ -218,20 +287,8 @@ def engram_line(binary, label):
     data = os.environ.get("ENGRAM_DATA_DIR") or os.path.expanduser("~/.engram")
     if not os.path.exists(os.path.join(data, "engram.db")):  # MUTATION-ANCHOR: 660-M16
         return None
-    obs = db_observations(data, label)  # None: the CLI's export is the read (a store it cannot open this way)
     try:
-        st = subprocess.run([binary, "conflicts", "stats", "--project", label], capture_output=True, text=True,
-                            timeout=30)
-        m = re.search(r"judgment_status:.*?pending:\s*(\d+)", st.stdout, re.S)
-        if st.returncode != 0 or not m:
-            raise ValueError("conflicts stats gave no pending count")
-        pending = int(m.group(1))
-        if obs is None:
-            with tempfile.TemporaryDirectory() as tmp:
-                dump = os.path.join(tmp, "export.json")
-                subprocess.run([binary, "export", dump, "--project", label], capture_output=True, text=True,
-                               timeout=60, check=True)
-                obs = [o for o in json.load(open(dump)).get("observations", []) if not o.get("deleted_at")]
+        pending, shaped_obs = engram_read(binary, label, data, days)
     except FileNotFoundError:
         return None  # MUTATION-ANCHOR: 660-M15 — no engram on this machine is not an engram that failed to answer
     except (OSError, ValueError, subprocess.SubprocessError) as e:
@@ -239,10 +296,9 @@ def engram_line(binary, label):
     bits = []
     if pending > pending_max:  # MUTATION-ANCHOR: 660-M10
         bits.append("%d pending conflicts (over %d)" % (pending, pending_max))
-    cutoff = (datetime.datetime.now(datetime.timezone.utc)
-              - datetime.timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
-    flow = [o for o in obs if shaped(o) and recent(o.get("created_at"), cutoff)]  # MUTATION-ANCHOR: 1232-M02
-    unkeyed = sum(1 for o in flow if not o.get("topic_key"))
+    cutoff = window_start(days)
+    flow = [keyed for created_at, keyed in shaped_obs if recent(created_at, cutoff)]  # MUTATION-ANCHOR: 1232-M02
+    unkeyed = sum(1 for keyed in flow if not keyed)
     flow_pct = 100 * unkeyed // len(flow) if flow else 0
     if flow_pct > nokey_max:  # MUTATION-ANCHOR: 660-M11
         bits.append("%d%% of %d observations of a keyed type without topic_key in the last %d days (over %d%%)"

@@ -128,6 +128,7 @@ unset _a 2>/dev/null || true
 
 HERE="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SOURCE_ROOT="$(cd "$HERE/.." && pwd -P)"
+[ ! -x "$HERE/sparse-widen" ] || "$HERE/sparse-widen" "$SOURCE_ROOT"   # after the arguments above: a review worktree is cut sparse and the snapshot below copies what is on disk
 # Capture ALL checkout bytes (including ignored/untracked subjects), plus the
 # initial tracking classification, before executing anything. The private
 # child is identified by its exact root, so nested fixture runners must capture
@@ -1014,7 +1015,11 @@ count_into() {
 # lane table's `work` with a leading ~ as $HOME (bin/project-spaces.sh,
 # lane_config_load). The same directory, or the pool is two pools. A tree with
 # no readable table (a fixture runner) and no WORK takes no slot, and says so.
-[ ! -f "$SOURCE_ROOT/setup/gocache.sh" ] || . "$SOURCE_ROOT/setup/gocache.sh"
+# A tree with hw-test-prune is a real one, and it needs gocache.sh: without it `tmp_is_dirhelper_cleaned` is undefined and the job TMPDIR below falls back to
+# /var/folders, where dirhelper swept a candidate (tests/1474). A fixture runner (no hw-test-prune beside it) goes without, as before.
+if [ -f "$SOURCE_ROOT/setup/gocache.sh" ]; then . "$SOURCE_ROOT/setup/gocache.sh"
+elif [ -x "$HERE/hw-test-prune" ]; then printf 'not ok - runner: %s/setup/gocache.sh is missing: without it the jobs'"'"' TMPDIR stays under /var/folders (dirhelper sweeps it at 03:35, tests/1474)\n' "$SOURCE_ROOT" >&2; exit 2
+fi
 # THE CAP IS HELD AT THE START OF EVERY RUN, fast gates included: the end-of-full-run trim almost never fires, and the
 # cache reached 192 GB (2026-10-16). Oldest entries first, none in use (setup/gocache.sh, tests/1004).
 if type gocache_trim_start >/dev/null 2>&1; then gocache_trim_start "${GOCACHE:-$(gocache_default)}" "${HW_TEST_GOCACHE_CAP_MB:-12288}" || true; fi   # MUTATION-ANCHOR: 1004-M11
@@ -1814,6 +1819,8 @@ if [ -f "$HERE/go-test-core.sh" ] && [ -f "$SOURCE_ROOT/core/go.mod" ]; then
     exit 1
   fi
   _gt_pick="$(printf '%s\n' "$_gt_all" | cut -f1)"
+  _gt_case_jobs=""
+  _gt_tok() { local c; c="$(printf '%s\n' "$_gt_case_jobs" | awk -F= -v n="$1" '$1 == n { print $2; exit }')"; printf '%s\n' "$1${c:+=$c}"; }   # a partition's case job token, or its name
   if [ "$HW_TEST_GATE" = fast ] && [ -n "${GATE_PATHS_FILE:-}" ] && [ -r "$GATE_PATHS_FILE" ]; then
     # A refusal is named, not swallowed: its stderr says WHICH path it could not read (a source file, a line that is
     # not a path), and falling back to every partition in silence hid that (measured 2026-11-01).
@@ -1825,6 +1832,11 @@ if [ -f "$HERE/go-test-core.sh" ] && [ -f "$SOURCE_ROOT/core/go.mod" ]; then
       fi
     fi
     [ "$_gt_aff_err" = /dev/null ] || rm -f "$_gt_aff_err"
+    # A CASE JOB (go-test-core.sh --affected, gate-golden-cases): a line `<partition><TAB><case>+<case>` is a corpus the diff reaches only by moved goldens.
+    # (The token `<partition>=<case>+<case>` is built here and by gtc_tok in go-test-core.sh: change both.) The line's first name is the job (its other names are for readers that know no case jobs); it stays a plain name for everything below (the release cut, the budget,
+    # HW_TEST_ONLY), and the cases ride to the job's argument.
+    _gt_case_jobs="$(printf '%s\n' "$_gt_aff" | awk -F'\t' 'NF > 1 { split($1, p, " "); print p[1] "=" $2 }')"
+    _gt_aff="$(printf '%s\n' "$_gt_aff" | awk -F'\t' '{ split($1, p, " "); print p[1] }')"
     _gt_cut=0
     for _gt_n in $_gt_pick; do grep -qx -- "$_gt_n" <<<"$_gt_aff" || _gt_cut=$((_gt_cut + 1)); done
     printf 'runner: the in-process suite queues %s of %s partitions — the changed paths reach: %s\n' \
@@ -1920,12 +1932,12 @@ if [ -f "$HERE/go-test-core.sh" ] && [ -f "$SOURCE_ROOT/core/go.mod" ]; then
     # FIRST IN THE QUEUE, not after the subjects: jobs run and report in queue order and a red stops the run, so a Go test red behind
     # the whole bash sweep was learned at 2065 s of 2081 s (misleading-messages, 2026-11-06); up front it is learned in seconds.
     # JOB_ARG is empty here (only a go-test job has one), so the one-element array puts the argument at index 0, the job's.
-    JOB_ARG=("+$(printf '%s' "$_gt_pick" | tr '\n' ',' | sed 's/,$//')")
+    JOB_ARG=("+$(for _gt_n in $_gt_pick; do _gt_tok "$_gt_n"; done | paste -sd, -)")
     JOB_PATH=("$HERE/go-test-core.sh" ${JOB_PATH[@]+"${JOB_PATH[@]}"}); JOB_KIND=("go-test" ${JOB_KIND[@]+"${JOB_KIND[@]}"}); JOB_LANE=("pool" ${JOB_LANE[@]+"${JOB_LANE[@]}"}); JOB_HINT=("600" ${JOB_HINT[@]+"${JOB_HINT[@]}"})
   else
     for _gt_n in $_gt_pick; do
       _gt_h="$(printf '%s\n' "$_gt_all" | awk -F'\t' -v n="$_gt_n" '$1 == n { print $2 }')"
-      JOB_ARG[${#JOB_PATH[@]}]="$_gt_n"
+      JOB_ARG[${#JOB_PATH[@]}]="$(_gt_tok "$_gt_n")"
       JOB_PATH+=("$HERE/go-test-core.sh"); JOB_KIND+=("go-test"); JOB_LANE+=("pool"); JOB_HINT+=("${_gt_h:-600}")
     done
   fi
@@ -2065,11 +2077,7 @@ JOB_TOTAL="${#JOB_PATH[@]}"
 # reads HW_TEST_TMPROOT instead of working it out again.
 [ -n "${HW_TEST_TMPROOT:-}" ] || [ ! -x "$HERE/hw-test-prune" ] || { _pr="$(bash "$HERE/hw-test-prune" --print-root 2>/dev/null)" && [ -n "$_pr" ] && export HW_TEST_TMPROOT="$_pr"; }
 _job_base="${TMPDIR:-/tmp}"
-if [ "$(uname -s)" = Darwin ] && [ -n "${HW_TEST_TMPROOT:-}" ]; then
-  case "$(cd -P "$_job_base" 2>/dev/null && pwd)" in
-    /private/var/folders/*/T|/private/var/folders/*/T/*) _job_base="$HW_TEST_TMPROOT" ;;
-  esac
-fi
+if [ -n "${HW_TEST_TMPROOT:-}" ] && type tmp_is_dirhelper_cleaned >/dev/null 2>&1 && tmp_is_dirhelper_cleaned "$_job_base"; then _job_base="$HW_TEST_TMPROOT"; fi
 JOBDIR="$(mktemp -d "$_job_base/hw-test-jobs.XXXXXX")"
 # The jobs' Go cache is the shared one whatever their TMPDIR is (a cache under a job's TMPDIR would be cold and removed with it).
 JOB_GOCACHE="${GOCACHE:-}"

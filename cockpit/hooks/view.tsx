@@ -196,6 +196,7 @@ function attentionParts(r: Row, now: number, stalled: number | null): string[] {
   if (r.ask !== null) parts.push(`${r.ask.kind} ${r.ask.seq} ${r.ask.state === 'delivered' ? 'unanswered' : 'undelivered'}`)
   if (r.report !== null && r.report.status === 'blocked') parts.push(`blocked: ${cut(r.report.summary, SUMMARY_MAX)}`)
   if (r.report !== null && r.report.state === 'undelivered') parts.push('report undelivered')
+  if (r.report !== null && r.report.state === 'unconfirmed') parts.push('delivery unconfirmed')
   return parts
 }
 

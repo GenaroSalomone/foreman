@@ -91,6 +91,7 @@ MOCK
 # to fail on purpose.
 cat > "$HARNESS/bin/hw" <<'MOCK'
 #!/usr/bin/env bash
+[ "${1:-}" = docker-hold ] && exit 0  # done-invoker stops the run's containers after the report (its goldens assert it); this log is the close's
 printf 'hw %s\n' "$*" >> "${MOCK_HW_LOG:-/dev/null}"
 exit "${MOCK_HW_RC:-0}"
 MOCK

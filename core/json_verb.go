@@ -342,11 +342,6 @@ func jsonLaneEnv(brain string, out, errw io.Writer, getenv func(string) string) 
 	put("_LC_OPERATOR_DEFAULT", t.operator)
 	for _, m := range lanes.obj {
 		v, l := m.v, laneKey(m.k)
-		for _, kind := range []string{"hw", "brain"} {
-			for _, a := range strList(field(v, kind+"_aliases")) {
-				put("_LA_"+kind+"__"+laneKey(a), m.k)
-			}
-		}
 		str := func(o *jval, k, def string) string { return orDefault(field(o, k), def) }
 		path := func(o *jval, k string) string { return expandHome(str(o, k, ""), home) }
 		flag := func(o *jval, k string) string {
@@ -393,7 +388,7 @@ func jsonLaneEnv(brain string, out, errw io.Writer, getenv func(string) string) 
 			{"hint_aliases", joinStrs(field(v, "hint_aliases"), "|")}, {"build", str(v, "build", "")},
 			{"sweep", on("sweep")}, {"brain_guard", on("brain_guard")},
 			{"agents_from", str(v, "agents_from", "")}, {"brief_note", str(v, "brief_note", "")},
-			{"qa_target", flag(v, "qa_target")},
+			{"qa_note", str(v, "qa_note", "")},
 			{"deps_line", str(dep, "line", "")}, {"deps_contention", flag(dep, "contention")},
 			{"db_line", str(db, "line", "")}, {"db_provisioned", flag(db, "provisioned")},
 			{"db_no_worktree", str(db, "no_worktree", "")}, {"db_no_db_inert", flag(db, "no_db_inert")},

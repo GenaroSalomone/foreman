@@ -25,7 +25,7 @@ func (l *lch) laneCheckout(proj string) string { return l.c.checkout(proj) }
 // laneWtDir is `_lane_wt_dir <lane> <task>`.
 func (l *lch) laneWtDir(proj, task string) string { return l.c.lanePath(proj, "worktree", task) }
 
-// laneBuildHook is `lane_build_hook <lane>`: the file that builds the lane's worktree, or "".
+// laneBuildHook: the file that builds the lane's worktree, or "".
 func (l *lch) laneBuildHook(proj string) string {
 	b := l.c.t.get(proj, "build")
 	if b == "" {
@@ -94,7 +94,9 @@ func (l *lch) laneHead(wt string) string {
 // A branch that does not exist is created off it. One that does is cut again at base when it holds nothing base lacks
 // (its tip is an ancestor of base, so nothing is lost: it is a leftover of an earlier task of the same name), and
 // otherwise used as it is (REUSED, and the rollback then leaves it alone). It reports whether it added one.
-func (l *lch) laneWorktreeAdd(main, wt, base string) (added bool) {
+// `sparse` are the patterns of a SPARSE checkout (gitignore form, last match wins): the worktree is added with --no-checkout and
+// only what they keep is written, so a reader of the tree does not make the machine log files it never opens.
+func (l *lch) laneWorktreeAdd(main, wt, base string, sparse ...string) (added bool) {
 	_, rc := l.sh(cmdSpec{name: "git", args: []string{"-C", main, "show-ref", "--verify", "--quiet", "refs/heads/" + l.branch}, merge: true})
 	existed := rc == 0
 	sha, ahead := "", 0
@@ -114,8 +116,14 @@ func (l *lch) laneWorktreeAdd(main, wt, base string) (added bool) {
 		add = []string{wt, l.branch}
 		l.info("branch " + l.branch + " already existed — worktree added on it, so a rollback will not delete it (" + branchReuseText(l.branch, sha, ahead, base) + ")")
 	}
+	if len(sparse) > 0 {
+		add = append([]string{"--no-checkout"}, add...)
+	}
 	if _, rc := l.sh(cmdSpec{name: "git", args: append([]string{"-C", main, "worktree", "add"}, add...), mut: true}); rc != 0 {
 		panic(exitNow{rc})
+	}
+	if len(sparse) > 0 {
+		l.laneSparseCheckout(wt, sparse)
 	}
 	l.launchWT, l.launchWTCreated = wt, true
 	if !existed {
@@ -123,6 +131,27 @@ func (l *lch) laneWorktreeAdd(main, wt, base string) (added bool) {
 	}
 	l.ok("worktree " + wt + " on " + l.branch + " (from " + base + ")")
 	return true
+}
+
+// laneSparseCheckout fills the worktree `wt` (added with --no-checkout) with what `patterns` keep. The patterns are written to the worktree's OWN
+// git dir (info/sparse-checkout) and only this read-tree is told to apply them: `git sparse-checkout set` in a linked worktree turns
+// extensions.worktreeConfig on in the SHARED config of the repository (git 2.50.1, measured by the review of f0804e540), and a worktree does not write
+// shared state (t5l_lane_ro_fetch.go). The skip-worktree bits it leaves in the index keep `git status` clean without any config.
+func (l *lch) laneSparseCheckout(wt string, patterns []string) {
+	gd, rc := l.sh(cmdSpec{name: "git", args: []string{"rev-parse", "--absolute-git-dir"}, dir: wt, synth: wt + "/.git"})
+	gd = trimNL(gd)
+	if rc != 0 || gd == "" {
+		panic(exitNow{1})
+	}
+	if err := l.fs.mkdirAll(gd + "/info"); err != nil {
+		panic(exitNow{1})
+	}
+	if err := l.fs.write(gd+"/info/sparse-checkout", []byte(strings.Join(patterns, "\n")+"\n"), 0o644); err != nil {
+		panic(exitNow{1})
+	}
+	if _, rc := l.sh(cmdSpec{name: "git", args: []string{"-C", wt, "-c", "core.sparseCheckout=true", "-c", "core.sparseCheckoutCone=false", "read-tree", "-mu", "HEAD"}, mut: true}); rc != 0 {
+		panic(exitNow{rc})
+	}
 }
 
 // existingBranch is what the dispatch and its dry run both say about a task branch already in main: its short tip and

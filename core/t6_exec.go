@@ -36,7 +36,7 @@ func cmdVersion(t *term, brain string) int {
 	return 0
 }
 
-// cliVersion is cli_version (bin/project-spaces.sh): the install record's version, else its commit's first seven
+// cliVersion: the install record's version, else its commit's first seven
 // characters, else the exact tag or the short HEAD of the root, else "unknown".
 func cliVersion(root string) string {
 	v := ""

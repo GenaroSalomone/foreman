@@ -1,7 +1,7 @@
 package main
 
 // Starting the agent in the revived pane: _agent_start and what it calls (bin/hw:1869-2038, and
-// claude_session_env_prep / claude_startup_dialog / claude_dialog_advice, bin/project-spaces.sh).
+// the session-env prep, the startup dialog and its advice).
 // Every herdr call keeps its argv and its place.
 
 import (
@@ -76,8 +76,8 @@ func (a *app) reviveHerdrQuiet(args ...string) bool {
 	return rc == 0
 }
 
-// reviveClaudeSessionPrep is claude_session_env_prep: a claude launched by hw is never a child session. fn is what the
-// pane's shell runs after the settings (hw: the explorer's function), "" for none.
+// reviveClaudeSessionPrep types into the pane shell what makes a claude launched by hw never a child session. fn is
+// what the pane's shell runs after the settings (hw: the explorer's function), "" for none.
 func (a *app) reviveClaudeSessionPrep(pane, fn string) {
 	if pane == "" {
 		return
@@ -88,50 +88,14 @@ func (a *app) reviveClaudeSessionPrep(pane, fn string) {
 	}) {
 		return
 	}
-	prep := "unset CLAUDE_CODE_CHILD_SESSION" // # MUTATION-ANCHOR: 863-G14
-	prep += "; export CLAUDE_CODE_FORCE_SESSION_PERSISTENCE=1"
-	prep += "; export CLAUDE_CODE_BASH_EDIT_DIFF=0"
-	if fn != "" {
-		prep += "; " + fn
-	}
-	if !a.reviveHerdrQuiet("pane", "run", pane, prep) {
+	if !a.reviveHerdrQuiet("pane", "run", pane, claudeSessionEnvPrepText(fn)) {
 		a.err.Write([]byte("claude: could not clear CLAUDE_CODE_CHILD_SESSION in " + pane + "; Claude may report 'Transcript saving is off'.\n"))
 	}
 }
 
-// reviveClaudeDialog is claude_startup_dialog: the first-run screen a Claude Code pane sits on, or "".
-func reviveClaudeDialog(screen string) string {
-	switch {
-	case strings.Contains(screen, "Try the new fullscreen renderer?"):
-		return "fullscreen-offer"
-	case strings.Contains(screen, "running in Bypass Permissions mode"):
-		return "bypass"
-	case strings.Contains(screen, "Is this a project you created or one you trust"):
-		return "trust"
-	case strings.Contains(screen, "Choose the text style"), strings.Contains(screen, "Select login method"):
-		return "onboarding"
-	}
-	return ""
-}
-
-// reviveDialogAdvice is claude_dialog_advice for the default account (a revive resolves none).
-func (a *app) reviveDialogAdvice(dialog string) string {
-	switch dialog {
-	case "bypass":
-		return "the Bypass Permissions warning is waiting, and accepting it is yours: run `claude --dangerously-skip-permissions` once in a terminal, accept it, /exit, and try again"
-	case "onboarding":
-		return "Claude Code's welcome (theme, then login) has never been completed in this account: run `claude --dangerously-skip-permissions` once in a terminal, finish it and accept the Bypass Permissions warning, /exit, and try again — `claude auth login` alone does not complete it"
-	case "trust":
-		return "the folder-trust question is waiting: this directory is not marked trusted in " + a.getenv("HOME") + "/.claude.json"
-	case "fullscreen-offer":
-		return `the fullscreen-renderer offer is waiting; "Not now" (Esc) keeps the renderer as it is`
-	}
-	return ""
-}
-
 // reviveClaudeReady is _claude_startup_ready.
 func (a *app) reviveClaudeReady(target string) bool {
-	dialog := reviveClaudeDialog(a.reviveDetection(target))
+	dialog := claudeStartupDialog(a.reviveDetection(target))
 	switch dialog {
 	case "":
 		return true
@@ -143,7 +107,7 @@ func (a *app) reviveClaudeReady(target string) bool {
 		time.Sleep(2 * time.Second)
 		return true
 	}
-	a.err.Write([]byte("claude is waiting on a first-run screen (" + dialog + "): " + a.reviveDialogAdvice(dialog) + "\n"))
+	a.err.Write([]byte("claude is waiting on a first-run screen (" + dialog + "): " + claudeDialogAdvice(dialog, "", a.getenv("HOME")) + "\n"))
 	return false
 }
 

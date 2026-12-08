@@ -11,6 +11,7 @@ package main
 
 import (
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -33,6 +34,17 @@ type nextState struct {
 	route, target, endpoint string
 }
 
+const nextPaneMistake = "hw next takes a PANE (e.g. t2xx); for a re-task pass --brief <path>"
+
+// nextNamesABrief: the task text is one bare token that names a brief, `<brain>/<lane>/briefs/<token>.md`.
+func (a *app) nextNamesABrief(text string) bool {
+	if text == "" || strings.ContainsAny(text, " \t\n/*?[\\") || strings.HasPrefix(text, ".") {
+		return false
+	}
+	m, _ := filepath.Glob(a.c.brain + "/*/briefs/" + text + ".md")
+	return len(m) > 0
+}
+
 func (a *app) cmdNext() int {
 	// `hw next -h|--help` is the `commands` topic of help (bin/hw: exec "$0" help commands).
 	if len(a.args) > 0 && (a.args[0] == "-h" || a.args[0] == "--help") {
@@ -47,6 +59,9 @@ func (a *app) cmdNext() int {
 	}
 	if s.pane == "" {
 		a.die("usage: hw next <executor-pane> [--force] [--dry-run] \"<next task>\" | --brief <path>  (flags may appear before or after the task text). Exit 0 means DELIVERED and the counter advanced; every refusal — a gate that would not open, an unknown pane, a task that has not reported — exits 1 and moves nothing.")
+	}
+	if a.c != nil && a.c.t != nil && a.c.t.known(s.pane) { // `hw next setup <task>`: a LANE where the PANE goes (twice in 17 h, retro 12-06)
+		a.die(nextPaneMistake)
 	}
 	if why := mux.OutsideAppRefusal(a.getenv, s.pane); why != "" {
 		a.die(why)
@@ -98,6 +113,9 @@ loop:
 		}
 	}
 
+	if s.brief == "" && a.nextNamesABrief(s.text) { // `hw next t2xx <task>`: the brief's name where its --brief <path> goes
+		a.die(nextPaneMistake)
+	}
 	if s.brief != "" {
 		if s.text != "" {
 			a.die("pass a brief or a task text, not both")

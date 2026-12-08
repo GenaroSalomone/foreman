@@ -188,7 +188,7 @@ func (b *brainRun) main(args []string) (rc int) {
 	return b.launch(args[1:])
 }
 
-// laneAlias is `lane_alias brain <word>`: the lane a brain alias names, "" when none.
+// laneAlias: the lane a brain alias names, "" when none.
 func (b *brainRun) laneAlias(word string) string {
 	if word == "" || strings.Trim(word, "abcdefghijklmnopqrstuvwxyz0123456789-") != "" {
 		return ""

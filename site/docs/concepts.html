@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="foreman-source" content="docs/CONCEPTS.md sha256:b5ffeb53d147985d52e4f3bd5e421d203162a6611bf100d798f811400ee87983">
+<meta name="foreman-source" content="docs/CONCEPTS.md sha256:e14da3ea0cb1df27fc2986f838382097474b1fbad1d12cc4c7e4e1b350dc5730">
 <title>Concepts — foreman</title>
 <link rel="canonical" href="https://foremanhq.genarosalomone.workers.dev/docs/concepts.html">
 <link rel="icon" href="../favicon.svg" type="image/svg+xml">
@@ -59,7 +59,7 @@ because the <a href="reference.html#what-10-promises">1.0 promise</a> covers it.
 <h3 id="subagent">subagent</h3>
 <p>A helper an agent starts inside its own session, such as <code>cheap-explorer</code> or a lane's <code>qa-tester</code>. Write "subagent", never just "agent".</p>
 <h3 id="specialist">specialist</h3>
-<p>A subagent that the lane's repository defines for one job, in its <code>.claude/agents/</code>, such as <code>qa-tester</code>.</p>
+<p>A subagent that one of the lane's specialists defines for one job, such as <code>qa-tester</code>: a file in the lane's specialists (in the repo's <code>.claude/agents/</code> or linked from the brain's <code>&lt;lane&gt;/.claude/agents/</code>).</p>
 <h3 id="account">account</h3>
 <p>The Claude Code configuration a session runs under (<code>CLAUDE_CONFIG_DIR</code>): <code>default</code>, or <code>personal</code> for a second login. It is set by the <code>account</code> key or by <code>--account</code>, and pi does not read it.</p>
 <h3 id="operator">operator</h3>

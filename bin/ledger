@@ -20,7 +20,7 @@ compaction, and the SessionStart hook (matchers startup|resume|clear|compact) pu
 `add order` is `standing` unless --expires is given; --expires is only for orders. `show` numbers the entries across the
 three sections and hides an expired order; `done <n>` removes entry n of that numbering. Every write drops expired
 orders, goes through a temp file and `mv`, and warns on stderr past 4096 bytes (written all the same) and is refused (exit 1, nothing written) past
-8192: finish an item with `done` first. A line a person hand-edited in (anything not `- `) is kept verbatim where it was, never dropped, and
+8192 unless it shrinks the file (`done` always lands; a refusal names the 3 oldest entries): finish an item with `done` first. A line a person hand-edited in (anything not `- `) is kept verbatim where it was, never dropped, and
 `show` prints it unnumbered. `add` and `done` hold an flock on <lane>/.ledger.lock from load to write, so `hw done` and the
 brainer cannot lose each other's write. `add owed` of an item already in Owed adds nothing. The lane is --lane, else the
 first directory under the brain root that the cwd is in, else the one CLAUDE_PROJECT_DIR is in, else (a brainer pane whose cwd drifted to <brain>) the lane
@@ -56,12 +56,12 @@ import sys
 CAP = 4096  # soft: a write over it succeeds and warns
 HARD_CAP = 8192  # a write over it is refused
 FACT_DAYS = 7  # a Handed-over fact older than this retires on the next write
-FACT_TAIL = re.compile(r"\((\d{4}-\d{2}-\d{2})\)$")
+# an entry's own date tail, any section, anchored at the END of the line so text of the user's own (`x (2026-01-01) — y`) is never read
+# as it: (since D), (auto since D), (D), (D; expires: X), then an auto entry's ` — done D|closed D|blocked`. Group 1 the date, 2 the expiry.
+TAIL = re.compile(r"\((?:auto since |since )?(\d{4}-\d{2}-\d{2})(?:; expires: ([^()]+))?\)(?: — (?:(?:done|closed) \d{4}-\d{2}-\d{2}|blocked))?$")
 SECTIONS = {"order": "Orders in force", "owed": "Owed", "fact": "Handed over"}
-ORDER_TAIL = re.compile(r"\((\d{4}-\d{2}-\d{2}); expires: (standing|\d{4}-\d{2}-\d{2})\)$")
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}$")
 SUFFIX = r"\(\d{4}-\d{2}-\d{2}; expires: [^()]+\)"  # an order's own tail, whatever its expiry says
-SUFFIX_TAIL = re.compile(r"\s*\((\d{4}-\d{2}-\d{2}); expires: ([^()]+)\)$")
 DOUBLED_TAIL = re.compile(r"(%s)(?:\s+%s)+$" % (SUFFIX, SUFFIX))
 LOOSE = "loose"  # lines of the file that belong to no known section (a person's edit); kept, never dropped
 AUTO = re.compile(r"^- (\S+) running in \S+ \(auto since \d{4}-\d{2}-\d{2}\)(?: — (?:(done|closed) \d{4}-\d{2}-\d{2}|(blocked)))?$")
@@ -126,14 +126,15 @@ def parse(text):
 
 
 def expired(line, now):
-    m = line.startswith("- ") and ORDER_TAIL.search(line)
-    return bool(m) and m.group(2) != "standing" and m.group(2) < now
+    m = line.startswith("- ") and TAIL.search(line)
+    e = m and m.group(2)  # `standing`, and any expiry that is not a date, never expires
+    return bool(e and DATE.match(e) and e < now)
 
 
 def aged(line, now):
     """A Handed-over fact dated more than FACT_DAYS before `now`."""
     cutoff = (datetime.date.fromisoformat(now) - datetime.timedelta(days=FACT_DAYS)).isoformat()
-    m = line.startswith("- ") and FACT_TAIL.search(line)
+    m = line.startswith("- ") and TAIL.search(line)
     return bool(m) and m.group(1) < cutoff
 
 
@@ -233,9 +234,15 @@ def write(path, lane, sections, now):
     while len(text.encode("utf-8")) > CAP and reclaim(sections):
         text = render(sections, lane)
     size = len(text.encode("utf-8"))
-    if size > HARD_CAP:
-        sys.exit("ledger: refused: %s would be %d bytes, over the %d-byte cap; `ledger done <n>` something first"
-                 % (os.path.basename(path), size, HARD_CAP))
+    try:
+        old = os.path.getsize(path)
+    except OSError:
+        old = 0
+    if size > HARD_CAP and size > old:  # a write that shrinks the file (`done`) always lands: it is how one gets under
+        oldest = sorted(((TAIL.search(l) or [0, "9999"])[1], n, l)
+                        for _, l, n in rows(load(path), now) if n)[:3]
+        sys.exit("ledger: refused: %s would be %d bytes, over the %d-byte cap; `ledger done <n>` something first. Oldest: %s"
+                 % (os.path.basename(path), size, HARD_CAP, " | ".join("%d: %s" % (n, l[2:62]) for _, n, l in oldest)))
     if size > CAP:
         print("ledger: warning: %s is %d bytes, %d over the %d-byte soft cap (refused at %d); `bin/ledger done <n>` something"
               % (os.path.basename(path), size, size - CAP, CAP, HARD_CAP), file=sys.stderr)
@@ -315,8 +322,8 @@ def main(argv):
             print("ledger: the text is one non-empty line", file=sys.stderr)
             sys.exit(64)
         expiry = opts[1] if opts else "standing"
-        if kind == "order" and (had := SUFFIX_TAIL.search(text)):  # text pasted from `show` already ends in its tail: one tail, its expiry kept
-            text, expiry = text[:had.start()], opts[1] if opts else had.group(2)
+        if kind == "order" and (had := TAIL.search(text)) and had.group(2):  # text pasted from `show` already ends in its tail: one tail, its expiry kept
+            text, expiry = text[:had.start()].rstrip(), opts[1] if opts else had.group(2)
         line = {"order": "- %s (%s; expires: %s)" % (text, now, expiry),
                 "owed": "- %s (since %s)" % (text, now),
                 "fact": "- %s (%s)" % (text, now)}[kind]

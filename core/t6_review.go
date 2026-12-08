@@ -282,11 +282,12 @@ type reviewPlan struct {
 	rwtTask                                 string       // the task whose worktree holds the reviewer: rtask, or the kept reviewer's
 	retask                                  string       // the pane of the kept reviewer the delta goes to; "" is a fresh reviewer
 	retaskWhy                               string       // what ruled the kept reviewer out
+	retaskModel                             string       // the model the kept reviewer's pane was launched with: what a re-task brief declares (hw next refuses any other)
 	jdDropped                               bool         // the build declared judgment-day and the delta is below tier L, so the re-check does not run it
 	model                                   string       // the reviewer's model: opus unless --model, and what its brief declares
 }
 
-const reviewUsage = "hw review <lane> <task> [--dry-run] [--here] [--no-report] [--at <sha>] [--account <name>] [--model <m>] [--effort <e>] [--lift-cap \"<why>\"]"
+const reviewUsage = "hw review <lane> <task> [--dry-run] [--here] [--no-report] [--at <sha>] [--account <name>] [--model <m>] [--effort <e>] [--lift-cap \"<why>\"] [--wait[=MIN]]"
 
 // reviewRoundCap is the most reviews one build gets: 75 of 82 builds finished within 3, and the ones past it never converged
 // (setup/evidence/review-system-eval-2026-11-19.md §2, §6.1). The 4th dispatch is refused unless --lift-cap says why.
@@ -316,12 +317,15 @@ func reviewIsFlag(x string) bool {
 	if _, _, _, ok := reviewValuedFlag(nil, 0, x); ok {
 		return true
 	}
-	return x == "--dry-run" || x == "--here" || x == "--no-report"
+	return x == "--dry-run" || x == "--here" || x == "--no-report" || reviewIsWait(x)
 }
+
+// reviewIsWait is dispatch's --wait[=MIN], carried to the reviewer's dispatch as spelled: the launch holds for the load cap instead of leaving the review owed.
+func reviewIsWait(x string) bool { return x == "--wait" || strings.HasPrefix(x, "--wait=") }
 
 func (a *app) cmdReview() int {
 	dry, here, noReport := false, false, false
-	at, account, liftCap, model, effort := "", "", "", "", ""
+	at, account, liftCap, model, effort, wait := "", "", "", "", "", ""
 	var pos []string
 	for i := 0; i < len(a.args); i++ {
 		x := a.args[i]
@@ -351,6 +355,10 @@ func (a *app) cmdReview() int {
 		case "--no-report": // dispatch's own flag, carried: a rehearsal from a shell that is no brainer's pane has nowhere to report
 			noReport = true
 		default:
+			if reviewIsWait(x) {
+				wait = x
+				continue
+			}
 			if x == "--agent" || strings.HasPrefix(x, "--agent=") { // no antigravity review tier until a reader proves its skills ran (setup/decisions.md, the antigravity ruling)
 				a.die("hw review: --agent is not an option: the independent review runs on claude, whatever agent built the task (an --agent antigravity build is reviewed by a claude reviewer). agy has no transcript reader that proves a review skill ran, so an antigravity reviewer could not close (docs/antigravity-vendor.md). Drop --agent. Nothing was built.")
 			}
@@ -440,7 +448,7 @@ func (a *app) cmdReview() int {
 			}
 			return 0
 		}
-		p.retask, p.retaskWhy, p.rwtTask, p.delta.kept = "", "the re-task did not go through", p.rtask, ""
+		p.retask, p.retaskModel, p.retaskWhy, p.rwtTask, p.delta.kept = "", "", "the re-task did not go through", p.rtask, ""
 		writeBrief() // the fresh reviewer reads V's own review.md, not the copy that was to sit beside the kept reviewer's
 	}
 	// --fresh always: a reviewer is a fresh session by contract (docs/REVIEW-BRIEF.md), and without it the dispatch may re-task a kept
@@ -465,6 +473,9 @@ func (a *app) cmdReview() int {
 	if noReport {
 		args = append(args, "--no-report")
 	}
+	if wait != "" {
+		args = append(args, wait)
+	}
 	if dry {
 		args = append(args, "--dry-run")
 	}
@@ -485,6 +496,9 @@ func (a *app) cmdReview() int {
 		}
 		if effort != "" {
 			retry += " --effort " + effort
+		}
+		if wait != "" { // nor without the wait it asked for
+			retry += " " + wait
 		}
 		retry += "`"
 		if p.at { // a past head never touches the build's receipt: do not claim anything about it
@@ -1045,6 +1059,7 @@ func (a *app) reviewBriefText(p *reviewPlan) (string, error) {
 		qa = strings.NewReplacer("{{brain}}", a.c.brain, "{{qa_cases}}", cases).Replace(own.Replace(reviewQAPrompt))
 	}
 	guards := a.reviewGuardsSlot(p)
+	tests := strings.NewReplacer("{{base}}", p.from).Replace(a.reviewTestsSlot(p))
 	asked := "investigate"
 	rb := p.requestedBy
 	if rb == "" {
@@ -1056,11 +1071,37 @@ func (a *app) reviewBriefText(p *reviewPlan) (string, error) {
 		"{{lane}}", p.lane, "{{task}}", p.task, "{{head}}", p.head, "{{base}}", p.from,
 		"{{tier}}", reviewTierLabel(p.tier, p.jd), "{{code_lines}}", strconv.Itoa(p.code),
 		"{{build_brief}}", orDefaultStr(p.buildBrief, "(the build had no brief on disk)"),
-		"{{skills}}", strings.TrimRight(skills, "\n"), "{{jd}}", jd, "{{agents}}", agents, "{{qa}}", qa, "{{guards}}", guards, "{{post_exception}}", post, "{{functions}}", fns,
-		"{{requested_by}}", strings.ReplaceAll(rb, `"`, `'`), "{{asked}}", asked, "{{model}}", p.model,
+		"{{skills}}", strings.TrimRight(skills, "\n"), "{{jd}}", jd, "{{agents}}", agents, "{{qa}}", qa, "{{guards}}", guards, "{{tests}}", tests, "{{post_exception}}", post, "{{functions}}", fns,
+		"{{requested_by}}", strings.ReplaceAll(rb, `"`, `'`), "{{asked}}", asked, "{{model}}", orDefaultStr(p.retaskModel, p.model),
 		"{{delta_from}}", p.from, "{{delta_how}}", prior.tHow, "{{prior_head}}", prior.v, "{{prior_verdict}}", prior.verdict, "{{prior_review}}", prior.priorPath(),
 	)
 	return r.Replace(string(tpl)), nil
+}
+
+// reviewTestsSelf and reviewTestsLane fill {{tests}}: the setup lane's reviewer runs brain's own partition runner; every other lane has
+// none of brain's setup/ scripts, so its reviewer runs what the build brief's `## Verification` names (a product-lane
+// reviewer was once told to run setup/go-test-core.sh, absent in its repo).
+const reviewTestsSelf = "- **Tests: one command, in the background.** `git diff --name-only {{base}} > \"$HW_ARTIFACTS/changed\"`, then run\n" +
+	"  `setup/go-test-core.sh --affected \"$HW_ARTIFACTS/changed\" --run` with `run_in_background: true` and wait for its completion\n" +
+	"  notice: a foreground `go test` in `core/` is refused by `deny-executor-sleep-poll`, and so is a `sleep` poll. It runs the\n" +
+	"  partitions the diff reaches, not the whole suite: a test outside that list is yours to name, not to assume. When it refuses (`not ok … over the\n" +
+	"  … s budget`, exit 75), run the focused test of the change instead, from the repo root and in the background: `setup/heavy --tag <t> -- sh -c 'cd core && go test -count=1 -timeout 400s -run <T> .'`."
+
+const reviewTestsLane = "- **Tests: the lane's own command, in the background.** `git diff --name-only {{base}} > \"$HW_ARTIFACTS/changed\"`, then run the\n" +
+	"  test command of this repo for what the diff touches — the build brief's `## Verification` below names it — with `run_in_background: true`\n" +
+	"  and wait for its completion notice: a long foreground run is refused by `deny-executor-sleep-poll`, and so is a `sleep` poll. This repo has none of\n" +
+	"  brain's `setup/` scripts: a test outside what the command runs is yours to name, not to assume.\n\n{{verification}}"
+
+// reviewTestsSlot is {{tests}}: the self lane keeps brain's runner, any other lane gets its build brief's Verification.
+func (a *app) reviewTestsSlot(p *reviewPlan) string {
+	if p.lane == a.c.t.selfLane() {
+		return reviewTestsSelf
+	}
+	v := briefSections(p.buildBrief, "Verification")
+	if v == "" {
+		v = "(the build brief has no `## Verification` section: use the test command in this repo's CLAUDE.md for the files the diff touches, and say so in `review.md`)"
+	}
+	return strings.Replace(reviewTestsLane, "{{verification}}", strings.TrimRight(v, "\n"), 1)
 }
 
 // reviewGuardsPath is the one path whose reviews carry a checklist (setup/guards/REVIEW.md): the 2026-11 retro found 22 of the 82

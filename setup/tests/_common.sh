@@ -258,6 +258,7 @@ unset _v _HERDR_TEST_INPUTS 2>/dev/null || true
 
 # One directory deeper than the old single file, so two levels up, not one.
 ROOT="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+[ ! -f "$ROOT/.git" ] || [ ! -x "$ROOT/setup/sparse-widen" ] || "$ROOT/setup/sparse-widen" "$ROOT" "${BASH_SOURCE[1]:-}"   # a review worktree is cut sparse (a worktree has a .git FILE); a subject run by hand that reads the goldens needs it whole
 # AROOT: the agents root as hw derives it, `~/<dir>` from projects.json "root", spelled relative to HOME. A fixture that
 # hardcodes the old root directory in its fake tree went stale when the root moved to ~/agents (dac277a66): derive, never hardcode.
 AROOT="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["root"].replace("~/","",1))' "$ROOT/projects.json" 2>/dev/null || true)"   # a fixture that copies this file bare has no projects.json: empty, and it uses none of it
@@ -921,15 +922,20 @@ FAST_VERDICT_STUB='if [ "${HW_TEST_GATE:-}" = fast ] && [ "${CUT_STUB_NO_FAST_VE
 # alone is 8k files). The nested runner inventories and copies the whole fixture three times a run (setup/test-hw-snapshot.py),
 # so under a loaded gate those 12k files were what 131 and 440 spent their 60 s on (MEASURED 2026-12-05).
 runner_fixture() {
-  local dest="$1/setup" e
-  mkdir -p "$dest/tests"
-  for e in "$ROOT"/setup/* "$ROOT"/setup/.[!.]*; do
-    case "${e##*/}" in tests|briefs) ;; *) cp -R "$e" "$dest/" ;; esac
-  done
-  for e in "$ROOT"/setup/tests/*; do
-    [ -f "$e" ] || continue
-    case "${e##*/}" in [0-9]*.sh) ;; *) cp "$e" "$dest/tests/" ;; esac
-  done
+  mkdir -p "$1/setup/tests"
+  # The files of setup/ a nested runner reads, in one pipeline, minus briefs/ and the numbered subjects and tests/ subtrees. Which files exist:
+  # what git TRACKS in a checkout (its ignored caches, docs-site/node_modules, .astro: ~14k files in a cut worktree, are not read: MEASURED 2026-12-05);
+  # in the gate's private candidate (no .git, and it holds ignored files too: setup/test-hw-snapshot.py copytree) the tracked list the snapshot
+  # took (TEST_HW_TRACKING_MANIFEST); any other root, every file. A path deleted from the worktree is skipped in all three.
+  { if [ -e "$ROOT/.git" ]; then git -C "$ROOT" ls-files -z -- setup | tr '\0' '\n'
+    elif grep -qs '"usable": true' "${TEST_HW_TRACKING_MANIFEST:-/dev/null}"; then
+      python3 -I -c 'import json, os, sys
+m = json.load(open(sys.argv[1]))
+for p in m["tracked"]:
+    if p.startswith("setup/") and os.path.lexists(os.path.join(sys.argv[2], p)): print(p)' "$TEST_HW_TRACKING_MANIFEST" "$ROOT"
+    else (cd "$ROOT" && find setup \( -type f -o -type l \)); fi; } |
+    grep -Ev '^setup/(briefs/|tests/[0-9]|tests/[^/]+/)' | grep -vxFf <([ ! -e "$ROOT/.git" ] || git -C "$ROOT" ls-files --deleted | grep .) |
+    tr '\n' '\0' | tar -C "$ROOT" --null -T - -cf - | tar -C "$1" -xf -
 }
 # mutate_anchor <id> <file> <replacement>
 #

@@ -83,7 +83,7 @@ func (a *app) outboxQuiet(proj string) int {
 		a.warn(itoa(p) + " report(s) never reached a brainer and are waiting in an outbox — hw outbox" + sfx + "   (`brain <lane>` redelivers them on open)")
 	}
 	if u > 0 {
-		a.warn(itoa(u) + " report(s) are UNCERTAIN (they may already be in a brainer's session) and are held back — hw outbox" + sfx)
+		a.warn(itoa(u) + " report(s) with delivery unconfirmed (they may already be in a brainer's session); the next flush settles them from its transcript — hw outbox" + sfx)
 	}
 	return 0
 }

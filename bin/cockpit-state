@@ -917,8 +917,11 @@ def report_of(rundir, tdir, tokens, blocked_waiting):
         engram = receipt_value(rundir, "report_engram") or None
     seq = task_seq(rundir)
     prefix = os.path.basename(rundir) + ("" if seq == 1 else ":t%d" % seq)
+    # channel-send exit 5 left the marker `state=uncertain`: the report may be with the brainer. It says so until the outbox flush
+    # settles it from the brainer's transcript (which rewrites the marker); "undelivered" would claim a failure nobody proved.
+    unconfirmed = has_marker and (read_text(marker) or "").startswith("state=uncertain")
     return {"envelope_id": prefix + ":done", "status": status,
-            "state": "undelivered" if (tokens.get("done_state") == "undelivered" and done_at is not None) else "delivered",
+            "state": "unconfirmed" if unconfirmed else "undelivered" if (tokens.get("done_state") == "undelivered" and done_at is not None) else "delivered",
             "at": done_at if done_at is not None else (mtime_ms(marker) or 0),
             "summary": summary[:640], "artifacts": artifacts, "engram": engram if isinstance(engram, str) else None}
 

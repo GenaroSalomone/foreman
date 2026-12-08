@@ -11,6 +11,7 @@ package main
 // the first comment of each file).
 
 import (
+	"strconv"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -86,6 +87,9 @@ func (d *dsp) run(argv []string) {
 	}
 
 	d.parseFlags(rest)
+	if d.waitMin > 0 && d.ignoreLoad != "" {
+		d.die("--wait and --ignore-load contradict each other: --wait holds the launch until the cap is clear, --ignore-load launches although it is not. Pick one.")
+	}
 
 	if d.keepPane {
 		if d.keepPaneWhy == "" { // # MUTATION-ANCHOR: 844-M01
@@ -235,12 +239,14 @@ func (d *dsp) run(argv []string) {
 		d.die(msg)
 	}
 	d.loadGate()
+	defer d.loadGateRelease() // a --wait dispatch holds the load-gate lock until its pane is started: every exit path releases it
 	d.credentialPreflight()
 	d.hwRun = time.Now().Format("20060102-150405") + "-" + fmt.Sprint(os.Getpid())
 	d.dispatchManifest(d.intendedWorkdir())
 	if !d.dispatchDry {
 		d.launch()
 	}
+	d.loadGateRelease()
 	d.dispatchQA()
 }
 
@@ -305,6 +311,9 @@ func (d *dsp) parseFlags(rest []string) {
 			d.needVal(rest)
 			d.ignoreLoad = rest[1]
 			rest = rest[2:]
+		case "--wait":
+			d.waitMin = defaultWaitMin
+			rest = rest[1:]
 		case "--top-tier-why":
 			d.needVal(rest)
 			d.topTierWhy = rest[1]
@@ -405,6 +414,15 @@ func (d *dsp) parseFlags(rest []string) {
 			d.checkReuse, d.freshSource = false, "--fresh" // # MUTATION-ANCHOR: 844-71-M02
 			rest = rest[1:]
 		default:
+			if v, ok := strings.CutPrefix(rest[0], "--wait="); ok {
+				m, err := strconv.Atoi(v)
+				if err != nil || m < 1 {
+					d.die("--wait=MIN needs a whole number of minutes, 1 or more (got: " + v + ")")
+				}
+				d.waitMin = m
+				rest = rest[1:]
+				continue
+			}
 			d.die("unknown option: " + rest[0])
 		}
 	}

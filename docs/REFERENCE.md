@@ -77,7 +77,7 @@ FLAGS
                        antigravity runs on the herdr app only.
     --model <m>        claude: an alias (opus, sonnet, haiku, fable) or claude-*.
                        antigravity: a gemini-* slug of `agy models` (default
-                       gemini-3.8-flash-low); the slug's suffix is its level.
+                       is the cheapest it lists); the slug's suffix is its level.
     --model-why <s>    name the OPEN DECISION this task has to work out. The
                        manifest suggests sonnet by default and opus only where
                        one is declared, and prints the model beside the
@@ -198,7 +198,8 @@ BRIEF KEYS (front-matter; docs/BRIEF-TEMPLATE.md lists the ones in use, this is 
                        Verification as cases, at 375 and 1440, captures in the
                        PR description's Review section; a failed case blocks.
                        The dispatch refuses qa in a lane with no qa-tester
-                       (<checkout>/.claude/agents) or no devserver. A diff that
+                       among the lane's specialists (in the repo or linked
+                       from the brain) or no devserver. A diff that
                        touches the lane's ui_paths (projects.json) gets qa added
                        to any review: list; only review: none turns it off.
                        A lane's review_default (projects.json) adds pieces to
@@ -244,13 +245,15 @@ OTHER COMMANDS
                                     account-override, cut-running and dep-floor. Exits 0
                                     whatever the level; only a malformed call exits 1.
     hw review <lane> <task> [--dry-run] [--here] [--no-report] [--at <sha>]
-              [--model <m>] [--effort <e>] [--lift-cap "<why>"]
+              [--model <m>] [--effort <e>] [--lift-cap "<why>"] [--wait[=MIN]]
                                     the independent review of a build's branch tip.
                                     The reviewer runs opus, effort medium on review tier S
                                     (high with judgment-day) and high on review tier L;
                                     --model and --effort override, checked by the dispatch.
                                     --lift-cap "<why>" dispatches a 4th review of one build
                                     (3 is the cap); the reason goes in the receipt.
+                                    --wait[=MIN] holds the reviewer's launch for the load cap
+                                    (see `hw help dispatch`) instead of leaving the review owed.
                                     --at <sha> reviews a past head instead (a benchmark):
                                     cut locally, no origin ref needed, the build's receipt is
                                     not touched, so it never satisfies `hw done`'s merge gate
@@ -417,6 +420,12 @@ ADVANCED
                        10 live executors, or swap 80%+ under memory pressure,
                        `bin/memguard`); <s> is the reason, recorded in the
                        manifest. Without it a fresh launch is refused.
+    --wait[=MIN]       when the cap would refuse, hold instead: re-read the same
+                       gate every 30 s for up to MIN minutes (default 60), launch
+                       the moment it is clear. One line when it starts waiting, one
+                       when it launches; at MIN it is the refusal, unchanged. Not
+                       with --ignore-load. A dry run does not wait. Run it with
+                       run_in_background: a foreground hw --wait holds your turn.
 
   THE BRIEF AND THE DISPATCH LEDGER
     --no-brief         launch with no brief on purpose (without it a missing brief
@@ -826,7 +835,8 @@ name and `{task}` the task name.
 | `artifacts` | string | Where executors may publish claude.ai artifacts: `deny`, `default` or `personal` (an account opts the lane in). | `deny` |
 | `requested_by` | string | `required` refuses a dispatch whose brief cites no request; `warn` says so and launches. | off |
 | `brief_note` | string | Text `hw` appends to the preamble of every executor prompt of this lane. How to use it: [HOW-TO.md](HOW-TO.md#give-every-executor-of-a-lane-one-rule). | none |
-| `qa_target` | boolean | `true`: when `hw` allocates the executor a web port, its prompt (and `hw next`) names `http://localhost:<port>` as the QA target. | off |
+| `qa_target` | boolean | Retired, use `qa_note`: a `projects.json` that still carries it loads and the key is ignored (accepted for one release, then refused like any unknown key). | none |
+| `qa_note` | string | When `hw` allocates the executor a web port, its prompt (and `hw next`) says `QA target: http://localhost:<port> — ` followed by this text: how your lane's QA uses the URL. Without it, no QA target line. | none |
 | `suite_lock` | string | `none` lets `hw suite` and a task's close verification run at once; `lane` serializes them. | `lane` |
 | `self` | boolean | `true` marks the lane that works on foreman itself (the retro batch, the setup-build brief warnings, the restore order). | the lane named `setup` |
 | `review_default` | list | Pieces the independent reviewer of every build in this lane runs besides its review tier and the brief's `review:`: `thermo`, `tests`, `ponytail`, `pstack`, `comment-sicko`. `judgment-day` is refused: it is a risk call made per brief. | none |

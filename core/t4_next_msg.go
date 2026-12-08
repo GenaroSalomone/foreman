@@ -11,8 +11,8 @@ import (
 	"strings"
 )
 
-// nextLaneField is lane_get for the fields the Go lane table does not keep: brief_note, qa_target
-// (true -> "1"), base_ref_prefix (default "origin/") and base, read from the table file as
+// nextLaneField is lane_get for the fields the Go lane table does not keep: brief_note, qa_note,
+// base_ref_prefix (default "origin/") and base, read from the table file as
 // project-spaces.sh emits them. "" for a lane the table does not know.
 func (a *app) nextLaneField(lane, key string) string {
 	if !a.c.t.known(lane) {
@@ -28,11 +28,6 @@ func (a *app) nextLaneField(lane, key string) string {
 	}
 	v, ok := nextPath(vals[0], "lanes", lane, key)
 	switch key {
-	case "qa_target":
-		if ok && v.kind == vBool && v.b {
-			return "1"
-		}
-		return ""
 	case "base_ref_prefix":
 		if !ok || !v.truthy() {
 			return "origin/"
@@ -128,11 +123,11 @@ func (a *app) nextEnvFacts(e nextMsgEnv) *promptFacts {
 	f.model = nextRunningModel(e.rundir)
 	if e.proj != "" {
 		f.laneNote = bashSub(a.nextLaneField(e.proj, "brief_note"))
+		f.qaNote = bashSub(a.nextLaneField(e.proj, "qa_note"))
 	}
 	if f.laneNote != "" {
 		f.laneQA = a.nextQAOverride(e)
 	}
-	f.qaTarget = e.proj != "" && a.nextLaneField(e.proj, "qa_target") != ""
 	f.independent = nextIndependentReview(e.brief)
 	f.jd = e.baseRef != "" && e.reviewMode != "plugins" && e.reviewMode != "none" && f.build && !f.independent // # MUTATION-ANCHOR: 1020-G06
 	f.designGate = nextDesignGate(e.brief)

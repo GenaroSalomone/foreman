@@ -61,6 +61,9 @@ func (b *brainRun) planBrainer(proj string) (brainerLaunch, bool) {
 	if b.kind == "pi" {
 		p.pairs = append(p.pairs, "PI_CODING_AGENT_DIR="+b.piAgentDir(), "HW_BRAIN_ROOT="+b.brain)
 	}
+	if b.kind == agyVendor { // its hooks ask bin/hw-stop-hook.sh, whose brainer branch finds the brain's table from here
+		p.pairs = append(p.pairs, "HW_BRAIN_ROOT="+b.brain)
+	}
 	// THE COCKPIT MOD FINDS ITS STATE FILE FROM THE PANE'S OWN ENVIRONMENT.
 	if b.kind == "claude" && b.work != "" { // # MUTATION-ANCHOR: go-803-M08
 		p.pairs = append(p.pairs, "HW_COCKPIT_WORK="+b.work)
@@ -86,6 +89,9 @@ func (b *brainRun) withEngramSession(p brainerLaunch) brainerLaunch {
 func (b *brainRun) brainerAgentArgs(p brainerLaunch, pane, tab string, hc bool) ([]string, int) {
 	if b.kind == "pi" { // none of what follows is pi's: Claude's folder trust, first run, --mcp-config and cockpit plugin
 		return b.piBrainerArgs()
+	}
+	if b.kind == agyVendor { // nor agy's: its guard, ledger and rules ride in the lane's plugin, its engram in agy's own mcp_config.json
+		return b.agyBrainerArgs()
 	}
 	var agentArgs []string
 	switch {

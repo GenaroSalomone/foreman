@@ -162,10 +162,10 @@ func liveAgentIn(panesJSON, dir string) bool {
 	return false
 }
 
-// unreportedRun is one line of lane_unreported_runs: <task> <run> <invoker pane> <work directory>.
+// unreportedRun is one line of laneUnreportedRuns: <task> <run> <invoker pane> <work directory>.
 type unreportedRun struct{ task, run, invoker, wdir string }
 
-// laneUnreportedRuns is lane_unreported_runs: a run directory with a receipt on disk and no `done` marker.
+// laneUnreportedRuns: a run directory with a receipt on disk and no `done` marker.
 func (b *brainRun) laneUnreportedRuns(proj string) []unreportedRun {
 	var out []unreportedRun
 	for _, base := range b.a.workBases(proj) {

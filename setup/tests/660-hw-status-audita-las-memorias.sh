@@ -243,3 +243,24 @@ pass "engram no store: silent, and no engram.db is created by the audit"
 cp "$AUDIT" "$TMP/mx-660-M16"; mutate_anchor 660-M16 "$TMP/mx-660-M16" 'if False:'
 saw_mutant "660-M16 the audit asks engram where it has no store" \
   "$(mutsolo 660-M16 "$D" ENGRAM_DATA_DIR="$TMP/no-store" STUB_PENDING=500)" "500 pending conflicts"
+
+# the engram part (pending count + the keyed-type flow, ~1 s on the live store) is kept while the store has not moved:
+# a second run answers from ~/.cache/hw without asking engram, a store that moved is asked again, and a stub or flag is never cached
+CB="$TMP/cache-bin"; mkdir -p "$CB"; : > "$TMP/cache-calls"
+printf '#!/usr/bin/env bash\necho "$1" >> "$STUB_CALLS"\nexec "$STUB_REAL" "$@"\n' > "$CB/engram"; chmod +x "$CB/engram"
+cached_audit() { env -u HW_ENGRAM_BIN PATH="$CB:$PATH" XDG_CACHE_HOME="$TMP/xdg" STUB_CALLS="$TMP/cache-calls" STUB_REAL="$STUB" "$@" \
+  python3 "$AUDIT" --root "$D/brain" --config-dir "$D/cfg" 2>&1; }
+cold="$(cached_audit STUB_PENDING=500)" || true; n1="$(wc -l < "$TMP/cache-calls" | tr -d ' ')"
+warm="$(cached_audit STUB_PENDING=7)" || true; n2="$(wc -l < "$TMP/cache-calls" | tr -d ' ')"
+case "$cold" in *"500 pending conflicts"*) ;; *) fail "engram cache: the cold run did not report the pending count: $cold" ;; esac
+[ "$n1" -ge 1 ] || fail "engram cache: the cold run never asked engram ($n1 calls)"
+[ "$n2" = "$n1" ] && [ "$warm" = "$cold" ] || fail "engram cache: an unmoved store was asked again or answered differently ($n1 -> $n2 calls): $warm"
+pass "engram cache: an unmoved store is answered from the cache, byte for byte, without asking engram"
+echo moved >> "$ENGRAM_DATA_DIR/engram.db"
+moved="$(cached_audit STUB_PENDING=7)" || true; n3="$(wc -l < "$TMP/cache-calls" | tr -d ' ')"
+[ "$n3" -gt "$n2" ] && [ -z "$moved" ] || fail "engram cache: a store that moved was not asked again ($n2 -> $n3 calls): $moved"
+pass "engram cache: a store that moved is asked again"
+: > "$TMP/cache-calls"; rm -rf "$TMP/xdg"
+run_audit "$D" >/dev/null || true; run_audit "$D" >/dev/null || true
+[ ! -s "$TMP/cache-calls" ] && [ ! -e "$TMP/xdg" ] || fail "engram cache: a run with --engram wrote or read the cache"
+pass "engram cache: a run with an explicit --engram is never cached"

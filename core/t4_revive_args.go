@@ -13,7 +13,7 @@ import (
 	"unicode"
 )
 
-// reviveResolvePermissions is hw_permissions_resolve "" (project-spaces.sh:711) followed by its caller's
+// reviveResolvePermissions is hw_permissions_resolve "" (bin/project-spaces.sh) followed by its caller's
 // `|| _revive_die "$PERMISSIONS_ERR"`: ask|skip, from HW_PERMISSIONS, the machine file, or the default.
 func (a *app) reviveResolvePermissions(st *reviveRunState) {
 	cfg := a.getenv("XDG_CONFIG_HOME")

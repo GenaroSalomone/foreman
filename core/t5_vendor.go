@@ -2,8 +2,7 @@ package main
 
 // Train T5, area B: the vendor, the model, the account and the guards of `hw <lane> <task> --dry-run`.
 // bin/hw: _apply_model_default, _check_model_floor, _model_pin_for, _model_suggested, _model_suggestion_note,
-// _model_why_short; bin/project-spaces.sh: model_is_build_only, model_tier, project_model_floor(_accepts),
-// project_artifacts, project_default_model.
+// _model_why_short; and the model-tier and project-default helpers.
 
 import (
 	"os"
