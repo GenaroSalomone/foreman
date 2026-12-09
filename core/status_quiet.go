@@ -51,6 +51,28 @@ func (a *app) gateQuiet() int {
 	return 0
 }
 
+// loadWaitQuiet: one line per dispatch holding for the load cap (t5_loadgate.go loadWait), so a reviewer that waits is listed as waiting,
+// not absent. A marker whose pid is gone belonged to a waiter that died: it is removed, and nothing is printed for it.
+func (a *app) loadWaitQuiet() int {
+	dir := loadWaitDir(a.getenv)
+	ents, _ := os.ReadDir(dir)
+	for _, e := range ents {
+		pid, err := strconv.Atoi(e.Name())
+		b, rerr := os.ReadFile(filepath.Join(dir, e.Name()))
+		if err != nil || rerr != nil {
+			continue
+		}
+		if !pidAlive(pid) {
+			os.Remove(filepath.Join(dir, e.Name()))
+			continue
+		}
+		if f := strings.SplitN(strings.TrimSpace(string(b)), "\t", 3); len(f) == 3 {
+			a.info("waiting for the load cap since " + f[1] + ": " + f[0] + " (hw --wait launches it when the machine clears) — " + f[2])
+		}
+	}
+	return 0
+}
+
 // ── _outbox_quiet ───────────────────────────────────────────────────────────
 
 // outboxCount is _outbox_count: the reports waiting, and the ones held back as uncertain.

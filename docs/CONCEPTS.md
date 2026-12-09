@@ -199,7 +199,7 @@ The executor commits on its branch, asks with `ask-invoker` if it needs a decisi
 reaches the brainer without polling. `hw done` runs the brief's verification and closes the tab; merging is up to you, and
 `hw reap` then removes what is left.
 
-![foreman architecture: you talk to a brainer that cannot write to your repository; hw dispatches its briefs to Claude Code and pi executors in their own worktrees, reports come back through done-invoker and ask-invoker, opt-in review pieces and hw done close a task, engram keeps the memory, and merged work leaves through hw train](foreman-architecture.png)
+![foreman architecture: you talk to a brainer that cannot write to your repository; hw dispatches its briefs to executors in their own worktrees, reports come back through done-invoker and ask-invoker, a fresh reviewer checks each branch, approved work leaves through hw train under setup/heavy, engram keeps the memory, and herdr hosts every session](foreman-architecture.png)
 
 You do the planning and the merge, and nothing else is yours. Everything in between is a command you can read: [HOW-TO.md](HOW-TO.md) walks it goal by goal.
 

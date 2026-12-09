@@ -183,7 +183,7 @@ func (c *Ctx) ask(args []string) error {
 		question = "SECRET REQUEST: " + secret + " (" + mode + ") — " + why
 	}
 	if n := utf8.RuneCountInString(question); n > askMaxChars {
-		return die("question is %d chars, limit is %d. Ask the question, do not paste the output. Summarise what you saw in one sentence.", n, askMaxChars)
+		return die("question is %d chars, limit is %d: cut %d. Ask the question, do not paste the output. Summarise what you saw in one sentence.", n, askMaxChars, n-askMaxChars)
 	}
 	if strings.Contains(question, "```") {
 		return die("no code fences. Describe what you found; the brainer does not need the raw output.")

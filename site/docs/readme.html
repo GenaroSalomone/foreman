@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="foreman-source" content="README.md sha256:d17df3b84070b9b023c56e249f39f0f79a2a95697517426b3d71cb2c801c08fa">
+<meta name="foreman-source" content="README.md sha256:08694ac6b2b06d64fde5348d694047449bedbbb68c2b5e7ca3f988c4e9fd646e">
 <title>foreman — foreman</title>
 <link rel="canonical" href="https://foremanhq.genarosalomone.workers.dev/docs/readme.html">
 <link rel="icon" href="../favicon.svg" type="image/svg+xml">
@@ -26,7 +26,7 @@
 <p><strong>Plan with one agent. Build with many. Keep your repository out of the planner's hands.</strong></p>
 <p><a href="https://github.com/GenaroSalomone/foreman/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/GenaroSalomone/foreman/actions/workflows/ci.yml/badge.svg"></a></p>
 <p><strong>Website:</strong> <a href="https://foremanhq.genarosalomone.workers.dev">foremanhq.genarosalomone.workers.dev</a></p>
-<p><img alt="foreman architecture: you talk to a brainer that cannot write to your repository; hw dispatches its briefs to Claude Code and pi executors in their own worktrees, reports come back through done-invoker and ask-invoker, opt-in review pieces and hw done close a task, engram keeps the memory, and merged work leaves through hw train" src="../files/docs/foreman-architecture.png"></p>
+<p><img alt="foreman architecture: you talk to a brainer that cannot write to your repository; hw dispatches its briefs to executors in their own worktrees, reports come back through done-invoker and ask-invoker, a fresh reviewer checks each branch, approved work leaves through hw train under setup/heavy, engram keeps the memory, and herdr hosts every session" src="../files/docs/foreman-architecture.png"></p>
 <p>foreman runs coding agents in two roles, on top of <a href="https://herdr.dev">herdr</a>
 (the terminal UI or the desktop app):</p>
 <ul><li>a <strong>brainer</strong>, the planner of one <strong>lane</strong> (a line of work, usually one repository), that reads your code and writes briefs, but cannot touch it;</li><li><strong>executors</strong> that each take one brief, work in a git worktree of their own and report back.</li></ul>

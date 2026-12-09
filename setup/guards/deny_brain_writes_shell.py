@@ -180,8 +180,9 @@ class Shell:
     """One read of a command, in order. A variable the command assigns has ONE value from a flat assignment (`known`,
     only while `flat`) until any other assignment makes it unknown (MARK); `taint` (the second read of a command that
     loops or defines a function, `parse`) reads every name the command assigns anywhere as unknown."""
-    def __init__(self, text, env, taint=(), flat=True, cwd=None):
+    def __init__(self, text, env, taint=(), flat=True, cwd=None, glob_ok=None):
         self.text, self.env, self.i = text, env, 0
+        self.glob_ok = glob_ok  # value -> True when the glob word can only expand to files the command may name (a glob is data then)
         # the cwd model: where the shell stands, where it stood before its last move, where it stands once the and-or
         # list ends (`_move`)
         self.cwd, self.oldcwd, self.settled = cwd, None, cwd
@@ -230,8 +231,8 @@ class Shell:
                 self._odd("a heredoc that is not data (only %s, by its bare name, in a command with no `export`, "
                           "assignment of PATH or of an environment variable, `(`, `{`, `|`, `&`, backtick, reserved word, "
                           "other builtin or descriptor past 2, is fed one)" % "/".join(sorted(DATA_CONSUMERS)),
-                          "run `cat > file <<'EOF'` in a command of its own, or write the file with the Write tool, "
-                          "and give the program that file")
+                          "write the file (checks.md, a report) with the Write tool, then run the program that needs it "
+                          "in a command of its own (`done-invoker \"…\"`); or `cat > file <<'EOF'` alone")
         if self.reads and not self.odd:  # only the first construct is named, and the read is enough to be not flat
             self._unflat_read()
         return not (reserved or re.search(_FENCE + r"|\[\[|" + _BG_AMP, self._code(data)))  # the text is `simple`
@@ -327,6 +328,7 @@ class Shell:
         seg, word, raw, have = Seg(), [], [], False
         reads = []  # per expansion of this word with an unknown part: the read (`_expand`), or None
         quoted = unsure = tilde = False
+        globbed = ""  # the first glob character of the word so far
         eq = None  # the word's raw pieces up to its first `=` when a name precedes it (a value starts there), else False
         braced = bracketed = 0  # the text up to here was scanned for a brace (`_brace_span`), a bracket glob (`_BRACKET`)
         pending_redirect = None
@@ -336,7 +338,7 @@ class Shell:
         t = self.text
 
         def flush_word():
-            nonlocal word, raw, have, pending_redirect, quoted, unsure, reads, tilde, eq
+            nonlocal word, raw, have, pending_redirect, quoted, unsure, reads, tilde, eq, globbed
             if not have:
                 return
             value, r = "".join(word), "".join(raw) + (UNSURE if unsure else "")
@@ -347,7 +349,9 @@ class Shell:
                 seg.forms[(value, r)] = True
             if tilde:
                 seg.tilde.add((value, r))
-            word, raw, have, quoted, unsure, reads, tilde, eq = [], [], False, False, False, [], False, None
+            if globbed and not (self.glob_ok and known(value) and self.glob_ok(value)):
+                self._odd("a glob `%s`" % globbed, "name the files, or run the glob in a command that names no brain path")
+            word, raw, have, quoted, unsure, reads, tilde, eq, globbed = [], [], False, False, False, [], False, None, ""
             if pending_redirect is not None:
                 if pending_redirect.startswith("<<") and pending_redirect != "<<<":
                     op, w = pending_redirect, r.rstrip(UNSURE)
@@ -594,7 +598,7 @@ class Shell:
                 is_glob = c in "*?"
             if is_glob:
                 unsure = True  # a glob: several words, or none
-                self._odd("a glob `%s`" % c, "name the files, or run the glob in a command that names no brain path")
+                globbed = globbed or c  # `flush_word` refuses it unless `glob_ok` vouches for the word
             elif c == "{" and self.i >= braced:
                 b, braced = _brace_span(t, self.i)
                 if b:
@@ -872,13 +876,13 @@ def _output(segs):
     return " ".join(out)
 
 
-def parse(text, env, cwd=None):
+def parse(text, env, cwd=None, glob_ok=None):
     """The command, read in order from `cwd`; one whose text is not `simple` again with no flat assignment, and one that
     loops or defines a function with every name it assigns (and the cwd, if it moves) unknown wherever it is read."""
-    sh = Shell(text, env, cwd=cwd)
+    sh = Shell(text, env, cwd=cwd, glob_ok=glob_ok)
     if sh.parse() or not (sh.values or sh.loops and sh.moved):  # no assignment: a second read would be the same
         return sh
     again = Shell(text, env, taint=set(sh.values) if sh.loops else (), flat=False,
-                  cwd=None if sh.loops and sh.moved else cwd)
+                  cwd=None if sh.loops and sh.moved else cwd, glob_ok=glob_ok)
     again.parse()
     return again

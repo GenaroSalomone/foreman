@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # setup/heavy [--tag T] -- <cmd…>   run <cmd> holding one heavy-run slot.   setup/heavy --status   who holds, who waits.
 # setup/heavy --short [--max S] [--tag T] -- <cmd…>   the SHORT LANE: a job of seconds does not queue behind a run of hours.
+# setup/heavy --wait-idle [--tag T]   block until no slot holds a job tagged T (no --tag: no slot holds any job), then exit 0: wait for a holder
+#   without a `heavy --status | rg` poll loop (retro 2026-12-05: 16 of 39 sleep-poll denials). Run it with run_in_background=true.
 #
 # ONE HEAVY JOB PER SLOT, THREE SLOTS BY DEFAULT (HW_HEAVY_SLOTS=1 or 2 asks for fewer; slots 2 and 3 only while memory is free: two
 # heavy runs lagged the Mac on 2026-10-18, hence the memory gate, not one slot). A subject, the fast gate, `go test` of a
@@ -134,6 +136,7 @@ usage: setup/heavy [--tag T] [--when-idle] [--quiet MAX_LOAD1] -- <cmd…>
                                           run <cmd> in the short lane beside the slot holder: one short job at a
                                           time, killed at S seconds (default and cap 120) with exit 124
        setup/heavy --status               print holders and queue once
+       setup/heavy --wait-idle [--tag T]  block until no slot holds a job tagged T (no --tag: any job), then exit 0
 EOF
   exit 2
 }
@@ -442,7 +445,7 @@ EOF
 
 # ── --status ────────────────────────────────────────────────────────────────
 TAG="${HW_TASK:-$(basename "$PWD")}"
-SHORT=0; MAX=""; WI_FLAG=0; QUIET=""
+SHORT=0; MAX=""; WI_FLAG=0; QUIET=""; WAIT_IDLE=0; TAG_SET=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --status) mkdir -p "$Q" "$SQ"; status_text ""; exit 0 ;;  # MUTATION-ANCHOR: 1040-H07
@@ -452,15 +455,34 @@ while [ $# -gt 0 ]; do
     --quiet=?*) QUIET="${1#--quiet=}"; shift ;;
     --max) [ $# -ge 2 ] || usage; MAX="$2"; shift 2 ;;
     --max=*) MAX="${1#--max=}"; shift ;;
-    --tag) [ $# -ge 2 ] || usage; TAG="$2"; shift 2 ;;
-    --tag=*) TAG="${1#--tag=}"; shift ;;
+    --wait-idle) WAIT_IDLE=1; shift ;;
+    --tag) [ $# -ge 2 ] || usage; TAG="$2"; TAG_SET=1; shift 2 ;;
+    --tag=*) TAG="${1#--tag=}"; TAG_SET=1; shift ;;
     -h|--help) usage ;;
     --) shift; break ;;
     *) usage ;;
   esac
 done
-[ $# -gt 0 ] || usage
 TAG="$(printf '%s' "$TAG" | tr -c 'A-Za-z0-9._-' '_')"
+if [ "$WAIT_IDLE" = 1 ]; then  # a poll of --status, as one blocking call; holders only, a queued job holds nothing
+  [ $# -eq 0 ] || usage
+  _wt=""; [ "$TAG_SET" = 0 ] || _wt="$TAG"
+  holds() {  # <tag or ''> -> 0 while a live slot holder carries the tag (any holder when none is given)
+    local k L
+    for k in $(slot_dirs); do
+      L="$(lockdir "$k")"; [ -d "$L" ] || continue
+      read_owner "$L"
+      if [ -z "$OPID" ]; then [ -n "$1" ] || return 0; continue; fi   # a slot being taken: whose it is is not written yet
+      alive "$OPID" "$OSTART" || continue
+      if [ -z "$1" ] || [ "$OTAG" = "$1" ]; then return 0; fi
+    done
+    return 1
+  }
+  while holds "$_wt"; do sleep "$POLL"; done
+  printf 'heavy: idle%s\n' "${_wt:+ (no slot holds $_wt)}"
+  exit 0
+fi
+[ $# -gt 0 ] || usage
 case "$SLOTS" in ''|*[!0-9]*|0) echo "setup/heavy: HW_HEAVY_SLOTS must be a positive number, not '$SLOTS'" >&2; exit 2 ;; esac
 CLASS="$(lane_class)"
 MYCOLD=0; is_cold_cmd "$@" && MYCOLD=1

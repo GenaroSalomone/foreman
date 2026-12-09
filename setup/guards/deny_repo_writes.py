@@ -2679,9 +2679,14 @@ def _decide(cfg, command, cwd, unwrap, memo):
                     "interpreter — those parse source from destination and "
                     "are already exempt when only the source is protected."
                     % (where, trigger_reason))
+        split_note = ""
+        if not (stands_in_protected or cds_into_protected):
+            split_note = (
+                " If the write is in your own worktree and the protected path is only "
+                "READ, split it in two calls: the write alone, then the read alone.")
         return ("mutator",
                 "Blocked: file-mutating command targeting %s (%s). The brainer "
-                "is read-only there.%s" % (where, trigger_reason, copy_note))
+                "is read-only there.%s%s" % (where, trigger_reason, copy_note, split_note))
     return None
 
 

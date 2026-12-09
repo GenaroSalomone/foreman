@@ -1,13 +1,34 @@
 # Programs of brain a product executor may run, besides done-invoker,
 # ask-invoker, channel-send, browser-close and herdr-rpc (the brain guard,
-# setup/guards/deny_brain_writes.py, carries those). A line is
+# setup/guards/deny_brain_writes.py, carries those). Foreman's own programs only: this
+# file is shipped and names no lane (tests/195). A lane's programs go in its own
+# `<brain>/<lane>/guard-programs.txt`, read by the guard for that lane's executors only
+# (a row there names a program under `<lane>/` or `tools/`). Each line was measured on
+# real product-executor calls before it was added; a line is
 #   <path relative to brain> [via=<interpreter>] [first=<arg>[,<arg>…]]
-# `first=` is the closed list of allowed first arguments.
-# Add the programs your own lanes' executors need to run from brain.
 bin/decisions first=index
-# The executor's own `hw` verbs. The brainer's (next, ruling, reap
-# --apply, a dispatch, done on another task …) are not here, and bin/hw
-# refuses them itself when HW_TASK/HW_RUN are set.
+_skills/diagram-design/scripts/self_check.py via=python3
+# hw: only the verbs an executor runs, measured 2026-09-30 — on real executor
+# calls (handle, receipt, human-boundary, status), and in the executor
+# preamble, the invokers and the brief contract (done, suite, executor-turn-end,
+# review-range, review-delta, output; -h/--help/--version/help are reading).
+# `reap` is the dry survey only (2026-10-04: an executor needed it); the guard
+# refuses `reap --apply` itself, and so does bin/hw.
+# `secret` is run|put|check|status|ensure (CLAUDE.shared.md, Secrets: the table);
+# the guard refuses `secret unlock` itself, a person's, and judges the command
+# after `secret run … --` on its own, as it does after setup/heavy's `--`.
+# The brainer's (next, ruling, unstick, reap --apply, a dispatch `hw <lane>
+# <task>`, done on another task) are not here, and bin/hw refuses them itself
+# when HW_TASK/HW_RUN are set.
 bin/hw first=done,executor-turn-end,handle,help,-h,--help,--version,human-boundary,output,reap,receipt,review-delta,review-range,secret,status,suite
+# setup/heavy: a heavy run queues on the machine's one slot (CLAUDE.md, "A heavy
+# command runs as setup/heavy"). `heavy … -- <cmd>` is a wrapper in the guard,
+# so <cmd> is judged on its own; alone, only the --status read runs (2026-10-30,
+# an executor was refused it).
+setup/heavy first=--status
 # gh-attach: `gh-attach --check` and `gh-attach <owner/repo> <n> <image>… [--comment …]` are what docs/gh-attach.md tells a brief to hand an executor (measured 2026-11-19: a product executor was refused both). No `first=`: the first argument is the repo. The secret leg (`hw secret run … -- bash gh-attach --inner`) runs inside the script, never as an executor command.
 bin/gh-attach
+# bin/docker: the shim that labels `docker run`/`create` for `hw done`/`hw reap`; it sits first on an executor's PATH since 11-28, so a bare `docker compose ps` resolves to it and was denied while /usr/local/bin/docker (allowed whole) was not. Same power as the docker it fronts: no `first=` (measured 2026-12-02).
+bin/docker
+# bin/agent-browser: the browser-slot shim (a browser slot through setup/guards/browser-lease.py on an `open`); it sits first on an executor's PATH, so a bare `agent-browser --version` / `open <url>` resolves to it and was denied while `bin/browser-close` was allowed. Same power as the agent-browser it fronts: no `first=`, every verb is the browser's own, the gate is the lease, not this guard (measured 2026-12-07).
+bin/agent-browser

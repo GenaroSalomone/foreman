@@ -564,6 +564,9 @@ func (l *lch) writeRunEnv(workdir, invoker string) {
 	if l.agent == "claude" && l.accountVerdict != "refused" {
 		l.receiptInto(dir, "account", l.account, "--account or the lane's account at dispatch: "+l.accountLine)
 	}
+	if l.keepPaneDefault { // the review's verdict ends this lease (t3_lease_verdict.go); one --keep-pane chose is left alone
+		l.receiptInto(dir, "lease_origin", "review-default", "the dispatch's keepPaneDefault: a build owing the independent review, not --keep-pane — the review's verdict ends this lease")
+	}
 	l.reviewReceipt(dir, "")
 	// ONLY WHEN IT RESOLVED: a receipt is a fact on disk and a blank one would be silence dressed as an answer.
 	if ref := l.env("HW_REVIEW_BASE_REF"); ref != "" { // # MUTATION-ANCHOR: 847-A1-24

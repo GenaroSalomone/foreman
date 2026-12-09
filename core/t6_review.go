@@ -271,6 +271,7 @@ type reviewPlan struct {
 	briefPath                               string
 	functions                               []string
 	buildBrief, requestedBy                 string
+	pr                                      string       // what the reviewer passes `gh pr view`: the PR number the head was pushed to, else the base's or the branch's name
 	buildRunDir                             string
 	dirty                                   string
 	at                                      bool         // --at: a past head; the build's receipt is not touched
@@ -452,11 +453,11 @@ func (a *app) cmdReview() int {
 		writeBrief() // the fresh reviewer reads V's own review.md, not the copy that was to sit beside the kept reviewer's
 	}
 	// --fresh always: a reviewer is a fresh session by contract (docs/REVIEW-BRIEF.md), and without it the dispatch may re-task a kept
-	// pane of the lane (a prior reviewer, the builder) that runs on another account, and refuse with a remedy this verb cannot take
+	// pane of the lane (a prior reviewer, the builder) that runs on another account, and refuse with a remedy this verb cannot take.
+	// No --keep-pane: a reviewer closes at its report like any non-build task. Of 133 re-checks in 14 days (setup/pane-lifecycle-advisor)
+	// 94 went to a fresh reviewer and only 14% of reviewers were ever re-tasked; the re-task cost 732k token units against 318k, and the
+	// kept pane held a dev server and a database for 4 h. reviewRoute still re-tasks a reviewer whose lease is live (one a person kept).
 	args := []string{p.lane, p.rtask, "--agent", "claude", "--model", p.model, "--effort", reviewEffort, "--base", p.rbase, "--brief", path, "--fresh"}
-	if !noReport { // --keep-pane needs a report to chain after, so a no-report rehearsal drops it
-		args = append(args, "--keep-pane", "--why", "the re-check: the brainer re-tasks this reviewer with hw next after the builder's one fix round (review-by-default design §3.4)")
-	}
 	if account != "" { // the dispatch parses it, verifies parity (or refuses) and prints the manifest's account line
 		args = append(args, "--account", account)
 	}
@@ -637,6 +638,7 @@ func (a *app) reviewPlan(laneArg, task, at string) *reviewPlan {
 		a.die("hw review: " + task + " is itself a review run (its brief declares review_of): a review is not reviewed, and its branch is never offered for merge")
 	}
 	p.requestedBy = nextFmValue("requested_by", p.buildBrief)
+	p.pr = resolvePRRef(a.getenv, checkout, p.head, nextFmValue("base", p.buildBrief), p.branch)
 	review := reviewRawOf(nextFmValue("review", p.buildBrief))
 	mode, _ := reviewModeOf(review)
 	p.jd = mode == "judgment-day"
@@ -896,7 +898,11 @@ var reviewArtifactsRe = regexp.MustCompile(`(?m)^HW_ARTIFACTS='(.*)'$`)
 
 // reviewArtifactsOf is the $HW_ARTIFACTS of a worktree's newest run, read off its env file; "" when there is none.
 func (a *app) reviewArtifactsOf(wt string) string {
-	run := a.reviewRunDir(wt)
+	return reviewArtifactsOfRun(a.reviewRunDir(wt))
+}
+
+// reviewArtifactsOfRun is the $HW_ARTIFACTS the env file of one run directory records, "" for none.
+func reviewArtifactsOfRun(run string) string {
 	if run == "" {
 		return ""
 	}
@@ -1037,7 +1043,7 @@ func (a *app) reviewBriefText(p *reviewPlan) (string, error) {
 		jd = "This build is declared high risk (its brief lists `judgment-day`: money, mail or live data). After the pieces above, run Judgment Day over the same range with the `judgment-day` skill, once, and fold its confirmed findings into `review.md`. Then write ONE line in `review.md`, with no `|` in it: `jd: confirmed=<n> suspects=<n> exclusive=<n>` (confirmed: findings both judges agreed on; suspects: findings one judge raised that you could not confirm; exclusive: findings only Judgment Day found, that no other piece of this review did). `done-invoker` refuses a review that ran Judgment Day without it."
 	}
 	// a slot's value is not rescanned by the replacer below, so the two clauses take their own slots here
-	own := strings.NewReplacer("{{base}}", p.from, "{{head}}", p.head, "{{branch}}", p.branch)
+	own := strings.NewReplacer("{{base}}", p.from, "{{head}}", p.head, "{{pr}}", p.pr)
 	agents, post, qa, postWhy := "", "", "", ""
 	if has(p.pieces, reviewerOnlyItems[reviewerOnlyItem].piece) { // the agents clause is comment-sicko's report-only contract; qa has its own
 		agents = own.Replace(reviewAgentsPrompt)
@@ -1152,10 +1158,10 @@ Write the section as the person who opened the PR would: findings and what was d
 
         - ` + "`file:line`" + ` — what is wrong and what it breaks. Fixed in <commit> | Open.
 
-Then replace it in the body (if ` + "`gh pr view`" + ` fails (no pull request for the branch, a network error), the block stops before any edit: say so in ` + "`review.md`" + ` and post nothing):
+Then replace it in the body (if ` + "`gh pr view`" + ` fails (no pull request found, a network error), the block stops before any edit: say so in ` + "`review.md`" + ` and post nothing):
 
 ` + "```sh" + `
-gh pr view {{branch}} --json body -q .body > "$HW_ARTIFACTS/pr-body-old.md" || exit 1
+gh pr view {{pr}} --json body -q .body > "$HW_ARTIFACTS/pr-body-old.md" || exit 1
 awk -v sec="$HW_ARTIFACTS/review-section.md" '
   { sub(/\r$/, "") }
   function put(  l) { while ((getline l < sec) > 0) print l; close(sec); done = 1 }
@@ -1163,5 +1169,5 @@ awk -v sec="$HW_ARTIFACTS/review-section.md" '
   skip && /^## / { skip = 0; if (gap) print ""; gap = 0 }
   !skip { print }
   END { if (!done) { print ""; put() } }' "$HW_ARTIFACTS/pr-body-old.md" > "$HW_ARTIFACTS/pr-body.md" || exit 1
-gh pr edit {{branch}} --body-file "$HW_ARTIFACTS/pr-body.md"
+gh pr edit {{pr}} --body-file "$HW_ARTIFACTS/pr-body.md"
 ` + "```"

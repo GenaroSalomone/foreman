@@ -28,7 +28,7 @@ func t3NowUTC() time.Time { return time.Now().UTC() }
 // when HW_TASK or HW_RUN is set).
 var t3Verbs = map[string]bool{
 	"ruling": false, "human-boundary": true, "executor-turn-end": true,
-	"chaining-lease-start": true, "chaining-lease-expire": true,
+	"chaining-lease-start": true, "chaining-lease-expire": true, "chaining-lease-verdict": true,
 	"outbox-flush": false, "output": true, "stage": true, "docker-hold": true,
 }
 
@@ -213,6 +213,8 @@ func (a *app) cmdT3(verb string) int {
 		return t.leaseStart()
 	case "chaining-lease-expire":
 		return t.leaseExpire()
+	case "chaining-lease-verdict":
+		return t.leaseVerdict()
 	case "outbox-flush":
 		return t.outboxFlush()
 	case "docker-hold": // done-invoker's report: the run's containers stop (docker_hold.go)

@@ -983,6 +983,8 @@ What `hw` puts in the environment of every executor it launches, so a command in
 
 The `bin/docker` shim, first on an executor's `PATH`, adds one label, `hw.run=$HW_RUN`, to what the executor creates with `docker run`, `docker create`, `docker volume create` and `docker network create`. `hw done` and `hw reap` read that label to remove the task's containers, volumes and networks when it closes. It refuses nothing and changes no other command, and `docker compose` is not labelled: compose labels its own containers.
 
+**Where a lane's own programs go.** The brain guard lets a product executor run, from brain, only the programs it lists: foreman's own in `setup/suite-data/brain-guard-programs.txt`, and a lane's in `<brain>/<lane>/guard-programs.txt`, read only for that lane's executors (`HW_PROJECT`). The rows have the same format, `<path relative to brain> [via=<interpreter>] [first=<arg>[,<arg>…]]`. A row may name only a program under `<lane>/` or `tools/` (a program two lanes run lives in `tools/` and appears in both files); any other row is ignored, so a lane file adds programs and never widens the shipped list. The shipped list names no lane.
+
 ## Files
 
 What `install.sh` puts where is the table in [INSTALL.md](INSTALL.md#what-it-installs). Two things it does not list:

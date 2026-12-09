@@ -212,7 +212,8 @@ loop:
 	s.marker = nextDoneMarker(s.rundir)
 
 	// An unreported task is not a finished one (_report_evidence: the marker, or the pane's done tokens).
-	if !isFile(s.marker) && !s.reopened && !s.force { // # MUTATION-ANCHOR: 862-G07
+	unreported := !isFile(s.marker) && !s.reopened && !s.force
+	if unreported { // # MUTATION-ANCHOR: 862-G07
 		ev := a.nextReportEvidence(s.pane, s.rundir)
 		if strings.HasPrefix(ev, "token") {
 			a.nextReportEvidenceExplain(s.pane, ev, s.marker)
@@ -230,6 +231,14 @@ loop:
 
 	if s.dry {
 		return a.nextDryRun(s, nextSeqS, waitMS)
+	}
+
+	// The brief the pane is already running is not sent again: no wait can make it a different task. Only a pane the gate
+	// would wait on is refused; an idle one (a report whose marker never arrived) may be sent it.
+	if unreported && s.status != "idle" && s.status != "done" && !nextFinishedStaleStuck(s.info) {
+		if sha := nextBriefSha(s.brief); sha != "" && sha == a.nextDeliveredBriefSha(s) {
+			a.die("task " + s.seq + " of " + nextBasename(s.rundir) + " is already this brief (" + s.brief + ", delivered to " + s.pane + ", which is still busy with it). NOTHING was sent and the counter did NOT move: do not resend it. Wait for its done-invoker, or re-run with --force if you deliberately mean to send it again.")
+		}
 	}
 
 	// Gate BEFORE the counter moves.

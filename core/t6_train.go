@@ -40,6 +40,7 @@ type trainRun struct {
 	t, tref        string // train-<lane>, refs/heads/train-<lane>
 	state          string // <git common dir>/hw-train
 	lockDir, pushL string
+	events         string // <state>/<lane>.events: one line per verb, append-only
 
 	mu                 sync.Mutex
 	haveLock, havePush bool
@@ -239,6 +240,7 @@ func (r *trainRun) main(verb string, rest []string) (rc int) {
 	}
 	r.lockDir = r.state + "/" + r.proj + ".lock"
 	r.pushL = r.state + "/" + r.proj + ".push.lock"
+	r.events = r.state + "/" + r.proj + ".events"
 	defer r.release() // trap release EXIT
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
@@ -477,10 +479,71 @@ func (r *trainRun) cmdAdd(rest []string) {
 	if r.has(sha, r.tref) {
 		r.say("%s (%s) is already in %s — nothing to do", br, r.short(sha), r.t)
 	} else {
+		r.reviewCheck(task, br, wt, sha)
 		r.mergeIn(sha, br)
+		r.event("add", task, sha)
 	}
 	r.unlock()
 	r.cmdStatus()
+}
+
+// reviewCheck refuses a build whose review did not approve its head: the doneRun.reviewGate `hw done` offers a merge by, with no
+// override here. The one bypass is a brainer's `review_accepted` already recorded in the build's receipt; a review run's own
+// branch is never added, whatever the receipt says.
+func (r *trainRun) reviewCheck(task, br, wt, head string) {
+	runDir := r.reviewRunDir(wt)
+	g := r.newDoneRun().reviewGate(r.proj, task, r.co, wt, br, runDir, "")
+	if g.allow {
+		return
+	}
+	if !g.never && !g.noAccept && runDir != "" {
+		if why := reviewAcceptedAt(runDir+"/receipt.jsonl", head); why != "" {
+			r.say("review ACCEPTED by a brainer (receipt review_accepted): %s", why)
+			return
+		}
+	}
+	r.errf("hw train: %s — nothing was added.\n", g.deny)
+	for _, l := range append(g.why, g.how...) {
+		r.errf("    %s\n", l)
+	}
+	panic(exitNow{1})
+}
+
+// reviewAcceptedAt is the reason of the last `review_accepted` in the receipt that was recorded at head (the source reviewGate writes
+// names it: "--accept-review at <head>"), else "": an acceptance does not carry code committed after it.
+func reviewAcceptedAt(receipt, head string) string {
+	data, err := os.ReadFile(receipt)
+	if err != nil || head == "" {
+		return ""
+	}
+	vals, _ := parseStream(data)
+	why := ""
+	for _, v := range vals {
+		k, ok1 := v.get("key")
+		val, ok2 := v.get("value")
+		src, ok3 := v.get("source")
+		if ok1 && ok2 && ok3 && k.s == "review_accepted" && strings.Contains(src.s, "--accept-review at "+head+" ") {
+			why = val.s
+		}
+	}
+	return why
+}
+
+// event appends one line to the lane's events file: UTC time, verb, task ("-" for a push), sha[, verdict]. A write that fails
+// is a warning: the log is evidence, never the reason a train verb stops.
+func (r *trainRun) event(verb, task, sha string, verdict ...string) {
+	if task == "" {
+		task = "-"
+	}
+	line := strings.Join(append([]string{time.Now().UTC().Format(time.RFC3339), verb, task, sha}, verdict...), " ") + "\n"
+	f, err := os.OpenFile(r.events, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o666)
+	if err == nil {
+		_, err = f.WriteString(line)
+		f.Close()
+	}
+	if err != nil {
+		r.say("WARNING: could not append to %s: %v", r.events, err)
+	}
 }
 
 func (r *trainRun) cmdStatus() {
@@ -713,9 +776,13 @@ func (r *trainRun) cmdPush() {
 			r.refuse("%s has no executable setup/merge-task, which the advance of the checkout runs — nothing moved", r.t)
 		}
 		r.say("suite on %s at %s in %s", r.t, r.short(c), w)
+		r.event("push-start", "", c)
 		if r.runSuite(w, base) != 0 {
+			r.event("push-end", "", c, "red")
+			r.event("red", "", c)
 			r.refuse("VERIFY FAILED on %s — %s did not move", r.short(c), r.base)
 		}
+		r.event("push-end", "", c, "green")
 		base = r.gv("rev-parse", c+"^{tree}")
 		h, _ = r.tip("refs/heads/" + r.base)
 		if r.has(h, c) {
@@ -732,6 +799,7 @@ func (r *trainRun) cmdPush() {
 	}
 	merged := r.trainTasks() // read before the advance: once main holds the train, base..train is empty
 	r.advance(h, c, tool)
+	r.event("land", "", c)
 	hooks := r.co + "/setup/install/install-hooks.sh"
 	if st, err := os.Stat(hooks); err == nil && st.Mode().IsRegular() {
 		if extRun(extCall{Name: "bash", Args: []string{"setup/install/install-hooks.sh"}, Dir: r.co}).RC != 0 {

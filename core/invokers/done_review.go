@@ -10,9 +10,9 @@ import (
 )
 
 // The build side of the independent review (design §8 C4, §6 brief 3). Two edges of done-invoker, each read-only toward GitHub:
-//   - draftPRGate, before the gates: a build that owes the review, on a product lane, does not close while its PR is ready for
+//   - draftPRGate, before the gates: a build that owes the review, on a product lane, does not close while its open PR is ready for
 //     review. The PR is opened as a draft and `hw done` prints `gh pr ready` only for an approved head.
-//   - reviewAfterDelivery, after the report is delivered: `hw review <lane> <task>` dispatches the reviewer, and a failure prints
+//   - reviewAfterDelivery, after the report is delivered: `hw review <lane> <task> --wait` (detached: it holds for the load cap) dispatches the reviewer, and a failure prints
 //     the command for the brainer and sends it to the brainer, or owes it in the lane ledger (review_owed=1 stands in the receipt, so
 //     nothing reads the failure as «nothing owed»).
 
@@ -36,17 +36,34 @@ func (c *Ctx) draftPRGate(receipt, status, project, workdir string, preflight *[
 		return nil
 	}
 	var b bytes.Buffer
-	rc := c.run(runOpts{stdout: &b}, "sh", "-c", `cd "$1" && exec gh pr view --json isDraft,number`, "sh", workdir)
+	gh := func(args ...string) (string, int) {
+		b.Reset()
+		rc := c.run(runOpts{stdout: &b}, "sh", append([]string{"-c", `cd "$1" && shift && exec gh "$@"`, "sh", workdir}, args...)...)
+		return b.String(), rc
+	}
+	var head bytes.Buffer
+	c.run(runOpts{stdout: &head}, "git", "-C", workdir, "rev-parse", "HEAD")
+	// the PR the head was pushed to, whatever the worktree branch is called; none found: the branch's own PR, as before
+	view := []string{"pr", "view"}
+	if ref := ResolvePR(gh, strings.TrimSpace(head.String()), "", ""); ref != "" {
+		view = append(view, ref)
+	}
+	_, rc := gh(append(view, "--json", "isDraft,number,state")...)
 	if rc != 0 {
 		*preflight = append(*preflight, "pr draft: not checked (gh pr view exit "+itoa(rc)+": no PR, or gh is not usable here)")
 		return nil
 	}
 	var pr struct {
-		IsDraft *bool `json:"isDraft"`
-		Number  int   `json:"number"`
+		IsDraft *bool  `json:"isDraft"`
+		Number  int    `json:"number"`
+		State   string `json:"state"`
 	}
 	if json.Unmarshal(b.Bytes(), &pr) != nil || pr.IsDraft == nil {
 		*preflight = append(*preflight, "pr draft: not checked (gh printed no isDraft)")
+		return nil
+	}
+	if pr.State == "MERGED" || pr.State == "CLOSED" { // a PR that is no longer open cannot be converted to a draft: the demand is impossible
+		*preflight = append(*preflight, "pr draft: #"+itoa(pr.Number)+" is "+pr.State+", not asked")
 		return nil
 	}
 	if !*pr.IsDraft {
@@ -95,10 +112,10 @@ func (c *Ctx) reviewOwedNote(receipt, status, workdir, task string) string {
 			who = " (reviewer " + ReviewTaskName(task, sha[:reviewShortLen]) + ")"
 		}
 	}
-	return "review: done-invoker dispatches it right after this report" + who + " — do not run hw review; if hw status shows no reviewer in a few minutes, run it"
+	return "review: done-invoker dispatches it right after this report" + who + " — do not run hw review; if hw status shows neither the reviewer nor a «waiting for the load cap» row in a few minutes, run it"
 }
 
-// reviewAfterDelivery runs `hw review <lane> <task>` once the report is delivered: task 1 of a build that owes the review (a
+// reviewAfterDelivery runs `hw review <lane> <task> --wait` once the report is delivered: task 1 of a build that owes the review (a
 // re-task's re-check is the brainer's `hw next` onto the kept reviewer pane). It never changes the report's outcome.
 func (c *Ctx) reviewAfterDelivery(hwBin, receipt, status, project, task string) {
 	if !c.reviewDispatchedHere(receipt, status) {
@@ -119,13 +136,54 @@ func (c *Ctx) reviewAfterDelivery(hwBin, receipt, status, project, task string) 
 	} else if account != "" { // the receipt is the executor's to write: a value hw would refuse on its command line is not carried
 		c.errf("the receipt names account %q, which hw does not know: the review runs on the lane's own account.\n", account)
 	}
+	// --wait: a machine over the load/memory cap holds the dispatch (hw status lists it as waiting) instead of leaving the review owed
+	// for a brainer to re-run by hand. A wait is minutes, longer than this command may live (its Bash call is cut): a detached copy
+	// carries it, and tells the brainer or the ledger when it still fails. Without a detached copy the wait runs here.
+	args = append(args, "--wait")
 	review := "hw " + strings.Join(args, " ")
+	if c.reviewDetached(hwBin, env, project, args) {
+		c.printf(c.Stdout, "independent review handed to a detached `%s`: it waits for the load cap if the machine is over it (hw status lists it as waiting) and dispatches when it clears.\n", review)
+		return
+	}
 	if rc := c.run(runOpts{stdout: c.Stdout, stderr: c.Stderr, env: env}, hwBin, args...); rc != 0 {
 		c.printf(c.Stdout, "THE REPORT IS DELIVERED AND SAFE, but the independent review was NOT dispatched (hw review exit %d; review_owed=1 stands in the receipt). Brainer: run `%s` once the cause above is fixed.\n", rc, review)
 		c.tellReviewNotDispatched(project, review, rc)
 		return
 	}
 	c.printf(c.Stdout, "independent review dispatched by `%s`.\n", review)
+}
+
+// reviewScript is the detached `hw review --wait`: it ends as tellReviewNotDispatched does (the brainer is told; when that fails, the lane ledger owes it).
+const reviewScript = `
+hw="$1"; cs="$2"; ledger="$3"; lane="$4"; review="$5"; route="$6"; pane="$7"; shift 7
+rc=0; bt=$(printf '\140')
+"$hw" "$@" || rc=$?
+[ "$rc" = 0 ] && exit 0
+"$cs" --report "$route" "$pane" - "$lane: the independent review was NOT dispatched (hw review exit $rc): run $bt$review$bt" ||
+  "$ledger" --lane "$lane" add owed "run $review (exit $rc)"
+`
+
+// reviewDetached starts `hw review --wait` in a process of its own that outlives this one; false when it could not be started.
+func (c *Ctx) reviewDetached(hwBin string, env []string, lane string, args []string) bool {
+	bash, ok := c.lookPath("bash")
+	if !ok {
+		return false
+	}
+	argv := append([]string{"-c", reviewScript, "_", hwBin, c.channelSend(), c.BinDir + "/ledger", lane, "hw " + strings.Join(args, " "), c.route(), c.get("HW_INVOKER_PANE")}, args...)
+	cmd := exec.Command(bash, argv...)
+	cmd.Dir = c.Cwd
+	cmd.Env = append(env, "HW_BRAIN_ROOT="+filepath.Dir(filepath.Clean(c.BinDir)))
+	return reviewSpawn(cmd) == nil
+}
+
+// reviewSpawn starts the detached copy. A var: this package's tests run it in the foreground, to read what it did.
+var reviewSpawn = func(cmd *exec.Cmd) error {
+	cmd.SysProcAttr = detachedAttr()
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go cmd.Wait() // never waited for by the invoker's exit
+	return nil
 }
 
 // tellReviewNotDispatched puts the failed dispatch where the brainer will see it: the line above goes to this executor's stdout, in a
@@ -139,5 +197,13 @@ func (c *Ctx) tellReviewNotDispatched(lane, review string, rc int) {
 	cmd.Env = append(os.Environ(), "HW_BRAIN_ROOT="+filepath.Dir(filepath.Clean(c.BinDir)))
 	if out, err := cmd.CombinedOutput(); err != nil {
 		c.errf("done-invoker: warning: the brainer could not be told, and the %s ledger could not be marked (%s): run `%s`\n", lane, strings.TrimSpace(string(out)), review)
+	}
+}
+
+// leaseByVerdict is the review's report, as the build sees it: `hw chaining-lease-verdict` reads this run's review.md and ends (approve)
+// or shortens (changes-needed) the default lease of the build it judged. hw's own warning is the whole outcome: a report is never refused for it.
+func (c *Ctx) leaseByVerdict(hwBin, reviewOf, status string) {
+	if status == "done" && reviewOf != "" {
+		c.run(runOpts{stdin: c.Stdin, stdout: c.Stdout, stderr: c.Stderr}, hwBin, "chaining-lease-verdict", c.runDir())
 	}
 }

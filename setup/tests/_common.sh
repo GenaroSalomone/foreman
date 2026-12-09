@@ -1080,3 +1080,13 @@ poll_ticks() { local n="$1"; shift; while [ "$n" -gt 0 ]; do "$@" && return 0; s
 scaled() { awk -v s="$1" -v l="${LS:?}" 'BEGIN { printf "%g", s * l }'; }
 waitfor_scaled() { local n=$(($1 * 10 * ${LS:?})); shift; poll_ticks "$n" "$@"; }
 waitfor_capped() { shift; poll_ticks 300 "$@"; }
+
+# `hw train add` takes a build only when its review approved the head or a brainer's review_accepted is in its receipt:
+# accept_review <task> records the latter at the lane worktree the train reads ($WORK/setup/<task>, WORK exported by the test),
+# bound to the head task/<task> has now in $HW_BRAIN_ROOT, as `hw done --accept-review` writes it: call it once the build is committed.
+accept_review() {
+  local d="${WORK:?accept_review needs WORK exported}/setup/$1/.hw/run1" head
+  head="$(git -C "${HW_BRAIN_ROOT:?accept_review needs HW_BRAIN_ROOT exported}" rev-parse "task/$1")" || return 1
+  mkdir -p "$d"
+  printf '{"key":"review_accepted","value":"fixture","source":"hw done setup %s --accept-review at %s — overrides: fixture","at":"2026-12-08T00:00:00Z"}\n' "$1" "$head" >> "$d/receipt.jsonl"
+}

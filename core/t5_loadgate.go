@@ -59,6 +59,19 @@ var memGuard = func(binDir string) string {
 // through this route, so a refused review stays owed (review_owed=1) and `hw review` prints its retry line (`hw review --wait` needs none). A dry
 // run does not refuse and does not wait: it prints the row the launch would die on or wait on. --wait re-reads the SAME gate every 30 s, one waiter at a time (loadWait). A clear machine prints nothing, so the manifest does not vary with the load.
 func (d *dsp) loadGate() {
+	// --ignore-load lifts the load rows (live executors, load1), never a FULL memguard: a launch on a machine out of memory only deepens the swap
+	// that froze the running jobs (2026-12-08: 10 executors queued behind 3 frozen holders, swap 92%).
+	if d.ignoreLoad != "" {
+		if m := memGuard(d.binDir()); m != "" {
+			why := "memguard: " + m
+			if d.dispatchDry {
+				d.loadLine = "REFUSED — a launch now would not start, and --ignore-load does not lift it: " + why
+				return
+			}
+			d.waitsLog("refuse " + d.proj + ":" + d.task + " cause=swap " + why)
+			d.die("not launching " + d.proj + ":" + d.task + " — the machine is out of memory, and --ignore-load lifts the load caps only, never memguard: " + why + ". Re-run once it clears. Nothing was built.")
+		}
+	}
 	if d.waitMin > 0 && d.ignoreLoad == "" && !d.dispatchDry {
 		d.loadWait()
 	} else if why, causes := d.loadOver(); why != "" {
@@ -94,6 +107,7 @@ func (d *dsp) loadGateRelease() {
 func (d *dsp) loadWait() {
 	path := sharedLockDir(d.getenv) + "/hw-loadgate.lock"
 	waited, why, announced, logged := time.Duration(0), "", false, false
+	defer d.loadWaitMarker("") // a launch, a timeout and a die (it unwinds) all take the marker with them
 	for {
 		rel, held, err := dispatchTryLock(path)
 		if err != nil { // a courtesy to the other waiters, never a new way to refuse one
@@ -124,11 +138,34 @@ func (d *dsp) loadWait() {
 			d.info("waiting for the cap: " + why)
 			announced = true
 		}
+		d.loadWaitMarker(why)
 		if waited >= time.Duration(d.waitMin)*time.Minute {
 			d.die(d.loadRefusal(why) + " (waited " + strconv.Itoa(d.waitMin) + " min)")
 		}
 		loadGateSleep(loadGatePoll)
 		waited += loadGatePoll
+	}
+}
+
+// loadWaitDir holds one marker per --wait dispatch that is holding for the cap (`hw status` lists them: a reviewer waiting is not a
+// reviewer absent). The file is named for its pid and says `<lane>:<task>\t<since>\t<why>`; a pid that is gone is a dead waiter's.
+func loadWaitDir(getenv func(string) string) string {
+	return sharedLockDir(getenv) + "/hw-loadgate-waiting"
+}
+
+// loadWaitMarker (re)writes this waiter's marker with the cap's latest reading; "" removes it. A failed write loses a status row, never a dispatch.
+func (d *dsp) loadWaitMarker(why string) {
+	dir := loadWaitDir(d.getenv)
+	f := dir + "/" + strconv.Itoa(os.Getpid())
+	if why == "" {
+		os.Remove(f)
+		return
+	}
+	if d.loadWaitSince == "" {
+		d.loadWaitSince = time.Now().Format("15:04:05")
+	}
+	if os.MkdirAll(dir, 0o755) == nil {
+		os.WriteFile(f, []byte(d.proj+":"+d.task+"\t"+d.loadWaitSince+"\t"+why+"\n"), 0o644)
 	}
 }
 

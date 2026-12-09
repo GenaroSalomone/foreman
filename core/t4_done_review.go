@@ -59,7 +59,7 @@ type mergeGate struct {
 	noAccept bool // an approval sits at an ancestor and the delta has code: --accept-review is not the exit, `hw review` is
 }
 
-// ghPR is what `gh pr view <branch> --json number,isDraft,headRefOid` said.
+// ghPR is what `gh pr view <PR> --json number,isDraft,headRefOid` said.
 type ghPR struct {
 	state   string // "ok", "none" (the branch has no PR) or "unknown" (gh could not say)
 	number  int
@@ -70,7 +70,7 @@ type ghPR struct {
 
 // reviewPRof reads the branch's PR, read-only. A branch with no PR is "none"; any other failure is "unknown", which the
 // gate reads as a denial (it must never fail open on a PR it could not read).
-func (d *doneRun) reviewPRof(main, branch string) ghPR {
+func (d *doneRun) reviewPRof(main, branch, head, base string) ghPR {
 	gh := d.getenv("HW_GH")
 	if gh == "" {
 		gh = "gh"
@@ -79,7 +79,8 @@ func (d *doneRun) reviewPRof(main, branch string) ghPR {
 	if err != nil {
 		return ghPR{state: "unknown", problem: "gh is not installed or not on PATH"}
 	}
-	argv := []string{"pr", "view", branch, "--json", "number,isDraft,headRefOid"}
+	ref := resolvePRRef(d.getenv, main, head, base, branch) // the PR the head was pushed to, not necessarily the branch's own
+	argv := []string{"pr", "view", ref, "--json", "number,isDraft,headRefOid"}
 	if p, err := doneLookPath("timeout"); err == nil {
 		argv = append([]string{ghPath}, argv...)
 		ghPath, argv = p, append([]string{"60"}, argv...)
@@ -89,12 +90,12 @@ func (d *doneRun) reviewPRof(main, branch string) ghPR {
 		if strings.Contains(strings.ToLower(r.Out), "no pull requests found") {
 			return ghPR{state: "none"}
 		}
-		return ghPR{state: "unknown", problem: "`gh pr view " + branch + "` failed (" + strconv.Itoa(r.RC) + "): " + strings.TrimSpace(firstLine(strings.TrimSpace(r.Out)))}
+		return ghPR{state: "unknown", problem: "`gh pr view " + ref + "` failed (" + strconv.Itoa(r.RC) + "): " + strings.TrimSpace(firstLine(strings.TrimSpace(r.Out)))}
 	}
 	n, _ := strconv.Atoi(jqRawOr(r.Out, "", "number"))
 	oid := jqRawOr(r.Out, "", "headRefOid")
 	if n == 0 || oid == "" {
-		return ghPR{state: "unknown", problem: "`gh pr view " + branch + "` answered with no number or headRefOid"}
+		return ghPR{state: "unknown", problem: "`gh pr view " + ref + "` answered with no number or headRefOid"}
 	}
 	return ghPR{state: "ok", number: n, draft: len(jqRaw(r.Out, "isDraft")) > 0, oid: oid}
 }
@@ -155,7 +156,7 @@ func (d *doneRun) reviewGate(proj, task, main, wt, branch, rundir, accept string
 	// C4: on a product lane the PR is what GitHub shows, so its head must be the bytes that were judged
 	pr := ghPR{state: "none"}
 	if a.c.t.get(proj, "base_ref_prefix") != "" && (g.allow || accept != "") {
-		pr = d.reviewPRof(main, branch)
+		pr = d.reviewPRof(main, branch, head, nextFmValue("base", brief))
 		switch {
 		case !approved:
 		case pr.state == "unknown":

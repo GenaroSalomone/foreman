@@ -669,6 +669,7 @@ loop:
 	holdContainers()
 	c.ledgerReported(project, task, status)
 	c.reviewAfterDelivery(hwBin, receipt, status, project, task) // the build's independent review is dispatched once its report is safe
+	c.leaseByVerdict(hwBin, reviewOf, status)
 
 	// -- close only after receiver-owned delivery proof
 	closeNote := ""

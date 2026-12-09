@@ -33,6 +33,7 @@ DEADLINE and a leak scan that cannot finish all deny.
 import copy
 import functools
 import glob
+import itertools
 import json
 import os
 import re
@@ -67,17 +68,17 @@ BASH_TOOLS = {"Bash", "bash"}
 # executor runs (the rest are the brainer's). Not every bin/ program: `decisions archive --apply` writes into brain.
 BIN_TOOLS = {"done-invoker", "ask-invoker", "channel-send", "browser-close", "herdr-rpc"}
 
-# Other programs of brain a product executor runs, one per line in `setup/suite-data/brain-guard-programs.txt` (they
-# name lanes; this directory names none, tests/195): `<path relative to brain> [via=<interp>[,…|-]] [first=<arg>[,…]]`
+# Other programs of brain a product executor runs, one per line in `setup/suite-data/brain-guard-programs.txt` (foreman's
+# own; a lane's go in its `<lane>/guard-programs.txt`, below; this directory names no lane, tests/195): `<path relative to brain> [via=<interp>[,…|-]] [first=<arg>[,…]]`
 # (`-` in `via=` also allows running it by its own path). `first=` is the closed list of allowed first arguments.
 PROGRAMS_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))),
                              "suite-data", "brain-guard-programs.txt")
 
 
-def load_programs(path=None):
-    out = {"bin/" + t: (None, None) for t in BIN_TOOLS}
+def _rows(path):
+    out = {}
     try:
-        lines = open(path or PROGRAMS_FILE).read().splitlines()
+        lines = open(path).read().splitlines()
     except OSError:
         return out
     for line in lines:
@@ -87,6 +88,27 @@ def load_programs(path=None):
         opts = dict(p.split("=", 1) for p in parts[1:] if "=" in p)
         out[parts[0].strip("/")] = (opts.get("via"), opts.get("first"))
     return out
+
+
+def load_programs(path=None):
+    out = {"bin/" + t: (None, None) for t in BIN_TOOLS}
+    out.update(_rows(path or PROGRAMS_FILE))
+    return out
+
+
+# A lane adds its own programs without editing a shipped file: `<brain>/<lane>/guard-programs.txt`, the same rows, read
+# for HW_PROJECT's lane only. A row names a program under `<lane>/` or `tools/`; any other path (a shipped program, another
+# lane's, `..`) is ignored, so a lane file cannot widen what the shipped list decides.
+LANE_PROGRAMS = "guard-programs.txt"
+
+
+def lane_programs(cfg, env):
+    lane = (env or {}).get("HW_PROJECT", "")
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", lane):
+        return {}
+    rows = _rows(os.path.join(cfg["root"], lane, LANE_PROGRAMS))
+    return {k: v for k, v in ((os.path.normpath(k), v) for k, v in rows.items())
+            if k.startswith((lane + "/", "tools/"))}
 
 
 # The readers. A verb is here only if no flag of it writes, or the flags that do are refused in _read_verb_ok.
@@ -191,6 +213,25 @@ def _names(cfg, value, cwd):
             except re.error:
                 pass
     return False
+
+
+def _glob_data(cfg, value):
+    """A glob word (its known value) that can only list files outside brain: an absolute directory with no `..`, not
+    brain, inside it or above it, whose one component holding a glob character cannot reach out of it, and no file it
+    lists today (symlinks followed) is in brain. Such a glob is a read of the executor's own files, not a path into brain."""
+    if not drw._is_abs(value) or ".." in value.split("/"):
+        return False
+    first = _GLOB.search(value)
+    if not first:
+        return False
+    base = drw._norm(value[:first.start()].rpartition("/")[0] or "/")
+    if _inside(cfg, base) or any(r == base or r.startswith(base.rstrip("/") + "/") for r in cfg["brains"]):
+        return False
+    try:  # a glob that lists more than 256 files is refused whole, never checked by its first 256
+        matches = list(itertools.islice(glob.iglob(_loose(value)), 257))
+    except re.error:
+        return False
+    return len(matches) <= 256 and not any(_inside(cfg, g) for g in matches)
 
 
 def _loose(pattern):
@@ -647,9 +688,10 @@ def _judge_head(cfg, seg, cwd, local, env, idx, verb):
                            "the leak check on `hw done`, never an executor's")
         names_in_args = names_in_args and via is None
         names_verb = False
-        # bin/docker is the label shim of the docker it fronts: once past the list it is judged as that docker, so an
-        # argument that names brain still refuses (`docker cp a:/x <brain>/…`, `docker run -v <brain>:/b …`).
-        if rel != "bin/docker" and (not names_in_prefix or _prefix_ok(cfg, prefix, cwd)):
+        # bin/docker and bin/agent-browser are shims of the programs they front: once past the list they are judged as
+        # those programs, so an argument that names brain still refuses (`docker cp a:/x <brain>/…`,
+        # `agent-browser screenshot <brain>/x.png`).
+        if rel not in ("bin/docker", "bin/agent-browser") and (not names_in_prefix or _prefix_ok(cfg, prefix, cwd)):
             return None
     if name in _DECLARERS and local:
         names_in_args = names_in_args or any(_assigned_names(cfg, local, a, cwd) for a in args if "=" not in a)
@@ -785,7 +827,7 @@ def _channel_send_refusal(args, env):
 
 
 def _programs_named(cfg):
-    return ", ".join(sorted("bin/" + t for t in BIN_TOOLS)) + " and the ones in setup/suite-data/brain-guard-programs.txt"
+    return ", ".join(sorted("bin/" + t for t in BIN_TOOLS)) + " and the ones in setup/suite-data/brain-guard-programs.txt and <lane>/guard-programs.txt"
 
 
 def _path_ok(cfg, word, cwd):
@@ -1097,6 +1139,9 @@ def judge(cfg, tool, tool_input, cwd, env=None):
     and this one allow, which `_scanned` runs (unbounded by DEADLINE: each has its own LEAK_BUDGET, side by side).
     Main's guard first."""
     env = dict(os.environ if env is None else env)
+    lane = lane_programs(cfg, env)
+    if lane:
+        cfg = dict(cfg, programs={**cfg["programs"], **lane})
     first = _main_first(cfg, tool, tool_input, cwd, env)
     if isinstance(first, tuple):
         return first
@@ -1131,7 +1176,7 @@ def _judge_new(cfg, tool, tool_input, cwd, env):
     command = tool_input.get("command") or ""
     if not isinstance(command, str) or not command:
         return None
-    shell = sh.parse(command, env, cwd or None)
+    shell = sh.parse(command, env, cwd or None, functools.partial(_glob_data, cfg))
     segs = shell.segs
     for seg in segs:
         seg.head = _unwrap(seg)

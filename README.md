@@ -6,7 +6,7 @@
 
 **Website:** [foremanhq.genarosalomone.workers.dev](https://foremanhq.genarosalomone.workers.dev)
 
-![foreman architecture: you talk to a brainer that cannot write to your repository; hw dispatches its briefs to Claude Code and pi executors in their own worktrees, reports come back through done-invoker and ask-invoker, opt-in review pieces and hw done close a task, engram keeps the memory, and merged work leaves through hw train](docs/foreman-architecture.png)
+![foreman architecture: you talk to a brainer that cannot write to your repository; hw dispatches its briefs to executors in their own worktrees, reports come back through done-invoker and ask-invoker, a fresh reviewer checks each branch, approved work leaves through hw train under setup/heavy, engram keeps the memory, and herdr hosts every session](docs/foreman-architecture.png)
 
 foreman runs coding agents in two roles, on top of [herdr](https://herdr.dev)
 (the terminal UI or the desktop app):

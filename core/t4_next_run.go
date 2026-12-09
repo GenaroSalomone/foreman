@@ -69,6 +69,7 @@ func (a *app) nextDryRun(s *nextState, nextSeq string, waitMS int64) int {
 func (a *app) nextDeliver(s *nextState, nextSeq string) int {
 	tdir := s.rundir + "/t" + nextSeq
 	msg := bashSub(a.nextMessage(s, nextSeq))
+	a.nextRestartDevServers(s) // the brief lands on a server that serves this head
 
 	// The lease: held under the run's lock across delivery, consumption and the counter.
 	seconds, _ := a.nextRunEnv(s.rundir, "HW_CHAINING_LEASE_SECONDS", true)
@@ -481,6 +482,43 @@ func (a *app) nextRefuseIfStaleHooks(wt string, allow bool) string {
 
 // ── the ledger (lib/hw/ledger.sh) ───────────────────────────────────────────
 
+// nextBriefSha is the git blob hash the ledger records for a brief ("" when there is none or git cannot hash it).
+func nextBriefSha(brief string) string {
+	if brief == "" || !isFile(brief) {
+		return ""
+	}
+	out, err := exec.Command("git", "hash-object", "--", brief).Output()
+	if err != nil {
+		return ""
+	}
+	return bashSub(string(out))
+}
+
+func (a *app) nextLedgerDir() string {
+	return a.nextEnvOr("HW_LEDGER_DIR", nextOr(a.c.work, a.c.home+"/work")+"/.hw-ledger")
+}
+
+// nextDeliveredBriefSha is the brief_sha the ledger holds for the run's current task (s.seq) — what that task was handed
+// ("" when the ledger has no such line, or it was a task text).
+func (a *app) nextDeliveredBriefSha(s *nextState) string {
+	proj := a.nextEnvVal(s.rundir, "HW_PROJECT")
+	if proj == "" {
+		return ""
+	}
+	rows, _, _ := ledgerRecs(a.nextLedgerDir() + "/" + proj + ".jsonl")
+	run := nextBasename(s.rundir)
+	for i := len(rows) - 1; i >= 0; i-- { // the last line for this run and seq is what the task was handed
+		r := rows[i]
+		if v := ledgerGet(r, "run"); v.kind == vStr && v.s == run && ledgerSeq(r).s == s.seq {
+			if v := ledgerGet(r, "brief_sha"); v.kind == vStr {
+				return v.s
+			}
+			return ""
+		}
+	}
+	return ""
+}
+
 // nextLedger is _ledger_next: one JSONL line for this re-task, the lane and task from the run, the brief from
 // the call (and committed to the brain's main first, when it is one of its briefs and is not).
 func (a *app) nextLedger(pane, rundir, seq, brief string) {
@@ -503,14 +541,9 @@ func (a *app) nextLedger(pane, rundir, seq, brief string) {
 	}
 	commit := a.nextCommitBrief(brief, proj, task)
 	// _ledger_dispatch
-	sha := ""
-	if brief != "" && isFile(brief) {
-		if out, err := exec.Command("git", "hash-object", "--", brief).Output(); err == nil {
-			sha = bashSub(string(out))
-		}
-	}
+	sha := nextBriefSha(brief)
 	base := a.c.t.get(proj, "base")
-	dir := a.nextEnvOr("HW_LEDGER_DIR", nextOr(a.c.work, a.c.home+"/work")+"/.hw-ledger")
+	dir := a.nextLedgerDir()
 	f := dir + "/" + proj + ".jsonl"
 	if os.MkdirAll(dir, 0o777) != nil {
 		a.warn("ledger: cannot create " + dir + "; this dispatch is NOT recorded")

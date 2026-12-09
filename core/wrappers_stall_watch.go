@@ -252,11 +252,17 @@ func swAppend(path, line string) {
 	f.Close()
 }
 
+// swClaimStands is whether the turn (the count) and the task (`hw next`'s counter) a claim was made for are still current: a turn that ended
+// since is the truth, and a re-task since is not this claim's turn.
+func swClaimStands(state, turns, task string) bool {
+	return swDigits(state+"/turns") == turns && swDigits(state+"/task") == task
+}
+
 // swChildGone lowers the claim that a turn awaits a child whose shells are gone: the pane's turn_state is the unreported end of a turn
-// and children_running is empty, which is what `channel-send --ruling`, `hw ruling` and the cockpit read as a pane to deliver to. A
-// turn that ended since (the count moved) is the truth, and is left alone.
-func swChildGone(w *wenv, state, turns string) {
-	if swDigits(state+"/turns") != turns {
+// and children_running is empty, which is what `channel-send --ruling`, `hw ruling` and the cockpit read as a pane to deliver to. A claim
+// that no longer stands is left alone (the process table read that found the shell gone can outlive `hw next`, which lands the counter after it delivers).
+func swChildGone(w *wenv, state, turns, task string) {
+	if !swClaimStands(state, turns, task) {
 		return
 	}
 	n, err := strconv.ParseInt(turns, 10, 64)
@@ -326,14 +332,14 @@ func swChildWatch(w *wenv, args []string) int {
 	poll, task := swPoll(w), swDigits(state+"/task")
 	for {
 		time.Sleep(time.Duration(poll * float64(time.Second)))
-		if swDigits(state+"/turns") != turns || swDigits(state+"/task") != task { // a re-task moves the counter before it delivers: its turn is not this claim
+		if !swClaimStands(state, turns, task) {
 			return 0
 		}
 		switch t3ShellKids(t3ProcTable(), pid) {
 		case -1: // claude itself is gone: nobody is left to rule, and the stall watcher's alert is its own
 			return 0
 		case 0: // MUTATION-ANCHOR: s6-sw-childgone
-			swChildGone(w, state, turns)
+			swChildGone(w, state, turns, task)
 			return 0
 		}
 	}

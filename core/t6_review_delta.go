@@ -6,7 +6,7 @@ package main
 // branch since (so main's commits are not the fix's). A rebase is the same case: V does not contain the new base, so T is V with the
 // base merged in, and the diff by tree is the fix alone. It is a full re-check only when the merge of the base into V conflicts
 // (a conflict resolved in the rebase shows as code), or when there is no V. The reviewer is the kept pane of the last review when it can be
-// re-tasked (`hw next`), a fresh one otherwise. `hw done` reads the same V: an approval at an ancestor carries when the delta is
+// re-tasked (`hw next`: only a reviewer a person kept holds a lease, since `hw review` gives none), a fresh one otherwise. `hw done` reads the same V: an approval at an ancestor carries when the delta is
 // prose, and is refused otherwise with the delta's own command.
 
 import (

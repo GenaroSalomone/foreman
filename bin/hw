@@ -75,7 +75,7 @@ case "$1" in
   -V|--version) ;;
   status) shift; set -- status-full "$@" ;;
   outbox) if [ "${2:-}" = flush ]; then shift 2; set -- outbox-flush "$@"; fi ;;
-  receipt|log|handle|help|worktrees|ruling|human-boundary|executor-turn-end|chaining-lease-start|chaining-lease-expire|docker-hold|output|stage|retro-done) ;;
+  receipt|log|handle|help|worktrees|ruling|human-boundary|executor-turn-end|chaining-lease-start|chaining-lease-expire|chaining-lease-verdict|docker-hold|output|stage|retro-done) ;;
   review-range|review-delta|review|preflight|reports|sweep|reap|wait|wait-one|wait-monitor|train|suite|ledger|briefs|cockpit-state|secret) ;;
   done|next|revive|preview) ;;
   *)  # not a verb: `hw <project> <task> …` is a dispatch, and -h/--help anywhere in it asks for the help instead

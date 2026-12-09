@@ -661,6 +661,28 @@ ct_base_verdict() {
   esac
   echo "unmeasured:the base is red, but not on this commit's failing line (another reason, or its first failure is out of the 12-line tail)"  # MUTATION-ANCHOR: 1354-M04
 }
+# ── a test number another branch already owns is REFUSED ───────────────────────────────────────────
+# setup/hooks/pre-commit only warns for `git commit`, which this tool never runs: three setup/tests/1262-* reached main because
+# parallel branches each saw the number free. A NEW named setup/tests/N-*.sh is compared with main, every local task/* and every train*
+# branch (the tree each one holds, not the working checkout; train-setup held 1453-1456 after its task branches were gone); this
+# branch's own ref is skipped. A clash is a refusal naming the holder and setup/next-test-number (retro 2026-12-03). It runs BEFORE
+# ct_subjects_check: three runs measured the whole touched-subject set and were then refused for the number (retro 2026-12-05, P3).
+ct_number_warn() {
+  local p num ref clash
+  for p in "${paths[@]}"; do
+    case "$p" in setup/tests/[0-9]*-*.sh) ;; *) continue ;; esac
+    git cat-file -e "$old:$p" 2>/dev/null && continue
+    num="${p#setup/tests/}"; num="${num%%-*}"
+    for ref in refs/heads/main $(git for-each-ref --format='%(refname)' refs/heads/task/ 'refs/heads/train*' 2>/dev/null); do
+      [ "$ref" = "$full" ] && continue
+      git rev-parse --verify -q "$ref^{tree}" >/dev/null 2>&1 || continue
+      clash="$(git ls-tree -r --name-only "$ref" -- setup/tests/ 2>/dev/null | grep -E "^setup/tests/${num}-[^/]*\.sh$" | grep -vxF "$p" | head -1 || true)"
+      [ -z "$clash" ] || ct_refuse "$p takes test number $num, and ${ref#refs/heads/} already has $clash under that number. Two subjects with one number collide at the merge: take the next free one with setup/next-test-number. The ref was not moved."
+    done
+  done
+}
+ct_number_warn  # MUTATION-ANCHOR: 1270-M01
+
 ct_subjects_check() {
   [ -f "$root/setup/gate-select" ] && [ -f "$root/setup/suite-data/test-budgets.json" ] && [ -f "$root/setup/hooks/suite-trigger-pattern.sh" ] || return 0
   local keep kept results spec limits st changed trigger sel tch names bsubj n secs plan run=() runsecs=() later=() red=() hard=() spent=0 out rc first i scratch t0 ran=0 left why bv rec cost brc line base_out
@@ -767,27 +789,6 @@ $(printf '    %s\n' "${hard[@]}")
 Run it alone for the whole output: bash setup/tests/<n>-*.sh. Is the red the branch's or the base's: bash setup/test-hw --base \"\$(git merge-base HEAD main)\" setup/tests/<n>-*.sh"
 }
 ct_subjects_check
-
-# ── a test number another branch already owns is REFUSED ───────────────────────────────────────────
-# setup/hooks/pre-commit only warns for `git commit`, which this tool never runs: three setup/tests/1262-* reached main because
-# parallel branches each saw the number free. A NEW named setup/tests/N-*.sh is compared with main, every local task/* and every train*
-# branch (the tree each one holds, not the working checkout; train-setup held 1453-1456 after its task branches were gone); this
-# branch's own ref is skipped. A clash is a refusal naming the holder and setup/next-test-number (retro 2026-12-03).
-ct_number_warn() {
-  local p num ref clash
-  for p in "${paths[@]}"; do
-    case "$p" in setup/tests/[0-9]*-*.sh) ;; *) continue ;; esac
-    git cat-file -e "$old:$p" 2>/dev/null && continue
-    num="${p#setup/tests/}"; num="${num%%-*}"
-    for ref in refs/heads/main $(git for-each-ref --format='%(refname)' refs/heads/task/ 'refs/heads/train*' 2>/dev/null); do
-      [ "$ref" = "$full" ] && continue
-      git rev-parse --verify -q "$ref^{tree}" >/dev/null 2>&1 || continue
-      clash="$(git ls-tree -r --name-only "$ref" -- setup/tests/ 2>/dev/null | grep -E "^setup/tests/${num}-[^/]*\.sh$" | grep -vxF "$p" | head -1 || true)"
-      [ -z "$clash" ] || ct_refuse "$p takes test number $num, and ${ref#refs/heads/} already has $clash under that number. Two subjects with one number collide at the merge: take the next free one with setup/next-test-number. The ref was not moved."
-    done
-  done
-}
-ct_number_warn  # MUTATION-ANCHOR: 1270-M01
 
 # ── the commit, then the guarded move of the ref ────────────────────────────
 if [ -n "$msgfile" ]; then

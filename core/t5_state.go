@@ -25,8 +25,8 @@ type dsp struct {
 
 	releaseJSON  string    // t5_release.go: the release: prod spec pinned in the receipt
 	releaseQA    [2]string // its QA brief: lane, task
-	readonly     bool // HW_CORE_READONLY=1: shadow's first leg writes nothing
-	backendKnown bool // core/internal/mux asked once: the ancestor walk is a `ps`
+	readonly     bool      // HW_CORE_READONLY=1: shadow's first leg writes nothing
+	backendKnown bool      // core/internal/mux asked once: the ancestor walk is a `ps`
 	backendIsHC  bool
 	envOver      map[string]string // what the dispatch assigned to the environment (HW_INVOKER_PANE by --report-to)
 
@@ -48,6 +48,7 @@ type dsp struct {
 	ignoreLoad, loadLine                                         string // --ignore-load's reason; the manifest row loadGate prints (t5_loadgate.go)
 	ignoreAfter                                                  bool   // IGNORE_AFTER
 	loadRelease                                                  func() // the --wait load-gate lock's release (t5_loadgate.go), nil when none is held
+	loadWaitSince                                                string // when this dispatch began holding for the cap (the --wait marker's time)
 	waitMin                                                      int    // --wait[=MIN]: minutes loadGate holds for the cap instead of refusing; 0 = refuse at once
 	explorerLine                                                 string // EXPLORER_LINE (_explorer_resolve)
 	explorerInjected                                             bool
@@ -116,11 +117,11 @@ type dsp struct {
 	dispatchRoute                                                 string // fresh | reuse
 
 	// the manifest
-	dispatchText      string
-	verifyFullSuite   bool
-	depsLine          string
-	hwRun             string
-	routeForecastTTL  string // HW_ROUTE_FORECAST_TTL, as the text prints it
+	dispatchText     string
+	verifyFullSuite  bool
+	depsLine         string
+	hwRun            string
+	routeForecastTTL string // HW_ROUTE_FORECAST_TTL, as the text prints it
 }
 
 // env is bash's ${VAR:-}: what the dispatch assigned, else the process's environment.

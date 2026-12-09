@@ -326,6 +326,11 @@ func (t *t3) outboxForeign(meta, lane string) string {
 // flush on open, so the close runs in a process of its own and is waited for only until `by` (HW_FLUSH_CLOSE_WAIT_MS, shared by the
 // whole flush, 5 s): a close still running then goes on without us, its output in close.log beside the done marker.
 func (t *t3) outboxClose(state, status, proj, task string, by time.Time) {
+	if status == "done" { // a review's report that landed late: its verdict still ends the reviewed build's default lease
+		if w := t.leaseByVerdict(t3RunDir(state)); w != "" {
+			t.warn(w)
+		}
+	}
 	if t.outboxLease(state, proj, task) { // a --keep-pane run keeps its pane, and the lease `hw next` needs is started here
 		return
 	}

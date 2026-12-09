@@ -538,10 +538,13 @@ func (l *lch) hcDevStart(tpl, role, cmd string) {
 	args := []string{"run", "--bg", "--json", "--no-parent", "--no-notify",
 		"--name", hcDevName(l.task, role), "--cwd", cwd,
 		"--label", "hw_project=" + l.proj, "--label", "hw_task=" + l.task, "--label", "hw_run=" + l.hwRun, "--label", "hw_role=" + role,
-		"--label", "herdr.space=" + l.c.t.get(l.proj, "space"),
-		"--", "env",
+		"--label", "herdr.space=" + l.c.t.get(l.proj, "space")}
+	if head, rc := l.git(false, cwd, "rev-parse", "HEAD"); rc == 0 && trimNL(head) != "" { // the head it serves: `hw next` restarts it when the worktree moves (nextRestartDevServers)
+		args = append(args, "--label", "hw_head="+trimNL(head))
+	}
+	args = append(args, "--", "env",
 		"-u", "HERDR_ENV", "-u", "HERDR_PANE_ID", "-u", "HERDR_SOCKET_PATH",
-		"-u", "HERDR_TAB_ID", "-u", "HERDR_WORKSPACE_ID", "-u", "HW_INVOKER_PANE", "-u", "CLAUDE_CODE_CHILD_SESSION"}
+		"-u", "HERDR_TAB_ID", "-u", "HERDR_WORKSPACE_ID", "-u", "HW_INVOKER_PANE", "-u", "CLAUDE_CODE_CHILD_SESSION")
 	args = append(args, env...)
 	args = append(args, hcPathWord(l.binDir(), l.env("PATH")), "sh", "-c", cmd)
 	space := l.c.t.get(l.proj, "space")

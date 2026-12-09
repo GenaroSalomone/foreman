@@ -101,6 +101,7 @@ func (a *app) cmdStatusFull() int {
 	// the sections that read nothing the table writes start now
 	release := a.startJob(one, nil, (*app).releaseQuiet)
 	gate := a.startJob(one, nil, (*app).gateQuiet)
+	loadWait := a.startJob(one, nil, (*app).loadWaitQuiet)
 	outbox := a.startJob(one, nil, func(b *app) int { return b.outboxQuiet(project) })
 	worktrees := a.startJob(one, []string{"--quiet"}, (*app).cmdWorktrees)
 	agentTools := a.startJob(one, nil, func(b *app) int { return b.agentToolsQuiet(project) })
@@ -122,7 +123,7 @@ func (a *app) cmdStatusFull() int {
 	}
 	a.orphansQuiet(orphans)
 	a.vaultQuiet()
-	for _, j := range []*heldJob{release, gate, outbox, agentTools, throughput} {
+	for _, j := range []*heldJob{release, gate, loadWait, outbox, agentTools, throughput} {
 		if rc := a.replay(j); rc != 0 {
 			return rc
 		}
