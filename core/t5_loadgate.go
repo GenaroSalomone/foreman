@@ -176,7 +176,9 @@ func (d *dsp) loadOver() (why, causes string) {
 		over = append(over, fmt.Sprintf("%d live executors (cap %d)", live, retroBatchMaxLive))
 		cs = append(cs, "live")
 	}
-	if l, ok := retroLoad1(); ok && l > retroBatchMaxLoad {
+	// an independent review does not wait for the load1 cap (a review is what a build's merge waits on, and load1 peaks with the
+	// builds it follows); the live-executor cap and a FULL memguard still hold it
+	if l, ok := retroLoad1(); ok && l > retroBatchMaxLoad && d.briefKindForClose() != "review" {
 		over = append(over, fmt.Sprintf("load1 %.1f (cap %.0f)", l, retroBatchMaxLoad))
 		cs = append(cs, "load")
 	}

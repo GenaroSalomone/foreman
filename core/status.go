@@ -57,15 +57,28 @@ type statusRun struct {
 }
 
 // shape is shapeOf, once per directory for this status: a task's row and its orphan line name the same tree.
-func (s *statusRun) shape(workdir string) string {
+func (s *statusRun) shape(project, workdir string) string {
 	if v, ok := s.shapes[workdir]; ok {
 		return v
 	}
 	if s.shapes == nil {
 		s.shapes = map[string]string{}
 	}
-	s.shapes[workdir] = shapeOf(workdir)
+	s.shapes[workdir] = s.shapeUnlessExpired(project, workdir)
 	return s.shapes[workdir]
+}
+
+// shapeUnlessExpired is shapeOf, except that a loose work dir reap would retire by retention (its task reported, every artifact past
+// its own window: reap's rule, not a copy of it) is not counted: reap retires it, and counting its files (a task's artifacts can be
+// 40 000) was the larger part of a status's CPU.
+func (s *statusRun) shapeUnlessExpired(project, workdir string) string {
+	if workdir != "" && !reapApplyExists(filepath.Join(workdir, ".git")) {
+		r := &reapApplyRun{wtEngine: wtEngine{a: s.app}}
+		if r.reportedPastRetention(project, workdir) {
+			return "past retention"
+		}
+	}
+	return shapeOf(workdir)
 }
 
 // ── cmd_status: what is asked of herdr ──────────────────────────────────────
@@ -121,6 +134,27 @@ func (a *app) statusTable(project string, all bool) (int, []orphanLine) {
 	startedCh := make(chan string, 1)
 	go func() { startedCh <- a.herdrServerStarted() }()
 	auditCh := a.startAudits()
+	// the app's terminals and the machine's browsers read nothing of herdr's lists either: they too are asked beside them
+	type hcReply struct {
+		agents, panes []any
+		answered      bool
+	}
+	hcCh := make(chan hcReply, 1)
+	go func() {
+		var r hcReply
+		r.agents, r.panes, r.answered = hcRunEntries()
+		hcCh <- r
+	}()
+	type browserRuns struct {
+		byRun map[string][]brBrowser
+		err   error
+	}
+	browsersCh := make(chan browserRuns, 1)
+	go func() {
+		var r browserRuns
+		r.byRun, r.err = bcHost().allBrowserRuns()
+		browsersCh <- r
+	}()
 	wsOut, rc := h.capture("workspace", "list")
 	wsOut = bashSub(wsOut)
 	var panesJSON, agentsJSON = "{}", "{}"
@@ -150,7 +184,8 @@ func (a *app) statusTable(project string, all bool) (int, []orphanLine) {
 		go func() { defer wg.Done(); exited = h.drainExited(600*time.Millisecond, 8*time.Second) }()
 		wg.Wait()
 	}
-	hcAgents, hcPanes, hcAnswered := hcRunEntries()
+	hcr := <-hcCh
+	hcAgents, hcPanes, hcAnswered := hcr.agents, hcr.panes, hcr.answered
 	// A herdr with no server is not an unreachable herdr when the app's core answers: it holds no space and no pane, and the
 	// terminals are in the core. A herdr that failed any other way keeps its warning, and so does a core that did not answer.
 	herdrAbsent := !d.herdrOK && hcAnswered && herdrNoServer(herdrFirst)
@@ -171,7 +206,8 @@ func (a *app) statusTable(project string, all bool) (int, []orphanLine) {
 	limits, orphans, cleanup := s.reportTasks(out)
 	s.reportCleanup(out, cleanup)
 	s.reportOrphans(out, orphans)
-	s.reportBrowsers(out)
+	br := <-browsersCh
+	s.reportBrowsers(out, br.byRun, br.err)
 	if p := a.getenv("HW_STATUS_ORPHANS_JSON"); p != "" && a.getenv("HW_CORE_READONLY") == "" {
 		s.writeOrphansJSON(p, orphans)
 	}
@@ -235,7 +271,7 @@ func firstLine(s string) string {
 // startAudits starts the two read-only audits cmd_status ends with — the engram label proxy's and the
 // always-loaded memory indexes' (one line each, never a failure) — and returns what joins them: their
 // output, in the order bash prints it. Each is a Python process, so they run beside the herdr reads
-// instead of after the table.
+// instead of after the table, and a status that finds their answer cached (status_audits.go) spawns none of them.
 func (a *app) startAudits() func() [][]byte {
 	bin := a.getenv("HW_CORE_BIN_DIR")
 	root := a.getenv("HW_CORE_ROOT")
@@ -247,15 +283,28 @@ func (a *app) startAudits() func() [][]byte {
 	}
 	scripts := [][]string{{filepath.Join(root, "bin", "engram-label-proxy"), "--audit"}, {filepath.Join(bin, "memory-audit")}}
 	outs := make([][]byte, len(scripts))
+	entries := make([]auditEntry, len(scripts))
 	var wg sync.WaitGroup
 	for i, sc := range scripts {
 		wg.Add(1)
 		go func(i int, sc []string) {
 			defer wg.Done()
+			entries[i] = a.auditEntryOf(sc)
+			if out, fresh, ok := entries[i].read(); ok {
+				outs[i], entries[i].stale = out, !fresh
+				return
+			}
 			outs[i], _ = exec.Command("python3", sc...).CombinedOutput()
+			entries[i].keep(outs[i])
 		}(i, sc)
 	}
-	return func() [][]byte { wg.Wait(); return outs }
+	return func() [][]byte {
+		wg.Wait()
+		for i, sc := range scripts {
+			entries[i].renewIfStale(sc) // printed from the entry; renewed beside this status, once the table no longer competes for the cpu
+		}
+		return outs
+	}
 }
 
 // ── the inputs, joined (_status_inputs_source, _status_liveness_source) ─────
@@ -1172,7 +1221,7 @@ func (s *statusRun) reportTasks(out *bufio.Writer) (map[string]bool, []*orphanRe
 			suppressed++
 			continue
 		}
-		counts := []string{s.shape(t.workdir)}
+		counts := []string{s.shape(t.project, t.workdir)}
 		if t.workdir != "" {
 			word := "runs"
 			if len(runs) == 1 {
@@ -1275,7 +1324,7 @@ func (s *statusRun) reportOrphans(out *bufio.Writer, orphans []*orphanRec) {
 		if !ok {
 			engram = lane
 		}
-		pl("      " + c.dim + "also: " + s.shape(o.workdir) + " in " + o.workdir + ", and whatever it saved to engram under `" + engram + "`" + c.z)
+		pl("      " + c.dim + "also: " + s.shape(lane, o.workdir) + " in " + o.workdir + ", and whatever it saved to engram under `" + engram + "`" + c.z)
 	}
 	pl("  " + c.dim + "·" + c.z + " " + c.dim + "recover or drop each one, then `hw done <lane> <task>` takes it off the board" + c.z)
 }
@@ -1419,8 +1468,7 @@ func (s *statusRun) closeBrowsersOverCap(out *bufio.Writer, byRun map[string][]b
 // is attributed to a run by the marker in its environment (browser_reap.go); the run counts as closed when its done marker
 // or closed-by-hand mark is on disk, or when no work directory on the board holds a run directory of that name any more, and in
 // both cases only when no non-browser process of the run is alive. A run that is still open is never listed: its browsers are its own. Prints nothing when there is nothing to say.
-func (s *statusRun) reportBrowsers(out *bufio.Writer) {
-	byRun, err := bcHost().allBrowserRuns()
+func (s *statusRun) reportBrowsers(out *bufio.Writer, byRun map[string][]brBrowser, err error) {
 	if err != nil || len(byRun) == 0 {
 		return
 	}
@@ -1441,18 +1489,24 @@ func (s *statusRun) reportBrowsers(out *bufio.Writer) {
 			}
 		}
 	}
-	var runs []string
-	h := bcHost()
-	for run := range byRun {
-		if h.runAlive(run) { // a reported run whose executor still sits in its pane has live browsers of its own
+	var runs, names []string
+	for run := range byRun { // an open run is never reported: only a closed or an unknown one needs the answer
+		if _, ok := closed[run]; ok || !known[run] {
+			names = append(names, run)
+		}
+	}
+	if len(names) == 0 {
+		return
+	}
+	alive := bcHost().runsAlive(names) // one read of the process table for every run
+	for _, run := range names {
+		if alive[run] { // a reported run whose executor still sits in its pane has live browsers of its own
 			continue
 		}
-		if _, ok := closed[run]; ok {
-			runs = append(runs, run)
-		} else if !known[run] {
+		if _, ok := closed[run]; !ok {
 			closed[run] = "no work directory on the board holds its run directory any more"
-			runs = append(runs, run)
 		}
+		runs = append(runs, run)
 	}
 	if len(runs) == 0 {
 		return

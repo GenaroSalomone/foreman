@@ -235,17 +235,31 @@ fi
 # could only agree; the one that wrote it may be the full run of this script or
 # the green full run of a release cut (--write-verdict above). `--full` asks for
 # the run anyway.
+vfp_verdict_accepts() { # <file> <tree>: a green full verdict of exactly <tree>, of the current implementation
+  grep -qxF "tree=$2" "$1" 2>/dev/null && grep -qxF "gate=full" "$1" && grep -q '^headline=[0-9][0-9]* tests passed  (TRACKED only' "$1" \
+    && verdict_impl_is_current "$1"
+}
 has_verdict=0
-if [ -z "$full_flag" ] && grep -qxF "tree=$tree" "$cache_file" 2>/dev/null \
-   && grep -qxF "gate=full" "$cache_file" 2>/dev/null \
-   && grep -q '^headline=[0-9][0-9]* tests passed  (TRACKED only' "$cache_file" 2>/dev/null \
-   && verdict_impl_is_current "$cache_file" \
+if [ -z "$full_flag" ] && vfp_verdict_accepts "$cache_file" "$tree" \
    && { [ "$_cold" = 0 ] || ! grep -qxF "cold=0" "$cache_file" 2>/dev/null; }; then  # a cold run (HW_TEST_NO_CACHE) is satisfied by a cold verdict only
   has_verdict=1
 fi
 if [ "$has_verdict" = 1 ]; then  # MUTATION-ANCHOR: 850-M02
   echo "verify-for-push: tree $tree already has a full verdict ($cache_file) — nothing to run; --full measures it again." >&2
   exit 0
+fi
+# NOR IS A TREE THAT DIFFERS FROM A VERDICT'S ONLY IN LANE DOCUMENTATION the suite does not read: the cover pre-push and merge-task already
+# accept (docs_only_find_verdict). A train push whose build's suite ran while it was reviewed (the speculative suite, review-lean) pays nothing
+# for the brief committed to main in between. Warm runs only: --full and a cold run measure the tree itself.
+if [ -z "$full_flag" ] && [ "$_cold" = 0 ] && [ -f "$ROOT/setup/hooks/suite-trigger-pattern.sh" ]; then
+  . "$ROOT/setup/hooks/suite-trigger-pattern.sh"
+  if declare -F docs_only_find_verdict >/dev/null; then
+    docs_only_init "$ROOT"
+    if covering="$(docs_only_find_verdict "$cache_dir" vfp_verdict_accepts "$tree")"; then  # MUTATION-ANCHOR: 850-M04
+      echo "verify-for-push: tree $tree differs from tree $covering, which has a full verdict, only in lane documentation the suite does not read — nothing to run; --full measures it." >&2
+      exit 0
+    fi
+  fi
 fi
 
 # AFTER A RED FULL RUN THE FIX COSTS MINUTES, NOT A SUITE (setup/verdict-incremental).
@@ -292,6 +306,7 @@ else
 fi
 started="$(date +%s)"
 rc=0
+rm -f "$cache_dir/$tree.red"   # an earlier red of this tree is not this run's
 # STREAMED, NOT CAPTURED THEN PRINTED. setup/test-hw waits for the machine's
 # suite lock when another full run holds it, and says who holds it; captured
 # with $( ), that notice sat invisible until the run ended — a silent wait of
@@ -332,6 +347,11 @@ if [ -f "$vi" ] && [ -s "$results" ]; then
   fi
 fi
 if [ "$rc" -ne 0 ]; then
+  # THE RED JOBS OF THIS TREE, BY NAME (`<tree>.red`, one job per line, as setup/test-hw judged them): `hw train push` takes off the train
+  # only the tasks whose diff reaches one of them (setup/verdict-incremental reach). No file (the runner died before its results) is a hold.
+  if [ -s "$results" ]; then
+    awk -F'\t' '$3 == "red" { print $1 }' "$results" > "$cache_dir/$tree.red.tmp.$$" && mv -f "$cache_dir/$tree.red.tmp.$$" "$cache_dir/$tree.red" || true
+  fi
   echo "verify-for-push: FAILED after ${elapsed}s — no verdict cached; setup/hooks/pre-push will refuse this tree." >&2
   exit 1
 fi

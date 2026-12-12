@@ -121,6 +121,19 @@ The first line of a review's `review.md`: `approve` or `changes-needed`. The wor
 ### review tier
 The size of a review, set by the build's code-only lines: `0` (no review), `S` (1-400 lines) or `L` (more). A larger review tier adds [review pieces](#review-piece).
 
+Whether a review is sent at all, for code already read, is one table (the same rules print under `hw help commands`; `hw help review` is not a topic):
+
+| The diff | What happens |
+|---|---|
+| No code (docs, changelog fragments, briefs) | None owed; `hw done` closes it without `--accept-review`. |
+| A clean rebase of an approved head | The approval carries; no new review, `hw done` offers the merge. |
+| A fix round of up to 40 code-only lines after an approve | Not sent. Read it, then close it with `hw done --accept-review "<why>"`, or run `hw review`. |
+| More than 40 code-only lines after an approve | Not sent; the report names the `hw review` command, yours to run. |
+| After a `changes-needed` | An automatic re-review of the delta since it. |
+| A guard, hook, secret, vault, credential, auth, send (`channel-send`, `publish`) or install path | A full review, whatever the rows above say. |
+
+A review launch does not wait for the load1 cap; the live-executor cap and memguard still hold it.
+
 ### model tier
 A rung of the Claude model ladder: haiku, sonnet, opus, fable. pi and Antigravity map their own models onto it; "top model tier" means opus and fable.
 
@@ -199,7 +212,7 @@ The executor commits on its branch, asks with `ask-invoker` if it needs a decisi
 reaches the brainer without polling. `hw done` runs the brief's verification and closes the tab; merging is up to you, and
 `hw reap` then removes what is left.
 
-![foreman architecture: you talk to a brainer that cannot write to your repository; hw dispatches its briefs to executors in their own worktrees, reports come back through done-invoker and ask-invoker, a fresh reviewer checks each branch, approved work leaves through hw train under setup/heavy, engram keeps the memory, and herdr hosts every session](foreman-architecture.png)
+![foreman architecture: you talk to a brainer that cannot write to your repository; hw dispatches its briefs to executors in their own worktrees, reports come back through done-invoker and ask-invoker, a fresh reviewer checks each branch (the diff decides: none, delta or full), approved work leaves through hw train (a red suite ejects only the tasks that cause it, the rest lands) under setup/heavy, engram keeps the memory, and herdr hosts every session](foreman-architecture.png)
 
 You do the planning and the merge, and nothing else is yours. Everything in between is a command you can read: [HOW-TO.md](HOW-TO.md) walks it goal by goal.
 

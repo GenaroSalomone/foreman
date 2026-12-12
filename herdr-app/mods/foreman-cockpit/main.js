@@ -4,13 +4,14 @@ import { exec, focused, hc, home, layout, openOverlay, props, readTextFile, run,
 import * as fs from "fs/promises";
 import {
   attentionParts, brainerLane, classify, cut, dur, metaText, noProgressAfterMs, parseState, progressText,
-  ctxLevel, filterId, FILTERS, READ_SAYS, folderError, keeps, leftOf, modelsByPane, onlyLeft, queueFold, queueGroups, queueTier, queueTitleParts, reviewLabel, summaryText, scrub, statusText, subagentLine, subagentsSummary, terminalFor, waitingQueue, waitWord,
+  ctxLevel, filterId, FILTERS, READ_SAYS, folderError, keeps, lastOf, leftOf, modelsByPane, onlyLeft, queueFold, queueGroups, queueTier, queueTitleParts, reviewLabel, summaryText, scrub, statusText, subagentLine, subagentsSummary, terminalFor, waitingQueue, waitWord,
 } from "./state.js";
 import { activeChild, LOOK_LAYOUTS, shownLook, SWITCH_ROW2, switchOf } from "./switcher.js";
 import { ageText, lineOf, parseUsage, sortAccounts } from "./usage.js";
 import { action, alarm, button, kindOf, colorOf, lookOf, mark, RADIUS, SPACE, TEXT } from "./tokens.js";
-import { binDirOf, cardOffers, closeQuestion, dispatch, forgettable, offers, queueOffers, snapshot, ttyArgv, verbsStatus } from "./actions.js";
+import { binDirOf, cardOffers, closeQuestion, dispatch, forgettable, offers, queueOffers, snapshot, ttyArgv, vaultOffer, verbsStatus } from "./actions.js";
 import { restoreOnStart } from "./restore.js";
+import { closeDialog, DIALOG_HINT, runSheet, savedText } from "./dialog.js";
 
 // The foreman cockpit as the herdr app draws it. The data is the file
 // bin/cockpit-state writes for each brainer pane (contract: cockpit/schema.json;
@@ -30,12 +31,13 @@ import { restoreOnStart } from "./restore.js";
 // The queue's rows carry the buttons (actions.js): Reply and Rule; Done is on the lane list's reported row. Each runs the argv cockpit/verbs.txt gives
 // (`props.verbs`, the file's path). The app's exec has no stdin, so the typed text is the one last argv word.
 // Give and Look (a secret asked or given unasked, a value left for the person) are `tty=yes` verbs: the argv runs in ONE terminal
-// that a modal dialog hosts and that closes with it (`sheet`), so a value is typed or read in the pty and never reaches this mod,
+// that a dialog hosts, closing with it and ending it when a click beside or Escape closes the dialog (`sheet`, dialog.js), so a value is typed or read in the pty and never reaches this mod,
 // `exec` or an argv. Look's `c` copies it (hw clears the clipboard after 30 s).
 
 // The four attention states that need the brainer: their status text in its color, bold.
 const LOUD = new Set(["challenge", "ask", "blocked", "report"]);
 const QUEUE_MAX = 8;
+const VAULT = { id: "vault" }; // Save to vault is on no row: this stands in for one, only for its button state
 const URGENT = ["blocked", "waits", "working", "idle"];
 // No hover: the app's tooltip is a plain label as wide as its text, so a report on hover drew a bar
 // across the window. A row shows what it has instead: its report and what waits wrap under it.
@@ -43,8 +45,6 @@ const URGENT = ["blocked", "waits", "working", "idle"];
 const since = (r) => (r.attention === "working" ? r.dispatched_at : r.report?.at ?? r.attention_since ?? r.dispatched_at);
 const ago = (ms) => dur(ms).replace(/^(\d+[hd])\d+[mh]$/, "$1");
 const age = (r, now) => ago(now - since(r));
-// A refusal's deciding line is usually its last: a long outcome keeps its end, not its head.
-const lastOf = (text, max) => { const flat = scrub(text); return flat.length <= max ? flat : `…${flat.slice(-(max - 1))}`; };
 // A button inside a row whose own click focuses the pane: its press must not reach the row.
 const press = (on) => (e, cx) => { cx.stop_propagation(); on(e, cx); };
 // A terminal verb that names its value (Give, Look) is drawn as the value's block; Give a value names nothing yet: a plain button.
@@ -74,7 +74,8 @@ export default class Cockpit extends View {
     this.queue = shared("foreman.cockpit.queue") ?? null; // the queue block's fold: { folded, seen }, remembered by the app
     this.filter = filterId(shared("foreman.cockpit.filter")); // remembered by the app across restarts and windows
     const p = props();
-    if (switchOf(p)) return;
+    this.dialog = typeof p?.dialog === "string" ? p.dialog : null; // set only in a sheet's guard block (dialog.js)
+    if (switchOf(p) || this.dialog !== null) return; // the switch and a dialog's guard read no state
     this.refresh(cx);
     // the app's start is the hook after a reboot and after a quit: brain restores the last brainers once per core holder (restore.js)
     cx.spawn(() => restoreOnStart(p?.verbs, home(), exec, console.log)); // its outcome goes to the app log
@@ -82,6 +83,12 @@ export default class Cockpit extends View {
     // notify redraws the whole window. It is also what makes a dead writer's file
     // go stale (and its rows dim) without a write that never comes.
     cx.timer.every(5000, (cx) => this.refresh(cx));
+  }
+
+  // The app calls this when the overlay this copy sits in goes (a click beside the dialog, Escape, or its terminal's own end): a sheet's
+  // guard ends the terminal, so nothing is left waiting on a tty nobody sees. The panel's copies have no `dialog` and do nothing.
+  async close() {
+    if (this.dialog !== null) await closeDialog(hc, this.dialog);
   }
 
   refresh(cx) {
@@ -515,26 +522,18 @@ export default class Cockpit extends View {
     cx.notify();
   }
 
-  // Give / Look: the verb's argv in one terminal, hosted by a modal dialog that closes when the terminal ends (the app's own
-  // rule for an overlay's terminal). Only the exit code comes back, to say a failure the sheet's closing would hide.
+  // Give / Look / Save to vault: the verb's argv in ONE terminal, hosted by a dialog (`runSheet`, dialog.js) that closes when the
+  // terminal ends and ends the terminal when a click beside it, or Escape, closes the dialog. How it ended is said afterwards on the
+  // row: cancelled, or the reason in words; a Save says what it saved.
   sheet(r, o, inv, cx) {
     const { argv, refused } = ttyArgv(this.verbs, o.verb, o.params, this.bin);
-    const say = (text, cx2) => { this.acts[r.id] = { mode: "idle", verb: o.id, result: { state: "failed", text }, inv }; cx2.notify(); };
-    if (refused !== undefined) return say(refused, cx);
+    const say = (result, cx2) => { this.acts[r.id] = { mode: "idle", verb: o.id, result, inv }; cx2.notify(); };
+    if (r.id === VAULT.id) this.forget(r.id); // the last Save's outcome is not this one's
+    if (refused !== undefined) return say({ state: "failed", text: refused }, cx);
+    const height = { "secret-look": 0.5, "vault-put": 0.4 }[o.verb] ?? 0.2;
     cx.spawn(async (cx2) => {
-      try {
-        const started = await hc(["run", "--bg", "--json", "--no-notify", "--", ...argv]);
-        const id = started.code === 0 ? JSON.parse(started.stdout).address : null;
-        if (typeof id !== "string") return say(`hc run exited ${started.code}: ${lastOf(started.stderr || started.stdout, 300)}`, cx2);
-        openOverlay({ kind: "dialog", modal: true, width: 0.5, height: o.verb === "secret-look" ? 0.5 : 0.2, layout: { type: "block", content: { terminal: id } } });
-        let w;
-        // 20 s per wait: the app stops an `herdr.hc` call at 30 s (measured 2026-12-03: a Give typed after 30 s said «hc took longer
-        // than 30 s and was stopped» though the value was stored), and a person may keep the dialog open longer than that
-        do w = JSON.parse((await hc(["wait", id, "--json", "--timeout", "20"])).stdout); while (w.reason === "timeout"); // anything else ends the wait: no spin
-        if (w.ended && w.exit_code !== 0) say(`${o.verb} exited ${w.exit_code}`, cx2);
-      } catch (e) {
-        say(`${o.verb}: ${lastOf(e, 300)}`, cx2);
-      }
+      const out = await runSheet({ hc, openOverlay, argv, label: o.label, height, saved: o.verb === "vault-put" ? savedText : null });
+      if (out.text !== "") say(out, cx2);
     });
   }
 
@@ -602,7 +601,7 @@ export default class Cockpit extends View {
     }
     if (a.result) {
       const bad = a.result.state === "failed" || a.result.state === "refused" || a.result.state === "unknown";
-      lines.push(div().w_full().min_w(0).pl(indent).text_size(TEXT.label).text_color(bad ? t.blocked : t.dim)
+      lines.push(div().w_full().min_w(0).pl(indent).text_size(TEXT.label).text_color(bad ? t.blocked : a.result.state === "done" ? t.done : t.dim)
         .when(bad, (e) => e.font_semibold()).child(lastOf(a.result.text, 600)));
     }
     return lines;
@@ -627,6 +626,19 @@ export default class Cockpit extends View {
   // One verb's button: a terminal verb opens its sheet, any other begins (its field or its question). `quiet`: the lane's Done.
   verbButton(r, o, t, look, inv, quiet = false) {
     return action(`act-${r.id}-${o.id}`, o.label, t, look, quiet).on_click(press((_e, cx) => (o.tty ? this.sheet(r, o, inv, cx) : this.begin(r, o, inv, cx))));
+  }
+
+  // Save to vault: the cockpit's own button, on no row and no task (`hw secret save` asks the item and the value in the terminal).
+  // It stands in for a row (`VAULT`) so its outcome line and its busy state are the same as any terminal verb's.
+  vaultBar(t, look) {
+    const o = vaultOffer(this.verbs);
+    if (o === null) return null;
+    const idle = (this.acts[VAULT.id]?.mode ?? "idle") === "idle";
+    return v_flex().id("cockpit-vault").w_full().min_w(0).flex_none().px(look.id === "c" ? 14 : 12).py(4).gap(3)
+      .child(h_flex().w_full().min_w(0).gap(8).items_center()
+        .child(div().flex_1().min_w(0).truncate().text_size(TEXT.label).text_color(t.dim).child("🔑 Vault: a password or token"))
+        .children(idle ? [this.verbButton(VAULT, o, t, look, null)] : []))
+      .children(this.pending(VAULT, [o], t, look, 0));
   }
 
   // The state filter: all / needs you / working / done; the choice is the app's shared state, so it survives a restart.
@@ -666,6 +678,12 @@ export default class Cockpit extends View {
     return v_flex().size_full().min_w(0).overflow_hidden().child(row1).child(row2);
   }
 
+  // A sheet's guard block: one dim line under the terminal saying how to leave it (its `close` ends the terminal).
+  guard(t) {
+    return h_flex().size_full().px(12).items_center().bg(t.raised).border_t(1).border_color(t.border)
+      .text_size(TEXT.label).text_color(t.dim).child(DIALOG_HINT);
+  }
+
   // The look switcher, C · D · G: each label shows its layout (`layout.switch {name}`), the shown one marked.
   // cmd-shift-l still cycles every layout (the app's own key).
   looks(t, look) {
@@ -684,6 +702,7 @@ export default class Cockpit extends View {
 
   render() {
     const p = props();
+    if (this.dialog !== null) return this.guard(theme());
     const look = lookOf(p);
     const sw = switchOf(p);
     if (sw) return this.tabs(sw, look);
@@ -708,7 +727,7 @@ export default class Cockpit extends View {
           ? `HERDR UNREACHABLE — rows unknown (${silent.why})`
           : `NO STATE — no writer's file is live (${silent.why})`, null, t).text_size(TEXT.label)))
       .when(this.verbsProblem !== null, (e) => e.child(alarm(this.verbsProblem, null, t).text_size(TEXT.label)))
-      .children([this.usageLines(now, t, look), this.callout(loud, now, t, look)].filter((x) => x !== null))
+      .children([this.usageLines(now, t, look), this.vaultBar(t, look), this.callout(loud, now, t, look)].filter((x) => x !== null))
       .when(drawn.length > 0, (e) => e.child(this.filters(t, look)))
       .when(stale, (e) => e.child(div().flex_none().px(14).py(4).text_size(TEXT.label).text_color(t.dim).child("stale — a writer has not beaten for 15 s; its rows are dimmed")))
       .when(silent === null && drawn.length === 0, (e) => e.child(div().px(14).py(SPACE.sm).text_size(TEXT.label).text_color(t.dim).child("no executors")))

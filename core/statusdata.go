@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -596,10 +597,21 @@ func walkFiles(top string, fn func(path string) bool) {
 // shapeWalks counts the trees shapeOf has walked (a test reads it: a tree is walked once per status).
 var shapeWalks atomic.Int64
 
+// countReadHook is called as each directory is read (nil outside a test).
+var countReadHook func(dir string)
+
+// countSlots bounds the directories countTreeFiles reads at once, at any depth.
+var countSlots = make(chan struct{}, warmWidth)
+
 // countTreeFiles is how many files walkFiles(top) would hand its callback — the same rules (SKIP_DIRS pruned; a symlink to a directory is
 // a directory, so neither counted nor entered; any other symlink is a file) without building a path per entry: a task's artifacts can be
-// 40 000 files, and this ran twice per status. The subdirectories of the first `par` levels are counted side by side.
-func countTreeFiles(dir string, par int) int {
+// 40 000 files in 7 000 directories (a venv, a model cache), and this ran twice per status. A subdirectory is counted by its own goroutine
+// whenever a slot is free, at any depth (the bulk of such a tree sits five levels down), and by the caller when none is: no wait on a slot,
+// so no deadlock.
+func countTreeFiles(dir string) int {
+	if countReadHook != nil {
+		countReadHook(dir)
+	}
 	ents, err := os.ReadDir(dir)
 	if err != nil {
 		return 0
@@ -617,14 +629,21 @@ func countTreeFiles(dir string, par int) int {
 			n++
 		}
 	}
-	if par <= 0 || len(subs) < 2 {
-		for _, d := range subs {
-			n += countTreeFiles(d, par-1)
-		}
-		return n
-	}
 	counts := make([]int, len(subs))
-	forEachWide(warmWidth, len(subs), func(i int) { counts[i] = countTreeFiles(subs[i], par-1) })
+	var wg sync.WaitGroup
+	for i, d := range subs {
+		select {
+		case countSlots <- struct{}{}:
+			wg.Add(1)
+			go func() {
+				defer func() { <-countSlots; wg.Done() }()
+				counts[i] = countTreeFiles(d)
+			}()
+		default:
+			counts[i] = countTreeFiles(d)
+		}
+	}
+	wg.Wait()
 	for _, c := range counts {
 		n += c
 	}
@@ -640,7 +659,7 @@ func shapeOf(workdir string) string {
 		return "worktree"
 	}
 	shapeWalks.Add(1)
-	n := countTreeFiles(workdir, warmDepth)
+	n := countTreeFiles(workdir)
 	if n == 1 {
 		return "1 artifact"
 	}

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="foreman-source" content="docs/INSTALL.md sha256:61e258087996510eb6eefde93f95e570efe202296016b1408ab246b3ee7b7cfd">
+<meta name="foreman-source" content="docs/INSTALL.md sha256:f171b61f8a575552995dcf53cb4daeb6eb1f5ff871e46aff515e4ae3537fd42e">
 <title>Installing a brain of your own — foreman</title>
 <link rel="canonical" href="https://foremanhq.genarosalomone.workers.dev/docs/install.html">
 <link rel="icon" href="../favicon.svg" type="image/svg+xml">
@@ -244,13 +244,20 @@ export does not ship the copies</strong>, so there <code>--with-review-plugins</
 own brain, put a plugin at <code>&lt;brain&gt;/plugins/&lt;name&gt;/</code> with a <code>.claude-plugin/plugin.json</code> and its
 skills. A re-task with <code>hw next</code> cannot add plugins to a live executor.</p>
 <h3 id="bitwarden">Bitwarden</h3>
-<p>A brief that declares <code>secrets: [&lt;item&gt;]</code> names Bitwarden items (folder <code>agents</code>)
+<p>A brief that declares <code>secrets: [&lt;item&gt;]</code> names Bitwarden items (folders <code>agents/&lt;lane&gt;</code> and <code>agents</code>)
 instead of carrying a value; how a task uses one is in
 <a href="how-to.html#use-a-secret-in-a-task">HOW-TO.md</a>. <code>hw</code> checks the vault before it
 builds anything. A locked one gets one automatic unlock try, which works only on
 macOS with the master password kept in the login Keychain.</p>
 <p>What you set up: the <code>bw</code> CLI, logged in once (<code>bw login</code>), and a vault folder
-named <code>agents</code> that holds only what an agent may use. Then, in a terminal and
+named <code>agents</code> that holds only what an agent may use. An item one lane owns goes in
+its subfolder <code>agents/&lt;lane&gt;</code> (<code>agents/shop</code>); one every lane shares stays in <code>agents</code>.
+A lane resolves items in its own subfolder and in <code>agents</code>, never in another lane's;
+the same name in both is refused as ambiguous. <code>hw secret put</code> writes to <code>agents/&lt;lane&gt;</code>,
+creating that folder when it is missing. To move an item already in <code>agents</code> to a lane, run
+<code>hw secret move &lt;item&gt; &lt;lane&gt;</code> (the lane is one of <code>projects.json</code>): it re-files that same item
+into <code>agents/&lt;lane&gt;</code>, creating the folder, and prints <code>moved</code>, <code>already there</code>, <code>absent</code> or
+<code>AMBIGUOUS</code>; an item in another lane's folder is refused. Nobody has to touch the vault. Then, in a terminal and
 once a day, <code>secret-unlock</code> (the master password is asked by <code>bw</code>; the session
 token goes to <code>~/.cache/hw/bw-session</code>, mode 0600, for 12 hours by default, and
 <code>secret-unlock --lock</code> drops it). On macOS, <code>secret-unlock --setup</code> stores the

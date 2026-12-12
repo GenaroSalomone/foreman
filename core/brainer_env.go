@@ -127,6 +127,15 @@ func (b *brainRun) brainerAgentArgs(p brainerLaunch, pane, tab string, hc bool) 
 	if b.permissions == "skip" { // # MUTATION-ANCHOR: go-561-M01
 		agentArgs = []string{"--", "--dangerously-skip-permissions", "--mcp-config", mcpFile}
 	}
+	// THE TOOLS AND LISTINGS NO BRAINER USES stay out of its first turn, as they do for executors (same table, same settings JSON).
+	// MEASURED 2026-12-11: dead tools -4.6k tokens, the elevenlabs plugin a lane does not list -16.4k.
+	settingsFile := cache + "/hw/brainer-settings-" + b.proj + ".json"
+	doc := executorSettings("", brainerHiddenPlugins(b.tab.getList(b.proj, "plugins"))...)
+	if err := writeFileAtomic(settingsFile, []byte(doc+"\n")); err != nil {
+		b.errf("brain: could not write the brainer's --settings at %s\n", settingsFile)
+		return nil, 1
+	}
+	agentArgs = append(agentArgs, "--disallowedTools", brainerDeadTools, "--settings", settingsFile)
 	// THE COCKPIT MOD rides in as a session-only plugin folder.
 	if b.resume != "" && !b.noConversation {
 		agentArgs = append(agentArgs, "--resume", b.resume)

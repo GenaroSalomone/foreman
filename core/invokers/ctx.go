@@ -40,6 +40,7 @@ type Ctx struct {
 	envRoots        string // INVOKER_ENV_ROOTS
 	operatorDefault string // HW_OPERATOR as project-spaces.sh's lane table gave it
 	cleanups        []func()
+	autoSkip        string // reviewAutoProbe: why no review is dispatched (what the report tells the brainer), "" when one is
 }
 
 // NewCtx is the context of the running process.

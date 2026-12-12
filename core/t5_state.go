@@ -26,6 +26,7 @@ type dsp struct {
 	releaseJSON  string    // t5_release.go: the release: prod spec pinned in the receipt
 	releaseQA    [2]string // its QA brief: lane, task
 	readonly     bool      // HW_CORE_READONLY=1: shadow's first leg writes nothing
+	lint         *briefLint // hw-core brief-lint: the gates run over a brief, each refusal collected (t5_brief_lint.go); nil in a dispatch
 	backendKnown bool      // core/internal/mux asked once: the ancestor walk is a `ps`
 	backendIsHC  bool
 	envOver      map[string]string // what the dispatch assigned to the environment (HW_INVOKER_PANE by --report-to)
@@ -121,6 +122,8 @@ type dsp struct {
 	verifyFullSuite  bool
 	depsLine         string
 	hwRun            string
+	settingsFile     string // the claude executor's --settings file in the run directory, and the JSON it holds (written at launch)
+	settingsDoc      string
 	routeForecastTTL string // HW_ROUTE_FORECAST_TTL, as the text prints it
 }
 

@@ -13,6 +13,10 @@
 #      blind-retry. A held reply keeps its hold so reconciliation/escalation
 #      can recover it; retrying can duplicate a response if the receiver
 #      consumes the already-submitted input.
+#   7  BLOCKED on a person's dialog (hc route: `hc send` refused with kind
+#      "blocked", exit 9). Nothing was sent, so nothing was lost; it clears when
+#      the person answers. done-invoker queues its report on this instead of
+#      failing, and a detached flush delivers it once the pane is free.
 #
 # BEING KILLED: SIGTERM and SIGINT are reported, not swallowed, in three
 # states — nothing sent yet is exit 1 with a diagnosis naming the caller's own

@@ -292,8 +292,10 @@ disk_trim_low() {
   gb="$(gobuild_dir)"
   gb_mb="$(gobuild_trim_stale "$gb" "${HW_TEST_GOBUILD_STALE_MIN:-1440}")"
   printf 'runner: go build cache %s: freed %s MB unused for over %s min (entries open in a live process kept)\n' "$gb" "${gb_mb:-0}" "${HW_TEST_GOBUILD_STALE_MIN:-1440}" >&2
-  rt="${XDG_CACHE_HOME:-$HOME/.cache}/hw-run-tmp"
-  printf 'runner: run temp dirs %s: freed %s MB of finished runs (untouched for over %s min, held by no process, TMPDIR of none)\n' "$rt" "$(runtmp_trim_stale "$rt" "${HW_TEST_RUNTMP_STALE_MIN:-1440}")" "${HW_TEST_RUNTMP_STALE_MIN:-1440}" >&2
+  # core/run_tmp.go: the short real root (/private/tmp, else /tmp) since fixes-1-7-1, a caller's XDG_CACHE_HOME when set, and ~/.cache for the runs that predate it
+  for rt in "${XDG_CACHE_HOME:-$HOME/.cache}/hw-run-tmp" "$([ -d /private/tmp ] && echo /private/tmp || echo /tmp)/hw-run-tmp"; do
+    printf 'runner: run temp dirs %s: freed %s MB of finished runs (untouched for over %s min, held by no process, TMPDIR of none)\n' "$rt" "$(runtmp_trim_stale "$rt" "${HW_TEST_RUNTMP_STALE_MIN:-1440}")" "${HW_TEST_RUNTMP_STALE_MIN:-1440}" >&2
+  done
   [ ! -x "$prune" ] || bash "$prune" --hours "${HW_TEST_DISK_LOW_HOURS:-3}" "$@" >&2 || true   # MUTATION-ANCHOR: 1004-M16
   after_kb="$(disk_free_kb "$root")"
   case "$after_kb" in ''|*[!0-9]*) after_kb="$free_kb" ;; esac

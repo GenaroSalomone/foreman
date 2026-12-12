@@ -50,6 +50,10 @@
 #      what "Exit code 137" was. A close that then fails leaves
 #      `<state dir>/close-failed`, which `hw status` shows. (Or no close was
 #      owed, because chaining is enabled.)
+#      Also 0 when the brainer is CLOSED or sits on a permission/auth dialog (channel-send exit 7): the report is QUEUED in
+#      the outbox ("QUEUED … END YOUR TURN"), the pane is kept, and it is delivered without a person — by `brain <lane>` on
+#      a reopen, or by a detached `hw outbox flush` retried every HW_QUEUED_FLUSH_EVERY_S (30) seconds once the dialog is
+#      answered. Do NOT re-run done-invoker: end the turn.
 #   1  NOT DELIVERED — nothing was reported, no marker was written, the pane is
 #      the only copy. Retryable. Also every refusal that happens BEFORE any
 #      report is attempted, for the same reason: nothing moved.

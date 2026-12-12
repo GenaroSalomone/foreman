@@ -178,6 +178,7 @@ func (l *lch) hcRunArgs(cwd string) []string {
 		exe = piExe(l.env("PATH"), l.env("HOME")) // hcRefusal refused an unresolved pi before this
 	}
 	args = append(args, exe)
+	l.settingsArm()
 	if l.agent == "claude" && l.explorerArm { // an hc terminal has no shell to type a function into: the JSON is a word of the argv
 		if json := l.explorer().claudeJSON(); json != "" {
 			args = append(args, "--agents", json)

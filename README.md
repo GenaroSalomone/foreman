@@ -6,7 +6,7 @@
 
 **Website:** [foremanhq.genarosalomone.workers.dev](https://foremanhq.genarosalomone.workers.dev)
 
-![foreman architecture: you talk to a brainer that cannot write to your repository; hw dispatches its briefs to executors in their own worktrees, reports come back through done-invoker and ask-invoker, a fresh reviewer checks each branch, approved work leaves through hw train under setup/heavy, engram keeps the memory, and herdr hosts every session](docs/foreman-architecture.png)
+![foreman architecture: you talk to a brainer that cannot write to your repository; hw dispatches its briefs to executors in their own worktrees, reports come back through done-invoker and ask-invoker, a fresh reviewer checks each branch (the diff decides: none, delta or full), approved work leaves through hw train (a red suite ejects only the tasks that cause it, the rest lands) under setup/heavy, engram keeps the memory, and herdr hosts every session](docs/foreman-architecture.png)
 
 foreman runs coding agents in two roles, on top of [herdr](https://herdr.dev)
 (the terminal UI or the desktop app):
@@ -54,7 +54,7 @@ npm test -- login
 - **A planner that cannot write.** A guard refuses the brainer's writes to your repository; the installer never writes inside one and never reads a credential.
 - **One worktree and one branch per task**, outside your checkout; **reports that arrive** in the brainer's session through `done-invoker`, with no polling.
 - **One agent plans, another builds.** `hw`'s flags choose the executor's agent, model and effort; the brief sets its limits and declares the model and effort it expects, and `hw` refuses a dispatch that does not match. Claude Code, pi and the Antigravity CLI (`--agent antigravity`, with the limits in [KNOWN-LIMITATIONS L4](docs/KNOWN-LIMITATIONS.md)) are the agents foreman runs.
-- **A review you did not have to ask for**, **cleanup that is safe** (`hw reap` removes only what is merged and clean), **secrets as Bitwarden items** and **a cockpit** with a card per executor ([REFERENCE.md](docs/REFERENCE.md#the-cockpit)).
+- **A review you did not have to ask for**, sized by the diff (no code: none; a small fix after an approve: not sent; a sensitive path: always full), **cleanup that is safe** (`hw reap` removes only what is merged and clean), **secrets as Bitwarden items** and **a cockpit** with a card per executor ([REFERENCE.md](docs/REFERENCE.md#the-cockpit)).
 
 ## What 1.0 promises
 
@@ -122,7 +122,7 @@ reaches the brainer without polling. `hw done` runs the brief's verification and
 | `hw status` | What is running, what reported and what is left over. |
 | `hw done <lane> <task>` | Run the brief's verification and close the task's tab. |
 | `hw reap [<lane>]` | List merged worktrees and branches that are safe to remove; `--apply` removes them. |
-| `hw train add\|push <lane> …` | Merge reported tasks into `train-<lane>`, run the suite and move `main` to it. |
+| `hw train add\|push <lane> …` | Merge reported tasks into `train-<lane>`, run the suite and move `main` to it; a red push takes off only the tasks that reach the red job. |
 
 `hw help all` lists every command and flag, `hw help <topic>` shows one part; [REFERENCE.md](docs/REFERENCE.md) has each row in full, the herdr app, the cockpit, the comparison with similar tools and every lane setting.
 

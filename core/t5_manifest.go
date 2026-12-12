@@ -345,6 +345,9 @@ func (d *dsp) dispatchManifest(dir string) {
 			dbLine = dbNoWT + "  (" + d.wtSrc + ")"
 		} else if d.wantDB {
 			dbLine = "own, provisioned per worktree  (" + d.dbSrc + ")" // # MUTATION-ANCHOR: 844-M29
+			if seed := d.reviewSeedCmd(); seed != "" {
+				dbLine += "; seeded for the reviewer by `" + seed + "` (projects.json review_seed; a failure is printed, the review goes on)"
+			}
 		} else {
 			dbLine = "NO — shares the main checkout's database  (" + d.dbSrc + ")" // # MUTATION-ANCHOR: 844-M30
 		}
@@ -643,7 +646,7 @@ func (d *dsp) dispatchManifest(dir string) {
 			d.warn("everything else (worktree, branch, engram, hw done) will say '" + d.task + "'")
 		}
 	}
-	d.refuseUnrunnableVerification(verifyCmds)
+	d.refuseUnrunnableVerification(verifyCmds) // the lint's "verification" gate (t5_brief_lint.go): printed after the manifest, as it always was
 	if verifyCmds == "" && d.brief != "" {
 		d.warn("nothing in this brief can be RUN to verify the work: hw will measure nothing at close")
 		d.warn("put the command in a fenced block under Testing/Verification and hw runs it in hw done")

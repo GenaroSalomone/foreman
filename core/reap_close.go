@@ -33,7 +33,7 @@ var hwLockRE = regexp.MustCompile(`^hw \S+ run \S+, executor live$`)
 // the executor it names is dead and the lock is a leftover.
 func deadHwLock(reason string) bool { return hwLockRE.MatchString(reason) }
 
-// cacheRoots are the directories hw's own runs make trees in: <cache>/hw and the per-run TMPDIRs (<cache>/hw-run-tmp).
+// cacheRoots are the directories hw's own runs make trees in: <cache>/hw and the per-run TMPDIRs (runTmpRoot: <cache>/hw-run-tmp for a caller's XDG_CACHE_HOME, else the short real /private/tmp/hw-run-tmp).
 func cacheRoots(getenv func(string) string) []string {
 	cache := getenv("XDG_CACHE_HOME")
 	if !filepath.IsAbs(cache) {

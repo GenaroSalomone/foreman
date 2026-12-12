@@ -652,44 +652,105 @@ func (w *hsWorld) cmdUnlock(args []string) int {
 	return 0
 }
 
-// ── resolving an item inside the folder `agents` ────────────────────────────
+// ── resolving an item inside the folders `agents/<lane>` and `agents` ───────
 
-func (w *hsWorld) folderID(bw string) string {
+// hsFolder is one Bitwarden folder an item resolves in.
+type hsFolder struct{ name, id string }
+
+// folders: where an item resolves, in order. `agents/<lane>` (the lane is the run's HW_PROJECT) when that folder exists, then
+// `agents`; each matched by its exact name, so no other lane's folder is ever in the list. The search for `agents` returns the
+// subfolders too: the exact name is what keeps `agents` from being a subfolder's id, and a subfolder from being `agents`.
+func (w *hsWorld) folders(bw string) []hsFolder {
 	out, _ := w.bw(bw, w.env, "list", "folders", "--search", hsAgentsFolder)
-	return hsFirstID(out, hsAgentsFolder)
+	return hsFoldersOf(out, w.getenv("HW_PROJECT"))
 }
 
-// itemID: the id of the item NAME in the folder; 0 found, 1 absent, 3 ambiguous (two items, one name).
-func (w *hsWorld) itemID(bw, name string) (string, int) {
-	fid := w.folderID(bw)
-	if fid == "" {
-		return "", 1
+// hsFoldersOf is folders for the lane, from the folder listing `bw` printed.
+func hsFoldersOf(out, lane string) []hsFolder {
+	names := []string{hsAgentsFolder}
+	if lane != "" {
+		names = []string{hsAgentsFolder + "/" + lane, hsAgentsFolder}
 	}
-	listing, _ := w.bw(bw, w.env, "list", "items", "--folderid", fid, "--search", name) // # MUTATION-ANCHOR: 1009-G02
-	ids := hsIDs(listing, name)
-	if ids == "" {
-		return "", 1
+	var fs []hsFolder
+	for _, n := range names {
+		if id := hsFirstID(out, n); id != "" {
+			fs = append(fs, hsFolder{n, id})
+		}
 	}
-	if strings.Contains(ids, "\n") { // # MUTATION-ANCHOR: 1009-G08
-		return "", 3
-	}
-	return ids, 0
+	return fs
 }
 
-type hsRes struct{ id, field, name string }
+// hsNames is where an ABSENT item was looked for: the folders that exist, `agents` when none does.
+func hsNames(fs []hsFolder) string {
+	if len(fs) == 0 {
+		return hsAgentsFolder
+	}
+	var n []string
+	for _, f := range fs {
+		n = append(n, f.name)
+	}
+	return strings.Join(n, " and ")
+}
+
+// itemID: the id of the item NAME in the folders; 0 found, 1 absent, 3 ambiguous (two items in one folder, or the name in two
+// folders), in then naming the folder that holds it (or the one holding two, or both folders holding one). The folders searched
+// come back too, for the ABSENT line.
+func (w *hsWorld) itemID(bw, name string) (id string, rc int, in []string, fs []hsFolder) {
+	return w.itemIn(bw, name, w.folders(bw))
+}
+
+// itemIn is itemID over the folders fs.
+func (w *hsWorld) itemIn(bw, name string, fs []hsFolder) (id string, rc int, in []string, _ []hsFolder) {
+	var found, where []string
+	for _, f := range fs {
+		listing, _ := w.bw(bw, w.env, "list", "items", "--folderid", f.id, "--search", name) // # MUTATION-ANCHOR: 1009-G02
+		ids := hsIDs(listing, name)
+		if ids == "" {
+			continue
+		}
+		if strings.Contains(ids, "\n") { // # MUTATION-ANCHOR: 1009-G08
+			return "", 3, []string{f.name}, fs
+		}
+		found, where = append(found, ids), append(where, f.name)
+	}
+	switch len(found) {
+	case 0:
+		return "", 1, nil, fs
+	case 1:
+		return found[0], 0, where, fs
+	}
+	return "", 3, where, fs
+}
+
+// hsAmbiguous says why a name is ambiguous: one folder holds two items, or both folders hold one. check is terse.
+func hsAmbiguous(in []string, name string, terse bool) string {
+	switch {
+	case len(in) == 2:
+		return "the name " + name + " is in both " + in[0] + " and " + in[1]
+	case terse:
+		return "two items in " + in[0] + " carry that name"
+	}
+	return "two items in the folder " + in[0] + " carry the name " + name
+}
+
+type hsRes struct {
+	id, field, name string
+	in              []string   // the folder holding the item; rc 3: the one holding two, or both holding one
+	fs              []hsFolder // the folders searched
+}
 
 // resolve: the whole spec is tried as an item name first; failing that, the text after its LAST dot is the field.
 func (w *hsWorld) resolve(bw, spec string) (hsRes, int) {
 	r := hsRes{field: "password", name: spec}
-	id, rc := w.itemID(bw, spec)
-	r.id = id
+	var rc int
+	r.id, rc, r.in, r.fs = w.itemID(bw, spec)
 	if rc == 1 && strings.Contains(spec, ".") {
 		i := strings.LastIndex(spec, ".")
 		r.name, r.field = spec[:i], spec[i+1:]
 		if r.name == "" || r.field == "" {
 			return r, 1
 		}
-		r.id, rc = w.itemID(bw, r.name)
+		r.id, rc, r.in, r.fs = w.itemID(bw, r.name)
 	}
 	return r, rc
 }
@@ -746,16 +807,16 @@ func (w *hsWorld) cmdCheck(args []string) int {
 				present = hsFieldPresent(out, res.field)
 			}
 			if present {
-				fmt.Fprintf(w.out, "  ok  %s — present in %s\n", spec, hsAgentsFolder)
+				fmt.Fprintf(w.out, "  ok  %s — present in %s\n", spec, res.in[0])
 			} else {
 				fmt.Fprintf(w.out, "  !!  %s — the item is there but its field \"%s\" is absent or empty\n", spec, res.field)
 				rc = 1
 			}
 		case 3:
-			fmt.Fprintf(w.out, "  !!  %s — AMBIGUOUS: two items in %s carry that name\n", spec, hsAgentsFolder)
+			fmt.Fprintf(w.out, "  !!  %s — AMBIGUOUS: %s\n", spec, hsAmbiguous(res.in, res.name, true))
 			rc = 1
 		default:
-			fmt.Fprintf(w.out, "  !!  %s — ABSENT from the Bitwarden folder %s\n", spec, hsAgentsFolder)
+			fmt.Fprintf(w.out, "  !!  %s — ABSENT from the Bitwarden folder %s\n", spec, hsNames(res.fs))
 			rc = 1
 		}
 	}
@@ -934,12 +995,12 @@ func (w *hsWorld) cmdRun(args []string) int {
 		switch rc {
 		case 0:
 		case 3:
-			w.die("AMBIGUOUS: two items in the folder " + hsAgentsFolder + " carry the name " + spec)
+			w.die("AMBIGUOUS: " + hsAmbiguous(res.in, res.name, false))
 		default:
 			if inChannel {
 				w.die("absent: " + spec + " (not in the channel, not in Bitwarden)")
 			}
-			w.die(spec + " is not in the Bitwarden folder " + hsAgentsFolder)
+			w.die(spec + " is not in the Bitwarden folder " + hsNames(res.fs))
 		}
 		v := w.fieldValue(bw, res.id, res.field)
 		if v == "" { // # MUTATION-ANCHOR: 1009-G10
@@ -1061,16 +1122,23 @@ func (w *hsWorld) cmdPut(args []string) int {
 	if value == "" { // # MUTATION-ANCHOR: 1009-G13
 		w.die("stdin was empty: nothing was stored (did the command before the pipe fail?)")
 	}
-	// the copied command replaced the key on the clipboard: a command-shaped value is that mistake, never a secret
-	if strings.Contains(value, "pbpaste") || strings.Contains(value, "hw secret") || strings.Contains(value, " | ") { // # MUTATION-ANCHOR: 1009-G17
-		w.die("that looks like a command, not a secret: copy the secret itself. Nothing was stored")
-	}
 	bw := w.needBw()
 	if !w.sessionOrAuto(bw) {
 		w.die(w.stillLocked() + "; report this blocked")
 	}
-	folder := w.folderID(bw)
-	if folder == "" {
+	return w.putValue(bw, spec, value, replace, nil)
+}
+
+// putValue is the store half of put, shared with `hw secret save`: the value is already in hand and travels only to bw's stdin.
+// An existing value is overwritten with replace, or when confirm (save's y/N) says yes; otherwise nothing is changed.
+func (w *hsWorld) putValue(bw, spec, value string, replace bool, confirm func() bool) int {
+	// the copied command replaced the key on the clipboard: a command-shaped value is that mistake, never a secret
+	if strings.Contains(value, "pbpaste") || strings.Contains(value, "hw secret") || strings.Contains(value, " | ") { // # MUTATION-ANCHOR: 1009-G17
+		w.die("that looks like a command, not a secret: copy the secret itself. Nothing was stored")
+	}
+	// a new item goes to `agents/<lane>`, which put creates when it is missing; with no lane, to `agents`
+	fs := w.folders(bw)
+	if len(fs) == 0 {
 		w.die("there is no Bitwarden folder " + hsAgentsFolder + ": a person creates it once in the vault")
 	}
 	id, name, field := "", spec, "password"
@@ -1079,7 +1147,7 @@ func (w *hsWorld) cmdPut(args []string) int {
 	case 0:
 		id, name, field = res.id, res.name, res.field
 	case 3:
-		w.die("AMBIGUOUS: two items in the folder " + hsAgentsFolder + " carry the name " + spec)
+		w.die("AMBIGUOUS: " + hsAmbiguous(res.in, res.name, false))
 	default:
 		// no such item: a dotted spec names <item>.<field>, a plain one the password
 		if i := strings.LastIndex(spec, "."); i >= 0 {
@@ -1088,9 +1156,10 @@ func (w *hsWorld) cmdPut(args []string) int {
 				w.die("not an item name: " + spec)
 			}
 		}
-		id, rc = w.itemID(bw, name)
+		var in []string
+		id, rc, in, _ = w.itemID(bw, name)
 		if rc == 3 {
-			w.die("AMBIGUOUS: two items in the folder " + hsAgentsFolder + " carry the name " + name)
+			w.die("AMBIGUOUS: " + hsAmbiguous(in, name, false))
 		}
 	}
 	switch field {
@@ -1119,7 +1188,10 @@ func (w *hsWorld) cmdPut(args []string) int {
 			have = hsHasField(obj, field)
 		}
 		if have {
-			if !replace { // # MUTATION-ANCHOR: 1009-G14
+			if !replace && (confirm == nil || !confirm()) { // # MUTATION-ANCHOR: 1009-G14
+				if confirm != nil {
+					w.die(spec + " already exists: nothing was changed")
+				}
 				w.die(spec + " already exists: nothing was changed (--replace overwrites it)")
 			}
 			verb = "replaced"
@@ -1127,6 +1199,10 @@ func (w *hsWorld) cmdPut(args []string) int {
 	}
 	var out map[string]any
 	if id == "" {
+		folder := fs[0].id
+		if lane := w.getenv("HW_PROJECT"); lane != "" && fs[0].name == hsAgentsFolder {
+			folder = w.createLaneFolder(bw, lane, "so nothing was stored")
+		}
 		out = map[string]any{
 			"organizationId": nil, "collectionIds": nil, "folderId": folder, "type": 1,
 			"name": name, "notes": nil, "favorite": false, "reprompt": 0,
@@ -1178,6 +1254,166 @@ func (w *hsWorld) cmdPut(args []string) int {
 	return 0
 }
 
+const hsSaveUsage = "usage: hw secret save   (a person's verb, in the Cockpit's sheet: it asks the item, its field, then the value, hidden)"
+
+// cmdSave is the Cockpit's Save to vault: a person in a terminal names the item (and optionally a field), types the value with
+// no echo and the same store as `put` writes it; an existing value is replaced only when the person says y. No argument, no
+// task. The sheet closes when this ends, so the last line waits for Enter: a refusal or `stored x` would vanish unread.
+func (w *hsWorld) cmdSave(args []string) int {
+	if len(args) > 0 {
+		w.die(hsSaveUsage)
+	}
+	paused := true // a cancel (Esc, no item) leaves at once: the sheet's guard says «cancelled», there is nothing to read
+	defer func() {
+		if paused {
+			w.pause()
+		}
+	}()
+	bw := w.needBw()
+	if !w.sessionOrAuto(bw) {
+		w.die(w.stillLocked())
+	}
+	typed := func(prompt string, echo bool) string {
+		v, ok, esc := w.ask(prompt, false, echo)
+		if !ok {
+			w.die("no terminal: a value is typed by a person at a terminal, never piped")
+		}
+		if esc {
+			paused = false
+			panic(hsExit{w.cancelled()})
+		}
+		return v
+	}
+	spec := strings.TrimSpace(typed("Item name (shown): ", true))
+	if spec == "" {
+		paused = false
+		return w.cancelled()
+	}
+	if field := strings.TrimSpace(typed("Field of "+spec+" (shown; empty = its password): ", true)); field != "" {
+		spec += "." + field
+	}
+	if !hsValidSpec(spec) {
+		w.die("not an item name: " + spec)
+	}
+	value := typed("Value for "+spec+" (hidden), then Enter: ", false)
+	if value == "" {
+		w.die("empty value: nothing was stored")
+	}
+	return w.putValue(bw, spec, value, false, func() bool {
+		a := strings.ToLower(strings.TrimSpace(typed(spec+" already exists. Replace it? [y/N] ", true)))
+		return a == "y" || a == "yes"
+	})
+}
+
+// pause holds the sheet open until Enter (or Esc), where there is a terminal; elsewhere it does nothing.
+func (w *hsWorld) pause() { w.ask("Enter to close: ", false, true) }
+
+// createLaneFolder makes the folder `agents/<lane>` the caller found missing (`bw create folder`, the name base64-encoded on bw's
+// stdin) and returns its id. Only a lane name is ever made into a folder name; why finishes the refusal when bw will not.
+func (w *hsWorld) createLaneFolder(bw, lane, why string) string {
+	if !reWord.MatchString(lane) {
+		w.die("not a lane name: " + lane)
+	}
+	name := hsAgentsFolder + "/" + lane
+	js, _ := json.Marshal(map[string]any{"name": name})
+	if w.bwStdin(bw, base64.StdEncoding.EncodeToString(js), w.env, "create", "folder") != 0 {
+		w.die("bw could not create the Bitwarden folder " + name + ", " + why + " (is the vault still unlocked? hw secret status)")
+	}
+	out, _ := w.bw(bw, w.env, "list", "folders", "--search", name)
+	id := hsFirstID(out, name)
+	if id == "" {
+		w.die("the Bitwarden folder " + name + " is not there after bw created it, " + why)
+	}
+	return id
+}
+
+// hsSubfolders are the folders of the listing named `agents/<something>`.
+func hsSubfolders(out string) []hsFolder {
+	var l []struct{ ID, Name string }
+	json.Unmarshal([]byte(out), &l)
+	var fs []hsFolder
+	for _, f := range l {
+		if strings.HasPrefix(f.Name, hsAgentsFolder+"/") && f.ID != "" {
+			fs = append(fs, hsFolder{f.Name, f.ID})
+		}
+	}
+	return fs
+}
+
+// ── hw secret move <item> <lane> ────────────────────────────────────────────
+
+const hsMoveUsage = "usage: hw secret move <item> <lane>   (re-files an item of `agents` into `agents/<lane>`, the same item; the lane is one of projects.json)"
+
+// cmdMove re-files an item of `agents` into `agents/<lane>`: the same item (same id) with its folderId changed, which is how
+// Bitwarden moves an item. The item travels bw get → here → bw edit, in memory: its JSON is never printed or written to a file.
+// One line on stdout: moved, already there, absent or AMBIGUOUS.
+func (w *hsWorld) cmdMove(args []string) int {
+	if len(args) != 2 {
+		w.die(hsMoveUsage)
+	}
+	spec, lane := args[0], args[1]
+	if !hsValidSpec(spec) {
+		w.die("not an item name: " + spec)
+	}
+	t, errs := loadTable(brainRoot(w.getenv)+"/projects.json", w.getenv("HOME"))
+	if t == nil {
+		w.die("the lane table did not load, so no lane is known: " + strings.Join(errs, "; "))
+	}
+	if !t.known(lane) {
+		w.die(lane + " is not a lane in projects.json: nothing was moved")
+	}
+	bw := w.needBw()
+	if !w.sessionOrAuto(bw) {
+		w.die(w.stillLocked() + "; report this blocked")
+	}
+	listing, _ := w.bw(bw, w.env, "list", "folders", "--search", hsAgentsFolder)
+	fs := hsFoldersOf(listing, lane)
+	if len(fs) == 0 || fs[len(fs)-1].name != hsAgentsFolder {
+		w.die("there is no Bitwarden folder " + hsAgentsFolder + ": a person creates it once in the vault")
+	}
+	target := hsAgentsFolder + "/" + lane
+	id, rc, in, _ := w.itemIn(bw, spec, fs)
+	switch rc {
+	case 3:
+		fmt.Fprintf(w.out, "AMBIGUOUS: %s\n", hsAmbiguous(in, spec, false))
+		return 1
+	case 1:
+		for _, f := range hsSubfolders(listing) { // an item of another lane's folder is that lane's: never moved from here
+			if f.name == target {
+				continue
+			}
+			items, _ := w.bw(bw, w.env, "list", "items", "--folderid", f.id, "--search", spec)
+			if hsIDs(items, spec) != "" {
+				w.die(spec + " is in " + f.name + ", another lane's folder: move takes an item only out of " + hsAgentsFolder)
+			}
+		}
+		fmt.Fprintf(w.out, "absent: %s is not in the Bitwarden folder %s\n", spec, hsNames(fs))
+		return 1
+	}
+	if in[0] == target {
+		fmt.Fprintf(w.out, "already there: %s is in %s\n", spec, target)
+		return 0
+	}
+	folder := fs[0].id // `agents/<lane>` when it exists, else it is made now
+	if fs[0].name != target {
+		folder = w.createLaneFolder(bw, lane, "so nothing was moved")
+	}
+	var obj map[string]any
+	if out, c := w.bw(bw, w.env, "get", "item", id); c == 0 {
+		obj = hsItemJSON(out)
+	}
+	if obj == nil { // the edit sends the whole item back: without it, the move would wipe the rest
+		w.die("bw could not read " + spec + ", so nothing was moved (is the vault still unlocked? hw secret status)")
+	}
+	obj["folderId"] = folder
+	js, err := json.Marshal(obj)
+	if err != nil || w.bwStdin(bw, base64.StdEncoding.EncodeToString(js), w.env, "edit", "item", id) != 0 {
+		w.die("bw refused the write, so nothing was moved (is the vault still unlocked? hw secret status)")
+	}
+	fmt.Fprintf(w.out, "moved %s to %s\n", spec, target)
+	return 0
+}
+
 // ── the program ─────────────────────────────────────────────────────────────
 
 func runHwSecret(args []string, w *hsWorld) (rc int) {
@@ -1198,6 +1434,10 @@ func runHwSecret(args []string, w *hsWorld) (rc int) {
 	switch verb {
 	case "put":
 		return w.cmdPut(args)
+	case "move":
+		return w.cmdMove(args)
+	case "save":
+		return w.cmdSave(args)
 	case "run":
 		return w.cmdRun(args)
 	case "give":

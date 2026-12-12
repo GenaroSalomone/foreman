@@ -51,6 +51,46 @@ func (r *reapApplyRun) runReported(dir string) bool {
 	return true
 }
 
+// artifactFiles is what a task left under its artifact store (where it was TOLD to put it): the store, its files, how many, and fd's
+// exit status (an unreadable store is not an empty one). .hw is not an artifact, even when it sits inside the store.
+func (r *reapApplyRun) artifactFiles(proj, dir string) (string, string, int, int) {
+	adir := r.artifactsDirFor(proj, dir) // # MUTATION-ANCHOR: 865-G32
+	if !isDir(adir) {
+		return adir, "", 0, 0
+	}
+	files, rc := reapApplyFd("-H", "-t", "f", ".", adir)
+	if rc != 0 {
+		return adir, "", 0, rc
+	}
+	files = bashSub(files)
+	if adir == dir {
+		var keep []string
+		for _, l := range strings.Split(files, "\n") {
+			if !strings.HasPrefix(l, dir+"/.hw/") {
+				keep = append(keep, l)
+			}
+		}
+		files = strings.Join(keep, "\n")
+	}
+	n := 0
+	for _, l := range strings.Split(files, "\n") {
+		if strings.TrimSpace(l) != "" {
+			n++
+		}
+	}
+	return adir, files, n, 0
+}
+
+// reportedPastRetention: would reap retire this loose work dir by retention? It is workdirDisposition's RETENTION gate (reported AND
+// every artifact past its own window), so a status that skips the walk of such a dir skips exactly what reap retires.
+func (r *reapApplyRun) reportedPastRetention(proj, dir string) bool {
+	if !r.runReported(dir) { // a few stats: asked first so an unreported dir costs no walk
+		return false
+	}
+	_, files, n, rc := r.artifactFiles(proj, dir)
+	return rc == 0 && n != 0 && r.retentionExpired(files)
+}
+
 func reapApplyIsBackup(p string) bool { // _artifact_is_backup
 	b := strings.ToLower(reapApplyBasename(p))
 	return strings.HasSuffix(b, ".tgz") || strings.HasSuffix(b, ".tar.gz") || strings.HasSuffix(b, ".tar") || strings.Contains(b, "backup")
@@ -143,37 +183,18 @@ func (r *reapApplyRun) workdirDisposition(proj, dir string) {
 	}
 
 	// WHAT THE TASK PRODUCED, read from where the task was TOLD to put it
-	adir := r.artifactsDirFor(proj, dir) // # MUTATION-ANCHOR: 865-G32
-	if isDir(adir) {
-		files, frc := reapApplyFd("-H", "-t", "f", ".", adir)
-		if frc != 0 {
-			r.wdSet("undetermined", "could not read the artifact store "+adir+" — fd exited "+itoa(frc)+". An unreadable directory is not an empty one, and this is the gate that decides whether anything is being destroyed")
+	adir, files, n, frc := r.artifactFiles(proj, dir)
+	if frc != 0 {
+		r.wdSet("undetermined", "could not read the artifact store "+adir+" — fd exited "+itoa(frc)+". An unreadable directory is not an empty one, and this is the gate that decides whether anything is being destroyed")
+		return
+	}
+	if n != 0 {
+		// RETENTION: reported AND every artifact past its window; anything else is the old verdict
+		if r.runReported(dir) && r.retentionExpired(files) { // # MUTATION-ANCHOR: 865-G33
+			expired = true
+		} else {
+			r.wdSet("artifacts", itoa(n)+" file(s) under its artifact store "+adir+" — artifacts are the one thing a work dir exists to hold, and nothing here can rebuild them")
 			return
-		}
-		files = bashSub(files)
-		if adir == dir { // .hw is not an artifact, even when it sits inside the artifact store
-			var keep []string
-			for _, l := range strings.Split(files, "\n") {
-				if !strings.HasPrefix(l, dir+"/.hw/") {
-					keep = append(keep, l)
-				}
-			}
-			files = strings.Join(keep, "\n")
-		}
-		n := 0
-		for _, l := range strings.Split(files, "\n") {
-			if strings.TrimSpace(l) != "" {
-				n++
-			}
-		}
-		if n != 0 {
-			// RETENTION: reported AND every artifact past its window; anything else is the old verdict
-			if r.runReported(dir) && r.retentionExpired(files) { // # MUTATION-ANCHOR: 865-G33
-				expired = true
-			} else {
-				r.wdSet("artifacts", itoa(n)+" file(s) under its artifact store "+adir+" — artifacts are the one thing a work dir exists to hold, and nothing here can rebuild them")
-				return
-			}
 		}
 	}
 

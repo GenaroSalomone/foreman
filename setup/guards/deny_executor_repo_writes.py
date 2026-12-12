@@ -17,11 +17,16 @@ an executor of a product lane writes in its repo's worktree, a repo-less one in 
 executor may therefore also write its own repo's checkout root; that is the stated limit, not a goal. Without
 `HW_WORKDIR` nothing is left alone.
 
+ONE REMOTE DOOR, TOO: a lane named in guards.json `lane_remote_routes` (the fat-asistente lane's VPS) may reach its
+`hosts` only through its `route` tool. A Bash command that holds ssh/scp/rsync/sftp AND one of those hosts is
+denied, with the route's rewrite in the reason. Other lanes are not judged (`HW_PROJECT` picks the lane).
+
 FAILS CLOSED: an import failure, a crash while deciding and an unreadable payload all deny (the hook command also ends in
 `|| exit 2`).
 """
 import json
 import os
+import re
 import sys
 
 try:
@@ -67,6 +72,21 @@ def executor_config(workdir):
     return cfg
 
 
+REMOTE_TOOL = re.compile(r"(?<![\w.-])(?:ssh|scp|rsync|sftp)(?![\w-])")
+
+
+def remote_route_verdict(command):
+    """The deny reason when this lane's command reaches a routed host with a raw remote tool, else None."""
+    route = drw.REMOTE_ROUTES.get(os.environ.get("HW_PROJECT", ""))
+    if not route or not REMOTE_TOOL.search(command):  # MUTATION-ANCHOR: 1500-M03
+        return None
+    host = next((h for h in route["hosts"] if h in command), None)
+    if host is None:
+        return None
+    return ("Blocked: this lane reaches %s only through `%s`, not through a raw ssh/scp/rsync/sftp. %s"
+            % (host, route["route"], route["rewrite"]))
+
+
 def main(stream=None):
     try:
         payload = json.load(stream or sys.stdin)
@@ -92,9 +112,13 @@ def main(stream=None):
     try:
         cfg = executor_config(os.environ.get("HW_WORKDIR", ""))
         if tool == "Bash":
-            verdict = drw.decide(cfg, tool_input.get("command", "") or "", cwd)
+            command = tool_input.get("command", "") or ""
+            verdict = drw.decide(cfg, command, cwd)
             if verdict:
                 deny(verdict[1])
+            reason = remote_route_verdict(command)
+            if reason:
+                deny(reason)
         else:
             path = tool_input.get(WRITE_TOOLS[tool], "") or ""
             if path and not drw._is_abs(path):

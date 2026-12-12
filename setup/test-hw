@@ -18,6 +18,31 @@
 # could not tell you.
 set -euo pipefail
 
+# WHERE THIS RUN'S WAIT GOES (suite-wait-ledger): the clock starts before any queue, and `_waits_row` (the EXIT trap) leaves one line in waits.log, beside setup/heavy's.
+WAITS_NESTED="${TEST_HW_NESTED:-}"   # the runner exports TEST_HW_NESTED=1 to its own subjects further down: the exit trap must read what it was handed
+WAITS_QUEUED_ISO="$(date +%Y-%m-%dT%H:%M:%S)"; WAITS_TURN=0; WAITS_SLOT=0; WAITS_START=""; WAITS_DONE=""
+WB_TAG=""; WB_SINCE=0; WB_BEST_TAG="-"; WB_BEST_S=0   # who it sat behind longest in one unbroken stretch, and for how many seconds
+_wb_note() {  # <the holder now, '' for none> — a change of holder closes the open stretch
+  [ "$1" != "$WB_TAG" ] || return 0
+  _wb_bank; WB_TAG="$1"; WB_SINCE="$(date +%s)"
+}
+_wb_bank() { local n; n=$(( $(date +%s) - WB_SINCE )); [ -z "$WB_TAG" ] || [ "$n" -le "$WB_BEST_S" ] || { WB_BEST_TAG="$WB_TAG"; WB_BEST_S="$n"; }; }
+# ONE LINE PER GATE RUN IN waits.log (suite-wait-ledger), the file setup/heavy appends to: where a gate's minutes went, split into the full-suite turn (the queue above) and the
+# suite slot (bin/suite-gate), and whom it sat behind longest. `in=heavy` marks a run inside a heavy slot: its seconds are already in that job's `run=`, which is how
+# setup/evals/waits.sh avoids counting them twice. Defined up here because the first EXIT trap (before the run's own) calls it too. A nested runner and a run that never got past the queues leave none.
+_waits_row() { # <the run's exit status>
+  [ -z "$WAITS_NESTED" ] && [ -n "$WAITS_START" ] && [ -z "$WAITS_DONE" ] || return 0
+  WAITS_DONE=1   # once per run: the trap at the queues and the one for the run both call it
+  printf '%s queued=%s ended=%s load1=%s swap=%s holder=%s behind=%s turn=%s slot=%s run=%s gate=%s rc=%s in=%s lane=%s tag=%s\n' "$WAITS_START" "$WAITS_QUEUED_ISO" "$(date +%Y-%m-%dT%H:%M:%S)" \
+    "${WAITS_LOAD0:--}" "${WAITS_SWAP0:--}" "$WB_BEST_TAG" "$WB_BEST_S" "$WAITS_TURN" "$WAITS_SLOT" $(( $(date +%s) - WAITS_START_S )) "$HW_TEST_GATE" "$1" \
+    "$([ "${HW_HEAVY_RUNNING:-}" = 1 ] && printf heavy || printf -)" "${HW_PROJECT:--}" "${HW_TASK:--}" >> "${HW_HEAVY_DIR:-$HOME/.cache/hw}/waits.log" 2>/dev/null || true
+}
+_wb_name() {  # <owner dir> — the task that owns it, else its pid; one word
+  local t; t="$(cat "$1/owner.task" 2>/dev/null || true)"
+  case "$t" in ''|'<not an hw task>') t="pid$(cat "$1/owner.pid" 2>/dev/null || true)" ;; esac
+  printf '%s' "${t// /_}"
+}
+
 # STRIP GIT'S AMBIENT ENVIRONMENT BEFORE ANYTHING ELSE.
 #
 # This is not hygiene, it is damage control, and it is here because it already
@@ -1397,7 +1422,7 @@ _pool_release_all() {
 JOB_SLOT=(); JOB_SLOT_SEEN=()
 
 TALLY="$(mktemp "${TMPDIR:-/tmp}/hw-test-tally.XXXXXX")"
-trap 'rm -f "$TALLY" "$TALLY.subject"; _pool_release_all; _queue_release; _gate_release' EXIT
+trap '_waits_row "$?"; rm -f "$TALLY" "$TALLY.subject"; _pool_release_all; _queue_release; _gate_release' EXIT
 
 # ── SUITES TAKE TURNS: ONE MACHINE-WIDE SLOT PER RUN (2026-10-05) ───────────
 #
@@ -1497,9 +1522,11 @@ if [ "$HW_TEST_GATE" = full ] && [ "$POOL_ON" = 1 ] && [ -z "${TEST_HW_NESTED:-}
       QUEUE_RUNNING_MINE=1
       _q_waited=$(( $(date +%s) - _q_t0 ))
       [ "$_q_waited" -eq 0 ] || printf 'runner: the full-suite turn is ours after waiting %ss in the queue\n' "$_q_waited" >&2
+      WAITS_TURN="$_q_waited"; _wb_bank
       break
     fi
     _q_who="${_q_hold:-$_q_ahead}"
+    _wb_note "${_q_who:+$(_wb_name "$_q_who")}"
     if [ -n "$_q_who" ] && [ "$_q_said" != "$(cat "$_q_who/owner.pid" 2>/dev/null || true):$_q_pos" ]; then
       _q_said="$(cat "$_q_who/owner.pid" 2>/dev/null || true):$_q_pos"
       printf 'runner: WAITING for the machine'"'"'s full-suite turn (queued at %s, position %s): %s %s. Only one full suite runs per machine; this run starts when it is first. Nothing is being killed.\n' \
@@ -1522,9 +1549,15 @@ fi
 if [ "$SG_ON" = 1 ]; then
   _sg_wait_ms=""
   [ "$QUEUE_RUNNING_MINE" != 1 ] || _sg_wait_ms="${HW_SUITE_TURN_SLOT_WAIT_MS:-300000}"  # MUTATION-ANCHOR: 731-M02
+  _sg_t0="$(date +%s)"; SG_BEHIND=""
   HW_SUITE_GATE_WAIT_MS="${_sg_wait_ms:-${HW_SUITE_GATE_WAIT_MS:-7200000}}" \
     sg_take "setup/test-hw (${HW_TEST_GATE:-full})" || true  # MUTATION-ANCHOR: 730-M06 — 1 = ceiling passed (said), 2 = no gate (said): both run on
+  WAITS_SLOT=$(( $(date +%s) - _sg_t0 ))
+  [ "$WAITS_SLOT" -le "$WB_BEST_S" ] || { WB_BEST_TAG="${SG_BEHIND:--}"; WB_BEST_S="$WAITS_SLOT"; }
 fi
+WAITS_START="$(date +%Y-%m-%dT%H:%M:%S)"; WAITS_START_S="$(date +%s)"
+WAITS_LOAD0="$(LC_ALL=C uptime 2>/dev/null | sed -n 's/.*load averages*: *\([0-9][0-9.]*\).*/\1/p' || true)"
+WAITS_SWAP0="$(sysctl -n vm.swapusage 2>/dev/null | awk '{ for (i = 1; i < NF; i++) { x = $(i+2) + 0; if ($i == "total") t = x; if ($i == "used") u = x } if (t > 0) printf "%d", u*100/t }' || true)"
 
 # A MUTATION ARM NOBODY RUNS IS NOT COVERAGE, and this is where that is caught.
 #
@@ -2256,7 +2289,7 @@ _subject_deps_refresh() { # <the run's exit status>
     "$log" env SUBJECT_DEPS_VERIFIED="$verified" bash "$clone/setup/measure/subject-deps-refresh" "$clone" "$main" $stale || { rm -rf "$(dirname "$clone")"; return 0; }
   printf 'runner: %s stale subject-deps row(s) — re-measured on their own under setup/heavy, then committed on main; log %s\n' "$(printf '%s\n' "$stale" | grep -c .)" "$log" >&2
 }
-trap '_gate_rc=$?; _gate_runs_row "$_gate_rc"; _exec_verdict_stage "$_gate_rc"; _subject_deps_refresh "$_gate_rc"; _reap_job_groups; rm -f "$TALLY" "$TALLY.subject"; [ -z "$WITNESS_PID" ] || kill "$WITNESS_PID" 2>/dev/null || true; rm -rf "$JOBDIR"; [ -z "${LABEL_BASE:-}" ] || label_base_drop; _pool_release_all; _gocache_trim_at_exit; _queue_release; _gate_release' EXIT  # MUTATION-ANCHOR: 1004-M07
+trap '_gate_rc=$?; _gate_runs_row "$_gate_rc"; _waits_row "$_gate_rc"; _exec_verdict_stage "$_gate_rc"; _subject_deps_refresh "$_gate_rc"; _reap_job_groups; rm -f "$TALLY" "$TALLY.subject"; [ -z "$WITNESS_PID" ] || kill "$WITNESS_PID" 2>/dev/null || true; rm -rf "$JOBDIR"; [ -z "${LABEL_BASE:-}" ] || label_base_drop; _pool_release_all; _gocache_trim_at_exit; _queue_release; _gate_release' EXIT  # MUTATION-ANCHOR: 1004-M07
 
 # ── THE PANE A FULL RUN IS STARTED FROM IS A WITNESS, NOT A TARGET ──────────
 #

@@ -106,6 +106,14 @@ var outboxReadHook func(dir string)
 // the subdirectories of the first `par` levels read side by side: nothing is ordered by the walk (the caller sorts), so the answer is
 // the same set. Every task's directory and its `.hw` runs are read, and there are hundreds of them.
 func outboxScan(rootDepth int, dir string, par int) []string {
+	// A directory at the third level can lead to an outbox only through its `.hw`: nothing else below it is entered, so it is not read at all —
+	// one lstat of `.hw` instead of listing every top-level directory of every worktree (a repo's src/, docs/, … by the thousand).
+	if strings.Count(strings.TrimRight(dir, "/"), "/")-rootDepth == 2 && !strings.Contains(dir+"/", "/.hw/") {
+		if st, err := os.Lstat(dir + "/.hw"); err == nil && st.IsDir() {
+			return outboxScan(rootDepth, dir+"/.hw", par-1)
+		}
+		return nil
+	}
 	if outboxReadHook != nil {
 		outboxReadHook(dir)
 	}

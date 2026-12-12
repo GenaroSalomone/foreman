@@ -47,6 +47,12 @@ export const cut = (text, max) => {
   return t.length <= max ? t : `${t.slice(0, max - 1)}…`;
 };
 
+// The END of a long text (a refusal's deciding line is usually its last), scrubbed.
+export const lastOf = (text, max) => {
+  const t = scrub(text);
+  return t.length <= max ? t : `…${t.slice(-(max - 1))}`;
+};
+
 // The app's own terminal for an executor's pane id, or null. Executors live in the TUI
 // `herdr server` (ids like `w1:p11`) which the app cannot reach (docs/internal-limitations.md L29);
 // only an executor started in the app's core (`hc`, id = HC_TERMINAL_ID) matches.

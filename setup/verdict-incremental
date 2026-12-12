@@ -4,6 +4,7 @@
     verdict-incremental plan   <root> [--full] [--tree <t>] [--out <file>] [--platform linux [--base-tree <b>]]
     verdict-incremental record <root> --results <file> --rc <n> --elapsed <s> [--tree <t> --commit <c>] [--base-tree <b>] [--platform linux]
     verdict-incremental chain  <common-dir> <tree>
+    verdict-incremental reach  <root> --base-tree <b> --tree <t>
 
 WHY. The 0.3.7 train ran `setup/verify-for-push` six times in about five hours
 (measured 2026-10-07: 870-3879 s each). Every fix changes the tree, the verdict
@@ -640,7 +641,17 @@ def run_gate_select(root, paths, mode=None):
     return [l for l in r.stdout.split("\n") if l.strip()]
 
 
+_GATE_SELECT = {}
+
+
 def gate_select_module(root):
+    """setup/gate-select loaded as a module, once per root (is_guard_path asks it for every changed path)."""
+    if root not in _GATE_SELECT:
+        _GATE_SELECT[root] = _load_gate_select_module(root)
+    return _GATE_SELECT[root]
+
+
+def _load_gate_select_module(root):
     gs = load_gate_select(root)
     if gs is None:
         return None
@@ -721,7 +732,7 @@ def go_partitions(root, changed, rows):
     affected = set(a.stdout.split())
     sel = {}
     for n in names:
-        row = rows.get("go-test-core.sh:" + n)
+        row = rows.get("go-test-core.sh:" + n) if rows is not None else ("go-test", "ok")  # rows=None: the diff's reach alone
         if n in affected:
             sel[n] = "go-test-core.sh --affected <- the diff"
         elif row is None:
@@ -729,6 +740,100 @@ def go_partitions(root, changed, rows):
         elif row[1] == "red":
             sel[n] = "red in the recorded run"  # MUTATION-ANCHOR: 1090-M05
     return sel, names
+
+
+def subject_tests(root):
+    """The subject files of setup/tests the runner runs, sorted: the retired ones out (a name of one would be "a job the recorded
+    run never ran" forever)."""
+    d = os.path.join(root, "setup", "tests")
+    tests = sorted(x for x in os.listdir(d) if re.match(r"^[0-9]+-.*\.sh$", x)) if os.path.isdir(d) else []
+    retired = retired_subjects(root, tests)
+    return [x for x in tests if x not in retired]
+
+
+def select_jobs(root, base, tree, changed, tests, shared, rows):
+    """-> (run {job: why}, go_sel {partition: why} or None, every partition, "") — the jobs the diff base..tree can have moved,
+    plus, against a record's rows, the jobs red in it and the ones it never ran; or (None, None, [], why) when it cannot say
+    (a runner path, an unread data file, gate-select failing). rows=None asks for the reach of the diff alone (`reach`)."""
+    def cannot(why):
+        return None, None, [], why
+
+    marked = set()  # runner paths changed only by anchor markers: not code, so not a reason for a full run
+    mapped_paths = set()  # runner paths with a dependency proof (is_mapped): the subjects that read them run, nothing else
+    # fixtures/goldens added or deleted: the names of their directory moved, so the readers of any file there run
+    added_deleted = set(x for x in git(root, "diff", "--name-only", "--no-renames", "--diff-filter=AD", "-z", base, tree, check=False).stdout.split("\0") if x)
+    data_dirs = set()
+    run = {}  # name -> why
+    for p in changed:
+        if not is_runner_path(p, shared):
+            continue
+        if only_anchor_markers_changed(root, base, tree, p):
+            marked.add(p)
+            continue
+        if is_mapped(p, shared):
+            if p in added_deleted and is_data_path(p, shared):
+                data_dirs.add(os.path.dirname(p))
+            moved = budget_rows_moved(root, base, tree) if p == BUDGETS else set()
+            if moved is None:
+                return cannot("%s changed beyond its rows (a threshold): any subject can be re-classified" % p)
+            mapped_paths.add(p)
+            for n in moved:
+                run.setdefault(n, "its row of %s moved" % p)
+            continue
+        return cannot("%s is the runner or something it loads: any verdict can move" % p)  # MUTATION-ANCHOR: 820-M02
+
+    if mapped_paths:
+        found = subject_readers(root, mapped_paths, tests, data_dirs)
+        if found is None:
+            return cannot("%s changed and setup/suite-data/subject-deps.txt cannot say what reads it" % ", ".join(sorted(mapped_paths)))
+        readers, unread = found
+        if unread:
+            return cannot("%s: no subject (subject-deps.txt) and no Go partition (go-test-deps.txt) is recorded as reading it or its directory" % ", ".join(unread[:3]))
+        for n, why in readers.items():
+            run.setdefault(n, why)
+
+    def add(name, why):
+        run.setdefault(name, why)
+
+    if marked:
+        add(ANCHOR_JOB, "a runner file changed only by anchor markers (%s): 540 checks them" % ", ".join(sorted(marked)))  # MUTATION-ANCHOR: 820-M06
+
+    for name, (_k, st) in sorted((rows or {}).items()):  # rows=None: no record (reach), nothing red or never run in it
+        if st == "red":
+            add(name, "red in the recorded run %s" % base[:9])
+    try:
+        # gate-select reads a runner path as `all` (the whole fast gate): a marker-only one is no change to it.
+        code_changed = [p for p in changed if p not in marked and p not in mapped_paths]
+        sel = run_gate_select(root, code_changed) if code_changed else []
+        tch = run_gate_select(root, code_changed, "touched") if code_changed else []
+    except RuntimeError as e:
+        return cannot(str(e))
+    guards_changed = False
+    for line in sel:
+        f = line.split(None, 2)
+        if f[0] == "all":
+            for name in fast_subjects(root, tests):
+                add(name, "gate-select cannot map the diff (%s): the whole fast gate" % (f[1] if len(f) > 1 else ""))
+        elif f[0] in ("core", "subject", "reference", "deferred") and len(f) > 1:
+            add(f[1], "gate-select %s%s" % (f[0], " <- " + f[2] if len(f) > 2 else ""))
+        elif f[0] == "guards":
+            guards_changed = True
+    for line in tch:  # MUTATION-ANCHOR: 820-M01
+        f = line.split(None, 3)
+        if f[0] in ("touched", "touched-skipped") and len(f) > 1:
+            add(f[1], "gate-select touched <- %s" % f[-1])
+    for name, why in anchored_subjects(root, set(changed), tests).items():
+        add(name, why)
+    if guards_changed or any(is_guard_path(root, p) for p in changed):
+        for g in GUARD_JOBS:
+            add(g, "a guard changed")
+    for x in tests:
+        if rows is not None and x not in rows:
+            add(x, "a job the recorded run never ran")
+    present = set(tests) | set(GUARD_JOBS)
+    run = {k: v for k, v in run.items() if k in present}
+    go_sel, go_all = go_partitions(root, changed, rows)  # MUTATION-ANCHOR: 1090-M03
+    return run, go_sel, go_all, ""
 
 
 def cmd_plan(root, full, out, expect_tree=None, platform="", only_base=None):
@@ -745,12 +850,9 @@ def cmd_plan(root, full, out, expect_tree=None, platform="", only_base=None):
         return fallback("could not read the repository (%s)" % e)
     if expect_tree and expect_tree != tree:
         return fallback("HEAD's tree is %s, not the %s the caller captured: the checkout moved" % (tree[:9], expect_tree[:9]))
-    tests_dir = os.path.join(root, "setup", "tests")
-    tests = sorted(x for x in os.listdir(tests_dir) if re.match(r"^[0-9]+-.*\.sh$", x)) if os.path.isdir(tests_dir) else []
+    tests = subject_tests(root)
     if not tests:
         return fallback("no subject files found")
-    retired = retired_subjects(root, tests)
-    tests = [x for x in tests if x not in retired]  # the runner skips them: a name of one is "a job the recorded run never ran" forever
     shared = set(EXTRA_SHARED) | runner_files(root)
 
     best = None
@@ -793,83 +895,10 @@ def cmd_plan(root, full, out, expect_tree=None, platform="", only_base=None):
     _, base, rec, changed, dist = best  # MUTATION-ANCHOR: 820-M11
     if dist is None:
         return fallback("the recorded run %s names a commit this repository does not have, so its distance is unknown" % base[:9])
-    marked = set()  # runner paths changed only by anchor markers: not code, so not a reason for a full run
-    mapped_paths = set()  # runner paths with a dependency proof (is_mapped): the subjects that read them run, nothing else
-    # fixtures/goldens added or deleted: the names of their directory moved, so the readers of any file there run
-    added_deleted = set(x for x in git(root, "diff", "--name-only", "--no-renames", "--diff-filter=AD", "-z", base, tree, check=False).stdout.split("\0") if x)
-    data_dirs = set()
-    run = {}  # name -> why
-    for p in changed:
-        if not is_runner_path(p, shared):
-            continue
-        if only_anchor_markers_changed(root, base, tree, p):
-            marked.add(p)
-            continue
-        if is_mapped(p, shared):
-            if p in added_deleted and is_data_path(p, shared):
-                data_dirs.add(os.path.dirname(p))
-            moved = budget_rows_moved(root, base, tree) if p == BUDGETS else set()
-            if moved is None:
-                return fallback("%s changed beyond its rows (a threshold): any subject can be re-classified" % p)
-            mapped_paths.add(p)
-            for n in moved:
-                run.setdefault(n, "its row of %s moved" % p)
-            continue
-        return fallback("%s is the runner or something it loads: any verdict can move" % p)  # MUTATION-ANCHOR: 820-M02
-
-    if mapped_paths:
-        found = subject_readers(root, mapped_paths, tests, data_dirs)
-        if found is None:
-            return fallback("%s changed and setup/suite-data/subject-deps.txt cannot say what reads it" % ", ".join(sorted(mapped_paths)))
-        readers, unread = found
-        if unread:
-            return fallback("%s: no subject (subject-deps.txt) and no Go partition (go-test-deps.txt) is recorded as reading it or its directory" % ", ".join(unread[:3]))
-        for n, why in readers.items():
-            run.setdefault(n, why)
-
-    def add(name, why):
-        run.setdefault(name, why)
-
-    if marked:
-        add(ANCHOR_JOB, "a runner file changed only by anchor markers (%s): 540 checks them" % ", ".join(sorted(marked)))  # MUTATION-ANCHOR: 820-M06
-
-    rows = rec["rows"]
-    for name, (_k, st) in sorted(rows.items()):
-        if st == "red":
-            add(name, "red in the recorded run %s" % base[:9])
-    try:
-        # gate-select reads a runner path as `all` (the whole fast gate): a marker-only one is no change to it.
-        code_changed = [p for p in changed if p not in marked and p not in mapped_paths]
-        sel = run_gate_select(root, code_changed) if code_changed else []
-        tch = run_gate_select(root, code_changed, "touched") if code_changed else []
-    except RuntimeError as e:
-        return fallback(str(e))
-    guards_changed = False
-    for line in sel:
-        f = line.split(None, 2)
-        if f[0] == "all":
-            for name in fast_subjects(root, tests):
-                add(name, "gate-select cannot map the diff (%s): the whole fast gate" % (f[1] if len(f) > 1 else ""))
-        elif f[0] in ("core", "subject", "reference", "deferred") and len(f) > 1:
-            add(f[1], "gate-select %s%s" % (f[0], " <- " + f[2] if len(f) > 2 else ""))
-        elif f[0] == "guards":
-            guards_changed = True
-    for line in tch:  # MUTATION-ANCHOR: 820-M01
-        f = line.split(None, 3)
-        if f[0] in ("touched", "touched-skipped") and len(f) > 1:
-            add(f[1], "gate-select touched <- %s" % f[-1])
-    for name, why in anchored_subjects(root, set(changed), tests).items():
-        add(name, why)
-    if guards_changed or any(is_guard_path(root, p) for p in changed):
-        for g in GUARD_JOBS:
-            add(g, "a guard changed")
-    for x in tests:
-        if x not in rows:
-            add(x, "a job the recorded run never ran")
-    present = set(tests) | set(GUARD_JOBS)
-    run = {k: v for k, v in run.items() if k in present}
-    total = len(present)
-    go_sel, go_all = go_partitions(root, changed, rows)  # MUTATION-ANCHOR: 1090-M03
+    run, go_sel, go_all, why = select_jobs(root, base, tree, changed, tests, shared, rec["rows"])
+    if why:
+        return fallback(why)
+    total = len(set(tests) | set(GUARD_JOBS))
     if not run and not go_sel:
         return fallback("nothing selected — refusing an empty run")
 
@@ -928,6 +957,29 @@ def parse_kv(path):
     return out
 
 
+def cmd_reach(root, base, tree):
+    """The jobs the diff base..tree reaches, one per line (`go-test-core.sh:<partition>` for the in-process suite), by the plan's own
+    rule (select_jobs with no record): `hw train push` asks it per task when a push is red, to take off the train only the tasks
+    whose diff reaches a red job. `all <why>` when the rule cannot say (a runner path, ...): that diff can have moved any job."""
+    if not base or not tree:
+        print("verdict-incremental: reach wants --base-tree <b> --tree <t>", file=sys.stderr)
+        return 2
+    r = git(root, "diff", "--name-only", "--no-renames", "-z", base, tree, check=False)
+    if r.returncode != 0:
+        print("verdict-incremental: cannot diff %s %s" % (base, tree), file=sys.stderr)
+        return 1
+    changed = [x for x in r.stdout.split("\0") if x]
+    run, go_sel, _, why = select_jobs(root, base, tree, changed, subject_tests(root), set(EXTRA_SHARED) | runner_files(root), None)
+    if why:
+        print("all %s" % why)
+        return 0
+    for name in sorted(run):
+        print(name)
+    for n in sorted(go_sel or {}):
+        print("go-test-core.sh:" + n)
+    return 0
+
+
 def main(argv):
     if len(argv) < 3:
         print(__doc__.split("WHY.")[0].strip(), file=sys.stderr)
@@ -949,6 +1001,8 @@ def main(argv):
     if cmd == "record":
         return cmd_record(root, opt.get("--results", ""), opt.get("--rc", "1"), opt.get("--elapsed", "0"),
                           opt.get("--tree"), opt.get("--commit"), opt.get("--base-tree"), opt.get("--platform", ""))
+    if cmd == "reach":
+        return cmd_reach(root, opt.get("--base-tree", ""), opt.get("--tree", ""))
     if cmd == "chain":
         return cmd_chain(argv[2], rest[0] if rest else "")
     print("verdict-incremental: unknown command %s" % cmd, file=sys.stderr)

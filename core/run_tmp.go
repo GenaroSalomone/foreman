@@ -1,33 +1,40 @@
 package main
 
-// The executor's per-run TMPDIR lives OUTSIDE every git repo: <cache root>/hw-run-tmp/<run> (inside the worktree, a "plain"
-// directory made under $TMPDIR was in a repo — rest-limpio-070). hw creates it at dispatch (exportHwEnv). Every step that removes a
-// work dir (hw done, hw reap --apply, loose dirs) removes the runs' TMPDIRs too, via removeWithRunTmps; a kept work dir keeps its
-// scratch. The path removed is the one the run RECORDED in <dir>/.hw/<run>/env, else the one derived from the closer's environment.
+// The executor's per-run TMPDIR lives OUTSIDE every git repo: <root>/<run> (inside the worktree, a "plain" directory made under $TMPDIR
+// was in a repo — rest-limpio-070). hw creates it at dispatch (exportHwEnv). Every step that removes a work dir (hw done, hw reap --apply,
+// loose dirs) removes the runs' TMPDIRs too, via removeWithRunTmps; a kept work dir keeps its scratch. The path removed is the one the
+// run RECORDED in <dir>/.hw/<run>/env, else the one derived from the closer's environment.
+//
+// THE ROOT IS SHORT: a unix socket path holds 103 characters and the sockets of tests 1442, 1461, 176 and 360 did not fit under
+// ~/.cache/hw-run-tmp/<run> (54). The default root is /private/tmp/hw-run-tmp (45): a REAL path, not the /tmp symlink the core may not bind.
 
 import (
 	"os"
 	"path/filepath"
 )
 
-// runTmpFallbackRoot is the root when neither cache variable is usable; it sits in shared space, so it is made 0700.
-const runTmpFallbackRoot = "/tmp/hw-run-tmp"
+// runTmpShortRoot is the root unless the caller names a cache of its own (XDG_CACHE_HOME). It sits in shared space, so it is made 0700.
+// macOS' /tmp is a symlink to /private/tmp: the real one is named, or a socket under it would bind a path 8 characters longer.
+func runTmpShortRoot() string {
+	if isDir("/private/tmp") {
+		return "/private/tmp/hw-run-tmp"
+	}
+	return "/tmp/hw-run-tmp"
+}
 
-// runTmpRoot is the parent of every per-run TMPDIR: $XDG_CACHE_HOME (else $HOME/.cache) + /hw-run-tmp; /tmp when neither is set.
+// runTmpRoot is the parent of every per-run TMPDIR: $XDG_CACHE_HOME/hw-run-tmp when that is set (a sandbox keeps its scratch inside
+// itself), else the short root. $HOME/.cache is no longer the default: it made the per-run TMPDIR 54 characters long.
 func runTmpRoot(getenv func(string) string) string {
 	// ABSOLUTE only: a relative root would land back inside the worktree (and RemoveAll would resolve it against hw done's cwd)
 	if x := getenv("XDG_CACHE_HOME"); filepath.IsAbs(x) {
 		return x + "/hw-run-tmp"
 	}
-	if h := getenv("HOME"); filepath.IsAbs(h) {
-		return h + "/.cache/hw-run-tmp"
-	}
-	return runTmpFallbackRoot
+	return runTmpShortRoot()
 }
 
-// secureRunTmpRoot makes the /tmp fallback root 0700 (a cache root is already private). Call after the run's dir exists.
+// secureRunTmpRoot makes the short root 0700 (a cache root is already private). Call after the run's dir exists.
 func secureRunTmpRoot(runTmp string, warn func(string)) {
-	if root := filepath.Dir(runTmp); root == runTmpFallbackRoot {
+	if root := filepath.Dir(runTmp); root == runTmpShortRoot() {
 		if err := os.Chmod(root, 0o700); err != nil {
 			warn("could not make " + root + " private (0700): " + err.Error())
 		}

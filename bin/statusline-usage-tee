@@ -65,6 +65,8 @@ if [ "$tail_mb" -gt 0 ] && [ -n "$tp" ] && [ -f "$tp" ]; then
        && tail -c "$((tail_mb * 1048576))" "$tp" | tail -n +2 > "$tmp" \
        && mv -f "$tmp" "$tail_f"; then
       printf '%s' "$size" > "$tdir/$key.size" 2>/dev/null
+      # a tail nobody refreshed for 2 days belongs to a session that ended (MEASURED 2026-12-09: 181 files, 741 MB, no rotation)
+      find "$tdir" -maxdepth 1 -type f -mtime +2 -delete 2>/dev/null
       cut_ok=1
     else
       cut_ok=0

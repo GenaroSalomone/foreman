@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -16,15 +17,20 @@ import (
 //     the command for the brainer and sends it to the brainer, or owes it in the lane ledger (review_owed=1 stands in the receipt, so
 //     nothing reads the failure as «nothing owed»).
 
-// productLane is the lane's `product_repo` in the lane table.
-func (c *Ctx) productLane(project string) bool {
+// laneEntry is the lane's row in the lane table, nil when the table or the lane is missing.
+func (c *Ctx) laneEntry(lane string) map[string]any {
 	doc := c.laneTableDoc()
 	if doc == nil {
-		return false
+		return nil
 	}
 	lanes, _ := doc["lanes"].(map[string]any)
-	v, _ := lanes[project].(map[string]any)
-	b, _ := v["product_repo"].(bool)
+	v, _ := lanes[lane].(map[string]any)
+	return v
+}
+
+// productLane is the lane's `product_repo` in the lane table.
+func (c *Ctx) productLane(project string) bool {
+	b, _ := c.laneEntry(project)["product_repo"].(bool)
 	return b
 }
 
@@ -97,6 +103,31 @@ func ReviewTaskName(task, short string) string {
 	return task + suffix
 }
 
+// ReviewAutoMarker prefixes the line `hw review --auto` prints for done-invoker: `skip <note>` (no review is dispatched, and no suite
+// runs for it) or `dispatch` (a reviewer is owed). core's `hw review` prints it with this constant.
+const ReviewAutoMarker = "review-auto: "
+
+// reviewAutoProbe asks `hw review <lane> <task> --auto --dry-run` whether a reviewer is owed again: a diff with no code, an approval that
+// carries, and a fix round after an approve owe none (review-agility; the table is core/t6_review_auto.go's). It runs before the report is
+// composed, so the report says what will happen, and before the review and the speculative suite are started. Any failure leaves the
+// answer empty, which is today's behaviour: the review is dispatched.
+func (c *Ctx) reviewAutoProbe(hwBin, receipt, status, project, task string) {
+	if !c.reviewDispatchedHere(receipt, status) {
+		return
+	}
+	var b bytes.Buffer
+	if c.run(runOpts{stdout: &b, stderr: &b, env: c.environWithout("HW_TASK=", "HW_RUN=")}, hwBin, "review", project, task, "--auto", "--dry-run") != 0 {
+		return
+	}
+	for _, l := range strings.Split(b.String(), "\n") {
+		if rest, ok := strings.CutPrefix(l, ReviewAutoMarker); ok {
+			if kind, note, _ := strings.Cut(rest, " "); kind == "skip" {
+				c.autoSkip = note
+			}
+		}
+	}
+}
+
 // reviewOwedNote is the last line of the report a brainer reads when done-invoker is about to dispatch the review: the report goes
 // out before the dispatch, so it says what will happen, not that it happened, and a brainer that runs `hw review` by hand anyway
 // meets the per-task dispatch lock. The reviewer's name is the one `hw review` will give it for the build's head; without a head
@@ -104,6 +135,9 @@ func ReviewTaskName(task, short string) string {
 func (c *Ctx) reviewOwedNote(receipt, status, workdir, task string) string {
 	if !c.reviewDispatchedHere(receipt, status) {
 		return ""
+	}
+	if c.autoSkip != "" {
+		return "review: " + c.autoSkip
 	}
 	who := ""
 	var b bytes.Buffer
@@ -121,14 +155,13 @@ func (c *Ctx) reviewAfterDelivery(hwBin, receipt, status, project, task string) 
 	if !c.reviewDispatchedHere(receipt, status) {
 		return
 	}
+	if c.autoSkip != "" { // the report said why
+		c.printf(c.Stdout, "independent review: %s\n", c.autoSkip)
+		return
+	}
 	// `review` is a brainer verb: bin/hw refuses it for an executor (HW_TASK/HW_RUN set), so the invoker, which is hw's own, runs it
 	// without them, as qaLedgerRow does for `ledger` (setup/tests/1338).
-	var env []string
-	for _, kv := range c.environ() {
-		if !strings.HasPrefix(kv, "HW_TASK=") && !strings.HasPrefix(kv, "HW_RUN=") {
-			env = append(env, kv)
-		}
-	}
+	env := c.environWithout("HW_TASK=", "HW_RUN=")
 	// the review runs on the account the build ran on (the dispatch's `account` receipt): `hw review`'s own default is the lane's
 	args := []string{"review", project, task}
 	if account := receiptValue(receipt, "account"); KnownAccount(account) {
@@ -140,8 +173,9 @@ func (c *Ctx) reviewAfterDelivery(hwBin, receipt, status, project, task string) 
 	// for a brainer to re-run by hand. A wait is minutes, longer than this command may live (its Bash call is cut): a detached copy
 	// carries it, and tells the brainer or the ledger when it still fails. Without a detached copy the wait runs here.
 	args = append(args, "--wait")
-	review := "hw " + strings.Join(args, " ")
-	if c.reviewDetached(hwBin, env, project, args) {
+	review := "hw " + strings.Join(args, " ") // what a brainer re-runs: a bare `hw review` always dispatches
+	args = slices.Insert(args, 3, "--auto")   // what runs: a delivered build that touches a sensitive zone is dispatched as a full review (core/t6_review_auto.go)
+	if c.reviewDetached(hwBin, env, project, review, args) {
 		c.printf(c.Stdout, "independent review handed to a detached `%s`: it waits for the load cap if the machine is over it (hw status lists it as waiting) and dispatches when it clears.\n", review)
 		return
 	}
@@ -164,12 +198,12 @@ rc=0; bt=$(printf '\140')
 `
 
 // reviewDetached starts `hw review --wait` in a process of its own that outlives this one; false when it could not be started.
-func (c *Ctx) reviewDetached(hwBin string, env []string, lane string, args []string) bool {
+func (c *Ctx) reviewDetached(hwBin string, env []string, lane, review string, args []string) bool {
 	bash, ok := c.lookPath("bash")
 	if !ok {
 		return false
 	}
-	argv := append([]string{"-c", reviewScript, "_", hwBin, c.channelSend(), c.BinDir + "/ledger", lane, "hw " + strings.Join(args, " "), c.route(), c.get("HW_INVOKER_PANE")}, args...)
+	argv := append([]string{"-c", reviewScript, "_", hwBin, c.channelSend(), c.BinDir + "/ledger", lane, review, c.route(), c.get("HW_INVOKER_PANE")}, args...)
 	cmd := exec.Command(bash, argv...)
 	cmd.Dir = c.Cwd
 	cmd.Env = append(env, "HW_BRAIN_ROOT="+filepath.Dir(filepath.Clean(c.BinDir)))
@@ -193,10 +227,21 @@ func (c *Ctx) tellReviewNotDispatched(lane, review string, rc int) {
 	if c.deliver(sprintf("%s: the independent review was NOT dispatched (hw review exit %d): run `%s`", lane, rc, review), "") == 0 {
 		return
 	}
-	cmd := exec.Command(c.BinDir+"/ledger", "--lane", lane, "add", "owed", sprintf("run %s (exit %d)", review, rc))
+	c.oweInLedger(lane, sprintf("run %s (exit %d)", review, rc))
+}
+
+// owe tells the brainer one line and, whether or not it heard, owes the same in the lane ledger: a closed brainer reads it at its start.
+func (c *Ctx) owe(lane, line, row string) {
+	c.deliver(line, "")
+	c.oweInLedger(lane, row)
+}
+
+// oweInLedger is the lane ledger's owed row; the warning names it when even the ledger could not be marked.
+func (c *Ctx) oweInLedger(lane, row string) {
+	cmd := exec.Command(c.BinDir+"/ledger", "--lane", lane, "add", "owed", row)
 	cmd.Env = append(os.Environ(), "HW_BRAIN_ROOT="+filepath.Dir(filepath.Clean(c.BinDir)))
 	if out, err := cmd.CombinedOutput(); err != nil {
-		c.errf("done-invoker: warning: the brainer could not be told, and the %s ledger could not be marked (%s): run `%s`\n", lane, strings.TrimSpace(string(out)), review)
+		c.errf("done-invoker: warning: the %s ledger could not be marked (%s): %s\n", lane, strings.TrimSpace(string(out)), row)
 	}
 }
 

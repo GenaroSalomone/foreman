@@ -284,7 +284,7 @@ func nextReviewMode(brief string) string {
 }
 
 // nextJudgmentDayRequired is the launch's `reviewDeclared() && reviewMode() == "judgment-day"` for a re-task: a
-// brief that DECLARES judgment-day or a list naming it is held to the REQUIRED close, never the optional one.
+// brief that DECLARES judgment-day or a list naming it is held to the required close, never the optional one.
 func nextJudgmentDayRequired(brief string) bool {
 	return nextFmValue("review", brief) != "" && nextReviewMode(brief) == "judgment-day"
 }

@@ -178,7 +178,7 @@ The command runs behind the lane's suite lock, one at a time. A second caller is
 
 A task needs a credential, and it must never see the value.
 
-1. Store it once in a Bitwarden vault folder named `agents` ([Bitwarden setup](INSTALL.md#bitwarden)). `<cmd> | hw secret put <item>[.<field>] [--replace]` stores what a pipe carries, never printed and never in `argv`.
+1. Store it once in a Bitwarden vault folder named `agents`, or in its subfolder `agents/<lane>` for one lane only ([Bitwarden setup](INSTALL.md#bitwarden)). `<cmd> | hw secret put <item>[.<field>] [--replace]` stores what a pipe carries, never printed and never in `argv`.
 2. Name the item in the brief: `secrets: [github-token, stripe-key.password]`.
 3. Dispatch. Before anything is built, `hw` checks that the vault is unlocked and each item exists. A locked vault gets one `secret-unlock --auto` try (macOS, with the master password kept in the login Keychain). A missing item refuses the dispatch by name.
 
@@ -210,9 +210,10 @@ Flags of `hw review`:
 - `--at <sha>` reviews a past head. The build's receipt is not touched, so it never satisfies `hw done`'s merge gate.
 - `--model <m>`, `--effort <e>` and `--account <name>` override the reviewer's defaults.
 - `--here` and `--no-report` place and route it as they do for a dispatch.
-- A build gets at most three reviews. The fourth dispatch is refused unless you pass `--lift-cap "<why>"`.
+- A build gets at most three reviews: the first and two fix rounds. A third `changes-needed` dispatches no fix: `hw status` lists it as ESCALATED with its open blockers until you rule: land as is with follow-ups (`hw done --accept-review`), or a fix that names one cause, whose review takes `--lift-cap "<the cause>"`.
+- On a train lane the suite runs on the build's head while it is reviewed, so an approve whose tree it verified lands with no second suite.
 
-`hw done` offers the merge only for an approved review at the branch head, an opt-out, or `--accept-review "<why>"`, which only a brainer may pass.
+`hw done` offers the merge only for an approved review at the branch head, an opt-out, or `--accept-review "<why>"`, which only a brainer may pass. Code already read is not sent again: see the [decision table](CONCEPTS.md#review-tier).
 
 ## Close a task
 
@@ -240,7 +241,7 @@ hw train status myapp
 hw train push myapp
 ```
 
-`add` merges a reported task's branch into `train-myapp`. Only a `setup/suite-data/test-budgets.json` conflict is resolved; any other is named with the task that should resolve it. `push` runs the full suite on the [train](CONCEPTS.md#train) once, then moves the base to it, keeping uncommitted edits in your checkout. It pushes nothing to a remote.
+`add` merges a reported task's branch into `train-myapp`. Only a `setup/suite-data/test-budgets.json` conflict is resolved; any other is named with the task that should resolve it. `push` runs the full suite on the [train](CONCEPTS.md#train) once, then moves the base to it, keeping uncommitted edits in your checkout. It pushes nothing to a remote. If the suite is red, `push` takes off the train only the tasks whose diff reaches a red job and lands the rest; `hw train status myapp` lists the ejected ones until `hw train add` puts one back ([REFERENCE](REFERENCE.md)).
 
 ## Clean up after merging (`hw reap`)
 

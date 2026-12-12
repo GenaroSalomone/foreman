@@ -219,7 +219,7 @@ func (l *lch) hwEnvArgs(cwd string) []string {
 		p(" --env HW_PORT_API=%s", v)
 	}
 	if v := l.env("AGENT_BROWSER_NAMESPACE"); v != "" {
-		p(" --env AGENT_BROWSER_NAMESPACE=%s --env HW_BROWSER_PROFILE=%s", v, l.env("HW_BROWSER_PROFILE"))
+		p(" --env AGENT_BROWSER_NAMESPACE=%s --env HW_BROWSER_PROFILE=%s --env AGENT_BROWSER_PROFILE=%s", v, l.env("HW_BROWSER_PROFILE"), l.env("AGENT_BROWSER_PROFILE"))
 	}
 	if v := l.env("HW_REVIEW_BASE_REF"); v != "" {
 		p(" --env HW_REVIEW_BASE_REF=%s --env HW_REVIEW_BASE_BRANCH=%s", v, l.env("HW_REVIEW_BASE_BRANCH"))
@@ -303,9 +303,12 @@ func (l *lch) exportHwEnv(cwd string) {
 	l.setEnv("HW_CHAINING_LEASE_SECONDS", l.keepPaneSeconds)
 	l.setEnv("HW_CHAINING_LEASE_REASON", l.keepPaneWhy)
 	l.setEnv("HW_CHAINING_LEASE_HOLDER", l.invokerPane())
-	// BROWSER ISOLATION per run: a task can only see its own sessions. The profile is a PATH, offered not applied.
+	// BROWSER ISOLATION per run: a task can only see its own sessions. The profile is ONE path under two names: HW_BROWSER_PROFILE is
+	// what hw and browser-close name, AGENT_BROWSER_PROFILE is what agent-browser and a lane's QA preflight read. Set apart they
+	// split: a lane's preflight logged in one profile while its harness opened the other.
 	l.setEnv("AGENT_BROWSER_NAMESPACE", "hw-"+orDefaultStr(l.hwRun, "norun"))
 	l.setEnv("HW_BROWSER_PROFILE", l.env("HW_ARTIFACTS")+"/browser-profile")
+	l.setEnv("AGENT_BROWSER_PROFILE", l.env("HW_BROWSER_PROFILE"))
 }
 
 // ── _artifacts_dir_for, _ensure_artifacts_dir ────────────────────────────────
@@ -630,6 +633,7 @@ func (l *lch) writeRunEnv(workdir, invoker string) {
 		"HW_PORT_API":                     env("HW_PORT_API"),
 		"AGENT_BROWSER_NAMESPACE":         env("AGENT_BROWSER_NAMESPACE"),
 		"HW_BROWSER_PROFILE":              env("HW_BROWSER_PROFILE"),
+		"AGENT_BROWSER_PROFILE":           env("AGENT_BROWSER_PROFILE"),
 		"HW_REVIEW_BASE_REF":              env("HW_REVIEW_BASE_REF"),
 		"HW_REVIEW_BASE_BRANCH":           env("HW_REVIEW_BASE_BRANCH"),
 		"CLAUDE_CONFIG_DIR":               env("CLAUDE_CONFIG_DIR"),

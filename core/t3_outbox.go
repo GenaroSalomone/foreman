@@ -154,101 +154,117 @@ func (t *t3) outboxFlush() int {
 	fails := 0
 	closeBy := time.Now().Add(time.Duration(t3AtoiOr(t.getenv("HW_FLUSH_CLOSE_WAIT_MS"), 5000)) * time.Millisecond)
 	for _, m := range t.mkOutboxMetas(proj) {
-		key := strings.TrimSuffix(m, ".meta")
-		if !isFile(key + ".msg") {
-			continue
-		}
-		st, p, task := t3OutboxField(m, "state"), t3OutboxField(m, "project"), t3OutboxField(m, "task")
-		status, envelope := t3OutboxField(m, "status"), t3OutboxField(m, "envelope")
-		if why := t.outboxForeign(m, proj); why != "" { // another lane's, another run's or another core's report is not this brainer's to be told
-			t.printf("  %s:%s  skipped — %s; left where it is\n", p, task, why)
-			continue
-		}
-		vendor := "herdr"
-		if mux.IsHCAddress(t.getenv, to) {
-			vendor = "hc"
-		}
-		landed := false
-		if st == "uncertain" { // # MUTATION-ANCHOR: 841-O01
-			// channel-send could not say (exit 5): the receiver's own transcript can. Found: it landed. Not found, its turn over: send it once.
-			verdict, why := t.outboxResolve(m, vendor, to)
-			if verdict == "held" {
-				t.printf("  %s:%s  %s  delivery unconfirmed — NOT redelivered: %s\n", p, task, status, why)
-				continue
-			}
-			landed = verdict == "landed"
-		}
-		if pid := t3OutboxField(m, "pid"); pid != "" {
-			if n, err := strconv.Atoi(pid); err == nil && n > 0 && (t3PidAlive(n)) { // # MUTATION-ANCHOR: 841-O02
-				t.printf("  %s:%s  still being sent by done-invoker (pid %s) — left alone\n", p, task, pid)
-				continue
-			}
-		}
-		msg := "[redelivered from the outbox: the pane this report was first sent to was gone or unreachable]\n" + mkReadSub(key+".msg")
-		rc, delivered, uncertain := 0, landed, false
-		if !landed {
-			cmd := exec.Command(t.binDir()+"/channel-send", "--report", vendor, to, "-", msg)
-			rc = exitStatus(cmd.Run())
-			delivered, uncertain = mux.DeliveredRC(vendor, rc)
-		}
-		switch {
-		case delivered:
-			t.fs.remove(key + ".msg") // # MUTATION-ANCHOR: 841-O05
-			t.fs.remove(m)            // # MUTATION-ANCHOR: 841-O06
-			// THE REPORT REACHED THE BRAINER: say so where `hw done` and a re-run of done-invoker look.
-			state := filepath.Dir(filepath.Dir(key))
-			t.fs.write(state+"/done", nil, 0o666) // # MUTATION-ANCHOR: 841-O03
-			// a blocked report that landed leaves the marker done-invoker writes for it: `hw ruling` resumes only from it
-			if status == "blocked" {
-				lines := []string{"since=" + strconv.FormatInt(time.Now().Unix(), 10), "project=" + p, "task=" + task, "envelope=" + envelope}
-				if q, err := os.ReadFile(state + "/queued"); err == nil { // the report turn was already told apart: keep it so
-					for _, l := range strings.Split(string(q), "\n") {
-						if strings.HasPrefix(l, "report_turn_ended=") {
-							lines = append(lines, l)
-						}
-					}
-				}
-				t.fs.write(state+"/blocked-waiting", t3Lines(lines...), 0o666)
-			}
-			t.fs.remove(state + "/reopened") // # MUTATION-ANCHOR: 841-O07
-			t.fs.remove(state + "/delivery-uncertain")
-			t.fs.remove(state + "/queued")
-			t.transcriptAppend(state, "REPORT", envelope, msg) // done-invoker's own line: the transcript says the report landed
-			if vendor == "hc" {
-				t.hcMarkDelivered(p, task, to)
-			}
-			if landed {
-				t.printf("  %s:%s  delivery confirmed: the envelope is in %s's own transcript — settled, nothing redelivered\n", p, task, to)
-			} else {
-				t.printf("  redelivered %s:%s to %s\n", p, task, to)
-			}
-			t.outboxClose(state, status, p, task, closeBy)
-		case uncertain:
-			redelivered := t3OutboxField(m, "redelivered")
-			if redelivered == "" {
-				redelivered = t3IsoNow()
-			}
-			t.fs.writeAtomic(m, t3Lines(
-				"envelope="+t3OutboxField(m, "envelope"), // # MUTATION-ANCHOR: 841-O10
-				"project="+p,                         // # MUTATION-ANCHOR: 841-O11
-				"task="+task,                         // # MUTATION-ANCHOR: 841-O12
-				"run="+t3OutboxField(m, "run"),       // # MUTATION-ANCHOR: 841-O13
-				"status="+t3OutboxField(m, "status"), // # MUTATION-ANCHOR: 841-O14
-				"state=uncertain",                    // # MUTATION-ANCHOR: 841-O15
-				"at="+t3IsoNow(),                     // # MUTATION-ANCHOR: 841-O16
-				"redelivered="+redelivered,           // the one redelivery is spent: the next pass only reads the transcript
-			), 0o666)
-			t.warn("redelivering " + p + ":" + task + " to " + to + " is UNCERTAIN (channel-send exit 5): it may already be there; held, not retried")
-			fails++
-		default:
-			t.warn("could not redeliver " + p + ":" + task + " to " + to + " (channel-send exit " + strconv.Itoa(rc) + "); it stays in the outbox")
-			fails++
-		}
+		fails += t.outboxFlushOne(m, proj, to, closeBy)
 	}
 	if fails != 0 {
 		return 1
 	}
 	return 0
+}
+
+// outboxFlushOne redelivers one queued report and says 1 when it could not. The report is claimed first: an exclusive flock on its
+// .msg, held until it is delivered or left, so two flush loops (the lane-wide one done-invoker starts per queued report, `brain <lane>`'s
+// own) never both send it. The loser leaves it to the holder; what the holder removed, the claim finds gone.
+func (t *t3) outboxFlushOne(m, proj, to string, closeBy time.Time) (fails int) {
+	key := strings.TrimSuffix(m, ".meta")
+	release, held, err := tryLockExisting(key + ".msg")
+	if err != nil {
+		t.warn("could not claim " + key + ".msg (" + err.Error() + "): sending it unclaimed")
+	} else if !held {
+		return 0 // delivered by another flush, or being sent by one right now
+	} else {
+		defer release()
+	}
+	if !isFile(key + ".msg") { // the flush that held the claim before this one delivered it
+		return 0
+	}
+	st, p, task := t3OutboxField(m, "state"), t3OutboxField(m, "project"), t3OutboxField(m, "task")
+	status, envelope := t3OutboxField(m, "status"), t3OutboxField(m, "envelope")
+	if why := t.outboxForeign(m, proj); why != "" { // another lane's, another run's or another core's report is not this brainer's to be told
+		t.printf("  %s:%s  skipped — %s; left where it is\n", p, task, why)
+		return
+	}
+	vendor := "herdr"
+	if mux.IsHCAddress(t.getenv, to) {
+		vendor = "hc"
+	}
+	landed := false
+	if st == "uncertain" { // # MUTATION-ANCHOR: 841-O01
+		// channel-send could not say (exit 5): the receiver's own transcript can. Found: it landed. Not found, its turn over: send it once.
+		verdict, why := t.outboxResolve(m, vendor, to)
+		if verdict == "held" {
+			t.printf("  %s:%s  %s  delivery unconfirmed — NOT redelivered: %s\n", p, task, status, why)
+			return
+		}
+		landed = verdict == "landed"
+	}
+	if pid := t3OutboxField(m, "pid"); pid != "" {
+		if n, err := strconv.Atoi(pid); err == nil && n > 0 && (t3PidAlive(n)) { // # MUTATION-ANCHOR: 841-O02
+			t.printf("  %s:%s  still being sent by done-invoker (pid %s) — left alone\n", p, task, pid)
+			return
+		}
+	}
+	msg := "[redelivered from the outbox: the pane this report was first sent to was gone or unreachable]\n" + mkReadSub(key+".msg")
+	rc, delivered, uncertain := 0, landed, false
+	if !landed {
+		cmd := exec.Command(t.binDir()+"/channel-send", "--report", vendor, to, "-", msg)
+		rc = exitStatus(cmd.Run())
+		delivered, uncertain = mux.DeliveredRC(vendor, rc)
+	}
+	switch {
+	case delivered:
+		t.fs.remove(key + ".msg") // # MUTATION-ANCHOR: 841-O05
+		t.fs.remove(m)            // # MUTATION-ANCHOR: 841-O06
+		// THE REPORT REACHED THE BRAINER: say so where `hw done` and a re-run of done-invoker look.
+		state := filepath.Dir(filepath.Dir(key))
+		t.fs.write(state+"/done", nil, 0o666) // # MUTATION-ANCHOR: 841-O03
+		// a blocked report that landed leaves the marker done-invoker writes for it: `hw ruling` resumes only from it
+		if status == "blocked" {
+			lines := []string{"since=" + strconv.FormatInt(time.Now().Unix(), 10), "project=" + p, "task=" + task, "envelope=" + envelope}
+			if q, err := os.ReadFile(state + "/queued"); err == nil { // the report turn was already told apart: keep it so
+				for _, l := range strings.Split(string(q), "\n") {
+					if strings.HasPrefix(l, "report_turn_ended=") {
+						lines = append(lines, l)
+					}
+				}
+			}
+			t.fs.write(state+"/blocked-waiting", t3Lines(lines...), 0o666)
+		}
+		t.fs.remove(state + "/reopened") // # MUTATION-ANCHOR: 841-O07
+		t.fs.remove(state + "/delivery-uncertain")
+		t.fs.remove(state + "/queued")
+		t.transcriptAppend(state, "REPORT", envelope, msg) // done-invoker's own line: the transcript says the report landed
+		if vendor == "hc" {
+			t.hcMarkDelivered(p, task, to)
+		}
+		if landed {
+			t.printf("  %s:%s  delivery confirmed: the envelope is in %s's own transcript — settled, nothing redelivered\n", p, task, to)
+		} else {
+			t.printf("  redelivered %s:%s to %s\n", p, task, to)
+		}
+		t.outboxClose(state, status, p, task, closeBy)
+	case uncertain:
+		redelivered := t3OutboxField(m, "redelivered")
+		if redelivered == "" {
+			redelivered = t3IsoNow()
+		}
+		t.fs.writeAtomic(m, t3Lines(
+			"envelope="+t3OutboxField(m, "envelope"), // # MUTATION-ANCHOR: 841-O10
+			"project="+p,                         // # MUTATION-ANCHOR: 841-O11
+			"task="+task,                         // # MUTATION-ANCHOR: 841-O12
+			"run="+t3OutboxField(m, "run"),       // # MUTATION-ANCHOR: 841-O13
+			"status="+t3OutboxField(m, "status"), // # MUTATION-ANCHOR: 841-O14
+			"state=uncertain",                    // # MUTATION-ANCHOR: 841-O15
+			"at="+t3IsoNow(),                     // # MUTATION-ANCHOR: 841-O16
+			"redelivered="+redelivered,           // the one redelivery is spent: the next pass only reads the transcript
+		), 0o666)
+		t.warn("redelivering " + p + ":" + task + " to " + to + " is UNCERTAIN (channel-send exit 5): it may already be there; held, not retried")
+		fails++
+	default:
+		t.warn("could not redeliver " + p + ":" + task + " to " + to + " (channel-send exit " + strconv.Itoa(rc) + "); it stays in the outbox")
+		fails++
+	}
+	return fails
 }
 
 // outboxResolve settles an `uncertain` entry (channel-send exit 5) with the proof channel-send itself trusts: the receiving

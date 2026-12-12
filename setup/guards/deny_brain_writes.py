@@ -680,7 +680,7 @@ def _judge_head(cfg, seg, cwd, local, env, idx, verb):
         if rel == "bin/hw" and via is None and rest[:2] == ["secret", "unlock"]:
             return _refuse("run", "`hw secret unlock` opens the vault with the master password, which is a person's in "
                                   "a terminal; an executor runs `hw secret run|put|check|status|ensure`")
-        if rel == "bin/hw" and via is None and rest[:2] in (["secret", "give"], ["secret", "look"]):
+        if rel == "bin/hw" and via is None and rest[:2] in (["secret", "give"], ["secret", "look"], ["secret", "save"]):
             return _refuse("run", "`hw secret %s` is a person's verb: it runs in the Cockpit's sheet, and only a person "
                                   "types or reads a value" % rest[1])
         if rel == "bin/hw" and via is None and any(w.startswith("HW_DONE_ALLOW_BRAIN_LEAK=") for w, _ in prefix):

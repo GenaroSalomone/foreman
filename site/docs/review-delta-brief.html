@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="foreman-source" content="docs/REVIEW-DELTA-BRIEF.md sha256:7912e3d27458624cb56df89f72bdcc9e16ee4292de3a2eaa6ebbfd82e070b953">
+<meta name="foreman-source" content="docs/REVIEW-DELTA-BRIEF.md sha256:b6b108fd0e42e608463151ddc610488213d979ae758ab5508df3330af4ea76da">
 <title>REVIEW-DELTA-BRIEF — foreman</title>
 <link rel="canonical" href="https://foremanhq.genarosalomone.workers.dev/docs/review-delta-brief.html">
 <link rel="icon" href="../favicon.svg" type="image/svg+xml">
@@ -45,17 +45,16 @@ round. Judge the bytes at `{{head}}`; change nothing and post nothing to GitHub.
   diff, not the whole build; `hw review-range` prints an empty range here, because this worktree is cut at the reviewed SHA.
   `{{delta_from}}` can be a tree, not a commit (the prior head with the base merged in), and `git worktree add` refuses a tree: to build
   the OLD side, `git commit-tree {{delta_from}} -m old` prints a commit you can add.
-- The prior review: `{{prior_review}}`. Read it before the diff. For **each of its rows** write one line in `review.md`, under a
+- The prior review: `{{prior_review}}`. Read it before the diff. For **each of its `blocker` rows** write one line in `review.md`, under a
   `## Prior rows` heading, **with no `|` in it** (review.md's finding rows are the only lines that carry one):
-  `&lt;id&gt;: resolved — &lt;file:line at the head, what now holds&gt;` or `&lt;id&gt;: open — &lt;why it still stands&gt;`. A prior `blocker` that is
-  open is a `blocker` row again, in the finding rows, so the verdict stays `changes-needed`. A prior `should` or `follow-up` that is
-  open is only its line.
+  `&lt;id&gt;: resolved — &lt;file:line at the head, what now holds&gt;` or `&lt;id&gt;: open — &lt;why it still stands&gt;`. A blocker that is open is a
+  `blocker` row again, in the finding rows, so the verdict stays `changes-needed`. Its `should` and `follow-up` rows are not re-judged.
   If the build's brief has a `## Findings` table with a `disposition` column (a fix round's: `accepted`, `declined` or `deferred`
   per prior row), end each row's line with `[disposition: &lt;that value&gt;]`, and with `[disposition: none recorded]` when the brief
   has no such table or no row for it. The disposition is data for the next retro: it never changes a verdict.
-- **You report a `blocker` this delta introduced (a fix that broke something, or a path the fix opened), or you approve.** It carries
-  a failure scenario and a file:line, and it is the only new finding row: no new `should`, no new `follow-up`. A `should` or a defect
-  outside the delta that you see goes in ONE line under a `## Backlog` heading in `review.md`, with no `|` in it, never a row (this narrows «What you leave» below). Read the files the delta touches, not only its hunks.
+- **A new finding row is a `blocker` this delta introduced (a fix that broke something, or a path the fix opened), or there is none and
+  you approve.** The rest of the build was judged last round: do not re-review it. A `should` or a defect outside the delta that you
+  see goes in ONE line under a `## Backlog` heading in `review.md`, with no `|` in it, never a row (this narrows «What you leave» below). Read the files the delta touches, not only its hunks.
 - Intent: the build's brief, {{build_brief}}. Read it for what was asked, never for what was done.
 - The builder's `checks.md`, PR body and test results are **claims, not evidence**. Re-derive what you rely on: run the tests
   yourself when one decides a finding.

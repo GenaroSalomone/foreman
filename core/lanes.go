@@ -49,7 +49,7 @@ var laneFields = []string{"product_repo", "hw_aliases", "brain_aliases", "space"
 	"checkout", "checkout_var", "base", "base_ref_prefix", "branch", "worktree_root", "worktree", "ports",
 	"hint_aliases", "build", "agents_from", "deps", "db", "devserver", "reap", "sweep", "brain_guard", "brief_note", "qa_note",
 	"model_floor", "model_pins", "subagent_model", "pi_subagent_models", "requested_by", "suite_lock", "org",
-	"review_default", "review_post", "ui_paths", "migrations", "self", "opencode_config_dir", "qa_target"} // opencode_config_dir: RETIRED (OpenCode left hw), accepted and ignored for one release; bin/project-spaces.sh agrees. qa_target: RETIRED (it is qa_note now), same
+	"review_default", "review_post", "review_seed", "ui_paths", "plugins", "migrations", "self", "opencode_config_dir", "qa_target"} // opencode_config_dir: RETIRED (OpenCode left hw), accepted and ignored for one release; bin/project-spaces.sh agrees. qa_target: RETIRED (it is qa_note now), same
 
 var laneSub = map[string][]string{
 	"model_floor": {"tier", "accepts"},
@@ -267,6 +267,20 @@ func loadTable(file, home string) (*table, []string) {
 	if len(badui) > 0 {
 		return bad("ui_paths is a list of non-empty paths or globs, with no comma: " + strings.Join(badui, ", "))
 	}
+	badplug := collect("plugins", func(v *jval) bool {
+		if v.kind != vArr {
+			return false
+		}
+		for _, e := range v.arr {
+			if e.kind != vStr || !reWord.MatchString(e.s) {
+				return false
+			}
+		}
+		return true
+	})
+	if len(badplug) > 0 {
+		return bad("plugins is a list of plugin names (lowercase words): " + strings.Join(badplug, ", "))
+	}
 	badart := collect("artifacts", inList("deny", "default", "personal"))
 	if len(badart) > 0 {
 		return bad("artifacts is deny or an account (default, personal): " + strings.Join(badart, ", "))
@@ -483,7 +497,9 @@ func loadTable(file, home string) (*table, []string) {
 		l.f["org"] = str("org", "")
 		l.f["review_default"] = joinStrs(field(v, "review_default"), ",")
 		l.f["review_post"] = str("review_post", "none")
+		l.f["review_seed"] = str("review_seed", "")
 		l.f["ui_paths"] = joinStrs(field(v, "ui_paths"), ",")
+		l.f["plugins"] = joinStrs(field(v, "plugins"), ",")
 		l.f["migrations"] = str("migrations", "")
 		if p := field(v, "product_repo"); p != nil && p.kind == vBool && p.b {
 			l.f["product_repo"] = "1"

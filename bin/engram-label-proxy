@@ -207,12 +207,15 @@ def audit(argv):
     if not os.path.isfile(db):
         print("engram labels  NOT CHECKED — no engram store at %s" % db)
         return 1
+    sql = ("SELECT o.id, COALESCE(o.project, ''), COALESCE(s.directory, '') FROM observations o %s"
+           "LEFT JOIN sessions s ON s.id = o.session_id "
+           "WHERE o.deleted_at IS NULL AND o.created_at >= ? ORDER BY o.id")
     try:
         con = sqlite3.connect("file:%s?mode=ro" % db, uri=True)
-        rows = con.execute(
-            "SELECT o.id, COALESCE(o.project, ''), COALESCE(s.directory, '') FROM observations o "
-            "LEFT JOIN sessions s ON s.id = o.session_id "
-            "WHERE o.deleted_at IS NULL AND o.created_at >= ? ORDER BY o.id", (since,)).fetchall()
+        try:  # the planner scans every live row through idx_obs_deleted; the window is a fifth of them (measured 2026-12-11: 600 ms cold)
+            rows = con.execute(sql % "INDEXED BY idx_obs_created ", (since,)).fetchall()
+        except sqlite3.OperationalError:  # a store without that index
+            rows = con.execute(sql % "", (since,)).fetchall()
     except sqlite3.Error as e:
         print("engram labels  NOT CHECKED — %s: %s" % (db, e))
         return 1

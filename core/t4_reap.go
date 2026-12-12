@@ -168,13 +168,15 @@ func (r *reapApplyRun) cmdReap() int {
 	var totalSafe, totalKept, totalRemoved, buildKBTotal int64
 	for _, proj := range a.c.t.survey {
 		main := a.c.checkout(proj)
-		if main == "" { // _repo_lanes: a lane with a checkout
+		// _repo_lanes: a lane with a checkout; a repoless lane has no git to survey, but its loose work dirs
+		// are retired by the same retention below (one such lane held 149 never-reaped dirs)
+		if main == "" && a.c.t.get(proj, "repoless") == "" {
 			continue
 		}
 		if projFilter != "" && projFilter != proj {
 			continue
 		}
-		if !isDir(main) {
+		if main != "" && !isDir(main) {
 			continue
 		}
 		base := a.c.t.baseOrMain(proj)
@@ -185,11 +187,13 @@ func (r *reapApplyRun) cmdReap() int {
 			a.info(note)
 		}
 
-		listing, _, _ := reapApplyGit(main, "worktree", "list", "--porcelain")
 		var wts []string
-		for _, l := range strings.Split(listing, "\n") {
-			if strings.HasPrefix(l, "worktree ") {
-				wts = append(wts, l[len("worktree "):])
+		if main != "" {
+			listing, _, _ := reapApplyGit(main, "worktree", "list", "--porcelain")
+			for _, l := range strings.Split(listing, "\n") {
+				if strings.HasPrefix(l, "worktree ") {
+					wts = append(wts, l[len("worktree "):])
+				}
 			}
 		}
 		if len(wts) > 0 { // tail -n +2: the main checkout is git's first entry
@@ -256,7 +260,11 @@ func (r *reapApplyRun) cmdReap() int {
 		}
 
 		// ── the merged task branches no worktree holds ──
-		for _, ob := range r.orphanBranches(proj, main, base) {
+		var orphans []string
+		if main != "" {
+			orphans = r.orphanBranches(proj, main, base)
+		}
+		for _, ob := range orphans {
 			totalSafe++
 			if apply {
 				if r.deleteBranch(main, ob, base) {

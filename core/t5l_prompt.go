@@ -182,8 +182,8 @@ func retaskOpenText(f *promptFacts) string {
 
 // askNote stays whole on every vendor: the measured gap is a pi executor that ignored a prohibition the brief itself wrote
 // (deepseek), and the challenge is the brainer's only instrument for a wrong one.
-const askNote = `ASK OR CHALLENGE, NEVER GUESS. Only your brainer decides what the brief does
-not. A brief that forbids what you measured or a source it needs is a
+const askNote = `Where the brief leaves a decision open, ask or challenge rather than guess: only your
+brainer decides it. A brief that forbids what you measured or a source it needs is a
 --challenge: it spends no ask. Hold until the ruling arrives, then act on it in
 this same task. A workaround hides the gap. If the ban stands, report
 "unanswered: the brief forbids <X>", never "absent".`
@@ -261,19 +261,15 @@ func tierText(f *promptFacts) string {
 	var lines []string
 	reads := f.explorer.model != f.model
 	if reads {
-		lines = append(lines, "Delegate reading. Searches, code maps, call sites, docs -> "+explorerName+" ("+f.explorer.model+"; "+f.explorer.call+"), which returns file:line, not files.")
+		lines = append(lines, "A subagent pays for a sweep that would flood your context, or reads that run in parallel (searches, code maps, call sites, docs): "+explorerName+" ("+f.explorer.model+"; "+f.explorer.call+") returns file:line, not files.")
 	}
 	if f.vendor != "pi" && f.explorer.implement != "" && modelIsTopTier(f.model) {
-		lines = append(lines, "Defined edits and test runs -> "+f.explorer.implement+".")
+		lines = append(lines, "Defined edits and test runs that do not depend on your next step: "+f.explorer.implement+".")
 	}
 	if len(lines) == 0 {
 		return ""
 	}
-	end := "Design, audit and verdicts stay with you."
-	if reads {
-		end += " More than three files for one question is " + explorerName + "'s."
-	}
-	return strings.Join(lines, "\n") + "\n" + end
+	return strings.Join(lines, "\n") + "\nDesign, audit and verdicts stay with you."
 }
 
 // memoryText: the proxy accepts the label (bin/engram-label-proxy), forces
@@ -296,7 +292,7 @@ func specialistsText(f *promptFacts) string {
 }
 
 func laneQAOverrideText(f *promptFacts) string {
-	return "THIS BRIEF OVERRIDES THE LANE NOTE ABOVE ON BROWSERS AND QA: it declares " + f.laneQA + ". What the brief asks you to verify in a browser or against what is deployed IS your task, not the brainer's; the sentence about staging-only QA describes the lane default and does not apply to it."
+	return "This brief declares " + f.laneQA + ", so it takes precedence over the lane note above on browsers and QA: what the brief asks you to verify in a browser or against what is deployed is your task, not the brainer's; the sentence about staging-only QA describes the lane default and does not apply to it."
 }
 
 func qaTargetText(f *promptFacts) string {
@@ -327,7 +323,7 @@ func closeJudgmentDayText(f *promptFacts) string {
 			judges += " (jd-judge-a and jd-judge-b are not on disk for pi, so this is what hw can promise)"
 		}
 	case "none":
-		judges = "with no judge at all: pi-subagents is not loaded in this executor, so neither jd-judge-a/jd-judge-b nor a `reviewer` subagent can be launched — say so in the report (a REQUIRED Judgment Day is then --blocked, never skipped silently)"
+		judges = "with no judge at all: pi-subagents is not loaded in this executor, so neither jd-judge-a/jd-judge-b nor a `reviewer` subagent can be launched — say so in the report (a declared Judgment Day is then --blocked, never skipped silently)"
 	default:
 		judges = "with its judges jd-judge-a and jd-judge-b; where no such agent is registered, with two blind builtin `reviewer` subagents (read-only), judging the same candidate blind, one at a time if need be"
 	}
@@ -346,7 +342,7 @@ func closeJudgmentDayText(f *promptFacts) string {
 	var rule, report string
 	switch {
 	case f.jdRequired:
-		rule = "REQUIRED: this brief declares it, and \"not installed\" is not an outcome. "
+		rule = "This brief declares it, so it must run; \"not installed\" is no outcome. "
 	case f.jdSkill == "yes":
 	default:
 		rule = "Judgment Day is optional: if the skill is not among your available skills, it is not installed, there is nothing to judge with and nothing ESCALATED; say \"Judgment Day: not installed (optional)\" in the report and close normally. "

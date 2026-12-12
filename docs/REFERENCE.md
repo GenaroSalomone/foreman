@@ -244,9 +244,18 @@ OTHER COMMANDS
                                     {"level":"ok|warn|block","rules":[...]}. The rules are
                                     account-override, cut-running and dep-floor. Exits 0
                                     whatever the level; only a malformed call exits 1.
-    hw review <lane> <task> [--dry-run] [--here] [--no-report] [--at <sha>]
+    hw review <lane> <task> [--dry-run] [--here] [--no-report] [--auto] [--at <sha>]
               [--model <m>] [--effort <e>] [--lift-cap "<why>"] [--wait[=MIN]]
                                     the independent review of a build's branch tip.
+                                    done-invoker sends no review again for code already read
+                                    (--auto is its call; a bare `hw review` always dispatches):
+                                    · a clean rebase of an approved head: the approval carries
+                                    · a fix round of <=40 code-only lines after an approve: not
+                                      sent; close it with `hw done --accept-review "<why>"`
+                                    · more than 40 lines: the report names `hw review`, yours to run
+                                    · a diff with no code (docs, changelog, briefs): nothing owed
+                                    · a guard, hook, secret, auth, send or install path: a full review
+                                    The reviewer is told not to rerun a gate green on the head's tree.
                                     The reviewer runs opus, effort medium on review tier S
                                     (high with judgment-day) and high on review tier L;
                                     --model and --effort override, checked by the dispatch.
@@ -338,6 +347,10 @@ RECOVERY AND CLEANUP
                                     worktrees outside their repo's canonical root
 ```
 <!-- END GENERATED -->
+
+`hw train push` on a red suite ejects. It matches the red jobs to the jobs each task's diff reaches, and takes off the train only the tasks that reach a red job, or carry one that does. It verifies the rest again and lands it. `hw train status` lists each ejected task (when, commit, red jobs) until `hw train add <lane> <task>` puts it back. When the red reaches no task (a flake, the base's own red), cannot be pinned to one, or a live `add` holds the train, nothing is taken off and the push holds. Each push stands on the verdict of the one before it and runs only what its own diff reaches; `HW_VERDICT_MAX_CHAIN` caps that chain (see [Environment variables](#environment-variables)), and a cold run restarts it.
+
+Whether `hw review` is sent is one decision, which `hw help commands` prints and [the review tier](CONCEPTS.md#review-tier) tabulates (`hw help review` is not a topic): no code, none; a clean rebase of an approved head, carried; a fix round of up to 40 code-only lines after an approve, not sent, closed with `hw done --accept-review "<why>"`; more than 40, named and not sent; after a `changes-needed`, an automatic re-review of the delta; a guard, hook, secret, auth, send or install path, a full review. A review launch skips the load1 cap; the live-executor cap and memguard still hold it.
 
 `hw reap --apply` also removes a worktree whose `hw` lock outlived its dead executor, and a detached tree under the cache over 24 hours old. The dirty or unmerged worktree of a task that reported over 24 hours ago is removed after its uncommitted diff, untracked files and unrebuildable ignored files are archived to `archive/<lane>/<date>/<task>/` (its branch stays); archive entries over 30 days are pruned. Occupied work (a live pane or lease), and dirty or unmerged work of a task that has not reported, is never removed. `hw status` starts this in the background, once a day, for a lane over its worktree threshold.
 
@@ -841,7 +854,9 @@ name and `{task}` the task name.
 | `self` | boolean | `true` marks the lane that works on foreman itself (the retro batch, the setup-build brief warnings, the restore order). | the lane named `setup` |
 | `review_default` | list | Pieces the independent reviewer of every build in this lane runs besides its review tier and the brief's `review:`: `thermo`, `tests`, `ponytail`, `pstack`, `comment-sicko`. `judgment-day` is refused: it is a risk call made per brief. | none |
 | `review_post` | string | `pr-description`: the reviewer writes its findings into one `## Review` section of the build's PR body (never a comment); `none` posts nothing. | `none` |
+| `review_seed` | string | A shell command run in a reviewer's worktree (a `kind: review` brief) right after the lane provisions its database, so the reviewer's QA finds data. Builders are never seeded; `--no-db` skips it; a failure is printed and the review goes on. Only a lane with `db.provisioned` runs it. | none |
 | `ui_paths` | list | What this lane's diffs call UI: a `dir/` prefix, a base-name glob (`*.tsx`) or a whole-path glob. A build whose code files touch it gets the reviewer's `qa` (the lane's `qa-tester` on its dev server) by default (added to an explicit `review:` list too), when the lane has both and the brief's `review:` is not `none`. | none: nothing is UI |
+| `plugins` | list | The optional plugins this lane's brainer keeps in its first turn (today `elevenlabs`). One not listed is hidden from the brainer (`--settings enabledPlugins`), about 16k tokens a session. | none: every optional plugin hidden |
 | `migrations` | string | A path glob (`drizzle/*`) naming the lane's migrations. A brief that declares `epic: <name>` and names a path it owns is refused while another live phase of the same epic names one too (`--ignore-after --why` overrides). | none: no check |
 | `checkout` | path | The lane's repository checkout. | none: no checkout |
 | `checkout_var` | string | An upper-case environment variable that overrides `checkout` when set. | none |
@@ -948,7 +963,8 @@ The variables a person may set, for `hw`, `brain`, the invokers and the tools be
 | `HW_HEAVY_SETUP_STARVE_MIN` | Minutes a setup run may queue before it is served. | `60` |
 | `HW_HEAVY_SHORT_GRACE` | Seconds between TERM and KILL on the short lane. | `5` |
 | `HW_HEAVY_KILL_GRACE` | Seconds between the stop signal and KILL. | `3` |
-| `HW_HEAVY_WHEN_IDLE` | `1` runs only while the machine is idle. | `0` |
+| `HW_HEAVY_WHEN_IDLE` | `1` runs only while the machine is idle and pauses the run when it is used; `stop` ends the run instead when the console becomes active (TERM, exit 75), so it keeps no slot. | `0` |
+| `HW_VERDICT_MAX_CHAIN` | Hops an incremental verdict may stand from a full run before a cold one is needed. The train raises it for its own pushes. | `3` (`50` on the train) |
 | `HW_HEAVY_IDLE_MIN` | Minutes of idle that `HW_HEAVY_WHEN_IDLE` needs. | `15` |
 | `HW_HEAVY_IDLE_POLL` | Seconds between idle checks. | `30` |
 | `HW_HEAVY_ACTIVE_SEC` | Seconds of activity that count as in use. | `60` |

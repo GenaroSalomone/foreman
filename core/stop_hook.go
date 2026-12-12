@@ -22,12 +22,14 @@ package main
 // object is read by the bash and skipped here).
 
 import (
+	"bytes"
 	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 )
@@ -66,10 +68,12 @@ func (h *stopHook) run(args []string, stdin io.Reader) {
 	data, _ := io.ReadAll(io.LimitReader(stdin, 262144))
 	h.input = bashSub(string(data))
 	if strings.Contains(h.input, `"agent_id"`) { // # MUTATION-ANCHOR: 855-G03
+		h.clockHold(postTool, clockEveryMin*time.Minute)
 		return
 	}
 
-	if postTool && g("HW_RUN") == "" { // a brainer has no queue to drain between tool calls
+	if postTool && g("HW_RUN") == "" { // a brainer has no queue to drain between tool calls; it has a brief it just wrote
+		h.briefLintOnWrite()
 		return
 	}
 	if g("HW_RUN") == "" && g("BRAIN_ENGRAM_SESSION") != "" && g("ENGRAM_PROJECT") != "" { // # MUTATION-ANCHOR: 855-E01
@@ -86,6 +90,7 @@ func (h *stopHook) run(args []string, stdin io.Reader) {
 
 	// guard 4: an hw executor
 	if g("HW_TASK") == "" || g("HW_RUN") == "" || g("HW_WORKDIR") == "" {
+		h.clockHold(postTool, clockEveryMin*time.Minute)
 		return
 	}
 	// guard 5: has this run's CURRENT task already reported (task 1 is the run dir, task N the t<N>/ of `hw next`)
@@ -101,12 +106,14 @@ func (h *stopHook) run(args []string, stdin io.Reader) {
 		done = stateDir + "/t" + seq + "/done" // # MUTATION-ANCHOR: 855-X01
 	}
 	if isFile(done) { // # MUTATION-ANCHOR: 855-X02
+		h.clockHold(postTool, clockDoneHold)
 		return
 	}
 	// guard 6: is THIS session the executor hw registered for the run. Only a registered session narrows it.
 	registered := lastLine(receiptValues(stateDir, "session_id"))
 	payload := jqRawOr(h.input, "", "session_id")
 	if registered != "" && !strings.HasPrefix(registered, "none") && payload != "" && payload != registered { // # MUTATION-ANCHOR: 855-X03
+		h.clockHold(postTool, clockEveryMin*time.Minute)
 		return
 	}
 	if postTool {
@@ -130,21 +137,63 @@ func (h *stopHook) renewBrainerLease() {
 
 // postTool hands a queued ruling to the model between two tool calls, as PostToolUse additionalContext, so a working
 // executor reads it now and not at a turn end that a long turn may never reach. Same claim as the turn end and
-// done-invoker: each ruling is taken by one rename, so exactly one route delivers it.
+// done-invoker: each ruling is taken by one rename, so exactly one route delivers it. The same text carries the clock line.
+//
+// PI (HW_EXECUTOR_VENDOR=pi) gets steerPi's order, send THEN claim: pi's adapter appends this text to the tool result and
+// kills the hook after its budget, so a claim made here could be recorded as delivered with the text never read. The first
+// call only READS the rulings and names them (`hwSent`); once the text is in the result the adapter calls again with
+// `hw_delivered` (those names) and the claim is made, only of what it was sent.
 func (h *stopHook) postTool(stateDir string) {
 	t := &t3{app: &app{getenv: h.getenv}, fs: newFsx(h.getenv)}
+	pi := h.getenv("HW_EXECUTOR_VENDOR") == "pi"
+	if pi {
+		var in struct {
+			Delivered []string `json:"hw_delivered"`
+		}
+		if json.Unmarshal([]byte(h.input), &in) == nil && in.Delivered != nil {
+			sent := map[string]bool{}
+			for _, name := range in.Delivered {
+				sent[stateDir+"/"+filepath.Base(name)] = true
+			}
+			t.queueClaimOnly(stateDir, "post-tool", sent)
+			return
+		}
+	}
 	t.retireAnsweredHolds(mkTaskDir(stateDir), h.input) // a prompt that answered a hold started this turn: the first tool call is the first boundary
-	pending := t3QueuePending(stateDir)
-	if len(pending) == 0 { // every tool call of every executor pays this and the hold check: a stat and a readdir each when there is nothing
+	msg, sentNames := "", []string(nil)
+	if pending := t3QueuePending(stateDir); len(pending) > 0 { // every tool call of every executor pays this and the hold check: a stat and a readdir each when there is nothing
+		// a message queued with `channel-send --queue` waits for the turn end: only the rulings are claimed here
+		ruling, ok := "", false
+		if pi {
+			var files map[string]bool
+			if ruling, files = queueBody(stateDir, t3RulingsOnly(pending)); ruling != "" {
+				ok = true
+				for f := range files {
+					sentNames = append(sentNames, filepath.Base(f))
+				}
+			}
+		} else {
+			ruling, ok = t.queueClaimOnly(stateDir, "post-tool", t3RulingsOnly(pending))
+		}
+		if ok {
+			msg = "RULING FROM YOUR BRAINER, queued with `hw ruling` while you were working and delivered now, between two tool calls, because it changes the premise of your work. Read it before your next step, and if it contradicts what you have already done, say so rather than quietly redoing it.\n\n" + ruling
+		}
+	}
+	if line := h.clockLine(stateDir); line != "" { // the executor's clock (stop_hook_clock.go), throttled
+		if msg != "" {
+			msg += "\n\n"
+		}
+		msg += line
+	}
+	if msg == "" {
 		return
 	}
-	// a message queued with `channel-send --queue` waits for the turn end: only the rulings are claimed here
-	ruling, ok := t.queueClaimOnly(stateDir, "post-tool", t3RulingsOnly(pending))
-	if !ok {
-		return
+	sent := ""
+	if len(sentNames) > 0 {
+		b, _ := json.Marshal(sentNames)
+		sent = ",\"hwSent\":" + string(b)
 	}
-	msg := "RULING FROM YOUR BRAINER, queued with `hw ruling` while you were working and delivered now, between two tool calls, because it changes the premise of your work. Read it before your next step, and if it contradicts what you have already done, say so rather than quietly redoing it.\n\n" + ruling
-	io.WriteString(h.out, "{\"hookSpecificOutput\":{\"hookEventName\":\"PostToolUse\",\"additionalContext\":"+t3PyJSONStr(msg)+"}}\n")
+	io.WriteString(h.out, "{\"hookSpecificOutput\":{\"hookEventName\":\"PostToolUse\",\"additionalContext\":"+t3PyJSONStr(msg)+sent+"}}\n")
 }
 
 // turnEnd is `hw executor-turn-end --hook-json` with HW_TURN_END_PAYLOAD the hook's input: its stdout (the block JSON)
@@ -200,12 +249,14 @@ func isWordRune(r rune) bool { return r == '_' || unicode.IsLetter(r) || unicode
 var (
 	reParagraph = regexp.MustCompile(`\n[` + pySpaceClass + `]*\n`)
 	reBoundary  = regexp.MustCompile(`(?im)^human boundary:[` + pySpaceClass + `]+[^` + pySpaceClass + `]`)
+	reChecked   = regexp.MustCompile(`(?im)^checked:[` + pySpaceClass + `]+[^` + pySpaceClass + `]`)
+	reGuillemet = regexp.MustCompile(`«[^»\n]*»|“[^”\n]*”`)
 	reProposal  = regexp.MustCompile(`(?im)^(?:not requested|no pedido):[` + pySpaceClass + `]+[^` + pySpaceClass + `]`)
 	reAmbiguous = regexp.MustCompile(`(?im)^(?:ambiguous|ambiguo):[` + pySpaceClass + `]*[«"“]([^»"”\n]{3,})[»"”][` + pySpaceClass + `]*[-—–:,]*[` + pySpaceClass + `]*(.+)$`)
 	reReadings  = regexp.MustCompile(`[` + pySpaceClass + `]+(?:/|\||o|or|vs\.?)[` + pySpaceClass + `]+`)
 	reTwoWord   = regexp.MustCompile(`[\p{L}\p{N}_]{2}`)
 	reFence     = regexp.MustCompile("(?s)```.*?```")
-	reInline    = regexp.MustCompile("`[^`]*`")
+	reInline    = regexp.MustCompile("`[^`\n]*`")
 	reQuoted    = regexp.MustCompile(`"[^"\n]*"`)
 )
 
@@ -231,6 +282,34 @@ var handbackPatterns = func() []*regexp.Regexp {
 	}
 	return out
 }()
+
+// the forms of asking him for an OK: «¿OK a X?», «¿lanzo…?», «¿lo lanzo…?», «¿me das tu OK…?», «espera tu OK», «need your approval», «OK to deploy?». A wait or a need
+// within a few words of the OK counts; «sin tu OK», «no hace falta tu OK» and «con tu OK» (a standing rule) are not requests.
+const okNoun = `(?:ok|okay|visto bueno|aprobaci[oó]n|autorizaci[oó]n|permiso|luz verde|go-ahead|go ahead|approval|sign-off)`
+
+var reOKRequest = regexp.MustCompile(strings.Join([]string{
+	`¿(?:okay|ok)`,
+	`¿(?:me |nos )?(?:das|dás|tengo|tenemos|cuento con|confirmas|confirmás)[^.?!:;\n]{0,15} tu ` + okNoun,
+	`¿(?:(?:lo|la|los|las|se) )?(?:lanzo|apruebo|autorizo|despliego|mergeo|promuevo|procedo|avanzo|dispatcho|pusheo|deployo)`,
+	`(?:espera|esperan|esperamos|espero|esperando|aguardo|aguardando|pendiente|falta|faltan|necesito|necesita|necesitan|necesitamos|necesitando|pido|requiere|requieren)[^.?!:;\n]{0,25} (?:tu|su) ` + okNoun,
+	`(?:need|needs|needing|waiting (?:on|for)|awaiting|pending|require|requires) your ` + okNoun,
+	`(?:ok|okay) to (?:launch|deploy|merge|ship|proceed|promote|push|dispatch|run)[^.!?\n]{0,40}\?`,
+}, "|"))
+
+// «no hace falta tu OK», «ya no espera tu OK», «does not need your OK»: the verb is negated, so the sentence asks nothing.
+var reOKNegated = regexp.MustCompile(`(?:\b(?:no|ya no|todav[ií]a no|not|no longer)|n't) (?:hace |hacen )?(?:falta|faltan|espera|esperan|esperamos|espero|necesito|necesita|necesitan|necesitamos|pido|requiere|requieren|need|needs|require|requires)\b`)
+
+// the reason is a constant but for the operator's name.
+func okRequestReason(operator string) string {
+	return "Your closing message asks " + operator + " for an OK. His orders in force (the ledger) may already cover it: " +
+		"check them and answer the lane yourself, or ask one closed question ending " +
+		"'Checked: <order numbers, or \"none names it\">'."
+}
+
+// withoutExamples drops fenced and inline code and "quoted" text: examples are not what the brainer hands back.
+func withoutExamples(s string) string {
+	return reQuoted.ReplaceAllString(reInline.ReplaceAllString(reFence.ReplaceAllString(s, " "), " "), " ")
+}
 
 // hasWord is re.search(r"\b<re>\b", s).
 func hasWord(re *regexp.Regexp, s string) bool {
@@ -332,15 +411,13 @@ func (h *stopHook) brainerHandback() {
 	if reProposal.MatchString(final) { // # MUTATION-ANCHOR: 855-B04
 		return
 	}
+	okExit := reChecked.MatchString(final) // # MUTATION-ANCHOR: 855-B07
 	if m := reAmbiguous.FindStringSubmatch(final); m != nil && namesTwoReadings(m[2]) && operatorSaid(m[1], event["transcript_path"]) { // # MUTATION-ANCHOR: 855-B05
 		return
 	}
 
 	// examples and quoted material are not what the brainer hands back
-	candidate := reFence.ReplaceAllString(final, " ")
-	candidate = reInline.ReplaceAllString(candidate, " ")
-	candidate = reQuoted.ReplaceAllString(candidate, " ")
-	candidate = strings.Join(pyFields(pyCasefold(candidate)), " ")
+	candidate := pyNorm(withoutExamples(final))
 	hit := false
 	for _, re := range handbackPatterns {
 		if hasWord(re, candidate) { // # MUTATION-ANCHOR: 855-B06
@@ -348,10 +425,19 @@ func (h *stopHook) brainerHandback() {
 			break
 		}
 	}
-	if !hit {
-		return
+	reason := handbackReason(operator)
+	// the OK refusal comes once per turn: the Stop that follows a refusal carries stop_hook_active, and passes
+	active, _ := event["stop_hook_active"].(bool) // # MUTATION-ANCHOR: 855-B09
+	if !hit && !okExit && !active {
+		// the ask counts anywhere in the closing message, not only its last paragraph: a status line after it does not answer it
+		okText := reOKNegated.ReplaceAllString(reGuillemet.ReplaceAllString(pyNorm(withoutExamples(message)), " "), " ") // his words quoted in a report are not a request
+		if hasWord(reOKRequest, okText) { // # MUTATION-ANCHOR: 855-B08
+			reason, hit = okRequestReason(operator), true
+		}
 	}
-	h.out.Write([]byte(`{"decision":"block","reason":` + stopPyJSON(handbackReason(operator)) + "}\n"))
+	if hit {
+		h.out.Write([]byte(`{"decision":"block","reason":` + stopPyJSON(reason) + "}\n"))
+	}
 }
 
 // stopPyJSON is json.dumps(s) for a str: ensure_ascii, so every non-ASCII character is \uXXXX.
@@ -491,4 +577,51 @@ func operatorTexts(path string) (texts []string, ok bool) {
 		}
 	}
 	return texts, len(texts) > 0
+}
+
+// briefLintOnWrite is the PostToolUse of a brainer that just wrote or edited <brain>/<lane>/briefs/<task>.md: it prints, as
+// additionalContext in the same turn, the ✗ lines the dispatch of that brief would print for the gates that read only the brief
+// (`hw-core brief-lint`, t5_brief_lint.go). A clean brief, any other file and any other tool print nothing.
+func (h *stopHook) briefLintOnWrite() {
+	if !strings.Contains(h.input, "/briefs/") { // every tool call of every brainer pays this: one scan of a small payload
+		return
+	}
+	var in struct {
+		ToolName  string `json:"tool_name"`
+		ToolInput struct {
+			FilePath string `json:"file_path"`
+		} `json:"tool_input"`
+	}
+	if json.Unmarshal([]byte(h.input), &in) != nil || (in.ToolName != "Write" && in.ToolName != "Edit" && in.ToolName != "MultiEdit") {
+		return
+	}
+	lane, task, ok := briefPathParts(brainRoot(h.getenv), in.ToolInput.FilePath)
+	if !ok {
+		return
+	}
+	var out, errb bytes.Buffer
+	runWith([]string{"brief-lint", lane, task, "--brief", in.ToolInput.FilePath}, &out, &errb, false, h.getenv, strings.NewReader(""))
+	msg := strings.TrimSpace(out.String())
+	if msg == "" {
+		return
+	}
+	io.WriteString(h.out, "{\"hookSpecificOutput\":{\"hookEventName\":\"PostToolUse\",\"additionalContext\":"+t3PyJSONStr(msg)+"}}\n")
+}
+
+// briefPathParts is lane and task of <brain>/<lane>/briefs/<task>.md, and only of that: not a brief inside a worktree, not an
+// archived one (briefs/archive/…), not an asset.
+func briefPathParts(brain, file string) (lane, task string, ok bool) {
+	if !filepath.IsAbs(file) || !strings.HasSuffix(file, ".md") {
+		return "", "", false
+	}
+	dir := filepath.Dir(file)
+	if filepath.Base(dir) != "briefs" {
+		return "", "", false
+	}
+	laneDir, ok := lrcPhys(filepath.Dir(dir)) // a path typed through a symlink (/tmp, a moved root) is the same brief
+	root, ok2 := lrcPhys(brain)
+	if !ok || !ok2 || filepath.Dir(laneDir) != root {
+		return "", "", false
+	}
+	return filepath.Base(laneDir), strings.TrimSuffix(filepath.Base(file), ".md"), true
 }

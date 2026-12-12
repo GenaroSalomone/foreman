@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -173,7 +174,14 @@ const vdArtifactTools = "Artifact,ArtifactComments,ArtifactData"
 // vdDeadTools are the harness tools no executor called in proc-context-cost's 809 sessions (SendFeedback: 2 calls) and whose
 // schemas every executor pays for on its first turn. They ride the same --disallowedTools as the Artifact tools, on every
 // claude executor of every lane, on a fresh launch and on a revive.
-const vdDeadTools = "AskUserQuestion,SendFeedback,ReportFindings,ShareOnboardingGuide"
+const vdDeadTools = "AskUserQuestion," + vdDeadCommon
+
+// vdDeadCommon is what neither an executor nor a brainer calls. A brainer keeps AskUserQuestion and Artifact (7 of 16 brainer
+// sessions read or published one in 14 days, 2026-12-11) and also drops Workflow and ScheduleWakeup, which no brainer called.
+const vdDeadCommon = "SendFeedback,ReportFindings,ShareOnboardingGuide"
+
+// brainerDeadTools is the --disallowedTools value of a claude brainer, on every launch path (brainerAgentArgs).
+const brainerDeadTools = "Workflow,ScheduleWakeup," + vdDeadCommon
 
 // vdDisallowed is the --disallowedTools value of a claude executor: the dead tools always, the Artifact tools unless the lane
 // opted in. One source for a fresh launch and a revive.
@@ -212,25 +220,84 @@ func (d *dsp) artifactsArgs() {
 	d.agentArgs += " --disallowedTools " + tools
 }
 
-// brainRulesExclude is the `--settings` that keeps the brainer rules out of an executor whose workdir is a checkout of
-// <brain>: that worktree's root CLAUDE.md IS brain/CLAUDE.md (rules for dispatching executors, 3k tokens), which
-// `brain/CLAUDE.md` itself says executors do not load. "" for any other lane, or a path that cannot travel as one word.
-func brainRulesExclude(lane *jval, workdir string) string {
+// vdHiddenPlugins and vdHiddenSkills are the skill listings an executor never uses, left out of its first turn. MEASURED 2026-12-09
+// (`claude -p`, empty directory, haiku): no executor transcript of ~1,375 invoked a cowork or the listed anthropic-skills skill;
+// chrome-browser, computer-use and built-in-browser are the ones an executor did invoke, so they stay. elevenlabs is NOT hidden: its
+// MCP tools (creative_*, agents_*) are used by product lanes, and `enabledPlugins` removes the server with the listings. A
+// `--disallowedTools Skill(name)` rule does NOT hide a listing (first turn unchanged); `enabledPlugins` and `skillOverrides` do.
+// skillOverrides takes no wildcard, so a new claude.ai skill shows until it is added here.
+var vdHiddenPlugins = []string{"cowork-plugin-management@synced"}
+var vdHiddenSkills = []string{"deep-research", "docs", "docx", "google-workspace", "import-memory", "morning", "pdf", "pptx", "skill-creator", "weekly-status", "xlsx"}
+
+// brainRulesPath is the file a claude executor's worktree must not load: the root CLAUDE.md of a checkout of <brain> IS
+// brain/CLAUDE.md (rules for dispatching executors, 3k tokens), which `brain/CLAUDE.md` itself says executors do not load.
+// "" for any other lane, or a path that cannot travel as one word.
+func brainRulesPath(lane *jval, workdir string) string {
 	if c := field(lane, "checkout"); c == nil || c.tostring() != "{brain}" || vdSpace(workdir) {
 		return ""
 	}
-	b, _ := json.Marshal(map[string][]string{"claudeMdExcludes": {workdir + "/CLAUDE.md"}})
-	return "--settings " + string(b)
+	return workdir + "/CLAUDE.md"
 }
 
-// brainRulesArgs adds it to a fresh claude launch in a worktree (a workdir with no worktree holds no CLAUDE.md).
-func (d *dsp) brainRulesArgs() {
-	if d.agent != "claude" || !d.wantWT {
+// vdOptionalPlugins are the plugins a lane keeps by naming them in its `plugins` (projects.json): short name -> the id
+// `enabledPlugins` takes. A brainer hides the ones its lane does not list (brainerHiddenPlugins); an executor hides none of them.
+var vdOptionalPlugins = map[string]string{"elevenlabs": "elevenlabs@elevenlabs"}
+
+// brainerHiddenPlugins is the optional plugins' ids a lane that lists `keep` leaves out of its brainer's first turn.
+func brainerHiddenPlugins(keep []string) []string {
+	var out []string
+	for name, id := range vdOptionalPlugins {
+		if !slices.Contains(keep, name) {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// executorSettings is the JSON of a claude executor's or brainer's one `--settings` file: the last `--settings` on a line wins,
+// they do not merge (measured), so the listings left out (and the plugins in hide) and the brainer rules excluded (exclude, "" for
+// none) travel in the same file.
+func executorSettings(exclude string, hide ...string) string {
+	plugins := map[string]bool{}
+	for _, p := range append(slices.Clone(vdHiddenPlugins), hide...) {
+		plugins[p] = false
+	}
+	skills := map[string]string{}
+	for _, s := range vdHiddenSkills {
+		skills["anthropic-skills:"+s] = "off"
+	}
+	m := map[string]any{"enabledPlugins": plugins, "skillOverrides": skills}
+	if exclude != "" {
+		m["claudeMdExcludes"] = []string{exclude}
+	}
+	b, _ := json.Marshal(m)
+	return string(b)
+}
+
+// executorSettingsFile is where a run keeps it: the JSON would take ~700 B of a launch line, which a tty holds 1024 B of
+// (piPluginsLineCheck), so the line carries the path and the file is written at launch (settingsArm).
+func executorSettingsFile(rundir string) string { return rundir + "/executor-settings.json" }
+
+// settingsArgs adds it to a fresh claude launch; the brainer rules are excluded only in a worktree (a workdir with no worktree
+// holds no CLAUDE.md). A path that cannot travel as one word leaves the listings in rather than refusing the launch.
+func (d *dsp) settingsArgs() {
+	d.settingsFile, d.settingsDoc = "", ""
+	if d.agent != "claude" {
 		return
 	}
-	if w := brainRulesExclude(d.vdLaneObj(d.proj), d.intendedWorkdir()); w != "" {
-		d.agentArgs = vdJoinArg(d.agentArgs, w)
-		d.info("brainer rules left out of this worktree's context: " + w)
+	exclude := ""
+	if d.wantWT {
+		exclude = brainRulesPath(d.vdLaneObj(d.proj), d.intendedWorkdir())
+	}
+	file := executorSettingsFile(d.intendedWorkdir() + "/.hw/" + d.hwRun)
+	if vdSpace(file) {
+		d.warn("the executor's settings file cannot be passed as one word (" + file + " has whitespace): this executor starts with every skill listed")
+		return
+	}
+	d.settingsFile, d.settingsDoc = file, executorSettings(exclude)
+	d.agentArgs = vdJoinArg(d.agentArgs, "--settings "+file)
+	if exclude != "" {
+		d.info("brainer rules left out of this worktree's context: " + exclude)
 	}
 }
 

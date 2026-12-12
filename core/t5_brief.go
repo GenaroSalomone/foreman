@@ -1057,7 +1057,9 @@ func (d *dsp) checkBriefContract() {
 	for _, w := range retiredBodyWarnings(d.brief) {
 		d.warn(w)
 	}
-	d.warnTaskOverlap() // two live tasks in one file: a warning, never a refusal (2026-11-04)
+	if d.lint == nil { // git over every live branch, to print a warning: a lint prints no warning
+		d.warnTaskOverlap() // two live tasks in one file: a warning, never a refusal (2026-11-04)
+	}
 	decls := d.loadBriefDecls()
 	inferred := brTaskKindFromName(d.task)
 	if decls == "" {
@@ -1089,6 +1091,9 @@ func (d *dsp) checkBriefContract() {
 			}
 			d.warn("brief declares '" + uk + "', which hw does not check" + suggest + ". Known keys: " + known)
 			continue // # MUTATION-ANCHOR: 844-A160
+		}
+		if d.lint != nil && lintSkipsKey[key] { // a lint reads the brief alone: these keys ask the machine, the ledger or a flag
+			continue
 		}
 		if key == "requires" { // # MUTATION-ANCHOR: 844-A41
 			d.checkCapabilities(val)
@@ -1196,7 +1201,7 @@ func (d *dsp) checkBriefContract() {
 		}
 	}
 	d.warnBriefNamesNoModelNorEffort(decls)
-	if bad { // # MUTATION-ANCHOR: 844-A57
+	if bad && d.lint == nil { // # MUTATION-ANCHOR: 844-A57
 		if requiredAgentBad { // # MUTATION-ANCHOR: 844-A56
 			d.die("the brief requires a named agent this " + d.agent + " runtime cannot invoke (see above). NOTHING was built — no worktree, no database, no pane. Choose a vendor that defines that agent, or change the brief if the mechanism requirement is wrong.")
 		}
@@ -1259,7 +1264,15 @@ func (d *dsp) checkRequested() {
 			d.die("the brief's simplest: still holds a <…> placeholder (simplest: " + simplest + "), as if copied from docs/BRIEF-TEMPLATE.md. NOTHING was built. Fill it in: the change, the simpler option it rejected and why, or `as ordered` when the request names the solution.")
 		}
 	}
+	// A BUILD COMMITS, AND --worktree none IS A PLAIN DIRECTORY (no .git): setup/commit-tree refuses there, and three executors asked for a ruling
+	// about it mid-task (fixes-1-7-1, 2026-12-09). Refused here, before anything is built. Only the chosen flag: --here and a repo-less lane have their own routes.
+	if kindDeclared == "build" && d.wtExplicit && !d.wantWT && d.c.t.get(d.proj, "repoless") != "1" {
+		d.die("the brief declares kind: build and this dispatch is --worktree none: a plain work directory with no git repository, where the executor cannot commit (setup/commit-tree refuses it). NOTHING was built. Dispatch with --worktree new, or declare the brief kind: explore/audit if it writes no code.")
+	}
 	if d.requestedBy == "" { // # MUTATION-ANCHOR: 844-A59
+		if d.lint != nil { // --requested-by answers it at dispatch
+			return
+		}
 		switch mode {
 		case "required": // # MUTATION-ANCHOR: 844-A63
 			d.die(d.proj + " requires every dispatch to cite the request it answers, and this one cites none. NOTHING was built. Add `requested_by: <who, when, and the request in their words>` to the brief's frontmatter (or pass --requested-by \"...\"). If nobody asked for this work, it is a proposal: say it to " + d.brOperator() + " and do not launch it. Fiscal, legal and billing work is a proposal until it is asked for, too.")
@@ -1369,7 +1382,7 @@ func (d *dsp) checkAuthorizes() {
 		d.warnAuthorizesMissing() // # MUTATION-ANCHOR: 844-A170 // # MUTATION-ANCHOR: 844-A171
 		return
 	}
-	if d.requestedBy == "" { // # MUTATION-ANCHOR: 844-A75
+	if d.requestedBy == "" && d.lint == nil { // # MUTATION-ANCHOR: 844-A75
 		d.die("the brief carries authorizes: but cites no request (requested_by:). An authorization nobody asked for is not delivered. NOTHING was built. Add `requested_by: <who, when, and the request in their words>` (or pass --requested-by).")
 	}
 	if d.checkHandles && d.keychainAvailable() { // # MUTATION-ANCHOR: 844-A76
@@ -1499,7 +1512,7 @@ func (d *dsp) checkSecrets() {
 		items = append(items, got...)
 	}
 	vault := items // what the vault must hold: the brief's items, and the key the free roster's pi starts with (checked, never granted)
-	if keys := d.c.t.piKeyItems(d.agent); keys != nil {
+	if keys := d.c.t.piKeyItems(d.agent); keys != nil && d.lint == nil { // the lint reads the brief: the vault's own key is not its input, and a Bitwarden round trip per save is not cheap
 		vault = append([]string{}, vault...) // items is the brief's own list: append to a copy
 		for _, k := range keys {
 			if !has(vault, k[0]) {
@@ -1525,7 +1538,7 @@ func (d *dsp) checkSecrets() {
 	hwSecret := d.env("HW_CORE_BIN_DIR") + "/hw-secret"
 	run := func(buf *bytes.Buffer, args ...string) int {
 		cmd := exec.Command(hwSecret, args...)
-		cmd.Env = d.rtChildEnv()
+		cmd.Env = append(d.rtChildEnv(), "HW_PROJECT="+d.proj) // the brief's lane: its items resolve in agents/<lane> too
 		cmd.Stdout, cmd.Stderr = buf, buf
 		if err := cmd.Run(); err != nil {
 			return exitStatus(err)
@@ -1549,7 +1562,7 @@ func (d *dsp) checkSecrets() {
 	// out="$(hw-secret check items 2>&1)"
 	var buf bytes.Buffer
 	if run(&buf, append([]string{"check"}, vault...)...) != 0 {
-		d.die("the brief's secrets: names Bitwarden items that do not resolve in the folder agents — NOTHING was built.\n" + brSub(buf.String()) + "\nStore each in the folder agents (the item's name is the handle), or pass --no-handle-check.")
+		d.die("the brief's secrets: names Bitwarden items that do not resolve in the folders agents/" + d.proj + " or agents — NOTHING was built.\n" + brSub(buf.String()) + "\nStore each in the folder agents/" + d.proj + " or agents (the item's name is the handle), or pass --no-handle-check.")
 	}
 }
 

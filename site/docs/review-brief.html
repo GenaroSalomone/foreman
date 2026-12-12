@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="foreman-source" content="docs/REVIEW-BRIEF.md sha256:cfefba27664d94d06a8836022f0a550d355f647692ee1a00aec0bd83be6b3d0f">
+<meta name="foreman-source" content="docs/REVIEW-BRIEF.md sha256:5e9a898053bb1311d1906050243debd09839fac46293ec9d80356b486bc9a70e">
 <title>REVIEW-BRIEF — foreman</title>
 <link rel="canonical" href="https://foremanhq.genarosalomone.workers.dev/docs/review-brief.html">
 <link rel="icon" href="../favicon.svg" type="image/svg+xml">
@@ -42,7 +42,8 @@ the builder's. Judge the bytes at `{{head}}`; change nothing and post nothing to
 - Branch head: `{{head}}` (check `git rev-parse HEAD` in your worktree: it must print exactly that, or close `--blocked`).
 - Range: `{{base}}..{{head}}` — {{code_lines}} code-only line(s), review tier **{{tier}}**. `hw review-range` prints an empty range
   here, because this worktree is cut at the reviewed SHA: use the range above.
-- Intent: the build's brief, {{build_brief}}. Read it for what was asked, never for what was done.
+- Intent: the build's brief, {{build_brief}}. Read it for what was asked, never for what was done: each line of its `## Done when`
+  is graded at the head (see «What you leave»).
 - The builder's `checks.md`, PR body and test results are **claims, not evidence**. Re-derive what you rely on: run the
   tests yourself when one decides a finding, and read the files outside the diff that the diff depends on.
 - Read `git diff {{base}}..{{head}}` once, then whatever else of the tree you need. Not the builder's transcript.
@@ -101,8 +102,12 @@ Beyond the skills, every one of these is a defect class this system has already 
 
 then one row per finding: `id | blocker|should|follow-up | file:line | failure scenario | fix direction`.
 
-- A `blocker` is caused by this diff and carries a failure scenario and a file:line. A defect that was already there is a
-  `follow-up` row, and it never blocks. `approve` with a `blocker` row, or `changes-needed` with none, is wrong.
+- A `blocker` is exactly one of: (a) a line of the build brief's `## Done when` that the head does not meet, with the evidence
+  (a command and its output, or the file:line that shows it); (b) a defect this diff introduces, with a concrete input that
+  gives a wrong output or a crash, and its file:line. Everything else is a `should` (worth fixing now) or a `follow-up` (already
+  there, or beyond this build), and neither changes the verdict. `approve` with a `blocker` row, or `changes-needed` with none,
+  is wrong.
+- A build gets at most 2 fix rounds: a `changes-needed` after the 2nd escalates to the brainer instead of a 3rd, so name every blocker now.
 
 **`$HW_ARTIFACTS/checks.md`** holds only the one-thing-per-function table, no requirement rows: what a piece found is a row of
 `review.md`, and done-invoker proves each piece from your transcript. One row per changed function, with its verdict `simple`,

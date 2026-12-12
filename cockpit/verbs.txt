@@ -33,6 +33,8 @@
 # with `--read`). The Claude cockpit mod's table (hooks/verbs.ts) is typed in code, not read from this file, so a fifth column
 # touches no parser of it; it carries only the four-column verbs and test 802 compares those.
 # `secret-give-any` is Give on any working or reported row: `hw secret give` with no name asks the name in the terminal first.
+# `vault-put` is Save to vault, on the cockpit's own header and on no row: `hw secret save` asks the Bitwarden item (and a field), then the
+# value with no echo, and stores it as `hw secret put` does (a durable value, no task); a value that exists is replaced only on a `y`.
 #
 # `confirm=yes` verbs ask the person first ($.ui.ask); a dismissed question runs
 # nothing. Every verb's non-zero exit is shown verbatim and the card stays.
@@ -45,3 +47,4 @@ preflight | hw preflight --json -- <argv...> | confirm=no | stdin=no
 secret-give | hw secret give <project>/<task> <name> [--multiline] | confirm=no | stdin=no | tty=yes
 secret-look | hw secret look <project>/<task> <name> | confirm=no | stdin=no | tty=yes
 secret-give-any | hw secret give <project>/<task> | confirm=no | stdin=no | tty=yes
+vault-put | hw secret save | confirm=no | stdin=no | tty=yes

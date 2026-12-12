@@ -85,7 +85,7 @@ func warmReads(width int, reads []func()) {
 // warmWidth is how many independent reads of `hw status` run at once (the per-pane hc reads, the per-task hc ls, the stray worktrees).
 const warmWidth = 8
 
-// warmDepth is how many levels of a directory walk fan out side by side (countTreeFiles, outboxScan).
+// warmDepth is how many levels of a directory walk fan out side by side (outboxScan).
 const warmDepth = 2
 
 // forEachWide calls f(0..n-1), at most width at a time, and returns when every call has. Each call writes only its own slot of

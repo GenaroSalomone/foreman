@@ -88,10 +88,13 @@ def harness_roots(root):
         lanes = json.load(open(os.path.join(root, "projects.json"))).get("lanes", {})
     except (OSError, ValueError):
         lanes = {}
+    checkouts = []
     for lane in (lanes.values() if isinstance(lanes, dict) else []):
         co = (lane.get("checkout") or "").strip() if isinstance(lane, dict) else ""
-        if co:
-            co = main_checkout(os.path.expanduser(co)) if os.path.isdir(os.path.expanduser(co)) else ""
+        if co and os.path.isdir(os.path.expanduser(co)):
+            checkouts.append(os.path.expanduser(co))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:  # a `git rev-parse` per lane, side by side
+        for co in ex.map(main_checkout, checkouts):
             if co and co not in roots:
                 roots.append(co)
     return roots
@@ -306,6 +309,13 @@ def engram_line(binary, label):
     return "engram: %s — run the memory-retro skill" % ", ".join(bits) if bits else None
 
 
+def tracked_files(root):
+    try:
+        return subprocess.run(["git", "-C", root, "ls-files"], capture_output=True, text=True).stdout
+    except OSError:
+        return ""
+
+
 def main(argv):
     root = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
     try:
@@ -345,9 +355,10 @@ def main(argv):
             cfgs.append(os.path.expanduser(os.environ["CLAUDE_CONFIG_DIR"]))
     cfgs = list(dict.fromkeys(os.path.realpath(c) for c in cfgs if os.path.isdir(c)))
 
-    # engram is the slow part (the CLI's export of the whole project): it runs while the files are audited
-    pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+    # engram is the slow part (the CLI's export of the whole project): it runs while the files are audited, and so does `git ls-files`
+    pool = concurrent.futures.ThreadPoolExecutor(max_workers=2)
     engram_part = pool.submit(engram_line, engram, engram_label)
+    tracked_part = pool.submit(tracked_files, root)
     over, retired, stores = [], [], []
     today = datetime.date.today().isoformat()
     lines = rule_lines(root)
@@ -395,11 +406,7 @@ def main(argv):
     known = set()
     for mem, _ in stores:
         known.update(f[:-3] for f in os.listdir(mem) if f.endswith(".md"))
-    try:
-        tracked = subprocess.run(["git", "-C", root, "ls-files"], capture_output=True, text=True).stdout
-    except OSError:
-        tracked = ""
-    for f in tracked.splitlines():
+    for f in tracked_part.result().splitlines():
         base = os.path.basename(f)
         known.update((base, os.path.splitext(base)[0]))
     dangling = []

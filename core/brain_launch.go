@@ -658,11 +658,16 @@ func (b *brainRun) writeEngramMCP(file, proxy, engramBin string) error {
 	if err := enc.Encode(doc); err != nil {
 		return err
 	}
+	return writeFileAtomic(file, buf.Bytes())
+}
+
+// writeFileAtomic writes data to file through a temp file and a rename, creating its directory.
+func writeFileAtomic(file string, data []byte) error {
 	if err := os.MkdirAll(file[:strings.LastIndex(file, "/")], 0o777); err != nil {
 		return err
 	}
 	tmp := file + "." + itoa(os.Getpid())
-	if err := os.WriteFile(tmp, buf.Bytes(), 0o666); err != nil {
+	if err := os.WriteFile(tmp, data, 0o666); err != nil {
 		return err
 	}
 	return os.Rename(tmp, file)

@@ -7,7 +7,7 @@ package main
 // carries no labels, so the hw_task filter is applied on the `get`) and answers in herdr's
 // own shapes — the labels are the tokens, hw_turn_state is also turn_state — so the status program stays one
 // program. With no hc, or none running, it adds nothing and the TUI path is untouched.
-// shortcut: one `hc get` per terminal, serially; upgrade when a lane runs dozens.
+// The per-terminal `hc get`s run warmWidth at a time (measured: ~7.5 ms each, serially 70% of `hw status` at 34 terminals).
 
 import (
 	"encoding/json"
@@ -29,14 +29,15 @@ func hcRunEntries() (agents, panes []any, answered bool) {
 	if !listed {
 		return nil, nil, false
 	}
-	for _, e := range list {
-		m, isMap := e.(jmap)
-		if !isMap || hcStr(m, "address") == "" {
-			continue
+	gets := make([]jmap, len(list)) // one slot per terminal: the gets run side by side and the entries keep `hc ls`'s order
+	forEachWide(warmWidth, len(list), func(i int) {
+		if m, isMap := list[i].(jmap); isMap && hcStr(m, "address") != "" {
+			one, got := hcOut(hcReadTimeout, "get", hcStr(m, "address"), "--json")
+			gets[i], _ = bjParseMap(one, got)
 		}
-		one, got := hcOut(hcReadTimeout, "get", hcStr(m, "address"), "--json")
-		g, isGet := bjParseMap(one, got)
-		if !isGet || hcStr(g, "state") != "live" {
+	})
+	for _, g := range gets {
+		if g == nil || hcStr(g, "state") != "live" {
 			continue // a finished terminal is not a running executor
 		}
 		if labels, _ := g["labels"].(jmap); hcStr(labels, "hw_task") == "" || hcStr(labels, "hw_role") != "" {

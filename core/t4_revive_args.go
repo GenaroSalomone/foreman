@@ -55,7 +55,7 @@ var reviveEnvAllowedNames = map[string]bool{}
 func init() {
 	for _, k := range strings.Fields(`HW_PROJECT HW_TASK HW_WORKDIR HW_RUN HW_ARTIFACTS TMPDIR HW_LOCK_DIR HW_BRAIN_ROOT ENGRAM_PROJECT
 		HW_EXECUTOR_VENDOR HW_INVOKER_VENDOR HW_INVOKER_SESSION HW_INVOKER_ENDPOINT
-		HW_PORT_WEB HW_PORT_API AGENT_BROWSER_NAMESPACE HW_BROWSER_PROFILE HW_REVIEW_BASE_REF HW_REVIEW_BASE_BRANCH
+		HW_PORT_WEB HW_PORT_API AGENT_BROWSER_NAMESPACE HW_BROWSER_PROFILE AGENT_BROWSER_PROFILE HW_REVIEW_BASE_REF HW_REVIEW_BASE_BRANCH
 		CLAUDE_CONFIG_DIR CLAUDE_CODE_DISABLE_AUTO_MEMORY CLAUDE_CODE_SUBAGENT_MODEL
 		HW_NEXT_WAIT_MS HW_PI_BRAIN_GUARD
 		HW_PI_FALLBACK_MODEL HW_PI_FALLBACK_THINKING HW_PI_ASKED_MODEL HW_PI_SUBAGENTS_DIR HW_PI_SUBAGENT_MODELS
@@ -304,9 +304,14 @@ func (a *app) reviveFrameworkArgs(st *reviveRunState, vendor, cmdArgs, rundir st
 		if !reviveHasWord(args, "--disallowedTools") {
 			args += " --disallowedTools " + tools
 		}
-		// and the brainer rules a setup worktree's root CLAUDE.md would load
-		if w := brainRulesExclude(a.reviveLaneObj(st.proj), st.cwd); w != "" && !reviveHasWord(args, "--settings") {
-			args += " " + w
+		// and the skill listings it never uses, plus the brainer rules a setup worktree's root CLAUDE.md would load: one --settings
+		// file in the run's own directory, as at launch
+		if file := executorSettingsFile(rundir); !reviveHasWord(args, "--settings") && !vdSpace(file) {
+			if os.WriteFile(file, []byte(executorSettings(brainRulesPath(a.reviveLaneObj(st.proj), st.cwd))+"\n"), 0o600) == nil {
+				args += " --settings " + file
+			} else {
+				a.warn("the executor's settings file could not be written to " + file + ": this executor starts with every skill listed")
+			}
 		}
 		// And its cheap explorer: policy too, the recorded `--resume` never carried it. It goes to the revived run's own
 		// directory by file and function (reviveAgentStart), not by argument; a recorded line that already carries --agents

@@ -61,8 +61,25 @@ func tryLock(path string) (release func(), held bool, err error) {
 
 // tryLockFile is tryLock's descriptor: the caller closes it to let go.
 func tryLockFile(path string) (f *os.File, held bool, err error) {
-	f, err = os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
+	return lockFile(path, os.O_RDWR|os.O_CREATE)
+}
+
+// tryLockExisting is tryLock for a file that must already be there: it never creates one (a flush that lost the race to a
+// delivery must not leave an empty report behind). held=false with a nil error when the file is gone or another process holds it.
+func tryLockExisting(path string) (release func(), held bool, err error) {
+	f, held, err := lockFile(path, os.O_RDONLY)
+	if !held {
+		return nil, false, err
+	}
+	return func() { f.Close() }, true, nil
+}
+
+func lockFile(path string, flag int) (f *os.File, held bool, err error) {
+	f, err = os.OpenFile(path, flag, 0o600)
 	if err != nil {
+		if os.IsNotExist(err) && flag&os.O_CREATE == 0 { // a file that is not there is not a lock held
+			err = nil
+		}
 		return nil, false, err
 	}
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {

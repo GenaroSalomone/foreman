@@ -129,6 +129,9 @@ func runWith(args []string, stdout, stderr io.Writer, color bool, getenv func(st
 		if isT3Verb(verb) { // train T3, the marker writers (t3.go)
 			break
 		}
+		if verb == "brief-lint" { // the dispatch's brief-only gates over a brief (t5_brief_lint.go): reads, builds nothing, needs neither herdr nor git
+			break
+		}
 		if verb == "dispatch" { // train T5, the dispatch: its dry run (t5.go) and its launch (t5l*.go)
 			for _, tool := range []string{"herdr", "git"} { // bin/hw:696 `need herdr; need git`, before any verb
 				if _, err := exec.LookPath(tool); err != nil {
@@ -230,6 +233,8 @@ func runWith(args []string, stdout, stderr io.Writer, color bool, getenv func(st
 		return a.cmdWait()
 	case "dispatch":
 		return a.cmdDispatch()
+	case "brief-lint":
+		return a.cmdBriefLint()
 	default: // a verb of T3, T4 or T6 (checked above)
 		if isT3Verb(verb) {
 			return a.cmdT3(verb)

@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -154,6 +155,7 @@ func (a *app) nextDeliver(s *nextState, nextSeq string) int {
 		release()
 		a.die("delivered, but could not write " + s.rundir + "/task — the executor is on task " + nextSeq + " and its invokers still think " + s.seq + ". Write that file by hand before it reports.")
 	}
+	os.Remove(s.rundir + "/clock-due") // the done of the last task parked it far out; the new task's clock starts due
 	if s.reopened {
 		os.Remove(s.reopenedMarker) // # MUTATION-ANCHOR: 862-G25
 	}
@@ -759,4 +761,34 @@ func nextPhysDir(d string) (string, error) {
 		return "", os.ErrNotExist
 	}
 	return filepath.EvalSymlinks(abs)
+}
+
+// nextLiveExecutor is the one live executor pane of <lane> <task>: the pane each of the task's runs recorded, kept when the
+// mux still knows it. "" and a refusal naming the candidates when there are none or more than one.
+func (a *app) nextLiveExecutor(lane, task string) (pane, refusal string) {
+	base := a.c.lanePath(lane, "worktree", task)
+	if base == "" || !isDir(base+"/.hw") {
+		base = a.c.work + "/" + lane + "/" + task
+	}
+	var live, seen []string
+	for _, id := range RunIDs(base + "/.hw") {
+		p := paneOf(base + "/.hw/" + id + "/receipt.jsonl")
+		if p == "" || slices.Contains(seen, p) {
+			continue
+		}
+		seen = append(seen, p)
+		if a.nextAgentGet(p) != "" {
+			live = append(live, p)
+		}
+	}
+	switch len(live) {
+	case 1:
+		return live[0], ""
+	case 0:
+		if len(seen) == 0 { // no such task: the lane was a mistake for a pane
+			return "", nextPaneMistake
+		}
+		return "", "hw next " + lane + " " + task + ": no live executor — the panes its runs recorded (" + strings.Join(seen, ", ") + ") are gone; for a re-task pass --brief <path>"
+	}
+	return "", "hw next " + lane + " " + task + " is ambiguous: live executors " + strings.Join(live, ", ") + " — name the pane"
 }

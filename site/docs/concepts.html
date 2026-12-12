@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="foreman-source" content="docs/CONCEPTS.md sha256:cfbbc6a82dfc4c0c57de5cb82c6a988a736692f4a7192ed194df2b33a3588b43">
+<meta name="foreman-source" content="docs/CONCEPTS.md sha256:33e6dcd92acd70a10f2cc76d51593abd81da4b7a7a5ced34fae72a9ae1fee144">
 <title>Concepts — foreman</title>
 <link rel="canonical" href="https://foremanhq.genarosalomone.workers.dev/docs/concepts.html">
 <link rel="icon" href="../favicon.svg" type="image/svg+xml">
@@ -102,6 +102,9 @@ because the <a href="reference.html#what-10-promises">1.0 promise</a> covers it.
 <p>The first line of a review's <code>review.md</code>: <code>approve</code> or <code>changes-needed</code>. The word means nothing else.</p>
 <h3 id="review-tier">review tier</h3>
 <p>The size of a review, set by the build's code-only lines: <code>0</code> (no review), <code>S</code> (1-400 lines) or <code>L</code> (more). A larger review tier adds <a href="#review-piece">review pieces</a>.</p>
+<p>Whether a review is sent at all, for code already read, is one table (the same rules print under <code>hw help commands</code>; <code>hw help review</code> is not a topic):</p>
+<div class="table"><table><thead><tr><th>The diff</th><th>What happens</th></tr></thead><tbody><tr><td>No code (docs, changelog fragments, briefs)</td><td>None owed; <code>hw done</code> closes it without <code>--accept-review</code>.</td></tr><tr><td>A clean rebase of an approved head</td><td>The approval carries; no new review, <code>hw done</code> offers the merge.</td></tr><tr><td>A fix round of up to 40 code-only lines after an approve</td><td>Not sent. Read it, then close it with <code>hw done --accept-review &quot;&lt;why&gt;&quot;</code>, or run <code>hw review</code>.</td></tr><tr><td>More than 40 code-only lines after an approve</td><td>Not sent; the report names the <code>hw review</code> command, yours to run.</td></tr><tr><td>After a <code>changes-needed</code></td><td>An automatic re-review of the delta since it.</td></tr><tr><td>A guard, hook, secret, vault, credential, auth, send (<code>channel-send</code>, <code>publish</code>) or install path</td><td>A full review, whatever the rows above say.</td></tr></tbody></table></div>
+<p>A review launch does not wait for the load1 cap; the live-executor cap and memguard still hold it.</p>
 <h3 id="model-tier">model tier</h3>
 <p>A rung of the Claude model ladder: haiku, sonnet, opus, fable. pi and Antigravity map their own models onto it; "top model tier" means opus and fable.</p>
 <h3 id="review-piece">review piece</h3>
@@ -148,7 +151,7 @@ because the <a href="reference.html#what-10-promises">1.0 promise</a> covers it.
 The executor commits on its branch, asks with <code>ask-invoker</code> if it needs a decision, and ends with <code>done-invoker</code>, whose report
 reaches the brainer without polling. <code>hw done</code> runs the brief's verification and closes the tab; merging is up to you, and
 <code>hw reap</code> then removes what is left.</p>
-<p><img alt="foreman architecture: you talk to a brainer that cannot write to your repository; hw dispatches its briefs to executors in their own worktrees, reports come back through done-invoker and ask-invoker, a fresh reviewer checks each branch, approved work leaves through hw train under setup/heavy, engram keeps the memory, and herdr hosts every session" src="../files/docs/foreman-architecture.png"></p>
+<p><img alt="foreman architecture: you talk to a brainer that cannot write to your repository; hw dispatches its briefs to executors in their own worktrees, reports come back through done-invoker and ask-invoker, a fresh reviewer checks each branch (the diff decides: none, delta or full), approved work leaves through hw train (a red suite ejects only the tasks that cause it, the rest lands) under setup/heavy, engram keeps the memory, and herdr hosts every session" src="../files/docs/foreman-architecture.png"></p>
 <p>You do the planning and the merge, and nothing else is yours. Everything in between is a command you can read: <a href="how-to.html">HOW-TO.md</a> walks it goal by goal.</p>
 <h2 id="why-the-brainer-cannot-write">Why the brainer cannot write</h2>
 <p>A brainer that could edit your repository would plan and build in one context, with no brief between the idea and the change. foreman splits the two roles: the <a href="#brainer">brainer</a> reads and plans, and an <a href="#executor">executor</a> builds in a <a href="#worktree">worktree</a>. A <a href="#guard">guard</a> enforces the split. It refuses the brainer's writes and git mutations inside a protected repository, and it refuses a product executor's writes into the brain.</p>

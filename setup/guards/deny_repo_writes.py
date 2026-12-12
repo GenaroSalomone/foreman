@@ -293,7 +293,7 @@ POLICY_PATH = os.path.join(
     "guards.json")
 
 _TOP_KEYS = {"comment", "brain_root", "product_repos", "defaults", "lanes",
-             "specialists_from"}
+             "specialists_from", "lane_remote_routes"}
 _LANE_REQUIRED = ("repo", "worktrees", "write_here", "where")
 _LANE_OPTIONAL = ("worktree_roots", "git_tail", "redirect_tail")
 _LANE_NAME = re.compile(r"^[a-z][a-z-]*$")
@@ -435,6 +435,30 @@ def load_policy(path=None):
 
 
 BRAIN_ROOT, PRODUCT_REPOS, LANES = load_policy()
+
+
+def load_remote_routes(path=None):
+    """`lane_remote_routes` of `guards.json`: {lane: {"hosts": [...], "route": str, "rewrite": str}}.
+
+    Optional key. A lane named here may reach each of `hosts` only through `route`
+    (read by deny_executor_repo_writes.py). Raises PolicyError on a malformed entry.
+    """
+    path = path or POLICY_PATH
+    with open(path, encoding="utf-8") as f:
+        routes = json.load(f).get("lane_remote_routes", {})
+    if not isinstance(routes, dict):
+        raise PolicyError("lane_remote_routes must be an object")
+    for lane, r in routes.items():
+        if not isinstance(r, dict) or set(r) != {"hosts", "route", "rewrite"} or not isinstance(r["hosts"], list) or not r["hosts"]:
+            raise PolicyError("lane_remote_routes.%s must hold exactly hosts (non-empty list), route and rewrite" % lane)
+        for key in ("route", "rewrite"):
+            _policy_text(r[key], "lane_remote_routes.%s.%s" % (lane, key))
+        for i, h in enumerate(r["hosts"]):
+            _policy_text(h, "lane_remote_routes.%s.hosts[%d]" % (lane, i))
+    return routes
+
+
+REMOTE_ROUTES = load_remote_routes()
 
 
 def config(lane):

@@ -211,8 +211,13 @@ class World:
 
 
 def run_writer(world, bin_dir, *args, timeout=30, **env):
-    return subprocess.run([os.path.join(bin_dir, "cockpit-state")] + list(args), env=world.env(**env),
-                          capture_output=True, text=True, timeout=timeout)
+    try:
+        return subprocess.run([os.path.join(bin_dir, "cockpit-state")] + list(args), env=world.env(**env),
+                              capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired as e:
+        # a bare "--stdout timed out after 30 s" (797 herdr_down, 2026-12-03, load 45-50) cannot say WHICH of a check's runs it was: name the knobs and the load
+        e.cmd = "%s [env %s; load1 %s]" % (e.cmd, env or "-", os.getloadavg()[0])
+        raise
 
 
 def stdout_state(world, bin_dir):

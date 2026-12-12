@@ -102,10 +102,12 @@ func (a *app) cmdStatusFull() int {
 	release := a.startJob(one, nil, (*app).releaseQuiet)
 	gate := a.startJob(one, nil, (*app).gateQuiet)
 	loadWait := a.startJob(one, nil, (*app).loadWaitQuiet)
+	escalated := a.startJob(one, nil, (*app).reviewEscalatedQuiet)
 	outbox := a.startJob(one, nil, func(b *app) int { return b.outboxQuiet(project) })
 	worktrees := a.startJob(one, []string{"--quiet"}, (*app).cmdWorktrees)
 	agentTools := a.startJob(one, nil, func(b *app) int { return b.agentToolsQuiet(project) })
 	throughput := a.startJob(one, nil, (*app).throughputQuiet)
+	trains := a.startJob(one, nil, func(b *app) int { return b.trainsQuiet(project) })
 	var tabs, hygiene, rules, decisions, docker, briefs *heldJob
 	if project == "" {
 		tabs = a.startJob(one, nil, (*app).tabsQuiet)
@@ -123,7 +125,7 @@ func (a *app) cmdStatusFull() int {
 	}
 	a.orphansQuiet(orphans)
 	a.vaultQuiet()
-	for _, j := range []*heldJob{release, gate, loadWait, outbox, agentTools, throughput} {
+	for _, j := range []*heldJob{release, gate, loadWait, escalated, outbox, agentTools, throughput, trains} {
 		if rc := a.replay(j); rc != 0 {
 			return rc
 		}

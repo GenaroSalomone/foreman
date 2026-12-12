@@ -60,22 +60,22 @@
   <section class="part qa" id="agents" aria-labelledby="q-agents">
     <h2 id="q-agents">Which agents?</h2>
     <p>Claude Code, pi and the Antigravity CLI run executors; the brainer runs only on Claude Code. Antigravity has limits: KNOWN-LIMITATIONS L4.</p>
-    <p class="src">Source: <a href="docs/readme.html#features" data-quote="Claude Code, pi and the Antigravity CLI">README.md:56</a> &middot; <a href="docs/known-limitations.html#l4-an-antigravity-cli-executor-is-not-at-full-parity" data-quote="An Antigravity CLI executor is not at full parity">KNOWN-LIMITATIONS.md:35</a> &middot; <a href="docs/reference.html#tools-foreman-works-with" data-quote="Runs executors with `--agent pi`, through foreman's own extension.">REFERENCE.md:1034</a> &middot; <a href="docs/reference.html#what-10-promises" data-quote="Claude Code and pi are the agents the promise is made for.">REFERENCE.md:1063</a></p>
+    <p class="src">Source: <a href="docs/readme.html#features" data-quote="Claude Code, pi and the Antigravity CLI">README.md:56</a> &middot; <a href="docs/known-limitations.html#l4-an-antigravity-cli-executor-is-not-at-full-parity" data-quote="An Antigravity CLI executor is not at full parity">KNOWN-LIMITATIONS.md:35</a> &middot; <a href="docs/reference.html#tools-foreman-works-with" data-quote="Runs executors with `--agent pi`, through foreman's own extension.">REFERENCE.md:1049</a> &middot; <a href="docs/reference.html#what-10-promises" data-quote="Claude Code and pi are the agents the promise is made for.">REFERENCE.md:1078</a></p>
   </section>
 
   <section class="part qa" id="cost" aria-labelledby="q-cost">
     <h2 id="q-cost">What does it cost?</h2>
     <p>foreman is MIT-licensed. The agents run under your own accounts; what they cost is between you and their vendors.</p>
-    <p class="src">Source: <a href="docs/readme.html#license" data-quote="MIT.">README.md:138</a> &middot; <a href="docs/readme.html#requirements" data-quote="finish Claude Code's first run (`claude --dangerously-skip-permissions`, welcome and login">README.md:70</a> &middot; <a href="docs/reference.html#customizing-a-lane-projectsjson" data-quote="The Claude Code account the lane's sessions run under: `default`, or `personal`, the second account.">REFERENCE.md:807</a> &middot; <a href="docs/reference.html#customizing-a-lane-projectsjson" data-quote="`go` (opencode-go, paid;">REFERENCE.md:806</a></p>
+    <p class="src">Source: <a href="docs/readme.html#license" data-quote="MIT.">README.md:138</a> &middot; <a href="docs/readme.html#requirements" data-quote="finish Claude Code's first run (`claude --dangerously-skip-permissions`, welcome and login">README.md:70</a> &middot; <a href="docs/reference.html#customizing-a-lane-projectsjson" data-quote="The Claude Code account the lane's sessions run under: `default`, or `personal`, the second account.">REFERENCE.md:820</a> &middot; <a href="docs/reference.html#customizing-a-lane-projectsjson" data-quote="`go` (opencode-go, paid;">REFERENCE.md:819</a></p>
   </section>
 
   <section class="part qa" id="never" aria-labelledby="q-never">
     <h2 id="q-never">What does it never do on its own?</h2>
     <ul class="rows" aria-label="What foreman never does on its own">
       <li><span class="t">merge</span><span class="x"><code>hw done</code> verifies and closes the tab; you merge. <span class="src"><a href="docs/readme.html#how-it-works" data-quote="merging is up to you">README.md:113</a></span></span></li>
-      <li><span class="t">push</span><span class="x"><code>hw train push</code> moves your local main and pushes nothing. <span class="src"><a href="docs/reference.html#hw-commands" data-quote="prints the remote pushes, does not run them">REFERENCE.md:268</a></span></span></li>
+      <li><span class="t">push</span><span class="x"><code>hw train push</code> moves your local main and pushes nothing. <span class="src"><a href="docs/reference.html#hw-commands" data-quote="prints the remote pushes, does not run them">REFERENCE.md:277</a></span></span></li>
       <li><span class="t">write your repo</span><span class="x">A guard refuses the brainer&rsquo;s writes; the installer never writes inside your repository. <span class="src"><a href="docs/readme.html#features" data-quote="the installer never writes inside one and never reads a credential">README.md:54</a></span></span></li>
-      <li><span class="t">delete work</span><span class="x"><code>hw reap</code> never removes occupied work, nor dirty or unmerged work of a task that has not reported. <span class="src"><a href="docs/reference.html#hw-recovery" data-quote="and dirty or unmerged work of a task that has not reported, is never removed">REFERENCE.md:335</a></span></span></li>
+      <li><span class="t">delete work</span><span class="x"><code>hw reap</code> never removes occupied work, nor dirty or unmerged work of a task that has not reported. <span class="src"><a href="docs/reference.html#hw-recovery" data-quote="and dirty or unmerged work of a task that has not reported, is never removed">REFERENCE.md:344</a></span></span></li>
       <li><span class="t">sign you in</span><span class="x">Claude Code&rsquo;s login prompts are yours to answer. <span class="src"><a href="docs/install.html#claude-codes-first-run-is-yours" data-quote="the installer never answers them">INSTALL.md:123-126</a></span></span></li>
     </ul>
   </section>
@@ -89,7 +89,7 @@
   <section class="part qa" id="by-hand" aria-labelledby="q-by-hand">
     <h2 id="q-by-hand">Versus running agents by hand?</h2>
     <p>Each task gets its own worktree, the planner cannot write to your repository, and every build gets a review. <a href="docs/concepts.html#how-it-compares">CONCEPTS.md</a> compares it with similar tools.</p>
-    <p class="src">Source: <a href="docs/readme.html#features" data-quote="**reports that arrive** in the brainer's session through `done-invoker`, with no polling">README.md:54-57</a> &middot; <a href="docs/concepts.html#how-it-compares" data-quote="worktree and branch per task">CONCEPTS.md:260-272</a></p>
+    <p class="src">Source: <a href="docs/readme.html#features" data-quote="**reports that arrive** in the brainer's session through `done-invoker`, with no polling">README.md:54-57</a> &middot; <a href="docs/concepts.html#how-it-compares" data-quote="worktree and branch per task">CONCEPTS.md:273-285</a></p>
   </section>
 
   <section class="part qa" id="guard" aria-labelledby="q-guard">

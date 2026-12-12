@@ -86,6 +86,9 @@
 #   time not running (the wait to start, every pause) is written to HW_HEAVY_PAUSE_FILE as `<seconds> <since-epoch or 0>` when that is set:
 #              the release cut's cap does not count it. No ioreg (a Linux host) reads as idle. HW_HEAVY_IOREG names another ioreg.
 #   A heavy run started INSIDE another does not pause by itself: the outer holder governs (it exports HW_HEAVY_WHEN_IDLE_ACTIVE=1 when it does).
+#   HW_HEAVY_WHEN_IDLE=stop YIELDS instead of pausing: once the console is active, the command's tree is TERMed and setup/heavy exits 75,
+#              saying so. A paused run keeps its slot, and its test-hw workers stay busy in the machine's pool (a stopped pid is a live one),
+#              so a full suite paused for a working day blocks every other suite; setup/idle-cold runs the cold full suite this way.
 #
 # HW_HEAVY_DIR (the directory above), HW_HEAVY_POLL (5 s), HW_HEAVY_REPORT (60 s) and HW_HEAVY_FREE (force the
 # free-memory reading, in percent) exist for the subject that holds this file (tests/1040), and so do HW_HEAVY_CLOCK
@@ -119,7 +122,8 @@ SL="$D/heavy.short.lock"
 SHORT_CAP=120
 GRACE="${HW_HEAVY_SHORT_GRACE:-5}"
 KILL_GRACE="${HW_HEAVY_KILL_GRACE:-3}"
-WHEN_IDLE=0; [ "${HW_HEAVY_WHEN_IDLE:-0}" != 1 ] || WHEN_IDLE=1
+WHEN_IDLE=0; WHEN_IDLE_STOP=0
+case "${HW_HEAVY_WHEN_IDLE:-0}" in 1) WHEN_IDLE=1 ;; stop) WHEN_IDLE=1; WHEN_IDLE_STOP=1 ;; esac
 IDLE_MIN="${HW_HEAVY_IDLE_MIN:-15}"
 IDLE_POLL="${HW_HEAVY_IDLE_POLL:-30}"
 ACTIVE_S="${HW_HEAVY_ACTIVE_SEC:-60}"
@@ -208,6 +212,14 @@ load1_reading() {  # the 1-minute load average from `uptime` (a subject stubs it
   local v
   v="$(LC_ALL=C uptime 2>/dev/null | sed -n 's/.*load averages*: *\([0-9][0-9.]*\).*/\1/p')"
   case "$v" in ''|*.*.*) v="-" ;; esac
+  printf '%s' "$v"
+}
+
+swap_pct() {  # swap used, in percent, or `-` when this machine cannot say (bin/memguard's reading, which prints nothing unless the machine is FULL; HW_SWAP_PCT is its seam)
+  local v="${HW_SWAP_PCT:-}"
+  if [ -z "$v" ] && [ -r /proc/meminfo ]; then v="$(awk '/^SwapTotal/{t=$2} /^SwapFree/{f=$2} END{if (t>0) printf "%d", (t-f)*100/t}' /proc/meminfo)"
+  elif [ -z "$v" ]; then v="$(sysctl -n vm.swapusage 2>/dev/null | awk '{ for (i = 1; i < NF; i++) { x = $(i+2) + 0; if ($i == "total") t = x; if ($i == "used") u = x } if (t > 0) printf "%d", u*100/t }')"; fi
+  case "$v" in ''|*[!0-9]*) v="-" ;; esac
   printf '%s' "$v"
 }
 
@@ -631,6 +643,10 @@ watch_idle() {  # <command pid> <lock dir>: every IDLE_POLL, pause while the use
     kill -0 "$1" 2>/dev/null || break
     if [ -e "$2/paused" ]; then
       ! user_idle_enough || do_resume "$1" "$2"
+    elif user_active && [ "$WHEN_IDLE_STOP" = 1 ]; then  # yield: its whole tree ends (KILL past the grace), and the run exits 75
+      : > "$2/yielded"
+      end_tree "$1"
+      break
     elif user_active; then
       do_pause "$1" "$2"
     fi
@@ -745,6 +761,24 @@ reclaim_at() {  # <lock dir> <what to call it>
 }
 
 [ "$WHEN_IDLE" = 0 ] || acct_begin   # the wait for a slot is not the caller's running time either
+QUEUED_ISO="$(date +%Y-%m-%dT%H:%M:%S)"
+# WHO KEPT THIS JOB WAITING (suite-wait-ledger): the cold gate's tag, `mem`, or the first slot holder's (the short lane's own for a short job), noted on every poll;
+# the one it sat behind longest in an unbroken stretch, and for how many seconds, goes into the waits.log row.
+BLK_TAG=""; BLK_SINCE=0; BEST_TAG="-"; BEST_S=0
+bank_block() {  # <now>: close the open stretch
+  [ -z "$BLK_TAG" ] || [ $(($1 - BLK_SINCE)) -le "$BEST_S" ] || { BEST_TAG="$BLK_TAG"; BEST_S=$(($1 - BLK_SINCE)); }
+}
+note_block() {  # <the blocker now, '' for none>
+  [ "$1" != "$BLK_TAG" ] || return 0
+  bank_block "$(now)"; BLK_TAG="$1"; BLK_SINCE="$(now)"
+}
+blocker() {
+  local k
+  if [ -n "$COLD" ]; then printf '%s' "${COLD%% *}"; return; fi
+  if [ "$WHY" = mem ]; then printf mem; return; fi
+  if [ "$SHORT" = 1 ]; then read_owner "$SL"; printf '%s' "${OTAG:-}"; return; fi
+  for k in $(slot_dirs); do read_owner "$(lockdir "$k")"; [ -z "$OTAG" ] || { printf '%s' "$OTAG"; return; }; done
+}
 last=0; first=1
 BIRTH="${MYT%%.*}"; BIRTH="${BIRTH%?????????}"; WHY=none   # the ticket's birth in seconds (ticket_starved reads the name the same way); WHY is the last block reason printed below
 # A TICKET THAT IS GONE IS NEVER SERVED. The queue dir removed under a waiter (2026-11-16: ten short waiters slept ~4 h) leaves no
@@ -777,6 +811,7 @@ while :; do
     done
   fi
   pick_drop
+  note_block "$(blocker)"
   t="$(now)"
   if [ "$first" = 1 ] || [ $((t - last)) -ge "$REPORT" ]; then
     first=0; last="$t"
@@ -789,7 +824,7 @@ while :; do
   sleep "$POLL" & wait $!
 done
 
-TOOK="$(now)"   # the slot is taken: the queue wait ends here, not at `start` (a preflight and a `git add -A` of the tree sit between, seconds on a loaded Mac)
+TOOK="$(now)"; bank_block "$TOOK"   # the slot is taken: the queue wait ends here, not at `start` (a preflight and a `git add -A` of the tree sit between, seconds on a loaded Mac)
 printf '%s %s %s\n' "$TAG" "$$" "$(now)" > "$HOLD/owner"
 { run_of_env; printf '\n'; } > "$HOLD/run"
 [ "$WHEN_IDLE" = 0 ] || acct_end
@@ -949,6 +984,7 @@ record_verdict() {  # <tree before> <the command as one line>
   return 0
 }
 TREE0=""; [ "$SHORT" = 1 ] || TREE0="$(wt_tree)" || TREE0=""
+SWAP0="$(swap_pct)"
 LOAD0="$(load1_reading)"  # MUTATION-ANCHOR: 1040-H28
 start="$(now)"; start_iso="$(date +%Y-%m-%dT%H:%M:%S)"
 # THE LAST 40 LINES OF EVERY RUN (retro-fixes-1111c): heavy.log kept time and rc only. The command's stdout and stderr each go through a `tee` that
@@ -995,6 +1031,10 @@ if [ -n "$WD" ]; then
     echo "setup/heavy: short job $TAG was still running at its cap of ${MAX}s: killed, exit 124 (a job that can pass ${SHORT_CAP}s — a cold go test — runs without --short and takes a slot; --max <s> only lowers the cap)" >&2
   fi
 fi
+if [ -e "$HOLD/yielded" ]; then
+  rc=75
+  echo "setup/heavy: $TAG STOPPED, exit 75: the console became active and HW_HEAVY_WHEN_IDLE=stop yields to its user instead of pausing; run it again at the next idle window" >&2
+fi
 CPID=""
 stop_watch
 # a run that ends while frozen: stop_watch TERMs the watchdog mid-sleep, so its open stretch (the frozen marker holds its start) is banked here
@@ -1004,10 +1044,13 @@ end="$(now)"; end_iso="$(date +%Y-%m-%dT%H:%M:%S)"
 FROZEN_SEC=0; [ ! -s "$HOLD/frozen.sum" ] || read -r FROZEN_SEC < "$HOLD/frozen.sum"
 LOGTAG="$TAG"; [ "$SHORT" = 0 ] || LOGTAG="short:$TAG"
 printf '%s %s %s %s load1=%s/%s %s %s%s frozen=%s\n' "$start_iso" "$end_iso" $((end - start)) "$rc" "$LOAD0" "$(load1_reading)" "$LOGTAG" "$*" "${OUTLOG:+ out=$OUTLOG}" "$FROZEN_SEC" >> "$LOG"  # MUTATION-ANCHOR: 1040-H08
-# WAITS.LOG (bottleneck-1): one line per job beside the heavy.log line, whose shape tests/1040 pins and which is left alone. wait = the slot's take minus the ticket's
-# birth, why = the last block reason the queue printed (none | queue | cold | mem), run = seconds of the command, lane = HW_PROJECT (- when unset: a tag is a task name, not a lane). Lines older than 30 days go.
+# WAITS.LOG (bottleneck-1, suite-wait-ledger): one line per job beside the heavy.log line, whose shape tests/1040 pins and which is left alone.
+# `<started> queued=<iso> ended=<iso> load1=<at start> swap=<% at start> frozen=<s SIGSTOPped> holder=<tag it sat behind longest, - none> behind=<s behind it>
+# wait=<s> run=<s> why=<..> lane=<..> tag=<..>`. wait = the slot's take minus the ticket's birth, why = the last block reason the queue printed (none | queue | cold | mem),
+# run = seconds of the command, lane = HW_PROJECT (- when unset: a tag is a task name, not a lane). setup/evals/waits.sh reads it. Lines older than 30 days go.
 case "$BIRTH" in ''|*[!0-9]*) BIRTH="$TOOK" ;; esac
-printf '%s wait=%s run=%s why=%s lane=%s tag=%s\n' "$start_iso" $((TOOK - BIRTH)) $((end - start)) "$WHY" "${HW_PROJECT:--}" "$LOGTAG" >> "$D/waits.log" 2>/dev/null || true
+printf '%s queued=%s ended=%s load1=%s swap=%s frozen=%s holder=%s behind=%s wait=%s run=%s why=%s lane=%s tag=%s\n' "$start_iso" "$QUEUED_ISO" "$end_iso" "$LOAD0" "$SWAP0" "$FROZEN_SEC" "$BEST_TAG" "$BEST_S" \
+  $((TOOK - BIRTH)) $((end - start)) "$WHY" "${HW_PROJECT:--}" "$LOGTAG" >> "$D/waits.log" 2>/dev/null || true
 _cut="$(date -v-30d +%Y-%m-%d 2>/dev/null || date -d '30 days ago' +%Y-%m-%d)"
 if IFS= read -r _w1 < "$D/waits.log" 2>/dev/null && [ "${_w1%%T*}" \< "$_cut" ]; then
   awk -v c="$_cut" 'substr($1, 1, 10) >= c' "$D/waits.log" > "$D/waits.log.$$" 2>/dev/null && mv -f "$D/waits.log.$$" "$D/waits.log" 2>/dev/null || rm -f "$D/waits.log.$$"

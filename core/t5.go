@@ -45,17 +45,12 @@ func supportedVendor(v string) bool { return v == "claude" || v == "pi" || v == 
 
 const unsupportedVendorWords = "Codex and OpenCode are no longer supported; foreman runs Claude Code, pi and Antigravity CLI only."
 
-func (d *dsp) run(argv []string) {
-	defer func() {
-		if d.fsShared != nil {
-			d.fsShared.flush()
-		}
-	}()
+// dispatchDefaults is the state of a dispatch typed with no flag: the lane's own vendor, model and account, every axis at its
+// default. `hw-core brief-lint` starts from here too, so the gates it runs see what a bare dispatch would.
+func (d *dsp) dispatchDefaults(argv []string) {
 	// bin/hw "_need_val "$@"" / PROJ=… / TASK=…
 	d.proj = d.c.t.canonProject(argv[0])
 	d.task = argv[1]
-	rest := argv[2:]
-
 	d.agent = orDefaultStr(d.c.t.get(d.proj, "vendor"), "claude")
 	d.model = d.c.t.get(d.proj, "model")
 	d.modelSrc = "default"
@@ -85,6 +80,16 @@ func (d *dsp) run(argv []string) {
 	if d.routeForecastTTL == "" {
 		d.routeForecastTTL = "3600"
 	}
+}
+
+func (d *dsp) run(argv []string) {
+	defer func() {
+		if d.fsShared != nil {
+			d.fsShared.flush()
+		}
+	}()
+	rest := argv[2:]
+	d.dispatchDefaults(argv)
 
 	d.parseFlags(rest)
 	if d.waitMin > 0 && d.ignoreLoad != "" {
@@ -196,7 +201,7 @@ func (d *dsp) run(argv []string) {
 	d.checkModelFloor()
 	d.effortFromBrief()
 	d.baseFromBrief()
-	d.checkBriefMeasuredEvidence()
+	d.runBriefGates(true)
 	if !d.permissionsResolve(d.permissionsFlag) {
 		d.die(d.permissionsErr)
 	}
@@ -207,12 +212,7 @@ func (d *dsp) run(argv []string) {
 	d.engramProxyArgs()
 	d.writeEngramMcp()
 	d.artifactsArgs()
-	d.checkBriefContract()
-	d.checkRequested()
-	d.checkAuthorizes()
-	d.checkRelease()
-	d.checkSecrets()
-	d.checkBriefAssets()
+	d.runBriefGates(false)
 	d.checkTask(d.task)
 	if !d.dispatchDry { // a dry run builds nothing, so it neither waits nor is waited for
 		defer d.dispatchLockTake()()
@@ -225,8 +225,6 @@ func (d *dsp) run(argv []string) {
 	if d.c.t.get(d.proj, "repoless") == "1" {
 		d.wantWT, d.wtSrc = false, "n/a (repo-less lane)"
 	}
-	d.brainRulesArgs()
-
 	d.dispatchRoute = "fresh"
 	if d.reusePane != "" {
 		// THE MANIFEST FIRST, ON THIS PATH TOO (bin/hw "BEFORE anything is built"): printed, then the refusals
@@ -242,6 +240,7 @@ func (d *dsp) run(argv []string) {
 	defer d.loadGateRelease() // a --wait dispatch holds the load-gate lock until its pane is started: every exit path releases it
 	d.credentialPreflight()
 	d.hwRun = time.Now().Format("20060102-150405") + "-" + fmt.Sprint(os.Getpid())
+	d.settingsArgs() // the file lives in the run's directory, so after the run has a name
 	d.dispatchManifest(d.intendedWorkdir())
 	if !d.dispatchDry {
 		d.launch()

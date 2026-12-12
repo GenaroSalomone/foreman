@@ -174,6 +174,8 @@ func csExitMeaning(rc int) string {
 		return "ADMITTED, persistence UNCONFIRMED — it may already be in the receiver; do not blind-retry"
 	case 6: // # MUTATION-ANCHOR: 73-G03
 		return "RECEIVER UNUSABLE — nothing was sent, and retrying cannot succeed"
+	case 7:
+		return "BLOCKED on a person's dialog — nothing was sent; it clears when they answer"
 	}
 	return "a failure, not a delivery"
 }
@@ -352,6 +354,12 @@ parse:
 	}
 	if len(args) == 3 && args[2] == "-" { // `<vendor> <target> -`: the endpoint slot is always `-`, so a lone `-` after the target is the stdin message
 		args = append(args, "-")
+	}
+	if len(args) >= 2 && !csVendors[args[0]] { // `channel-send <pane|terminal> <message>`: no transport word, so resolve it the way hw does
+		if v := c.bareTargetVendor(args[0]); v != "" {
+			c.printf("channel-send: no transport word; %s routed via %s\n", args[0], v)
+			args = append([]string{v, args[0], "-"}, args[1:]...)
+		}
 	}
 	if len(args) < 4 {
 		c.die("usage: channel-send [--require admitted|processed] [--id logical-id] [--allow-turn-ended] [--queue] [--wait] [--report|--ruling] [--report-state absolute-directory] [--reply-hold absolute-file] <claude|herdr|hc> <session-or-pane-or-directory> <endpoint|-> <message|-> (a lone '-' for the message reads it from stdin — the way for text with backticks, $, quotes or newlines that argv would mangle)")
@@ -649,4 +657,27 @@ func (c *chanSend) csChildWait(cmd *exec.Cmd, inflight ...bool) int {
 		c.exit(rc)
 	}
 	return exitStatus(err)
+}
+
+var csVendors = map[string]bool{"claude": true, "herdr": true, "hc": true}
+
+// bareTargetVendor is the transport of a target named with no transport word, the way hw resolves an executor's: an app terminal
+// (an hc address, or an hc terminal's name) is hc, a herdr pane id (it always carries a colon) is herdr, anything else is "" and
+// the caller prints usage.
+func (c *chanSend) bareTargetVendor(tgt string) string {
+	if mux.IsHCAddress(c.getenv, tgt) {
+		return "hc"
+	}
+	if raw, ok := hcOut(hcReadTimeout, "ls", "--json"); ok {
+		terms, _ := hcLsTerminals(raw)
+		for _, e := range terms {
+			if t, isMap := e.(jmap); isMap && (hcStr(t, "address") == tgt || hcStr(t, "name") == tgt) && hcStr(t, "address") != "" {
+				return "hc"
+			}
+		}
+	}
+	if strings.Contains(tgt, ":") {
+		return "herdr"
+	}
+	return ""
 }

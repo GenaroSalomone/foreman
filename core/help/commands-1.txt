@@ -8,9 +8,18 @@ OTHER COMMANDS
                                     {"level":"ok|warn|block","rules":[...]}. The rules are
                                     account-override, cut-running and dep-floor. Exits 0
                                     whatever the level; only a malformed call exits 1.
-    hw review <lane> <task> [--dry-run] [--here] [--no-report] [--at <sha>]
+    hw review <lane> <task> [--dry-run] [--here] [--no-report] [--auto] [--at <sha>]
               [--model <m>] [--effort <e>] [--lift-cap "<why>"] [--wait[=MIN]]
                                     the independent review of a build's branch tip.
+                                    done-invoker sends no review again for code already read
+                                    (--auto is its call; a bare `hw review` always dispatches):
+                                    · a clean rebase of an approved head: the approval carries
+                                    · a fix round of <=40 code-only lines after an approve: not
+                                      sent; close it with `hw done --accept-review "<why>"`
+                                    · more than 40 lines: the report names `hw review`, yours to run
+                                    · a diff with no code (docs, changelog, briefs): nothing owed
+                                    · a guard, hook, secret, auth, send or install path: a full review
+                                    The reviewer is told not to rerun a gate green on the head's tree.
                                     The reviewer runs opus, effort medium on review tier S
                                     (high with judgment-day) and high on review tier L;
                                     --model and --effort override, checked by the dispatch.

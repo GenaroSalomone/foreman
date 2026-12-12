@@ -186,6 +186,17 @@ func (l *lch) explorerClaudeArm(pane string) string {
 	return explorerClaudeFunction(file)
 }
 
+// settingsArm writes the run's `--settings` file the launch line names (settingsArgs): dies when it cannot, because claude refuses
+// to start on a settings file that is not there.
+func (l *lch) settingsArm() {
+	if l.settingsFile == "" {
+		return
+	}
+	if l.fs.mkdirAll(l.settingsFile[:strings.LastIndexByte(l.settingsFile, '/')]) != nil || l.fs.write(l.settingsFile, []byte(l.settingsDoc+"\n"), 0o600) != nil {
+		l.die("could not write the executor's settings file " + l.settingsFile + ": claude would not start on the --settings the launch line names")
+	}
+}
+
 // agentStart is `_agent_start "$pane" "$name" "$kind"`: true when the agent is up and ready (bash's status 0).
 // Retries while the pane comes up; every call here is inside an `if` in bash, so no status escapes under set -e.
 func (l *lch) agentStart(pane, name, kind string) bool {
@@ -193,6 +204,7 @@ func (l *lch) agentStart(pane, name, kind string) bool {
 		return false
 	}
 	if kind == "claude" {
+		l.settingsArm()
 		l.claudeSessionEnvPrep(pane, l.explorerClaudeArm(pane))
 	}
 	tries, registered := 0, false

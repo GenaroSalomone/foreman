@@ -341,7 +341,13 @@ def invocation(agy):
                             "invocation": agy.get("invocationNum")}) + "\n")
     # hw-stop-hook.sh post-tool's own fast path, asked here first: this runs before every model call, and the bash spawn is
     # wasted when nothing is queued and no ask waits for its answer
-    if not any(glob.glob(os.path.join(rd, g)) for g in ("pending-ruling*", "pending-reply-*", "t[0-9]*/pending-reply-*")):
+    # ... and the executor's clock line (core/stop_hook_clock.go) is not due: `clock-due` is the epoch second the core wrote
+    try:
+        with open(os.path.join(rd, "clock-due")) as f:
+            clock_due = int(f.read().strip() or 0)
+    except (OSError, ValueError):
+        clock_due = 0
+    if clock_due > time.time() and not any(glob.glob(os.path.join(rd, g)) for g in ("pending-ruling*", "pending-reply-*", "t[0-9]*/pending-reply-*")):
         emit({})
     out = stop_hook("post-tool", {"hook_event_name": "PostToolUse", "cwd": agy.get("cwd", ""),
                                   "transcript_path": agy.get("transcriptPath", ""), "prompt": text})

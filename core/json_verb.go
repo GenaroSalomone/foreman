@@ -376,7 +376,7 @@ func jsonLaneEnv(brain string, out, errw io.Writer, getenv func(string) string) 
 				return e.k + "=" + str(e.v, "model", "null") + "|" + str(e.v, "thinking", "inherit")
 			})},
 			{"requested_by", str(v, "requested_by", "")}, {"suite_lock", str(v, "suite_lock", "")},
-			{"review_default", joinStrs(field(v, "review_default"), ",")}, {"review_post", str(v, "review_post", "none")},
+			{"review_default", joinStrs(field(v, "review_default"), ",")}, {"review_post", str(v, "review_post", "none")}, {"review_seed", str(v, "review_seed", "")},
 			{"ui_paths", joinStrs(field(v, "ui_paths"), ",")},
 			{"account", str(v, "account", "default")},
 			{"artifacts", str(v, "artifacts", "deny")},

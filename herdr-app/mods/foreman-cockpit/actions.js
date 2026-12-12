@@ -69,6 +69,13 @@ export function offers(row, table) {
   return out;
 }
 
+// Save to vault: a durable value stored in Bitwarden, on no row and no task. The cockpit's header offers it; the item and the value
+// are typed in the terminal. null when the table has no such terminal verb.
+export const vaultOffer = (table) => {
+  const spec = table?.["vault-put"];
+  return spec?.tty ? { id: "vault-put", label: "Save to vault", verb: "vault-put", params: {}, text: spec.text, confirm: spec.confirm, tty: true } : null;
+};
+
 // What a row's card offers under it when the row is not in the queue (the queue entry carries its buttons): its terminal verbs.
 export const cardOffers = (row, table) => (waitsOnPerson(row) ? [] : offers(row, table).filter((o) => o.tty));
 
@@ -99,13 +106,28 @@ export function argvOf(spec, params, text) {
 // through exec: the host (main.js) starts it with `hc run`. { argv } or { refused } with the reason.
 export function ttyArgv(table, verb, params, bin = null) {
   const spec = table?.[verb];
-  if (!spec?.tty) return { refused: `Not run: “${verb}” is not a terminal verb of cockpit/verbs.txt.` };
+  if (!spec?.tty) return { refused: "Not run: that action is not a terminal verb of cockpit/verbs.txt." };
   try {
     const argv = argvOf(spec, params, null);
     return { argv: bin ? [`${bin}/${argv[0]}`, ...argv.slice(1)] : argv };
   } catch (e) {
     return { refused: `Not run: ${e.message}.` };
   }
+}
+
+// The lines a Give / Look / Save terminal draws around what `hw secret` says: never part of an outcome.
+const SHEET_CHROME = /^(Esc to cancel|Enter to close:)/;
+
+// Why a terminal verb ended non-zero, in the words `hw secret` printed for it (and the action it names, e.g. unlocking the
+// vault): the ended terminal's screen from its last `hw secret: …` (or `cancelled, …`) line to the end, minus the prompt lines.
+// Only those lines are taken: the prompts above them are never read, and a message never carries the value. Nothing
+// recognisable: that, and what to try, in the button's words, never the verb's internal id or an exit code.
+export function failureText(label, screen) {
+  const lines = String(screen ?? "").split("\n").map((l) => l.trim());
+  let from = -1;
+  lines.forEach((l, i) => { if (/^(hw secret: |cancelled, )/.test(l)) from = i; });
+  const why = from < 0 ? "" : lines.slice(from).filter((l) => l !== "" && !SHEET_CHROME.test(l)).join(" ").replace(/^hw secret: /, "");
+  return why !== "" ? `${label}: ${scrub(why)}` : `${label} stopped without saying why. Try again; if it repeats, run “hw secret status” in a shell.`;
 }
 
 // What Done asks: the close, and any value left for the person that nobody has looked at (it goes with the task).

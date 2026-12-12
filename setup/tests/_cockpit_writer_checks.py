@@ -819,6 +819,36 @@ def dead_writers_files_are_swept():
         held.close()
 
 
+def loop_revives_a_dead_train_push():
+    """A bound beat asks `hw train status <lane>` (which re-pushes a dead train push, core/t6_train_notes.go) with nobody typing: at its
+    first beat and then once per HW_COCKPIT_REVIVE_S, never for a writer with no lane."""
+    w = cw.World(tmpdir())
+    w.panes.append({"pane_id": w.invoker, "agent_status": "idle", "cwd": w.tmp})
+    w.publish()
+    log = os.path.join(w.tmp, "hw.log")
+    hw = os.path.join(w.tmp, "hw")
+    open(hw, "w").write('#!/bin/sh\necho "$*" >> "%s"\n' % log)
+    os.chmod(hw, 0o755)
+
+    def run(extra, until=None, secs=3):
+        """Absence (until None): the writer beats for `secs`. Presence: poll for the outcome, then 1 s more to catch a second run."""
+        proc = subprocess.Popen([os.path.join(BIN, "cockpit-state"), "--loop", "1", "--bind-pane", "--invoker", w.invoker] + extra,
+                                env=w.env(HW_COCKPIT_HW=hw, HW_COCKPIT_REVIVE_S="3600"), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            if until is None:
+                time.sleep(secs)
+            elif poll(until, alive=lambda: proc.poll() is None):
+                time.sleep(1)
+        finally:
+            proc.kill()
+            proc.wait()
+    run([])
+    assert not os.path.exists(log), "a writer with no lane ran hw: %s" % open(log).read()
+    run(["--lane", "setup"], until=lambda: os.path.exists(log) and open(log).read().strip() != "")
+    got = open(log).read().splitlines() if os.path.exists(log) else []
+    assert got == ["train status setup"], "the bound beat did not ask `hw train status setup` exactly once: %s" % got
+
+
 def ctx_from_transcript():
     d = tmpdir()
     p = os.path.join(d, "t.jsonl")
@@ -963,15 +993,15 @@ def timing_40():
     sys.stderr.write("  timing: 40 executors + 10 other panes, --once wall ms: best %.0f median %.0f worst %.0f\n" % (ts[0], ts[3], ts[-1]))
     size = os.path.getsize(w.state_path())
     assert size <= 256 * 1024, size
-    # 300 ms is the idle-machine contract. HW_TIMING_SCALE (1-3, set by 797 from load_scale) stretches the LIMIT with the
+    # 300 ms is the idle-machine contract. HW_TIMING_SCALE (1-16, set by 797 from load_scale; 3 was outgrown: 120 busy loops took best-of-7 to 1514-1801 ms) stretches the LIMIT with the
     # load right now, the way 798's two latency limits do: --once is 80-130 ms alone, 331 best-of-7 inside the full suite.
     scale = int(os.environ.get("HW_TIMING_SCALE", "1"))
-    assert 1 <= scale <= 3, "HW_TIMING_SCALE is %d, the cap is 3" % scale
+    assert 1 <= scale <= 16, "HW_TIMING_SCALE is %d, the cap is 16" % scale
     assert ts[0] < 300 * scale, "best of 7 is %.0f ms, the budget is %d (300 x load scale %d)" % (ts[0], 300 * scale, scale)
 
 
 CHECKS = {f.__name__: f for f in (classes, secret_ask, left_for_person, done_tokens_outlive_the_task, report_unconfirmed, row_order, private_files, killed_writer, loop_survives_a_failed_write, herdr_down, rows_cap, size_cap, summary_rejoin, effort_published, strings_are_clean, atomic, debounce,
-                                  loop_dies_with_parent, loop_binds_to_pane, loop_reloads_its_code, dead_writers_files_are_swept, ctx_from_transcript, ctx_live, cut_rule, timing_40, kick_names_its_brainer, lane_published, kick_of_a_gone_brainer_leaves_no_file)}
+                                  loop_dies_with_parent, loop_binds_to_pane, loop_reloads_its_code, dead_writers_files_are_swept, loop_revives_a_dead_train_push, ctx_from_transcript, ctx_live, cut_rule, timing_40, kick_names_its_brainer, lane_published, kick_of_a_gone_brainer_leaves_no_file)}
 
 if __name__ == "__main__":
     BIN = os.path.abspath(sys.argv[1])

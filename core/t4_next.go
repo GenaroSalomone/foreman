@@ -61,7 +61,15 @@ func (a *app) cmdNext() int {
 		a.die("usage: hw next <executor-pane> [--force] [--dry-run] \"<next task>\" | --brief <path>  (flags may appear before or after the task text). Exit 0 means DELIVERED and the counter advanced; every refusal — a gate that would not open, an unknown pane, a task that has not reported — exits 1 and moves nothing.")
 	}
 	if a.c != nil && a.c.t != nil && a.c.t.known(s.pane) { // `hw next setup <task>`: a LANE where the PANE goes (twice in 17 h, retro 12-06)
-		a.die(nextPaneMistake)
+		if len(args) == 0 || strings.HasPrefix(args[0], "-") {
+			a.die(nextPaneMistake)
+		}
+		pane, why := a.nextLiveExecutor(s.pane, args[0])
+		if why != "" {
+			a.die(why)
+		}
+		a.info("hw next " + s.pane + " " + args[0] + " → " + pane)
+		s.pane, args = pane, args[1:]
 	}
 	if why := mux.OutsideAppRefusal(a.getenv, s.pane); why != "" {
 		a.die(why)

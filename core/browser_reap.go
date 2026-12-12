@@ -49,13 +49,68 @@ type brHost struct {
 	self   int
 }
 
-var brPsLine = regexp.MustCompile(`^\s*(\d+)\s+(\d+)\s+(\S+)\s+(.*)$`)
-
 // brBrowserCmd is "this command line is a browser stack process": the agent-browser daemon and client, Chrome for Testing and
 // its helpers, and the Linux chrome/chromium binaries. A command that merely mentions chrome (`claude --chrome`) is not one.
 var brBrowserCmd = regexp.MustCompile(`(?i)(/agent-browser[^/ ]*( |$)|^agent-browser( |$)|Google Chrome for Testing|/(chrome|chromium|chromium-browser|chrome-headless-shell|headless_shell)( |$))`)
 
-func brIsBrowser(cmd string) bool { return brBrowserCmd.MatchString(cmd) }
+// brIsBrowser is brBrowserCmd.MatchString, after a cheap reject: every alternative holds "chrom", "agent-browser" or "headless_shell"
+// (case-insensitively), and a process table is hundreds of lines that hold none. Only a pure-ASCII line is rejected that way, because
+// (?i) folds beyond ASCII and the plain-text search does not.
+func brIsBrowser(cmd string) bool {
+	if l := strings.ToLower(cmd); isASCII(l) && !strings.Contains(l, "chrom") && !strings.Contains(l, "agent-browser") && !strings.Contains(l, "headless_shell") {
+		return false
+	}
+	return brBrowserCmd.MatchString(cmd)
+}
+
+func isASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			return false
+		}
+	}
+	return true
+}
+
+// parsePsLine is the match of one `ps -o pid=,ppid=,etime=,command=` line: `^\s*(\d+)\s+(\d+)\s+(\S+)\s+(.*)$`, without the regexp.
+func parsePsLine(l string) (pid, ppid int, etime, cmd string, ok bool) {
+	isSp := func(c byte) bool { return c == ' ' || c == '\t' || c == '\n' || c == '\f' || c == '\r' }
+	i := 0
+	skip := func() int {
+		n := i
+		for i < len(l) && isSp(l[i]) {
+			i++
+		}
+		return i - n
+	}
+	num := func() (int, bool) {
+		n, start := 0, i
+		for i < len(l) && l[i] >= '0' && l[i] <= '9' {
+			n = n*10 + int(l[i]-'0')
+			i++
+		}
+		return n, i > start
+	}
+	skip()
+	if pid, ok = num(); !ok || skip() == 0 {
+		return 0, 0, "", "", false
+	}
+	if ppid, ok = num(); !ok || skip() == 0 {
+		return 0, 0, "", "", false
+	}
+	start := i
+	for i < len(l) && !isSp(l[i]) {
+		i++
+	}
+	if i == start {
+		return 0, 0, "", "", false
+	}
+	etime = l[start:i]
+	if skip() == 0 {
+		return 0, 0, "", "", false
+	}
+	return pid, ppid, etime, l[i:], true
+}
 
 func realBrHost() *brHost {
 	h := &brHost{self: os.Getpid(), sleep: time.Sleep}
@@ -66,13 +121,9 @@ func realBrHost() *brHost {
 		}
 		var ps []brProc
 		for _, l := range strings.Split(string(out), "\n") {
-			m := brPsLine.FindStringSubmatch(l)
-			if m == nil {
-				continue
+			if pid, ppid, etime, cmd, ok := parsePsLine(l); ok {
+				ps = append(ps, brProc{pid: pid, ppid: ppid, etime: etime, cmd: cmd})
 			}
-			pid, _ := strconv.Atoi(m[1])
-			ppid, _ := strconv.Atoi(m[2])
-			ps = append(ps, brProc{pid: pid, ppid: ppid, etime: m[3], cmd: m[4]})
 		}
 		return ps, nil
 	}
@@ -247,17 +298,8 @@ type brSnapshot struct {
 	alive    []brProc    // NON-browser processes carrying it, outside the caller's own process tree; read only when asked for or when a browser matched
 }
 
-// snapshotOf reads the process table once and picks out the run's processes. The environment of the browser candidates is read
-// first and alone: a run with no browser costs one `ps` and a handful of environments, not the whole table's. The environment of
-// every other process is read only when it can matter (a browser matched, or needAlive). The caller's own tree (itself, its
-// ancestors, its descendants) is excluded: `hw done` is run by a closer that inherited the executor's environment. With
-// keepAncestors the caller's ancestors count as the run's own live processes (`hw status` run from inside an executor).
-func (h *brHost) snapshotOf(run string, keepAncestors, needAlive bool) (brSnapshot, error) {
-	var s brSnapshot
-	ps, err := h.list()
-	if err != nil {
-		return s, err
-	}
+// ownTree is the caller's own tree in ps: itself, its descendants, and (unless keepAncestors) its ancestors.
+func (h *brHost) ownTree(ps []brProc, keepAncestors bool) map[int]bool {
 	byPid := map[int]brProc{}
 	kids := map[int][]int{}
 	for _, p := range ps {
@@ -279,7 +321,20 @@ func (h *brHost) snapshotOf(run string, keepAncestors, needAlive bool) (brSnapsh
 		}
 	}
 	walk(h.self)
+	return mine
+}
 
+// snapshotOf reads the process table once and picks out the run's processes. The environment of the browser candidates is read
+// first and alone: a run with no browser costs one `ps` and a handful of environments, not the whole table's. The environment of
+// every other process is read only when it can matter (a browser matched). The caller's own tree (itself, its
+// ancestors, its descendants) is excluded: `hw done` is run by a closer that inherited the executor's environment.
+func (h *brHost) snapshotOf(run string) (brSnapshot, error) {
+	var s brSnapshot
+	ps, err := h.list()
+	if err != nil {
+		return s, err
+	}
+	mine := h.ownTree(ps, false)
 	var cands, others []brProc
 	var candPids []int
 	for _, p := range ps {
@@ -298,7 +353,7 @@ func (h *brHost) snapshotOf(run string, keepAncestors, needAlive bool) (brSnapsh
 		}
 	}
 	s.browsers = brAssemble(marked, envs)
-	if needAlive || len(marked) > 0 {
+	if len(marked) > 0 {
 		otherPids := make([]int, 0, len(others))
 		for _, p := range others {
 			otherPids = append(otherPids, p.pid)
@@ -313,10 +368,36 @@ func (h *brHost) snapshotOf(run string, keepAncestors, needAlive bool) (brSnapsh
 	return s, nil
 }
 
-// runAlive: the run still has a process of its own that is not a browser — an executor in its pane, or a child of it.
-func (h *brHost) runAlive(run string) bool {
-	s, err := h.snapshotOf(run, true, true)
-	return err != nil || len(s.alive) > 0 // unreadable table: do not claim the run is closed
+// runsAlive says, for every run in runs, whether a process of it is alive, from ONE read of the process table and one read of every
+// process's environment. With the caller's ancestors counted as the run's own live processes (`hw status` run from inside an executor). A table that cannot be read leaves every run alive: it is not claimed closed.
+func (h *brHost) runsAlive(runs []string) map[string]bool {
+	res := make(map[string]bool, len(runs))
+	ps, err := h.list()
+	if err != nil {
+		for _, r := range runs {
+			res[r] = true
+		}
+		return res
+	}
+	mine := h.ownTree(ps, true)
+	var others []brProc
+	var pids []int
+	for _, p := range ps {
+		if !brIsBrowser(p.cmd) && !mine[p.pid] {
+			others = append(others, p)
+			pids = append(pids, p.pid)
+		}
+	}
+	envs := h.envOf(pids)
+	for _, r := range runs {
+		for _, p := range others {
+			if brMarks(envs[p.pid], r) {
+				res[r] = true
+				break
+			}
+		}
+	}
+	return res
 }
 
 // brUnder: b descends from root through browser processes of the set.
@@ -380,7 +461,7 @@ func (h *brHost) closeRun(run string, settle time.Duration) (brReport, error) {
 
 func (h *brHost) reapRunOpt(run string, settle time.Duration, force bool) (brReport, error) {
 	rep := brReport{run: run}
-	snap, err := h.snapshotOf(run, false, false)
+	snap, err := h.snapshotOf(run)
 	if err != nil || len(snap.browsers) == 0 {
 		return rep, err
 	}
@@ -388,7 +469,7 @@ func (h *brHost) reapRunOpt(run string, settle time.Duration, force bool) (brRep
 	// just closed the pane): give it the settle window, then hold.
 	if len(snap.alive) > 0 {
 		h.wait(settle, func() bool { return !h.anyStill(snap.alive) })
-		if snap, err = h.snapshotOf(run, false, false); err != nil {
+		if snap, err = h.snapshotOf(run); err != nil {
 			return rep, err
 		}
 		if len(snap.alive) > 0 && !force {
@@ -437,7 +518,7 @@ func (h *brHost) closeBrowsers(run string, snap brSnapshot, settle time.Duration
 		}
 	}
 	// the last look: what carries the marker now, a replacement a dying daemon started included, is a survivor, not a close
-	last, err := h.snapshotOf(run, false, false)
+	last, err := h.snapshotOf(run)
 	if err != nil {
 		return rep, err
 	}
@@ -484,7 +565,7 @@ func (h *brHost) browserKB(bs []brBrowser) int {
 // signals only processes that carry this run's marker and are browsers by command line (the same rule as reapRun).
 func (h *brHost) closeOverCap(run string, capKB int, settle time.Duration) (rep brReport, kb, seen int, err error) {
 	rep = brReport{run: run}
-	snap, err := h.snapshotOf(run, false, false)
+	snap, err := h.snapshotOf(run)
 	if err != nil || len(snap.browsers) == 0 {
 		return rep, 0, 0, err
 	}

@@ -11,6 +11,8 @@
 //   brain-guard       HW_PI_BRAIN_GUARD=1: the inverse guard of a product executor
 //   turn-end          agent_before_settle against a stub hw (turn-end expects HW_BRAIN_ROOT
 //                     to point at a tree whose bin/hw is a stub)
+//   post-tool         tool_result: hw's PostToolUse text (the clock line) appended to the result, against a stub hook
+//   post-tool-ruling  the REAL hook and hw-core (HW_CORE a slow wrapper): a ruling is recorded delivered only once its text is in the result
 //   runtime           pi-runtime.json, pi-inputs.jsonl, the child that is not the root
 //   budget            the exploration budget: 3 lookups or 40 KB, one steer per request, root only, explorer only
 //   fallback          the quota fallback, and the pure functions behind it
@@ -29,7 +31,7 @@ const productRepos = () => JSON.parse(spawnSync("python3", [`${process.env.HW_BR
   { input: JSON.stringify({ lane: "brain", op: "product_repos" }), encoding: "utf8" }).stdout).repos;
 const [adapter, mode] = process.argv.slice(2);
 if (!adapter || !mode) {
-  console.error("usage: node --experimental-strip-types test-hw-executor.mjs <adapter.ts> <mode>\n  modes: guard child-guard secret product-executor brain-guard turn-end runtime budget fallback specialists plugin-agents global-hooks settings-hooks (see the header of this file)");
+  console.error("usage: node --experimental-strip-types test-hw-executor.mjs <adapter.ts> <mode>\n  modes: guard child-guard secret product-executor brain-guard turn-end post-tool post-tool-ruling runtime budget fallback specialists plugin-agents global-hooks settings-hooks (see the header of this file)");
   process.exit(2);
 }
 const mod = await import(adapter);
@@ -334,7 +336,41 @@ if (mode === "guard") {
   process.env.STUB_ALLOW = "1";
   r = await call("agent_before_settle", { type: "agent_before_settle", outcome: "completed", entries: [], continue: false }, fakeCtx());
   ok(r === undefined, "a legal turn end (no block from hw) settles");
-} else if (mode === "background") {
+} else if (mode === "post-tool") {
+  const { readFileSync } = await import("node:fs");
+  const res = (text) => ({ type: "tool_result", toolName: "bash", toolCallId: "c1", input: {}, content: [{ type: "text", text }], isError: false });
+  const hook = (ev, ctx = fakeCtx()) => callOn(pi, "tool_result", ev, ctx);
+  let r = await hook(res("OUT"));
+  ok(r?.content?.length === 2 && r.content[0].text === "OUT" && r.content[1].type === "text" && /^\[hw clock\] elapsed 7 min/.test(r.content[1].text),
+     "the hook's additionalContext (the clock line) is appended to the tool result as one text block");
+  const call1 = JSON.parse(readFileSync(process.env.STUB_LOG, "utf8").trim().split("\n")[0]);
+  ok(call1.args === "post-tool" && call1.vendor === "pi" && call1.payload.session_id === "/s/root.jsonl" && call1.payload.tool_name === "bash" && call1.payload.hook_event_name === "PostToolUse",
+     "it runs bin/hw-stop-hook.sh post-tool as vendor pi with the Claude payload shape");
+  process.env.STUB_QUIET = "1";
+  r = await hook(res("OUT"));
+  ok(r === undefined || !JSON.stringify(r).includes("hw clock"), "a hook with nothing due leaves the result untouched");
+  delete process.env.STUB_QUIET;
+  r = await hook({ ...res("OUT"), parentToolCallId: "p1" });
+  ok(r === undefined || !JSON.stringify(r).includes("hw clock"), "a nested tool call (a subagent's) gets no clock line");
+  const child = makePi();
+  ok(!(await callOn(child, "tool_result", res("OUT"), fakeCtx({ file: "/s/child.jsonl" }))), "a child session is not the executor: no clock line");
+} else if (mode === "post-tool-ruling") {
+  // The real bin/hw-stop-hook.sh and hw-core; the test's HW_CORE wrapper holds the hook's output past pi's 5 s budget ONCE, after hw-core has
+  // finished (the claim point of the old hook). RUN holds `pending-ruling.1`.
+  const { existsSync, readFileSync } = await import("node:fs");
+  const run = `${process.env.HW_WORKDIR}/.hw/${process.env.HW_RUN}`;
+  const res = { type: "tool_result", toolName: "bash", toolCallId: "c1", input: {}, content: [{ type: "text", text: "OUT" }], isError: false };
+  const sawRuling = (r) => JSON.stringify(r ?? {}).includes("RULING FROM YOUR BRAINER");
+  let r = await callOn(pi, "tool_result", res, fakeCtx());
+  ok(!sawRuling(r), "a hook that outlives pi's budget: the result carries no ruling text");
+  ok(!existsSync(`${run}/ruling-delivered.1`) && existsSync(`${run}/pending-ruling.1`), "...and the ruling is NOT recorded delivered: it is still queued");
+  r = await callOn(pi, "tool_result", res, fakeCtx());
+  ok(sawRuling(r) && JSON.stringify(r).includes("use the other table"), "the next tool call delivers it: the ruling text is appended to the result");
+  ok(existsSync(`${run}/ruling-delivered.1`) && !existsSync(`${run}/pending-ruling.1`) && /via=post-tool/.test(readFileSync(`${run}/ruling-delivered.1`, "utf8")),
+     "...and only then is it recorded delivered, and no longer queued");
+  r = await callOn(pi, "tool_result", res, fakeCtx());
+  ok(!sawRuling(r), "a delivered ruling is not delivered again");
+}  else if (mode === "background") {
   // THE BACKGROUND SHELL, its wake, job_stop, and the sleep-poll rule asked through pi's tool_call.
   const { readFileSync, existsSync } = await import("node:fs");
   const executor = !!process.env.HW_TASK;

@@ -860,6 +860,34 @@ export function runTurnEnd(hadInput: boolean, extra: Record<string, unknown> = {
   });
 }
 
+// THE BETWEEN-TOOL-CALLS TEXT. Claude and Antigravity hand hw's PostToolUse text (the executor's clock line,
+// core/stop_hook_clock.go; a queued ruling) as additionalContext; pi has no such field, but `tool_result` can append a
+// text block to the result the model reads next, so the SAME hook runs here (bin/hw-stop-hook.sh post-tool: its bash
+// fast path starts nothing until a line is due) and its additionalContext is that block. The due-rule and the 5h bar
+// reader stay in Go; nothing is reimplemented.
+// SEND, THEN CLAIM (steerPi's order). As vendor pi the hook only READS a queued ruling and names it (`hwSent`); the handler
+// calls it again with those names once the text is in the result, and only then is the ruling recorded delivered. A hook that
+// outlives its budget (5 s) is given up on with nothing claimed: the ruling comes back on the next call. A claim that fails
+// leaves it queued, so it can repeat, never be lost.
+function postToolHook(payload: Record<string, unknown>): Promise<Record<string, any> | null> {
+  return new Promise((done) => {
+    const hook = join(BRAIN, "bin", "hw-stop-hook.sh");
+    if (!isHwExecutor() || !existsSync(hook)) return done(null);
+    const child = execFile(hook, ["post-tool"], { timeout: 5_000, env: { ...process.env, HW_EXECUTOR_VENDOR: "pi" } }, (err, stdout) => {
+      if (err) return done(null); // killed by the budget (or failed): whatever it printed is not trusted
+      try { done(JSON.parse(String(stdout || "").trim().split("\n").filter(Boolean).pop() || "")?.hookSpecificOutput ?? null); } catch { done(null); }
+    });
+    child.stdin?.on("error", () => { /* the hook exited before reading */ });
+    child.stdin?.end(JSON.stringify({ hook_event_name: "PostToolUse", ...payload }));
+  });
+}
+export async function runPostTool(sessionId: string | null, toolName: string): Promise<{ text: string; sent: string[] } | null> {
+  const out = await postToolHook({ session_id: sessionId ?? "", tool_name: toolName });
+  const text = out?.additionalContext;
+  if (typeof text !== "string" || !text) return null;
+  return { text, sent: Array.isArray(out?.hwSent) ? out.hwSent.filter((n: unknown) => typeof n === "string") : [] };
+}
+
 // ── 3. what ran, written down ───────────────────────────────────────────────
 function sha256(text: string): string {
   return createHash("sha256").update(text, "utf8").digest("hex");
@@ -1840,6 +1868,16 @@ export default function (pi: any) {
       }
     } catch (e: any) { outcome = `FAILED (${String(e?.message ?? e).slice(0, 80)})`; /* advisory only */ }
     receiptRow("pi_exploration_budget", `${exploration.lookups} lookups, ${exploration.bytes} bytes; steer ${outcome} → ${agent}`, "hw-executor.ts tool_result");
+  });
+  // The clock line (and a queued ruling) between tool calls: the root executor's, one hook run per call.
+  pi.on("tool_result", async (event: any, ctx: any) => {
+    if (event?.parentToolCallId || !isHwExecutor() || !ensureRoot(ctx)) return;
+    const hook = await runPostTool(sessionOf(ctx), String(event?.toolName ?? ""));
+    if (!hook) return;
+    const patch = { content: [...(Array.isArray(event?.content) ? event.content : []), { type: "text", text: hook.text }] };
+    // the text is in the result now: only now is a ruling recorded delivered
+    if (hook.sent.length) await postToolHook({ session_id: sessionOf(ctx) ?? "", tool_name: String(event?.toolName ?? ""), hw_delivered: hook.sent });
+    return patch;
   });
   pi.on("model_select", (_e: any, ctx: any) => publishRuntime(ctx));
   pi.on("thinking_level_select", (_e: any, ctx: any) => publishRuntime(ctx));

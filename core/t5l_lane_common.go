@@ -278,3 +278,29 @@ func (l *lch) reclaimHalfMade(main, wt string, hwMade func(name string, mode fs.
 func (l *lch) reuseWorktree(main, wt string, hwMade func(name string, mode fs.FileMode) bool) bool {
 	return !l.reclaimHalfMade(main, wt, hwMade) && d2IsDir(wt)
 }
+
+// reviewSeedCmd is the lane's `review_seed`: the command that seeds a REVIEWER's database, or "" when this dispatch is not a reviewer's
+// or will not own a provisioned one. Builders are never seeded (they seed per task), and a lane without the key behaves as before.
+func (d *dsp) reviewSeedCmd() string {
+	if d.briefKindForClose() != "review" || !d.wantWT || !d.wantDB || d.c.t.get(d.proj, "db_provisioned") != "1" {
+		return ""
+	}
+	return d.c.t.get(d.proj, "review_seed")
+}
+
+// reviewSeed runs review_seed in the reviewer's worktree after its database is provisioned. A failure is printed and the review goes on:
+// QA reports what it found, and a seed that cannot run is a fact for the reviewer, not a reason to refuse the whole dispatch.
+func (l *lch) reviewSeed(wt string) {
+	cmd := l.reviewSeedCmd()
+	if cmd == "" {
+		return
+	}
+	out, rc := l.sh(cmdSpec{name: "bash", args: []string{"-c", cmd}, dir: wt, merge: true, mut: true})
+	if rc != 0 {
+		l.warn("review_seed `" + cmd + "` failed (exit " + itoa(rc) + "): the reviewer's database is migrated but NOT seeded; the review goes on")
+		l.errf("%s", d2TailLines(trimNL(out), 5))
+		return
+	}
+	l.ok("reviewer database seeded: " + cmd)
+	l.receipt("review_seed", cmd, "projects.json review_seed, run in "+wt+" after the database was provisioned")
+}

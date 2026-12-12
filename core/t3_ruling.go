@@ -585,11 +585,14 @@ loop:
 }
 
 // queueBody is the delivery text queueClaimAll builds, read WITHOUT claiming: the pending rulings, oldest first, one
-// bare or numbered under the same header; "" when there is none.
-func queueBody(d string) (string, map[string]bool) {
+// bare or numbered under the same header; "" when there is none. `only` limits it to those files (nil: every one).
+func queueBody(d string, only map[string]bool) (string, map[string]bool) {
 	count, first, body := 0, "", ""
 	files := map[string]bool{}
 	for _, f := range t3QueuePending(d) {
+		if only != nil && !only[f] {
+			continue
+		}
 		text := mkReadSub(f)
 		if text == "" {
 			continue
@@ -621,7 +624,7 @@ func queueBody(d string) (string, map[string]bool) {
 // after the read stays pending for it. The window where the turn end claims between the send and the claim can repeat
 // one delivery, never lose one. Returns whether it was delivered.
 func (t *t3) steerPi(pane, rundir, seq, num, vendor string) bool {
-	text, sent := queueBody(rundir)
+	text, sent := queueBody(rundir, nil)
 	if text == "" {
 		t.transcriptAppend(rundir, "RULING-STEER-SKIPPED", "ruling:"+num+" task="+seq+" vendor="+vendor+" exit=-", "the pending queue read back empty")
 		return false
@@ -701,6 +704,7 @@ func (t *t3) resumeBlocked(pane, rundir, seq, text string, dry bool) int {
 	t.fs.appendTo(taskdir+"/blocked-resumed", []byte(strconv.FormatInt(time.Now().Unix(), 10)+" "+since+"\n"), 0o666)
 	// The task is open again: turns after the NEXT report are counted from zero, not on top of whatever happened while it waited.
 	t.fs.remove(rundir + "/turns-post-report")
+	t.fs.remove(rundir + "/clock-due") // post-tool parked it while the task was reported: the resumed executor wants its clock line
 	t.fs.remove(claim)
 	t.fs.remove(doneClaim)
 	t.transcriptAppend(rundir, "RULING-RESUMED", "ruling:resume task="+seq, text)

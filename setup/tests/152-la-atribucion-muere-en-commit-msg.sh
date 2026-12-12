@@ -614,6 +614,12 @@ $FOOTER\"" "--body=VALUE"
 printf 'Summary\n\n%s\n' "$FOOTER" > "$PRWORK/body.md"
 refused "gh pr create --title t --body-file body.md" "--body-file, a relative path read from the hook's cwd"
 refused "gh pr create --title t -F $PRWORK/body.md" "-F, an absolute path"
+# a product PR (2026-12-09): `--body-file $HW_ARTIFACTS/pr-body.md` was checked as the literal text "$HW_ARTIFACTS/..." and passed unread
+export PRBODYDIR="$PRWORK"
+refused "gh pr create --title t --body-file \$PRBODYDIR/body.md" "--body-file \$VAR/path, the variable expanded from the hook's environment"
+refused "gh pr create --title t -F \"\${PRBODYDIR}/body.md\"" "-F \"\${VAR}/path\", braces and quotes"
+( HOME="$PRWORK"; export HOME; [ "$(judge "gh pr create --title t --body-file ~/body.md")" = 2 ] ) || fail "refused: --body-file ~/body.md exited other than 2 — the tilde is not expanded"
+pass "refused: --body-file ~/path, the tilde expanded from HOME"
 refused "gh pr create --title t --body-file - <<'EOF'
 Summary
 
@@ -662,10 +668,10 @@ PRH="$TMP/prhome"; mkdir -p "$PRH/.claude" "$PRH/.claude-personal"
 for d in .claude .claude-personal; do
   jq -n '{hooks:{PreToolUse:[{matcher:"Bash",hooks:[{type:"command",command:"/usr/bin/python3 /x/block-keychain-secret-read.py"}]}]}}' > "$PRH/$d/settings.json"
 done
-HOME="$PRH" bash "$ROOT/setup/install/install-pr-attribution-guard.sh" >/dev/null 2>&1 || fail "the installer failed"
-HOME="$PRH" bash "$ROOT/setup/install/install-pr-attribution-guard.sh" >/dev/null 2>&1 || fail "the installer failed on its second run"
+HOME="$PRH" bash "$ROOT/setup/install/install-guard-dispatcher.sh" >/dev/null 2>&1 || fail "the installer failed"
+HOME="$PRH" bash "$ROOT/setup/install/install-guard-dispatcher.sh" >/dev/null 2>&1 || fail "the installer failed on its second run"
 for d in .claude .claude-personal; do
-  n="$(jq '[.hooks.PreToolUse[].hooks[].command | select(endswith("deny-pr-attribution.py"))] | length' "$PRH/$d/settings.json")"
+  n="$(jq '[.hooks.PreToolUse[].hooks[].command | select(endswith("guard-dispatcher.py"))] | length' "$PRH/$d/settings.json")"
   [ "$n" = 1 ] || fail "$d/settings.json carries the hook $n times, not once"
 done
 [ -x "$PRH/.claude/hooks/deny-pr-attribution.py" ] && [ -x "$PRH/.claude/hooks/deny-sd-shell-var.py" ] \
@@ -674,7 +680,7 @@ rc=0
 jq -n --arg c "gh pr create --body \"x
 $FOOTER\"" '{tool_name:"Bash",tool_input:{command:$c}}' | python3 "$PRH/.claude/hooks/deny-pr-attribution.py" 2>/dev/null || rc=$?
 [ "$rc" = 2 ] || fail "the INSTALLED copy exited $rc, not 2 (it must find its tokenizer beside itself)"
-pass "the installer copies the guard and registers it exactly once per account; the installed copy refuses"
+pass "the installer copies the guard and registers the dispatcher exactly once per account; the installed copy refuses"
 
 # ── M01..M06: one mutant per branch ────────────────────────────────────────
 # A mutant sits beside the tokenizer copy in $TMP/g so that it loads it like the real one.

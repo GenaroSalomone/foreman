@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -110,6 +111,9 @@ func (c *chanSend) hcWaitIdle(t string, totalMS int64) int {
 		func() { c.sleep(1) }, totalMS, "idle", "done", "error")
 }
 
+// hcBlockedRE is hc's own refusal to type into a permission/auth dialog (`hc send` exit 9, measured 2026-12-11).
+var hcBlockedRE = regexp.MustCompile(`"kind"[[:space:]]*:[[:space:]]*"blocked"`)
+
 func (c *chanSend) routeHC() {
 	if c.deliveryKey != "" {
 		c.die("hc does not expose idempotent caller-supplied delivery ids")
@@ -185,8 +189,12 @@ func (c *chanSend) routeHC() {
 	r := extRun(extCall{Name: "hc", Args: []string{"send", "--", c.tgt, c.message}, Env: childEnv(), Merge: true})
 	if r.RC != 0 {
 		c.setSent(csNotSent)
-		if out := bashSub(r.Out); out != "" {
+		out := bashSub(r.Out)
+		if out != "" {
 			c.printf("channel-send: hc send rejected delivery to %s (exit %d): %s\n", c.tgt, r.RC, out)
+		}
+		if r.RC == 9 && hcBlockedRE.MatchString(out) { // hc refuses to type into a dialog: nothing was sent, and it clears when a person answers
+			c.exit(7)
 		}
 		c.die(fmt.Sprintf("hc send failed before delivery to %s. NOTHING was sent.", c.tgt))
 	}

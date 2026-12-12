@@ -68,12 +68,29 @@ case "${1:-}" in
   *) exit 0 ;;
 esac
 
-# post-tool runs after EVERY tool call: with nothing queued and no ask waiting for its answer (a pending-reply hold, which the
-# core retires once a prompt answered it), answer before the core lookup and its staleness scan.
+# post-tool runs after EVERY tool call: with nothing queued, no ask waiting for its answer (a pending-reply hold, which the
+# core retires once a prompt answered it) and the executor's clock line not due (`clock-due`, the epoch second the core
+# wrote: stop_hook_clock.go; absent or 0 = due), answer before the core lookup and its staleness scan.
 if [ "${1:-}" = post-tool ]; then
   _t_run="${HW_WORKDIR:-/nonexistent}/.hw/${HW_RUN:-none}"
-  compgen -G "$_t_run/pending-ruling*" >/dev/null || compgen -G "$_t_run/pending-reply-*" >/dev/null \
-    || compgen -G "$_t_run/t[0-9]*/pending-reply-*" >/dev/null || exit 0
+  _t_clock=""  # the clock is due: an executor with a live run directory whose `clock-due` is absent, 0 or past
+  if [ -n "${HW_RUN:-}" ] && [ -d "$_t_run" ]; then
+    _t_due=0; { read -r _t_due < "$_t_run/clock-due"; } 2>/dev/null || :   # the braces: a missing file is the redirect's error, not read's
+    case "$_t_due" in ''|*[!0-9]*) _t_due=0 ;; esac
+    if [ "$_t_due" -eq 0 ] || [ "$_t_due" -le "${EPOCHSECONDS:-$(date +%s)}" ]; then _t_clock=due; fi   # no fork when it is due outright (near a limit)
+  fi
+  # A brainer (no HW_RUN, no HW_TASK) has nothing queued, but it may have just written <brain>/<lane>/briefs/<task>.md: the core lints that
+  # (hw-core brief-lint, in the same turn). Its first 2048 bytes are read here, with builtins (the file path comes early; a read of a
+  # large tool result byte by byte would stall every call), and handed on with the rest; any other tool call ends here.
+  _t_in=""
+  if [ -z "${HW_RUN:-}${HW_TASK:-}" ]; then
+    IFS= read -r -d '' -n 2048 _t_in || :
+    case "$_t_in" in *'"tool_name":"Write"'*|*'"tool_name":"Edit"'*|*'"tool_name":"MultiEdit"'*) ;; *) exit 0 ;; esac   # a Read of a brief ends here
+    case "$_t_in" in *'/briefs/'*.md*) ;; *) exit 0 ;; esac
+  elif [ -z "$_t_clock" ]; then
+    compgen -G "$_t_run/pending-ruling*" >/dev/null || compgen -G "$_t_run/pending-reply-*" >/dev/null \
+      || compgen -G "$_t_run/t[0-9]*/pending-reply-*" >/dev/null || exit 0
+  fi
 fi
 
 # ── guard 2: are we inside a multiplexer pane at all ───────────────────────
@@ -117,6 +134,7 @@ fi
 if [ -n "$_t_core" ]; then
   export HW_CORE_BIN_DIR="$_t_bin" HW_CORE_ROOT="${_t_bin%/*}"
   export HW_BRAIN_ROOT="${HW_BRAIN_ROOT:-${_t_bin%/*}}"
+  if [ -n "${_t_in:-}" ]; then { printf '%s' "$_t_in"; cat; } | "$_t_core" stop-hook "$@"; exit 0; fi # the head read above: a brainer's, naming a brief
   exec "$_t_core" stop-hook "$@" # MUTATION-ANCHOR: 43-M06
 fi
 printf 'hw-stop-hook.sh: hw-core is not built: run setup/build-core --native (it needs Go 1.22 or newer, https://go.dev/dl)\n' >&2

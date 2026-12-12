@@ -329,14 +329,21 @@ skills. A re-task with `hw next` cannot add plugins to a live executor.
 
 ### Bitwarden
 
-A brief that declares `secrets: [<item>]` names Bitwarden items (folder `agents`)
+A brief that declares `secrets: [<item>]` names Bitwarden items (folders `agents/<lane>` and `agents`)
 instead of carrying a value; how a task uses one is in
 [HOW-TO.md](HOW-TO.md#use-a-secret-in-a-task). `hw` checks the vault before it
 builds anything. A locked one gets one automatic unlock try, which works only on
 macOS with the master password kept in the login Keychain.
 
 What you set up: the `bw` CLI, logged in once (`bw login`), and a vault folder
-named `agents` that holds only what an agent may use. Then, in a terminal and
+named `agents` that holds only what an agent may use. An item one lane owns goes in
+its subfolder `agents/<lane>` (`agents/shop`); one every lane shares stays in `agents`.
+A lane resolves items in its own subfolder and in `agents`, never in another lane's;
+the same name in both is refused as ambiguous. `hw secret put` writes to `agents/<lane>`,
+creating that folder when it is missing. To move an item already in `agents` to a lane, run
+`hw secret move <item> <lane>` (the lane is one of `projects.json`): it re-files that same item
+into `agents/<lane>`, creating the folder, and prints `moved`, `already there`, `absent` or
+`AMBIGUOUS`; an item in another lane's folder is refused. Nobody has to touch the vault. Then, in a terminal and
 once a day, `secret-unlock` (the master password is asked by `bw`; the session
 token goes to `~/.cache/hw/bw-session`, mode 0600, for 12 hours by default, and
 `secret-unlock --lock` drops it). On macOS, `secret-unlock --setup` stores the

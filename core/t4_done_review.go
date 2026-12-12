@@ -7,7 +7,7 @@ package main
 //	no code        0 code-only lines (the measure of `hw review`, recomputed here, never read from a receipt)
 //	review-skip    the build's brief says `review: none` and gives a `review-skip:` reason
 //	approved       the reviewer's review.md says `verdict: approve  head: <sha>` and <sha> is the head
-//	carried        the approval is at an ancestor A of the head and A..head has 0 code-only lines (review-delta-recheck)
+//	carried        the approval is at an ancestor A of the head and A..head has 0 code-only lines (review-delta-recheck; a clean rebase is one)
 //	accepted       `hw done … --accept-review "<why>"`, a brainer's override, refused inside an executor
 //
 // Everything else is «NOT MERGEABLE»: the absence of a verdict (hw review never ran, failed, or the reviewer left no review.md)
@@ -56,7 +56,6 @@ type mergeGate struct {
 	why, how []string
 	readyPR  int // > 0: print `gh pr ready <n>`
 	accepted string
-	noAccept bool // an approval sits at an ancestor and the delta has code: --accept-review is not the exit, `hw review` is
 }
 
 // ghPR is what `gh pr view <PR> --json number,isDraft,headRefOid` said.
@@ -170,14 +169,11 @@ func (d *doneRun) reviewGate(proj, task, main, wt, branch, rundir, accept string
 		}
 	}
 
-	if g.noAccept && accept != "" { // the override is the wrong exit here: say so instead of taking it
-		g.why = append(g.why, "--accept-review is refused: the delta has code that no reviewer read")
-	}
-	if !g.allow && !g.noAccept {
-		g.how = []string{
-			"`hw review " + proj + " " + task + "` dispatches the independent review; `hw next` re-tasks the builder after changes-needed.",
-			"A brainer, never an executor, may override: `hw done " + proj + " " + task + " --accept-review \"<why>\"` (recorded in the receipt).",
+	if !g.allow {
+		if g.how == nil { // an approval at an ancestor with code since names its own command (reviewCarry)
+			g.how = []string{"`hw review " + proj + " " + task + "` dispatches the independent review; `hw next` re-tasks the builder after changes-needed."}
 		}
+		g.how = append(g.how, "A brainer, never an executor, may override: `hw done "+proj+" "+task+" --accept-review \"<why>\"` (recorded in the receipt).")
 		if accept != "" {
 			g.allow, g.accepted = true, accept
 			g.notes = append(g.notes, "review ACCEPTED by --accept-review: "+accept+" (overrides: "+strings.TrimPrefix(g.deny, "NOT MERGEABLE: ")+")")
@@ -235,7 +231,8 @@ func (d *doneRun) reviewVerdictCheck(g *mergeGate, proj, task, main, head, base,
 		}
 		if d.reviewCarry(g, proj, task, rtask, main, head, base, sha, measured) {
 			return ""
-		} else if g.noAccept { // the delta has code: reviewCarry filled the denial
+		}
+		if g.deny != "" { // the delta has code: reviewCarry filled the denial
 			return g.deny
 		}
 	}
@@ -243,9 +240,9 @@ func (d *doneRun) reviewVerdictCheck(g *mergeGate, proj, task, main, head, base,
 }
 
 // reviewCarry is an approval at sha, which is not the head. It carries (true) when the delta since sha, measured by tree as `hw review`
-// measures it (a head rebased onto a moved base included: T is sha with the base merged in), has 0 code-only lines. When the delta has
-// code it fills g with the refusal and names the delta's command, and --accept-review is not an exit (noAccept): the code in it is the
-// code no reviewer read. false with no words is every other case (a delta that cannot be measured): the ordinary denial, and its exits.
+// measures it (a head rebased onto a moved base included: T is sha with the base merged in), has 0 code-only lines. When the delta has code it fills g with the refusal and names the delta's command;
+// a brainer who read that delta closes it with --accept-review (the reason, and the delta, are recorded in the receipt). false with no
+// words is every other case (a delta that cannot be measured): the ordinary denial, and its exits.
 func (d *doneRun) reviewCarry(g *mergeGate, proj, task, rtask, main, head, base, sha, measured string) bool {
 	a := d.app
 	out, ok := gitRun(main, nil, "rev-parse", "--verify", "--quiet", sha+"^{commit}")
@@ -266,7 +263,6 @@ func (d *doneRun) reviewCarry(g *mergeGate, proj, task, rtask, main, head, base,
 		g.notes = append(g.notes, "review: carried from "+reviewShort(from)+" — approved there, and "+reviewShort(from)+".."+reviewShort(head)+" has 0 code-only lines")
 		return true
 	}
-	g.noAccept = true
 	g.deny = "NOT MERGEABLE: review approved at " + reviewShort(from) + "; the head " + reviewShort(head) + " has moved on from it by " + strconv.Itoa(code) + " code-only line(s) that no reviewer read"
 	g.why = []string{"the approval covers " + reviewShort(from) + " only (owed: " + measured + ")"}
 	g.how = []string{a.reviewDeltaCommand(proj, task, rtask, from, head, code)}

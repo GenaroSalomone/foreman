@@ -560,6 +560,7 @@ loop:
 	}
 	msg := head + "\nEnvelope: " + envelope + ". Process this envelope even if your inbox coalesced it\nwith other messages.\n\n" +
 		retaskNote + summary + "\n\n" + tail
+	c.reviewAutoProbe(hwBin, receipt, status, project, task)
 	if note := c.reviewOwedNote(receipt, status, workdir, task); note != "" {
 		msg += "\n" + note
 	}
@@ -602,26 +603,38 @@ loop:
 	holdContainers := func() {
 		c.run(runOpts{stdout: c.Stdout, stderr: c.Stderr}, c.BinDir+"/hw", "docker-hold")
 	}
-	if brainerGone {
-		// The brainer is CLOSED, which is not a failed delivery: the report stays what it is (done or blocked), pending in the outbox, and
-		// `brain <lane>` hands it over when the brainer reopens. The pane is kept (the outbox lives in this run's worktree).
+	// queueReport holds the report in the outbox for a brainer that cannot take it NOW (closed, or stuck on a dialog): it stays what it
+	// is (done or blocked), pending, and the caller says who delivers it. The pane is kept (the outbox lives in this run's worktree).
+	queueReport := func(why, deliveredBy string) error {
 		if err := os.WriteFile(stateDir+"/queued", []byte("envelope="+envelope+"\nstatus="+status+"\nat="+c.stamp()+"\n"), 0o666); err != nil {
-			return die("the brainer %s is closed and the report could not be marked queued (%v). Nothing was reported; retry.", pane, err)
+			return die("%s and the report could not be marked queued (%v). Nothing was reported; retry.", why, err)
 		}
 		retaskKept = true
 		holdContainers()
+		c.reviewAfterDelivery(hwBin, receipt, status, project, task) // nor does the review the report promised: a queued report is not a reason to leave it unstarted
+		c.landAfterDelivery(hwBin, reviewOf, artifacts, status)      // a landing needs no brainer: the page it may owe goes to the ledger
 		if status == "blocked" {
-			c.printf(c.Stdout, "QUEUED, not delivered: the brainer at %s is closed. Your blocked report is held in %s and `brain %s` delivers it when the brainer reopens; then `hw ruling` resumes this task. Do NOT re-run done-invoker. Wait in this pane.\n", pane, c.outboxDir(), project)
+			c.printf(c.Stdout, "QUEUED, not delivered: %s. Your blocked report is held in %s and %s; then `hw ruling` resumes this task. Do NOT re-run done-invoker. END YOUR TURN and wait in this pane.\n", why, c.outboxDir(), deliveredBy)
 			return nil
 		}
-		c.printf(c.Stdout, "QUEUED, not delivered: the brainer at %s is closed. Your %s report is held in %s and `brain %s` delivers it when the brainer reopens. Do NOT re-run done-invoker and do NOT send --blocked: the report is a %s. This pane is kept; the brainer closes it with `hw done %s %s`.\n", pane, status, c.outboxDir(), project, status, project, task)
+		c.printf(c.Stdout, "QUEUED, not delivered: %s. Your %s report is held in %s and %s. Do NOT re-run done-invoker and do NOT send --blocked: the report is a %s. END YOUR TURN; this pane is kept, the brainer closes it with `hw done %s %s`.\n", why, status, c.outboxDir(), deliveredBy, status, project, task)
 		return nil
+	}
+	if brainerGone {
+		return queueReport("the brainer at "+pane+" is closed", "`brain "+project+"` delivers it when the brainer reopens")
 	}
 	blockedWaiting := func() string {
 		return "since=" + itoa(int(c.Now().Unix())) + "\n" +
 			"pane=" + herdrPane + "\nproject=" + project + "\ntask=" + task + "\nenvelope=" + envelope + "\n"
 	}
 	rc := c.deliver(msg, stateDir)
+	if rc == 7 { // channel-send: the brainer's pane sits on a permission/auth dialog and nothing was sent; retrying by hand idled executors 35-50 min
+		if err := queueReport("the brainer at "+pane+" is blocked on a dialog (channel-send exit 7)", "a detached `hw outbox flush` delivers it within "+itoa(c.flushEvery())+"s of the dialog being answered"); err != nil {
+			return err
+		}
+		c.flushWhenUnblocked(stateDir, envelope, project)
+		return nil
+	}
 	if rc == 5 { // deliver already counted a received-but-failed-turn send (exit 4) as 0
 		retaskKept = true // it may be in the brainer's session: the counter it claimed stays
 		c.deliveryUncertain(envelope, route)
@@ -630,6 +643,7 @@ loop:
 		if status == "blocked" { // `hw ruling` resumes only from blocked-waiting; without it the report is "already reported" and stuck
 			os.WriteFile(stateDir+"/blocked-waiting", []byte(blockedWaiting()), 0o666)
 		}
+		c.reviewAfterDelivery(hwBin, receipt, status, project, task) // the review the report promised starts whether or not the report landed (a duplicate is refused by hw review's per-task lock)
 		return &Die{Code: exitDeliveryUncertain, Msg: "delivery UNCERTAIN via " + route + " (channel-send exit 5): envelope " + envelope + " was admitted but its landing is unconfirmed, so it MAY already be in the brainer's session. Do NOT re-run done-invoker — a retry may be a second report for one task. Read the brainer's pane " + pane + " first; if the envelope is there, run `hw done " + project + " " + task + "`. The done marker is written with state=uncertain and the outbox copy is held back from automatic redelivery (recorded in " + stateDir + "/delivery-uncertain). " + pubNote}
 	}
 	if rc != 0 && route != "herdr" {
@@ -669,6 +683,8 @@ loop:
 	holdContainers()
 	c.ledgerReported(project, task, status)
 	c.reviewAfterDelivery(hwBin, receipt, status, project, task) // the build's independent review is dispatched once its report is safe
+	c.specAfterDelivery(receipt, status, project, task, workdir) // and its suite runs beside it, on a train lane
+	c.landAfterDelivery(hwBin, reviewOf, artifacts, status)      // an approve lands the build it judged, before its lease ends
 	c.leaseByVerdict(hwBin, reviewOf, status)
 
 	// -- close only after receiver-owned delivery proof

@@ -1070,6 +1070,16 @@ seed_full_recorded() { # <repo>
 # load_scale_live [<cap>] — load_scale of the machine as it is: the injected readings are ignored (setup/tests/733).
 load_scale_live() { HW_TEST_LOAD1= HW_TEST_NCPU= HW_TEST_PROBE= load_scale "$@"; }
 
+# load_scale_since <before> [<cap>] — the multiplier for an event that BEGAN when load_scale_live read <before> and ends now: the larger of the two. A limit
+# scaled by the load read once, after the event, is judged by the load it had dropped to (798 A8: 1638 ms against 1000, 2255 against 2000, flaky ledger).
+load_scale_since() { local b="$1" n; n="$(load_scale_live "${2:-3}")"; [ "$b" -le "$n" ] && printf '%s' "$n" || printf '%s' "$b"; }
+
+# load_watch <file> [<cap>] — run it with `&`: load_scale_live every 0.3 s into <file> until killed. load_peak <file> — the largest answer in it (1 with none).
+# A limit scaled by the load read at the start and at the end of an event misses a burst between the two (798 A8: 4178 ms against 4000 with the load read at both
+# ends); the watcher sees it, and load_scale_since <load_peak> keeps the larger of that and the load now.
+load_watch() { while :; do printf '%s\n' "$(load_scale_live "${2:-3}")" >> "$1"; sleep 0.3; done; }
+load_peak() { awk 'BEGIN { m = 1 } $1 + 0 > m { m = $1 + 0 } END { print m }' "$1" 2>/dev/null || printf 1; }
+
 # Waits that stretch with the load, shared by the subjects that poll a process (1040, 1131). LS is load_scale's answer, taken once by the subject
 # (`LS="$(load_scale 6)"`); a window is how long an EVENT may take, polled every 0.1 s and left the moment the condition holds.
 #   scaled <s>                  the same seconds, stretched by LS

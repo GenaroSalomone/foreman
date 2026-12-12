@@ -6,7 +6,8 @@ package main
 //
 //	approve         the builder is done: its lease expires now, through the same `hw chaining-lease-expire` its timer runs.
 //	changes-needed  one fix round follows (`hw next` re-tasks it): the lease is re-armed to leaseRearmSeconds from the verdict,
-//	                through `hw chaining-lease-start`, so the old 4 h timer finds another token and does nothing.
+//	                through `hw chaining-lease-start`, so the old 4 h timer finds another token and does nothing. The review that
+//	                answers the last fix round the cap allows escalates to the brainer instead (reviewEscalate), whatever the lease.
 //
 // A lease chosen by `--keep-pane <duration>`, a lease no longer live and a review.md with no readable verdict are left as they are.
 // A failure here is a warning on the reviewer's report: the verb exits 0, a report is never refused for it.
@@ -54,6 +55,15 @@ func (t *t3) leaseByVerdict(rundir string) string {
 	if !ok {
 		return ""
 	}
+	escalated := ""
+	if verdict == "changes-needed" {
+		escalated = t.reviewEscalate(lane, task, artifacts+"/review.md")
+	}
+	return strings.TrimSpace(escalated + "\n" + t.leaseOf(lane, task, verdict))
+}
+
+// leaseOf ends (approve) or shortens (changes-needed) the default lease of lane:task; "" is nothing to say, otherwise the warning.
+func (t *t3) leaseOf(lane, task, verdict string) string {
 	wt := t.workTree(lane, task)
 	brd := t.reviewRunDir(wt) // the build's newest run
 	if brd == "" || lastLine(receiptValues(brd, "lease_origin")) != "review-default" {

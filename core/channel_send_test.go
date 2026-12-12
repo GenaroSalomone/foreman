@@ -1297,3 +1297,26 @@ func TestChannelSendClaudeSignalWhileTheSenderStartsIsInFlight(t *testing.T) {
 		t.Errorf("a signal while the claude sender was starting exited %d, want 5 (in flight):\n%s%s", got, o.String(), e.String())
 	}
 }
+
+// A target with no transport word is resolved the way hw resolves an executor's: a herdr pane id (it carries a colon) is herdr
+// and delivers; a bare word no mux knows stays a usage refusal. OLD: both printed usage.
+//
+//	go test ./core/ -run TestChannelSendResolvesABareTarget -v
+func TestChannelSendResolvesABareTarget(t *testing.T) {
+	w := newCSWorld(t)
+	r := w.cs("w1:p1", "two", "words")
+	r.rcIs(t, 0)
+	if !strings.Contains(w.calls(), "agent prompt w1:p1 two words\n") {
+		t.Errorf("a bare herdr pane id did not deliver: %s", w.calls())
+	}
+	stdin := w.csIO("from a file\n", false, false, "w1:p1", "-")
+	stdin.rcIs(t, 0)
+	if !strings.Contains(w.calls(), "agent prompt w1:p1 from a file\n") {
+		t.Errorf("a bare pane with a '-' message did not read stdin: %s", w.calls())
+	}
+	u := w.cs("nosuchword", "msg")
+	u.rcIs(t, 1)
+	if !strings.HasPrefix(u.err, "channel-send: usage: channel-send") {
+		t.Errorf("an unknown bare target must still print usage: %q", u.err)
+	}
+}

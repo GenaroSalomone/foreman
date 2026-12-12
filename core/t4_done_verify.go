@@ -245,6 +245,35 @@ func (d *doneRun) verifyMerged(rundir, wd, proj, head string) bool {
 	return true
 }
 
+// donePinnedLine is the build's one pinned verification line (the `verify` file of its run), trimmed; false when the file is not there
+// or holds not exactly one non-blank line.
+func donePinnedLine(pin string) (string, bool) {
+	lines, ok := doneFileLines(pin)
+	if !ok {
+		return "", false
+	}
+	var hits []string
+	for _, l := range lines {
+		if doneReNonSpace.MatchString(l) {
+			hits = append(hits, l)
+		}
+	}
+	if len(hits) != 1 {
+		return "", false
+	}
+	return doneTrimSpace(hits[0]), true
+}
+
+// doneVerdictKey is what the green verdict of a pinned line is keyed by (and whether it went through setup/heavy): a setup/heavy pin
+// by what heavy ran (it writes that verdict itself); any other line by the line, which is what recordGreen (a close's own green run) and
+// setup/test-hw (the executor's own touched-form run) write.
+func doneVerdictKey(pinned string) (key string, viaHeavy bool) {
+	if inner, ok := doneHeavyInner(doneGateCmd(pinned)); ok {
+		return inner, true
+	}
+	return pinned, false
+}
+
 // verifyShortcut is _verify_shortcut: a clean checkout already measured, or already merged, is decided from disk.
 func (d *doneRun) verifyShortcut(rundir, wd, proj, pin string) bool {
 	head, ok := d.cleanHead(wd)
@@ -264,20 +293,10 @@ func (d *doneRun) verifyShortcut(rundir, wd, proj, pin string) bool {
 	if d.verifyMerged(rundir, wd, proj, head) {
 		return true
 	}
-	lines, ok := doneFileLines(pin)
+	pinned, ok := donePinnedLine(pin)
 	if !ok {
 		return false
 	}
-	var hits []string
-	for _, l := range lines {
-		if doneReNonSpace.MatchString(l) {
-			hits = append(hits, l)
-		}
-	}
-	if len(hits) != 1 {
-		return false
-	}
-	pinned := doneTrimSpace(hits[0])
 	cmd := doneGateCmd(pinned)
 	treeOut, rc := doneGit(wd, "rev-parse", "--verify", "-q", "HEAD^{tree}")
 	if rc != 0 {
@@ -288,12 +307,7 @@ func (d *doneRun) verifyShortcut(rundir, wd, proj, pin string) bool {
 	if !ok {
 		return false
 	}
-	// ONE lookup: a setup/heavy pin is keyed by what heavy ran (it writes that verdict itself); any other line by the line, which is what
-	// recordGreen (a close's own green run) and setup/test-hw (the executor's own touched-form run) write.
-	key, viaHeavy := doneHeavyInner(cmd)
-	if !viaHeavy {
-		key = pinned
-	}
+	key, viaHeavy := doneVerdictKey(pinned)
 	if when, ok := doneCmdVerdict(common, tree, key); ok {
 		if viaHeavy {
 			d.receiptInto(rundir, "verify_run",
