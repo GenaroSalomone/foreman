@@ -27,8 +27,9 @@ export function parseUsage(text) {
   if (typeof j.written_at !== "number" || !isObj(j.rate_limits)) return null;
   const five = windowOf(j.rate_limits.five_hour);
   const seven = windowOf(j.rate_limits.seven_day);
-  if (five === null && seven === null) return null;
-  return { account: j.account, writtenAt: j.written_at, five, seven };
+  const thirty = windowOf(j.rate_limits.thirty_day); // OpenCode Go's monthly cap (bin/opencode-usage-tee); Claude has none
+  if (five === null && seven === null && thirty === null) return null;
+  return { account: j.account, writtenAt: j.written_at, five, seven, thirty };
 }
 
 // A window whose reset has passed shows no number: Claude Code only rewrites the file when a session
@@ -41,7 +42,7 @@ const RANK = { ok: 0, warn: 1, crit: 2 };
 
 // One line of text per account: "personal   5h 96%   7d 41%". Its level is the worst window's.
 export function lineOf(u, nowS) {
-  const parts = [["5h", live(u.five, nowS)], ["7d", live(u.seven, nowS)]]
+  const parts = [...(u.account === "chatgpt" && u.five === null ? [] : [["5h", live(u.five, nowS)]]), ["7d", live(u.seven, nowS)], ...(u.thirty ? [["30d", live(u.thirty, nowS)]] : [])]
     .map(([l, w]) => ({ label: l, text: w === null ? "—" : `${Math.round(w.pct)}%`, level: w === null ? "ok" : level(Math.round(w.pct)) }));
   const worst = parts.reduce((a, p) => (RANK[p.level] > RANK[a] ? p.level : a), "ok");
   const ageS = Math.max(0, nowS - u.writtenAt);

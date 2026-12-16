@@ -114,7 +114,7 @@ func hcOwnedFrom(live []hcLabelled, proj, task string) (addrs []string) {
 
 // closeHC ends the run's hc terminals: kill, then remove. It answers like closeObject: a terminal `hc ls`
 // no longer lists is closed, one it still lists after kill is a failure.
-func (d *doneRun) closeHC(proj, task string) bool {
+func (d *doneRun) closeHC(proj, task string, pi *piCloseCheck) bool {
 	addrs, ok := hcOwned(proj, task)
 	if !ok {
 		d.closeResult = "failed"
@@ -122,8 +122,36 @@ func (d *doneRun) closeHC(proj, task string) bool {
 		return false
 	}
 	d.closeResult = "absent"
-	for _, a := range addrs {
-		hcOut(10*time.Second, "kill", a)
+	// With no destination to kill, the second listing below confirms absence.
+	if pi != nil && len(addrs) > 0 {
+		agents, known := addrs, true
+		if len(addrs) > 1 || (len(addrs) == 1 && pi.pane == "") {
+			// Resolve sidecars before the final check. They are not Pi editors.
+			agents, known = hcNotDev(addrs, func(addr string) (string, bool) {
+				return hcOut(hcReadTimeout, "get", addr, "--json")
+			})
+		}
+		if !known || (pi.pane == "" && len(agents) != 0) ||
+			(pi.pane != "" && (len(agents) != 1 || agents[0] != pi.pane)) {
+			d.die("nothing was closed: the Pi close destination changed or could not be established")
+		}
+		for i, addr := range addrs {
+			if addr == pi.pane {
+				addrs[0], addrs[i] = addrs[i], addrs[0]
+				break
+			}
+		}
+	}
+	for i, a := range addrs {
+		if i == 0 && pi != nil && pi.recheck != nil {
+			// No listing or bookkeeping here. hc has no atomic editor-check/kill operation.
+			pi.recheck()
+		}
+		if _, ok := hcOut(10*time.Second, "kill", a); !ok && pi != nil {
+			d.closeResult = "failed"
+			d.warn("CLOSE FAILED: `hc kill " + a + "` did not confirm that the terminal was killed")
+			return false
+		}
 		hcOut(10*time.Second, "rm", a)
 		d.closeResult = "closed"
 		d.ok("terminal " + a + " closed (" + proj + ":" + task + ")")

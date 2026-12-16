@@ -436,13 +436,16 @@ func piAgentDirOf(env func(string) string) string {
 	return orDefaultStr(cur, env("HOME")+"/.pi/agent")
 }
 
-// piIsShadowDir says whether dir is a private agent directory of a run (t6_pi_shadow.go): `<artifacts>/pi-agent`, under
-// `.artifacts` or, in a lane with no repo, directly in the work directory (HW_ARTIFACTS of the environment).
+// piIsShadowDir recognizes the personal run snapshot and the legacy plugin-only artifacts directory.
 func piIsShadowDir(env func(string) string, dir string) bool {
 	if dir == "" {
 		return false
 	}
 	if strings.HasSuffix(dir, "/.artifacts/pi-agent") {
+		return true
+	}
+	run := filepath.Dir(dir)
+	if filepath.Base(dir) == "pi-agent" && filepath.Base(filepath.Dir(run)) == ".hw" && RunIDPattern.MatchString(filepath.Base(run)) {
 		return true
 	}
 	art := env("HW_ARTIFACTS")

@@ -111,11 +111,13 @@ func (a *app) reviveOnHC(st *reviveRunState, sid, vendor, cmdArgs string, envSho
 	args = append(args, envShown...)
 	args = append(args, hcPathWord(a.reviveBinDir(), a.getenv("PATH")))
 	exe := vendorExe(vendor)
-	if keys := a.c.t.piKeyItems(vendor); keys != nil { // the wrapper looks pi up on the terminal's PATH: hand it the path hw found
+	if vendor == "pi" { // the terminal's PATH (and the free roster's wrapper) lacks npm's directory: hand pi by the path hw found
 		if exe = piExe(a.getenv("PATH"), a.getenv("HOME")); exe == "" {
 			a.reviveDie(piExeMissing)
 		}
-		args = append(args, piKeyWords(keys)...)
+		if nextReceiptValue(rundir+"/receipt.jsonl", "pi_roster") != piPersonalProfile {
+			args = append(args, piKeyWords(a.c.t.piKeyItems(vendor))...)
+		}
 	}
 	args = append(args, exe)
 	if st.explorerArm { // an hc terminal has no shell to type the launch function into: the JSON is a word of the argv

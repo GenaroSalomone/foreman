@@ -182,6 +182,9 @@ func (d *dsp) laneRulesLine() string {
 		}
 		return "linked — " + f + " → .claude/CLAUDE.md in the worktree (a symlink; Claude Code reads ./.claude/CLAUDE.md)"
 	case "pi":
+		if d.piPersonal() {
+			return "selected by the personal Pi adapter; see pi_context for effective prompt evidence"
+		}
 		if strings.ContainsAny(f, " \t\n") {
 			return "NOT APPLIED — " + d.agent + " would need --append-system-prompt " + f + ", and that path cannot travel as one word on the launch line"
 		}

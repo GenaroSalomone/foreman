@@ -34,6 +34,7 @@ type extCall struct {
 type extResult struct {
 	Out, Err string
 	RC       int
+	TimedOut bool // the call's Timeout expired
 }
 
 // extHook, when not nil, answers a call (live runs the real thing). Set only by tests.
@@ -67,8 +68,10 @@ func extRun(c extCall) extResult {
 // extExec runs the program.
 func extExec(c extCall) extResult {
 	var cmd *exec.Cmd
+	ctx := context.Background()
 	if c.Timeout > 0 {
-		ctx, cancel := context.WithTimeout(context.Background(), c.Timeout)
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, c.Timeout)
 		defer cancel()
 		cmd = exec.CommandContext(ctx, c.Name, c.Args...)
 		cmd.WaitDelay = 2 * time.Second // a grandchild that holds the pipe does not outlive the bound
@@ -97,7 +100,7 @@ func extExec(c extCall) extResult {
 	if c.Signal {
 		rc = doneExit(err)
 	}
-	return extResult{Out: out.String(), Err: errb.String(), RC: rc}
+	return extResult{Out: out.String(), Err: errb.String(), RC: rc, TimedOut: err != nil && ctx.Err() != nil}
 }
 
 // errOf is the error a helper that returns `error` hands back for a status.

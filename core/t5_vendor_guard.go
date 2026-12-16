@@ -174,7 +174,7 @@ const vdArtifactTools = "Artifact,ArtifactComments,ArtifactData"
 // vdDeadTools are the harness tools no executor called in proc-context-cost's 809 sessions (SendFeedback: 2 calls) and whose
 // schemas every executor pays for on its first turn. They ride the same --disallowedTools as the Artifact tools, on every
 // claude executor of every lane, on a fresh launch and on a revive.
-const vdDeadTools = "AskUserQuestion," + vdDeadCommon
+const vdDeadTools = "AskUserQuestion,Monitor," + vdDeadCommon
 
 // vdDeadCommon is what neither an executor nor a brainer calls. A brainer keeps AskUserQuestion and Artifact (7 of 16 brainer
 // sessions read or published one in 14 days, 2026-12-11) and also drops Workflow and ScheduleWakeup, which no brainer called.
@@ -220,10 +220,9 @@ func (d *dsp) artifactsArgs() {
 	d.agentArgs += " --disallowedTools " + tools
 }
 
-// vdHiddenPlugins and vdHiddenSkills are the skill listings an executor never uses, left out of its first turn. MEASURED 2026-12-09
+// vdHiddenPlugins and vdHiddenSkills are the skill listings no executor uses, left out of its first turn and a brainer's. MEASURED 2026-12-09
 // (`claude -p`, empty directory, haiku): no executor transcript of ~1,375 invoked a cowork or the listed anthropic-skills skill;
-// chrome-browser, computer-use and built-in-browser are the ones an executor did invoke, so they stay. elevenlabs is NOT hidden: its
-// MCP tools (creative_*, agents_*) are used by product lanes, and `enabledPlugins` removes the server with the listings. A
+// chrome-browser, computer-use and built-in-browser are the ones an executor did invoke, so they stay. A
 // `--disallowedTools Skill(name)` rule does NOT hide a listing (first turn unchanged); `enabledPlugins` and `skillOverrides` do.
 // skillOverrides takes no wildcard, so a new claude.ai skill shows until it is added here.
 var vdHiddenPlugins = []string{"cowork-plugin-management@synced"}
@@ -239,25 +238,54 @@ func brainRulesPath(lane *jval, workdir string) string {
 	return workdir + "/CLAUDE.md"
 }
 
-// vdOptionalPlugins are the plugins a lane keeps by naming them in its `plugins` (projects.json): short name -> the id
-// `enabledPlugins` takes. A brainer hides the ones its lane does not list (brainerHiddenPlugins); an executor hides none of them.
-var vdOptionalPlugins = map[string]string{"elevenlabs": "elevenlabs@elevenlabs"}
+// vdMCPSource is one entry of projects.json `tool_sources`: a plugin and/or an MCP server a lane can name, with the tools of it
+// that reach a person (a message, a call). The one table both an executor's and a brainer's `--settings` read.
+type vdMCPSource struct {
+	name, plugin, server string
+	outward              []string
+}
 
-// brainerHiddenPlugins is the optional plugins' ids a lane that lists `keep` leaves out of its brainer's first turn.
-func brainerHiddenPlugins(keep []string) []string {
+// brainerHiddenPlugins is the plugin sources a lane that names `keep` leaves out of its brainer's first turn: a brainer hides only
+// plugins (their tools and skill listings cost ~16k tokens of its first turn) and denies nothing.
+func brainerHiddenPlugins(sources []vdMCPSource, keep []string) []string {
 	var out []string
-	for name, id := range vdOptionalPlugins {
-		if !slices.Contains(keep, name) {
-			out = append(out, id)
+	for _, t := range sources {
+		if t.plugin != "" && !slices.Contains(keep, t.name) {
+			out = append(out, t.plugin)
 		}
 	}
 	return out
 }
 
-// executorSettings is the JSON of a claude executor's or brainer's one `--settings` file: the last `--settings` on a line wins,
-// they do not merge (measured), so the listings left out (and the plugins in hide) and the brainer rules excluded (exclude, "" for
-// none) travel in the same file.
-func executorSettings(exclude string, hide ...string) string {
+// executorSettings is the JSON of a claude executor's one `--settings` file, the declared tool sources gated by the lane's `mcp`
+// object: {"<source>": "read"} loads it with the outward tools denied, "send" leaves them callable, "brainer" keeps it for the
+// brainer alone. Absent, or "brainer", an executor does not load it.
+func executorSettings(sources []vdMCPSource, exclude string, lane *jval) string {
+	var hide, deny []string
+	var denied []map[string]string
+	for _, t := range sources {
+		mode := ""
+		if v := field(field(lane, "mcp"), t.name); v != nil && v.kind == vStr {
+			mode = v.s
+		}
+		if mode == "" || mode == "brainer" {
+			if t.plugin != "" {
+				hide = append(hide, t.plugin)
+			}
+			if t.server != "" {
+				denied = append(denied, map[string]string{"serverName": t.server})
+			}
+		} else if mode != "send" { // "read", and any word that is not "send": the safe reading
+			deny = append(deny, t.outward...)
+		}
+	}
+	return claudeSettings(exclude, hide, denied, deny)
+}
+
+// claudeSettings is the JSON of a claude executor's or brainer's one `--settings` file: the last `--settings` on a line wins,
+// they do not merge (measured), so the listings left out (and the plugins in hide), the brainer rules excluded (exclude, "" for
+// none) and the denied servers and tools travel in the same file.
+func claudeSettings(exclude string, hide []string, denied []map[string]string, deny []string) string {
 	plugins := map[string]bool{}
 	for _, p := range append(slices.Clone(vdHiddenPlugins), hide...) {
 		plugins[p] = false
@@ -267,6 +295,12 @@ func executorSettings(exclude string, hide ...string) string {
 		skills["anthropic-skills:"+s] = "off"
 	}
 	m := map[string]any{"enabledPlugins": plugins, "skillOverrides": skills}
+	if len(denied) > 0 {
+		m["deniedMcpServers"] = denied
+	}
+	if len(deny) > 0 {
+		m["permissions"] = map[string][]string{"deny": deny}
+	}
 	if exclude != "" {
 		m["claudeMdExcludes"] = []string{exclude}
 	}
@@ -285,16 +319,17 @@ func (d *dsp) settingsArgs() {
 	if d.agent != "claude" {
 		return
 	}
+	lane := d.vdLaneObj(d.proj)
 	exclude := ""
 	if d.wantWT {
-		exclude = brainRulesPath(d.vdLaneObj(d.proj), d.intendedWorkdir())
+		exclude = brainRulesPath(lane, d.intendedWorkdir())
 	}
 	file := executorSettingsFile(d.intendedWorkdir() + "/.hw/" + d.hwRun)
 	if vdSpace(file) {
 		d.warn("the executor's settings file cannot be passed as one word (" + file + " has whitespace): this executor starts with every skill listed")
 		return
 	}
-	d.settingsFile, d.settingsDoc = file, executorSettings(exclude)
+	d.settingsFile, d.settingsDoc = file, executorSettings(d.c.t.sources, exclude, lane)
 	d.agentArgs = vdJoinArg(d.agentArgs, "--settings "+file)
 	if exclude != "" {
 		d.info("brainer rules left out of this worktree's context: " + exclude)

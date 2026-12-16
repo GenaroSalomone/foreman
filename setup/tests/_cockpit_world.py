@@ -206,8 +206,8 @@ class World:
         e.update(extra)
         return e
 
-    def state_path(self):
-        return os.path.join(self.work, ".cockpit", self.invoker + ".json")
+    def state_path(self, invoker=None):
+        return os.path.join(self.work, ".cockpit", (invoker or self.invoker) + ".json")
 
 
 def run_writer(world, bin_dir, *args, timeout=30, **env):

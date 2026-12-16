@@ -64,7 +64,7 @@ func pySplitLines(s string) []string {
 }
 
 var (
-	reTaskDir = regexp.MustCompile(`^t[2-9][0-9]*$`)
+	reTaskDir = regexp.MustCompile(`^t([2-9]|[1-9][0-9]+)$`) // t2…t9, t10 and up: task 1 is the run root itself
 	reEnvRow  = regexp.MustCompile(`^([A-Z][A-Z0-9_]*)='(.*)'$`)
 )
 

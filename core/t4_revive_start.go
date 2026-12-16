@@ -197,7 +197,7 @@ func (a *app) reviveExplorerArm(st *reviveRunState, pane string) string {
 
 // reviveAgentStart is _agent_start: start an agent, retrying while the pane is still coming up.
 func (a *app) reviveAgentStart(st *reviveRunState, pane, name, kind string) bool {
-	if kind == "pi" && !a.revivePiSkillsPrepare(st.proj) {
+	if kind == "pi" && !st.piPersonal && !a.revivePiSkillsPrepare(st.proj) {
 		return false
 	}
 	h := a.reviveHerdr()

@@ -11,8 +11,10 @@ package main
 
 import (
 	"crypto/rand"
+	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"slices"
 )
 
 // piAgentDir is the pi agent directory the brainer's pi reads: the one whose sessions piSessionsRootOf names.
@@ -54,6 +56,30 @@ func newPiSessionID() string {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", u[0:4], u[4:6], u[6:8], u[8:10], u[10:])
 }
 
+// piBrainerMCP sends selectors, never server definitions or credentials, to the Pi brainer adapter.
+func (b *brainRun) piBrainerMCP(proj string) string {
+	if b.tab.get(proj, "account") != "personal" {
+		return ""
+	}
+	keep := b.tab.getList(proj, "mcp")
+	type selector struct {
+		Server string `json:"server,omitempty"`
+		Plugin string `json:"plugin,omitempty"`
+	}
+	var selected []selector
+	for _, source := range b.tab.sources {
+		if !slices.Contains(keep, source.name) {
+			continue
+		}
+		selected = append(selected, selector{source.server, source.plugin})
+	}
+	if len(selected) == 0 {
+		return ""
+	}
+	doc, _ := json.Marshal(selected) // a list of string pairs cannot fail to marshal
+	return string(doc)
+}
+
 // piBrainerArgs is a pi brainer's argv after `--`, and the words that start pi (b.piProgram): the key wrapper the lane's roster
 // needs (`hw secret run …`, as hw starts a pi executor) and pi by absolute path. The extension set is explicit (-ne -na): the
 // adapter, pi-subagents where it can carry the guard to its children, and herdr's state integration where it is installed.
@@ -80,10 +106,27 @@ func (b *brainRun) piBrainerArgs() ([]string, int) {
 	if sub := b.piAgentDir() + "/npm/node_modules/pi-subagents"; brFileExists(sub + "/src/api/required-child-extensions.js") {
 		args = append(args, "-e", sub+"/index.js")
 	}
+	personal := b.tab.get(b.proj, "account") == "personal"
+	if personal {
+		// Personal TUI extensions are explicit because -ne disables discovery.
+		// Brainer commands (including jobs when present) are registered by the adapter itself.
+		for _, name := range []string{"shell-summary.ts", "readable-footer.ts"} {
+			if ext := filepath.Join(filepath.Dir(adapter), name); brFileExists(ext) {
+				args = append(args, "-e", ext)
+			}
+		}
+	}
+	args = append(args, "-e", adapter, "--exclude-tools", "mcp__engram__*")
 	id := b.resume
-	if id == "" || b.noConversation {
+	fresh := id == "" || b.noConversation
+	if fresh {
 		id = newPiSessionID()
 	}
-	args = append(args, "-e", adapter, "--exclude-tools", "mcp__engram__*", "--model", b.tab.piRoster().design, "--session-id", id)
-	return args, 0
+	// On personal resume Pi restores the stored choice; --model would override it.
+	if !personal {
+		args = append(args, "--model", b.tab.piRoster().design)
+	} else if fresh {
+		args = append(args, "--model", "openai/gpt-6.3-astra", "--thinking", "low")
+	}
+	return append(args, "--session-id", id), 0
 }

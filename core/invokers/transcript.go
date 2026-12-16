@@ -151,6 +151,16 @@ func (c *Ctx) ReadTranscriptProof(receipt string, since time.Time) (*TranscriptP
 		}
 		return nil, "no transcript reader for vendor " + vendor
 	}
+	if vendor == "pi" && c.personalPiReview(receipt) && (sid == "" || strings.HasPrefix(sid, "none")) {
+		// hc does not publish a Pi session id. The root adapter writes its session path
+		// in this run's directory; the Pi reader still validates its session root and cwd.
+		var runtime struct {
+			SessionFile string `json:"session_file"`
+		}
+		if raw, err := os.ReadFile(filepath.Join(c.runDir(), "pi-runtime.json")); err == nil && json.Unmarshal(raw, &runtime) == nil {
+			sid = runtime.SessionFile
+		}
+	}
 	if sid == "" || strings.HasPrefix(sid, "none") {
 		return nil, "the receipt has no session id"
 	}

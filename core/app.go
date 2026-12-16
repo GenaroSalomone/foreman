@@ -68,6 +68,23 @@ func run(args []string, stdout, stderr *os.File) (rc int) {
 	if len(args) > 0 && args[0] == "stop-hook" { // the Stop hook (stop_hook.go): its stdout is the hook's, its stderr is never written
 		return runStopHook(args[1:], stdout, realGetenv, os.Stdin)
 	}
+	if len(args) >= 3 && args[0] == "assignment-ledger" {
+		cwd, _ := os.Getwd()
+		if args[2] == "turn-close" || args[2] == "wake" {
+			out, err := turnCloseCommand(brainRoot(realGetenv), args[1], cwd, args[2:], realGetenv)
+			if err != nil {
+				fmt.Fprintln(stderr, "ledger:", err)
+				return 1
+			}
+			fmt.Fprintln(stdout, out)
+			return 0
+		}
+		if err := assignmentCommand(brainRoot(realGetenv), args[1], cwd, args[2:], realGetenv); err != nil {
+			fmt.Fprintln(stderr, "ledger:", err)
+			return 1
+		}
+		return 0
+	}
 	if len(args) > 0 && args[0] == "channel-send" { // the delivery transport (channel_send.go): raw bytes, no colour, no lane table
 		return runChannelSend(args[1:], stdout, stderr, realGetenv, os.Stdin, isTerminal(stdout), isTerminal(os.Stdin))
 	}

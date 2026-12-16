@@ -19,6 +19,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -42,10 +43,12 @@ type trainRun struct {
 	lockDir, pushL string
 	events         string // <state>/<lane>.events: one line per verb, append-only
 	held           string // <state>/<lane>.held: a red push wrote it; auto-land adds while it stands and does not push
+	failed         string // <state>/<lane>.failed: an auto-land push failed leaving no hold (landScript writes it)
 	repush         string // <state>/<lane>.repush: the one automatic re-push of a dead push is spent (t6_train_notes.go); a push-end removes it
 
 	mu                 sync.Mutex
 	haveLock, havePush bool
+	reached            map[string]extResult // verdict-incremental reach, per task merge commit
 }
 
 func (a *app) cmdTrain() int {
@@ -117,8 +120,11 @@ func (r *trainRun) refuse(format string, v ...any) {
 }
 
 // g is `git -C "$CO" …`; stderr is kept for the caller to forward or drop.
-func (r *trainRun) g(args ...string) extResult {
-	return extRun(extCall{Name: "git", Args: append([]string{"-C", r.co}, args...), KeepErr: true})
+func (r *trainRun) g(args ...string) extResult { return r.gWithin(0, args...) }
+
+// gWithin is g killed after d (0: never).
+func (r *trainRun) gWithin(d time.Duration, args ...string) extResult {
+	return extRun(extCall{Name: "git", Args: append([]string{"-C", r.co}, args...), KeepErr: true, Timeout: d})
 }
 
 // gv is `$(g …)` under set -e: the output without trailing newlines, or the verb ends with git's status and its
@@ -258,6 +264,7 @@ func (r *trainRun) main(verb string, rest []string) (rc int) {
 	r.pushL = r.state + "/" + r.proj + ".push.lock"
 	r.events = r.state + "/" + r.proj + ".events"
 	r.held = r.state + "/" + r.proj + ".held"
+	r.failed = r.state + "/" + r.proj + ".failed"
 	r.repush = r.state + "/" + r.proj + ".repush"
 	defer r.release() // trap release EXIT
 	sig := make(chan os.Signal, 1)
@@ -584,6 +591,7 @@ func (r *trainRun) event(verb, task, sha string, verdict ...string) {
 // goes on adding but does not push until a green push clears it. The page is the auto push's own (done-invoker's detached copy).
 func (r *trainRun) refuseHeld(sha, format string, v ...any) {
 	msg := fmt.Sprintf(format, v...)
+	os.Remove(r.failed) // the hold says it now
 	if err := os.WriteFile(r.held, []byte(time.Now().UTC().Format(time.RFC3339)+" "+sha+" "+msg+"\n"), 0o666); err != nil {
 		r.say("WARNING: could not write %s: %v", r.held, err)
 	}
@@ -595,7 +603,11 @@ func (r *trainRun) cmdStatus() {
 		r.say("%s", l)
 	}
 	for _, e := range r.ejectedRows() {
-		r.say("EJECTED %s at %s (%s): its diff reaches the red job(s) %s — fix it, then hw train add %s %s", e[1], e[0], r.short(e[2]), e[3], r.proj, e[1])
+		todo := fmt.Sprintf("fix it, then hw train add %s %s", r.proj, e[1])
+		if e[4] != "" {
+			todo = "its executor was told"
+		}
+		r.say("EJECTED %s at %s (%s): its diff reaches the red job(s) %s — %s", e[1], e[0], r.short(e[2]), e[3], todo)
 	}
 	if _, ok := r.tip(r.tref); !ok {
 		r.say("no %s yet — hw train add %s <task> starts it", r.t, r.proj)
@@ -830,6 +842,7 @@ func (r *trainRun) pushOnce() {
 	r.unlock()
 	c, _ := r.tip(r.tref)
 	if r.gv("rev-list", "--count", r.base+".."+c) == "0" {
+		os.Remove(r.failed)
 		r.refuse("%s carries nothing over %s — nothing to push", r.t, r.base)
 	}
 	// The suite runs in the train's own detached worktree under the shared git dir: the verdict cache
@@ -839,7 +852,8 @@ func (r *trainRun) pushOnce() {
 	var h, base string // base: the tree the first run verified, the retake's incremental base
 	// A brief committed at dispatch moves main during a 45-minute suite almost every time: the train takes the moved main in
 	// and verifies once more (the retake is incremental, under --cold too: see runSuite); a second move ends as before, and nothing lands unverified.
-	for retake := false; ; {
+	// retried is the push's one extra suite run: the commit whose moved main, or whose red with every task green alone, spent it.
+	for retried := ""; ; {
 		if _, err := os.Stat(w + "/.git"); err == nil {
 			res := extRun(extCall{Name: "git", Args: []string{"-C", w, "checkout", "-q", "--detach", "-f", c}, KeepErr: true})
 			r.writeErr(res)
@@ -858,10 +872,25 @@ func (r *trainRun) pushOnce() {
 		}
 		r.say("suite on %s at %s in %s", r.t, r.short(c), w)
 		r.event("push-start", "", c)
-		if r.runSuite(w, base) != 0 {
+		if rc, off := r.runSuite(w, c, base); rc != 0 {
 			r.event("push-end", "", c, "red")
 			r.event("red", "", c)
-			if !r.eject(w, c) {
+			if off == nil {
+				var allGreen bool
+				off, allGreen = r.blame(w, c)
+				switch {
+				case !allGreen:
+				case retried == "":
+					retried = c
+					r.say("every reaching task is green alone (a flake or an interaction): nobody is ejected yet, running the red job(s) on %s once more", r.short(c))
+					continue
+				case retried == c:
+					r.say("red twice on the tip, green alone: interaction — every reaching task is ejected")
+				default:
+					r.say("every reaching task is green alone (a flake or an interaction) and the push's one retry is spent: all of them are ejected")
+				}
+			}
+			if !r.takeOff(c, off) {
 				r.refuseHeld(c, "VERIFY FAILED on %s — %s did not move", r.short(c), r.base)
 			}
 			if r.gv("rev-list", "--count", r.base+".."+r.tref) == "0" {
@@ -872,6 +901,9 @@ func (r *trainRun) pushOnce() {
 			continue
 		}
 		r.event("push-end", "", c, "green")
+		if retried == c {
+			r.say("green on the second run of %s: the red was a flake, nobody is ejected", r.short(c))
+		}
 		base = r.gv("rev-parse", c+"^{tree}")
 		h, _ = r.tip("refs/heads/" + r.base)
 		if r.has(h, c) {
@@ -890,10 +922,10 @@ func (r *trainRun) pushOnce() {
 			}
 		}
 		moved, _ := r.tip(r.tref)
-		if retake {
+		if retried != "" {
 			r.refuseHeld(c, "MAIN MOVED: %s is at %s, not in the verified %s — run hw train push %s%s again", r.base, r.short(h), r.short(c), r.proj, r.coldFlag())
 		}
-		retake = true
+		retried = c
 		r.say("MAIN MOVED during the suite (%s is at %s): taking it in and verifying once more", r.base, r.short(h))
 		c = moved
 	}
@@ -902,6 +934,7 @@ func (r *trainRun) pushOnce() {
 	r.settle(c)
 	r.event("land", "", c)
 	os.Remove(r.held) // a green push, whoever started it, ends the hold
+	os.Remove(r.failed)
 	hooks := r.co + "/setup/install/install-hooks.sh"
 	if st, err := os.Stat(hooks); err == nil && st.Mode().IsRegular() {
 		if extRun(extCall{Name: "bash", Args: []string{"setup/install/install-hooks.sh"}, Dir: r.co}).RC != 0 {
@@ -936,38 +969,51 @@ func (r *trainRun) verifiedWithMain(c, h string) string {
 // the one with main taken in differ only in lane documentation the suite does not read.
 func (r *trainRun) docsOnlyMove(w, verified, tip string) (string, bool) {
 	const script = `cd "$1" && . "$4" && docs_only_init "$1" && docs_only_diff_covers "$2" "$3"`
-	res := extRun(extCall{Name: "bash", Args: []string{"-c", script, "hw", w, verified, r.gv("rev-parse", tip + "^{tree}"), w + "/setup/hooks/suite-trigger-pattern.sh"}})
+	res := extRun(extCall{Name: "bash", Args: []string{"-c", script, "hw", w, verified, r.gv("rev-parse", tip+"^{tree}"), w + "/setup/hooks/suite-trigger-pattern.sh"}})
 	return bashSub(res.Out), res.RC == 0
 }
 
-// eject is what a red push does before it holds the train: the red jobs verify-for-push left beside the tree (<tree>.red), the jobs
-// each task's merge reaches (setup/verdict-incremental reach, the incremental plan's own rule), and the train rebuilt without the tasks
-// that reach a red job (or carry one that does) in one guarded update-ref. Each is an `eject` event, a `hw train status` row until it is
-// added again. False, with nothing moved, when it cannot pin the red on a task or a live add holds the train lock: the push then holds as before.
-func (r *trainRun) eject(w, c string) bool {
+// blame is who a red push takes off the train before it holds it: from the red jobs verify-for-push left beside the tree (<tree>.red), the jobs
+// each task's merge reaches (setup/verdict-incremental reach, the incremental plan's own rule), and of the tasks
+// that reach one, those that turn it red alone (culprits, t6_train_alone.go). None when the red cannot be pinned on a task.
+// takeOff then rebuilds the train without them, or without one that carries one, in one guarded update-ref: each is an `eject`
+// event, a `hw train status` row until it is added again.
+func (r *trainRun) blame(w, c string) (eject []trainHit, allGreen bool) {
 	raw, err := os.ReadFile(r.common + "/hw-push-verified/" + r.gv("rev-parse", c+"^{tree}") + ".red")
-	red, redJobs := map[string]bool{}, strings.Fields(string(raw))
-	for _, j := range redJobs {
-		red[j] = true
+	redJobs := strings.Fields(string(raw))
+	if err != nil || len(redJobs) == 0 || slices.Contains(redJobs, "runner") {
+		return nil, false
 	}
-	if err != nil || len(red) == 0 || red["runner"] {
-		return false
+	hits, ok := r.hits(w, c, redJobs)
+	if !ok {
+		return nil, false
 	}
+	return r.culprits(hits, false)
+}
+
+// reach asks setup/verdict-incremental which jobs each task merge of c reaches, one answer per task; false in a tree with no
+// planner. Four at a time (each runs gate-select, seconds), independent and read-only; answers are kept for the next ask.
+func (r *trainRun) reach(w, c string) (tasks [][2]string, reach []extResult, ok bool) {
 	tool := w + "/setup/verdict-incremental"
 	if st, err := os.Stat(tool); err != nil || !st.Mode().IsRegular() {
-		return false
+		return nil, nil, false
 	}
-	var tasks [][2]string
 	for _, m := range r.trainTasksOf(c) {
 		if _, ok := r.taskOf(m[1]); ok {
 			tasks = append(tasks, m)
 		}
 	}
-	// one reach per task, independent and read-only: four at a time (each runs gate-select, seconds)
-	reach := make([]extResult, len(tasks))
+	if r.reached == nil {
+		r.reached = map[string]extResult{}
+	}
+	reach = make([]extResult, len(tasks))
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, 4)
 	for i, m := range tasks {
+		if known, ok := r.reached[m[0]]; ok {
+			reach[i] = known
+			continue
+		}
 		wg.Add(1)
 		go func(i int, m [2]string) {
 			defer wg.Done()
@@ -977,38 +1023,75 @@ func (r *trainRun) eject(w, c string) bool {
 		}(i, m)
 	}
 	wg.Wait()
-	type out struct{ task, sha, jobs string }
-	var ejected []out
-	off := map[string]bool{} // merge commits taken off
+	for i, m := range tasks {
+		if reach[i].RC == 0 {
+			r.reached[m[0]] = reach[i]
+		}
+	}
+	return tasks, reach, true
+}
+
+// trainReachJobs reads one `reach` answer: the jobs it names, or all when that diff can have moved any job (`all <why>`).
+func trainReachJobs(out string) (jobs []string, all bool) {
+	if strings.HasPrefix(out, "all ") {
+		return nil, true
+	}
+	return strings.Fields(out), false
+}
+
+// hits are the tasks of c whose diff reaches one of redJobs; false when that cannot be told or no task does.
+func (r *trainRun) hits(w, c string, redJobs []string) ([]trainHit, bool) {
+	tasks, reach, ok := r.reach(w, c)
+	if !ok {
+		return nil, false
+	}
+	var hits []trainHit
 	for i, m := range tasks {
 		if reach[i].RC != 0 {
 			r.say("cannot ask which jobs %s reaches (verdict-incremental reach exit %d): holding the train", m[1], reach[i].RC)
-			return false
+			return nil, false
 		}
 		var hit []string
-		lines := strings.Split(strings.TrimSpace(reach[i].Out), "\n")
-		for _, j := range lines {
-			if red[j] {
+		reached, all := trainReachJobs(reach[i].Out)
+		for _, j := range reached {
+			if slices.Contains(redJobs, j) {
 				hit = append(hit, j)
 			}
 		}
-		if strings.HasPrefix(lines[0], "all ") { // its diff can have moved any job
+		if all {
 			hit = redJobs
 		}
 		if len(hit) > 0 {
 			task, _ := r.taskOf(m[1])
-			off[m[0]] = true
-			ejected = append(ejected, out{task, r.gv("rev-parse", m[0]+"^2"), strings.Join(hit, ",")})
+			hits = append(hits, trainHit{merge: m[0], label: m[1], task: task, sha: r.gv("rev-parse", m[0]+"^2"), jobs: hit})
 		}
 	}
-	if len(ejected) == 0 {
+	if len(hits) == 0 {
 		r.say("no task on %s reaches the red jobs (%s): a flake or the base's own red, so nothing is taken off", r.t, strings.Join(redJobs, " "))
+		return nil, false
+	}
+	return hits, true
+}
+
+// takeOff rebuilds the train without the ejected tasks (and those that carry one); false, with nothing moved, when it cannot.
+func (r *trainRun) takeOff(c string, ejected []trainHit) (moved bool) {
+	off := map[string]bool{} // merge commits taken off
+	for _, h := range ejected {
+		off[h.merge] = true
+	}
+	if len(ejected) == 0 {
+		r.say("the red jobs that tasks on %s reach are the base's own red: nothing is taken off", r.t)
 		return false
 	}
 	if pid := r.tryTake(r.lockDir); pid != "" { // a live add holds the train: do not wait behind it, hold as a red push without eject does
 		r.say("the %s train is being changed by pid %s: cannot take the red task(s) off, holding the train", r.t, pid)
 		return false
 	}
+	defer func() { // deferred before the unlock, so it runs after it: telling an executor takes a while
+		if moved {
+			r.sayEjected(ejected)
+		}
+	}()
 	r.locked()
 	defer r.unlock()
 	old, _ := r.tip(r.tref)
@@ -1029,7 +1112,7 @@ func (r *trainRun) eject(w, c string) bool {
 			}
 		}
 		if carries != "" {
-			ejected = append(ejected, out{task, theirs, "carries:" + carries})
+			ejected = append(ejected, trainHit{task: task, sha: theirs, jobs: []string{"carries:" + carries}})
 			continue
 		}
 		next, files, _ := r.mergeCommit(nw, theirs, m[1])
@@ -1041,17 +1124,17 @@ func (r *trainRun) eject(w, c string) bool {
 	}
 	r.gx("update-ref", "-m", "hw train: eject", r.tref, nw, old)
 	for _, e := range ejected {
-		r.event("eject", e.task, e.sha, e.jobs)
-		r.say("EJECTED %s (%s) from %s: its diff reaches the red job(s) %s — fix it, then hw train add %s %s", e.task, r.short(e.sha), r.t, e.jobs, r.proj, e.task)
+		r.event("eject", e.task, e.sha, strings.Join(e.jobs, ","))
 	}
 	return true
 }
 
-// ejectedRows are the tasks ejected and not added since, read from the events file: `<time> <task> <sha> <jobs>`, oldest first.
-func (r *trainRun) ejectedRows() [][4]string {
+// ejectedRows are the tasks ejected and not added since, read from the events file: `<time> <task> <sha> <jobs> <told>`, oldest
+// first; told is set when a `told` event says its executor was given the red.
+func (r *trainRun) ejectedRows() [][5]string {
 	b, _ := os.ReadFile(r.events)
 	var order []string
-	rows := map[string][4]string{}
+	rows := map[string][5]string{}
 	for _, l := range strings.Split(string(b), "\n") {
 		f := strings.Fields(l)
 		switch {
@@ -1059,12 +1142,17 @@ func (r *trainRun) ejectedRows() [][4]string {
 			if _, seen := rows[f[2]]; !seen {
 				order = append(order, f[2])
 			}
-			rows[f[2]] = [4]string{f[0], f[2], f[3], f[4]}
+			rows[f[2]] = [5]string{f[0], f[2], f[3], f[4]}
+		case len(f) == 4 && f[1] == "told":
+			if row, ok := rows[f[2]]; ok {
+				row[4] = "told"
+				rows[f[2]] = row
+			}
 		case len(f) >= 3 && f[1] == "add":
 			delete(rows, f[2])
 		}
 	}
-	var out [][4]string
+	var out [][5]string
 	for _, t := range order {
 		if row, ok := rows[t]; ok {
 			out = append(out, row)
@@ -1083,11 +1171,18 @@ func (r *trainRun) taskOf(label string) (string, bool) {
 	return strings.CutPrefix(label, pre)
 }
 
+// trainRemotePushTimeout bounds each remote push: pushRemotes runs under the train lock. A var for the tests.
+var trainRemotePushTimeout = 2 * time.Minute
+
 // pushRemotes publishes the landed base to every remote, one line each. A remote that refuses is named with git's reason and
 // the next one is still pushed: main has already moved, so a failure here never holds the train.
 func (r *trainRun) pushRemotes() {
 	for _, rem := range strings.Fields(r.gv("remote")) {
-		res := r.g("push", rem, r.base)
+		res := r.gWithin(trainRemotePushTimeout, "push", rem, r.base)
+		if res.TimedOut {
+			r.say("WARNING: push to %s timed out after %s — run: git -C %s push %s %s", rem, trainRemotePushTimeout, r.co, rem, r.base)
+			continue
+		}
 		if res.RC == 0 {
 			r.say("pushed %s %s", rem, r.base)
 			continue
@@ -1176,7 +1271,9 @@ const trainMaxChain = "50"
 // drops --full: still cold, but incremental off the first run's record, pinned to it with HW_VERDICT_BASE_TREE (the nearest record may be a cache-on one the cut refuses): one hop, which the cut accepts, 1404c. Streamed, the suite takes
 // minutes. It holds a heavy slot like every other suite (queueing, WAITING lines in the train log, the cold-gate wait, which detects the cold gate by
 // what it runs); a train already inside a slot (HW_HEAVY_RUNNING) does not queue behind itself, as setup/merge-task does.
-func (r *trainRun) runSuite(w, base string) int {
+// A warm push also runs first the jobs its tasks reach and stops at the first red it can pin on a task (watchSuite, t6_train_stop.go): early is
+// who to take off then, nil when the run reached its end unpinned. The --cold suite is the release's and does neither.
+func (r *trainRun) runSuite(w, c, base string) (rc int, early []trainHit) {
 	args, env := []string{"bash", "setup/verify-for-push"}, []string{"HW_TRAIN_CHECKOUT=" + r.co, "HW_TRAIN_BASE=" + r.base}
 	if r.cold {
 		env = append(env, "HW_TEST_NO_CACHE=1")
@@ -1188,12 +1285,21 @@ func (r *trainRun) runSuite(w, base string) int {
 	} else {
 		env = append(env, "HW_VERDICT_MAX_CHAIN="+trainMaxChain)
 	}
-	if heavy := w + "/setup/heavy"; os.Getenv("HW_HEAVY_RUNNING") != "1" && isExecutable(heavy) {
-		args = append([]string{heavy, "--tag", r.proj + "-train", "--"}, args...)
-	}
+	args = r.underHeavy(w, args)
 	cmd := exec.Command(args[0], args[1:]...)
 	cmd.Dir = w
 	cmd.Env = append(os.Environ(), env...)
 	cmd.Stdout, cmd.Stderr, cmd.Stdin = r.out, r.err, r.stdin
-	return exitStatus(cmd.Run())
+	if r.cold {
+		return exitStatus(cmd.Run()), nil
+	}
+	return r.watchSuite(cmd, w, c)
+}
+
+// underHeavy is args run through w's setup/heavy, unless this process already holds a slot or w has none.
+func (r *trainRun) underHeavy(w string, args []string) []string {
+	if heavy := w + "/setup/heavy"; os.Getenv("HW_HEAVY_RUNNING") != "1" && isExecutable(heavy) {
+		return append([]string{heavy, "--tag", r.proj + "-train", "--"}, args...)
+	}
+	return args
 }

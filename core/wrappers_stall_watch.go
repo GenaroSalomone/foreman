@@ -58,21 +58,25 @@ func swReported(state string) bool {
 	return errDone == nil && errReopened != nil // MUTATION-ANCHOR: s6-sw-reopened
 }
 
-// swPaneAlive is `pane_alive`: herdr's agent get for HERDR_PANE_ID; with only an hc terminal, hc's state is live. No hc to ask is
-// not "gone".
-func swPaneAlive(w *wenv) bool {
+var swWorkingRe = regexp.MustCompile(`"(agent_status|state)": *"(working|retry)"`)
+
+// swPaneState is `pane_alive` plus the pane's live agent state: herdr's agent get for HERDR_PANE_ID; with only an hc terminal, hc's
+// state is live. No hc to ask is not "gone". working is the same word `hw status` calls working (herdr agent_status working|retry; hc
+// status.state working): a pane that is working is no stall.
+func swPaneState(w *wenv) (alive, working bool) {
 	pane, hcID := w.getenv("HERDR_PANE_ID"), w.getenv("HC_TERMINAL_ID")
 	if pane == "" && hcID != "" {
 		if _, err := exec.LookPath("hc"); err != nil {
-			return true
+			return true, false
 		}
 		out, err := exec.Command("hc", "get", hcID, "--json").Output()
-		return err == nil && swLiveRe.Match(out)
+		return err == nil && swLiveRe.Match(out), swWorkingRe.Match(out)
 	}
 	if pane == "" {
-		return true
+		return true, false
 	}
-	return exec.Command("herdr", "agent", "get", pane).Run() == nil
+	out, err := exec.Command("herdr", "agent", "get", pane).Output()
+	return err == nil, err == nil && swWorkingRe.Match(out)
 }
 
 func swStamp(t time.Time) string { return t.Format("2006-01-02T15:04:05") }
@@ -122,8 +126,13 @@ func swRun(w *wenv, args []string) int {
 		if now.Unix()-since.Unix() < limit {
 			continue
 		}
-		if !swPaneAlive(w) {
+		alive, working := swPaneState(w)
+		if !alive {
 			return 0
+		}
+		if working { // MUTATION-ANCHOR: s6-sw-working (a long turn is no stall: look again in HW_STALL_MIN)
+			since = now
+			continue
 		}
 		if swLiveHeavy(w, state, now, limit) { // a child that works is no stall: look again in HW_STALL_MIN
 			since = now

@@ -1,7 +1,7 @@
 ---
 kind: review
-model: {{model}}
-review: [{{review_list}}]
+{{agent_line}}model: {{model}}
+{{effort_line}}review: [{{review_list}}]
 review_of: {{review_of}}
 requested_by: "{{requested_by}}"
 asked: {{asked}}

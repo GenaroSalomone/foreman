@@ -4,6 +4,114 @@ All notable changes to this project are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/) with pre-release labels.
 
+## [1.7.0] — 2026-12-16
+
+foreman 1.7.0 makes the road from a reviewed build to main shorter and harder to block: a red train sheds only what broke it and recovers on its own, the review is sized by the diff, prose rules become guards, and the stable gate judges each change once.
+
+- **A red push no longer holds everyone.** `hw train push` takes off only the tasks that reach the red job and lands the rest, and its summary names the tasks it could not judge because the job was already red on main. A push that died re-runs once by itself. A hung remote push is cut off after 2 minutes, named, and the lock is released. An approved review lands on the train with no brainer command.
+- **The review is decided by the diff.** Sensitive paths force a full review and a small change gets a lean one. A re-check judges only the previous blockers. A fix round is reviewed on the branch it pushed to.
+- **Rules that were prose are now guards.** One dispatcher runs every Bash guard in one process. `deny-prose-rules` refuses `sed -i`, recursive `grep` and sweeping commits. A turn that ends asking for an OK is refused once. A brief is linted as it is written.
+- **The stable gate judges cohorts, not a window.** A stable is now compared with the previous stable on the tasks and events since that stable. Each one is judged once, weighted by its build time, and the stable is refused only when the difference is significant (permutation test, α = 0.01). The old 14-day table is still printed beside it, as information. See Measured for the comparison with 1.6.0. The causes are measured, and the work on them is under way.
+- **Lighter sessions and opt-in Pi continuity.** Audits come from a cache for a faster `hw status`. A brainer or executor first turn drops the tools and skill listings it never uses. A lane's `mcp` field decides which tool sources its brainer and executors load. Personal Pi brainers get a readable footer and guarded background jobs; lanes can opt in to report unfinished work or prompt a live idle session to follow up on a verified wait.
+- **Secrets and the cockpit.** `hw secret` reads a lane's own Bitwarden subfolder. The cockpit saves to the vault, says why a save failed, and groups Spaces by org.
+
+Includes everything in [1.7.0-rc.2](#170-rc2--2026-12-12), plus:
+
+### Added
+- Personal lanes can opt in to assignment checks at settlement. `HW_CONTINUITY=1` observes without continuing the turn; the default is off. `ledger assign` and `ledger item` use stable IDs independent of the display ledger.
+- An owned run can classify a direct HC report with `channel-send --report --outcome done:<task-generation> hc …` (or `blocked:<task-generation>`). This adds no Envelope and does not change delivery; unmarked HC text is not outcome evidence.
+- The cockpit shows OpenCode Go beside the Claude accounts: `opencode 5h 7d 30d`, refreshed every 5 min by `bin/opencode-usage-tee`.
+- The documentation site now has a guide to opting into personal Pi brainer continuity, using its native tools, and diagnosing or resuming a session without assuming it can restart itself.
+- `fat-host db-count DB TABLE` prints only a row count from `state.db` or `fat.db`, with fixed DB and table allowlists and the host path guarded.
+- `fat-host` runs by name, takes `--mode` on `write`/`mkdir`, flags read-only `exec` calls and gains `verify` (OK/FAIL health check).
+- `fat-host` gains `setenv KEY`, `chmod` and `rm`, and `exec` arguments may hold spaces.
+- `fat-host recreate hermes-fat` rebuilds the container so it re-reads `.env`, only if it still matches `deploy/run.sh`.
+- Personal Pi brainers can run guarded background commands with `bash_background`. `/jobs` shows this session’s jobs and can stop a selected running job after confirmation. Completions wake Pi once.
+- `hw` supports an opt-in personal Pi profile: OpenAI Luna for bounded exploration, Terra for routine work, and Sol at medium for complex work and review. Native and translated specialists use the same profile, without automatic provider fallback.
+- An optional Pi footer extension shows the model, thinking level, live context, branch and extension statuses without cost and cache clutter.
+- Pi's optional shell-summary extension shows one muted line per successful Bash call. Ctrl+O restores native details; failures stay visible. Load with `pi -e /absolute/path/to/setup/pi/shell-summary.ts`, or append the same `-e` to a `-ne` launcher alongside its adapter.
+- Allow a configured Pi brainer to select the existing WhatsApp MCP server without enabling it for its executors.
+- A train task ejected for being red alone gets its red jobs, failing lines and log path as its next task, reviving a closed pane; the brainer gets one line.
+- A lane's `review_model` in projects.json sets the model of its reviewers, `--auto` included; `--model` still wins, and `hw review --dry-run` says where the model came from.
+- A lane can give its personal Pi brainer a `turn_close` tool with `turn_close: observe|enforce` in `projects.json`; absent is off.
+- Under `enforce`, a turn that declares nothing, or leaves open work, gets one more turn: at most two per input. What stays unresolved is shown in the footer.
+- An idle Pi brainer wakes once when a declared wait expires or a run ends unreported. A wait can name another lane's verified run.
+
+### Changed
+- The sidebar's Personal / Work tabs now filter the Agents list too, in every view: only the agents of the chosen tab's spaces are listed. The second tab is labelled Work. ([herdr-app](herdr-app/README.md))
+- The lane field `plugins` (1.7.0-rc.2) is replaced by the lane's `mcp` map. A tool source mapped to `brainer` is kept for the brainer alone, and a plugin source the lane does not name is hidden from its brainer.
+- An executor loads a tool source (a Claude plugin or an MCP server) only when its lane's `mcp` map in `projects.json` names it. A brainer is affected only by the plugins it hides.
+- An executor whose lane keeps a tool source that can reach a person (send a message, place a call) cannot use those tools unless the lane maps the source to `send`.
+- A `setup/go-test-core.sh` change no longer runs the whole suite: the incremental verdict runs every Go partition and the subjects that read it.
+- A change to `setup/heavy`, `bin/suite-gate` or five other runner files that decide no verdict now reruns their readers instead of the whole suite.
+- A `setup/tests/_common.sh` change that only touches helper functions now reruns the subjects that reach them; a top-level change still runs everything.
+- The gate an executor runs now records itself in the run receipt, so a reviewer skips re-running a gate the builder already ran green on the same clean tree.
+- The stable release gate now judges each task and event once, against what shipped before, and refuses only a significant regression past 10% that misses its target.
+- `hw train push`, when red, re-runs the red jobs on the base plus each reaching task alone, and ejects only tasks red alone (all, if every one is green alone). Jobs red on the base eject nobody.
+- `hw train push` runs first the tests its tasks reach, and stops at the first red it can pin on a task, ejecting it at once. A `--cold` push runs to the end.
+- The cockpit replaces the Claude personal usage row with a link to ChatGPT’s usage page. The link opens only on click; live ChatGPT percentages are unavailable. Default and OpenCode usage rows are unchanged.
+- The cockpit shows ChatGPT usage from the signed-in Codex account, while retaining the usage-page link. Missing windows are shown as dashes and old readings are marked stale.
+- Cockpit queue: report and blocked rows give the summary the full row width (buttons sit under it), show long commit ids as 7 characters, and mute past reviews so the actionable blocker stands out.
+- The cockpit has one state writer per machine instead of one per brainer: each `cockpit-state --bind-pane` start registers its brainer and the running writer serves it.
+- The shared writer waits once per beat, for every brainer together, for the context reads of the panes it serves: a pane that does not answer keeps its last context and no longer holds up the other brainers' files.
+- `done-invoker` accepts a report that names no `#id` when its findings are saved under `<lane>/<task>/findings`, and appends their ids to the report.
+- `fat-host write` replaces the file atomically and prints the sha256, mode and owner it reads back.
+- `setup/heavy --short`: a job killed at the cap (124) is re-run once in a normal slot, exiting with that run's code. Other failures are not re-run; `HW_HEAVY_SHORT_NO_REQUEUE=1` keeps the 124.
+- Personal Pi executor sessions, including revived sessions, use the readable footer and compact shell display already used by personal Pi brainers.
+- Personal Pi brainers start with Astra at low thinking, while resumed sessions keep their selections.
+- Personal Pi brainers start with the compact shell summary and readable footer. New sessions default to Astra; resumed sessions keep their saved model. Work launches are unchanged.
+- Manual and automatic reviews on personal Pi lanes default to GPT‑6.2 Sol with medium thinking. They no longer inherit Claude account settings, and must prove required review skills from the Pi transcript.
+- A lane with `review_qa: staging` gets no `qa` piece in its reviews, so a review of it no longer owes a `qa-tester` call it cannot make against localhost.
+- The tool sources a lane's `mcp` line can name are declared in `projects.json` under `tool_sources`; a lane naming an undeclared one is refused ([REFERENCE](docs/REFERENCE.md#customizing-a-lane-projectsjson)).
+- `HW_CONTINUITY=enforce` in the environment selects nothing by itself: the lane needs `turn_close: enforce`.
+- `hw train push`: when every task reaching a red job is green alone, the tip is verified once more before anything is ejected. Green lands the train; red again ejects them all.
+
+### Fixed
+- `hw status` and `hw train status` now show an auto-land push that failed without holding the train, with its exit code and log path.
+- Executors are told to run one focused Go test in the short lane, so it no longer waits behind a full suite.
+- `go-test-core.sh -run <TestName>` alone runs that test instead of refusing it.
+- Claude executors no longer get the `Monitor` tool, which their guard almost always refused.
+- The executor prompt shows `done-invoker --check` with its paragraph, and a retro brief names where transcripts are.
+- `setup/heavy --wait-idle` no longer waits on a lock with a dead, missing (over a minute) or already-reported owner, and says why.
+- `TestStallWatch` no longer fails on a loaded machine: it rewrites its stubs atomically and waits for the watcher's reads instead of fixed delays.
+- A test subject that aborts on an unbound variable (or another error bash 3.2 reports as rc 0) is now red, also when it sets its own EXIT trap.
+- `hw train push`: when some reaching tasks are base red, the eject summary counts them apart instead of claiming every task is green alone.
+- `hw train push` no longer hangs on an unresponsive remote: each push times out after two minutes, names the remote, and keeps main landed.
+- A `simplest:` line in a brief may start with a flag such as `--wait-idle`; a line with no change before `rejected:` is still refused.
+- Cockpit queue: a long queue scrolls with the rows list, so its last rows and their actions are reachable.
+- Personal Pi replays a due goal settlement after a restart if its continuation was not recorded, without repeating one already in the session or losing a later due child behind an unacknowledged earlier claim.
+- Personal Pi brainers keep explicitly registered goals visible when only child work is completed or blocked. A verified wait, a whole-goal blocker, or explicit completion can account for the goal.
+- Repeated failure to verify a linked run is shown separately from exit or delivery. This diagnostic does not by itself wake the brainer or redispatch work.
+- Configured personal Pi brainers now surface their reported-but-open executors even without assignments; `none` does not clear them. Turn close supports one evidence-backed hold per report and rechecks it at expiry. It never closes panes or reaps worktrees.
+- Personal Pi keeps failed-close reports from legacy executors visible without waking the brainer again after the bounded hold; a new report or newly recorded adapter PID reopens reconciliation, not permission to close.
+- Retained blocked reports refresh ruling availability after reporting finishes, without offering a ruling to a pane scheduled to close. The container hold and the lane ledger update run together instead of delaying readiness one after the other.
+- If a blocked report cannot close after a lease failure, its manual recovery command preserves `--blocked`.
+- Opted-in personal Pi brainers now receive Claude user policy and their personal memory index. The index is preference data, not permissions. Work, executor and child prompts do not receive these additions.
+- `hw done` protects later aborted prompts and drafts in Pi. On herdr-core it checks the resolved executor immediately before killing it and refuses unknown destinations or editor state. The check and kill are not atomic.
+- If a Pi terminal disappears before close, `hw done` reports it already gone only after a second empty listing.
+- Personal Pi brainers see approved lane skills and read-only specialists. Personal executors use the selected checkout’s skills and rules without inheriting unrelated policy; missing required account or shared rules stop the session.
+- Route app-verified local relative terminal file links to Foreman Files as well as absolute paths and file URIs.
+- A pi executor on the `go` roster no longer dies at launch with `env: pi: No such file or directory`: hw starts pi by its resolved path on every roster.
+- `done-invoker` delivers from task 10 and up: a `t10`…`t19` task directory is no longer refused as "not a run root".
+- Personal Pi brainers now load their lane's declared MCP servers and plugins from the selected account. Executors don't inherit them; context7 and the labeled Engram proxy are unchanged.
+- The ChatGPT usage row omits the five-hour window when no five-hour data is available.
+- Pi Jobs follow the lane's declared account, not an inherited personal configuration.
+- Pi executors can close after the turn that delivered their report. `hw done` still refuses when a later input or an active conversation is detected.
+- Personal Pi sessions accept prompts again after `/new`, `/resume`, and `/fork` without giving child sessions control of executor state.
+- `/reload` keeps a manually selected personal Pi model if it is still registered and has configured authentication. Launch and revive still require the exact requested model; no fallback is used.
+- Native Pi in the Personal setup brainer now offers the approved `brain-explorer` with guarded read-only tools, the Personal model mapping, and fresh-only launches (including grouped requests). It warns when the specialist cannot be registered instead of silently omitting it.
+- The Agents sidebar shows the selected model for Pi brainers and follows Pi executor model changes, even before the next turn. The compact rail exposes the model on hover.
+- `hw reap`: a detached tree a run left under its own TMPDIR is no longer expired as a cache tree. Only hw's own trees there (`hw-golden-*`, `hw-label-base.*`, `merge-task-verify.*`) and anything under `<cache>/hw` expire.
+- Read-only production tools now select the backend by its exact application UUID instead of an obsolete numeric ID.
+- `hw status` no longer paints a working pane STALLED, and `bin/stall-watch` re-arms instead of alerting while the pane's agent state is working: a long turn after a ruling is work, not a stall.
+- A personal Pi brainer says when its global policy is missing, empty, oversized or unsafe. Who receives the policy is unchanged.
+- Assignment checks re-arm once for an added item, a return from `human` to `open` and an expired `wait`. Observing no longer spends the question enforcement needs.
+- whatsapp-mcp: `download_media` finds a message stored under the chat's LID when asked by phone number, keeps the CDN query in the direct path, and asks the phone to re-upload expired media (403/404/410) before failing.
+
+### Security
+- `fat-host` no longer prints secrets: `inspect` masks Env values, and `env`, `.env` and `secret` reads are refused.
+- `fat-host` refuses `exec` of a shell, an interpreter or `ps` with an `e` option, which could print the environment.
+
 ## [1.7.0-rc.2] — 2026-12-12
 
 ### Added
@@ -4235,6 +4343,7 @@ by the suite but not yet on a live herdr and agent, and WSL2 is the proven way
 on Windows; Codex is not set up by the installer and
 its write tool is unguarded; OpenCode background subagents are experimental.
 
+[1.7.0]: https://github.com/GenaroSalomone/foreman/compare/v1.6.0...v1.7.0
 [1.7.0-rc.2]: https://github.com/GenaroSalomone/foreman/compare/v1.7.0-rc.1...v1.7.0-rc.2
 [1.6.0]: https://github.com/GenaroSalomone/foreman/compare/v1.5.0...v1.6.0
 [1.6.0-rc.3]: https://github.com/GenaroSalomone/foreman/compare/v1.6.0-rc.2...v1.6.0-rc.3

@@ -63,6 +63,9 @@ func (l *lch) piStartupReady(target string) bool {
 // link per project skill; true also when there are none. A second launch preparing the same set never follows an existing
 // link into the skill's own directory (`ln -sfn`), and a link is never removed.
 func (l *lch) piProjectSkillsPrepare() bool {
+	if l.piPersonal() {
+		return true
+	}
 	dir, ok := l.piProjectSkillDir()
 	if !ok {
 		return true
@@ -158,7 +161,7 @@ func (l *lch) piExportEnv(cwd string) {
 		// the real one (resolved BEFORE the variable that carries it goes), never a directory its parent's `hw done` deletes
 		inheritedShadow := l.piIsShadowDir(l.env("PI_CODING_AGENT_DIR"))
 		real := l.piAgentDir()
-		l.unsetEnv("HW_PI_BRAIN_GUARD", "HW_PI_FALLBACK_MODEL", "HW_PI_FALLBACK_THINKING", "HW_PI_ASKED_MODEL", "HW_PI_SUBAGENTS_DIR", "HW_PI_CLAUDE_AGENT_DIRS", "HW_PI_PLUGIN_AGENT_DIRS", "HW_PI_SUBAGENT_MODELS", "HW_PI_EXPLORE_AGENT", "PI_SUBAGENT_EXTRA_AGENT_DIRS", "PONYTAIL_QUIET_STARTUP", piRealAgentDirEnv)
+		l.unsetEnv("HW_PI_BRAIN_GUARD", "HW_PI_FALLBACK_MODEL", "HW_PI_FALLBACK_THINKING", "HW_PI_ASKED_MODEL", "HW_PI_SUBAGENTS_DIR", "HW_PI_CLAUDE_AGENT_DIRS", "HW_PI_PLUGIN_AGENT_DIRS", "HW_PI_SUBAGENT_MODELS", "HW_PI_PROFILE", "HW_PI_PRODUCT_CONTEXT", "HW_PI_EXPLORE_AGENT", "PI_SUBAGENT_EXTRA_AGENT_DIRS", "PONYTAIL_QUIET_STARTUP", piRealAgentDirEnv)
 		if inheritedShadow {
 			l.setEnv("PI_CODING_AGENT_DIR", real)
 		}
@@ -192,6 +195,12 @@ func (l *lch) piExportEnv(cwd string) {
 	// THE SUBAGENTS' TIERS: the lane's profile over the roster's, as `key=model|thinking` pairs (t6_pi.go). The adapter
 	// registers each specialist with the model and thinking this resolves, so Claude's alias split holds on pi.
 	l.setEnv("HW_PI_SUBAGENT_MODELS", l.piSubagentModelsEnv())
+	if l.piPersonal() {
+		l.setEnv("HW_PI_PROFILE", piPersonalProfile)
+		l.setEnv("HW_PI_PRODUCT_CONTEXT", l.piProductContext())
+	} else {
+		l.unsetEnv("HW_PI_PROFILE", "HW_PI_PRODUCT_CONTEXT")
+	}
 	if exp := l.piExploreAgentName(); exp != "" {
 		l.setEnv("HW_PI_EXPLORE_AGENT", exp)
 	} else {
@@ -247,6 +256,9 @@ func (l *lch) piHwEnvFlags(cwd string) string {
 		s += " --env PONYTAIL_QUIET_STARTUP=1"
 	}
 	s += " --env HW_PI_SUBAGENT_MODELS=" + l.piSubagentModelsEnv()
+	if l.piPersonal() {
+		s += " --env HW_PI_PROFILE=" + piPersonalProfile + " --env HW_PI_PRODUCT_CONTEXT=" + l.piProductContext()
+	}
 	if exp := l.piExploreAgentName(); exp != "" {
 		s += " --env HW_PI_EXPLORE_AGENT=" + exp
 	}
@@ -469,7 +481,9 @@ func (l *lch) piSpecialistNote(list string) string {
 		b.WriteString("This executor is pi. The lane's specialists (" + list + ") are registered with pi-subagents; call `subagent` with agent \"<name>\".\n" +
 			"Each runs on the lane profile's model, not yours; the Task/WebFetch/WebSearch/MCP\n" +
 			"tools its file needs are dropped. Your guards travel with each child.")
-		if deleg != "" {
+		if deleg != "" && l.env("HW_PI_PROFILE") == piPersonalProfile {
+			b.WriteString("\n" + deleg + " also has a native Pi definition. The personal profile supplies its model and effort; do not pass the executor's model by default.")
+		} else if deleg != "" {
 			b.WriteString("\n" + deleg + " also has a pi copy in `.pi/agents`, which pi-subagents loads by itself: its file pins an openai-codex model this\n" +
 				"machine's login cannot refresh (measured: a 401 and a failed mission), so a call for it ALWAYS passes `model: \"" + orDefaultStr(model, "the opencode-go model you run on") + "\"`.")
 		}
@@ -530,4 +544,4 @@ const piOpsOverride = `WHAT CHANGES FOR YOU UNDER pi (these override the procedu
 - Secrets: a read guard refuses your read, grep and bash any path under ~/.ssh, any .env* file, *.db, *.credentials,
   *.pem, *.key and secrets/. ` + "`ssh -i ~/.ssh/<key>`" + ` is allowed (the key is used, not read). A refused read is a blocker to report, never a thing to
   route around: a step that sources an .env file is unavailable to you, say so.
-- Memory: your tools are mcp__hw_engram__mem_search / mem_get_observation / mem_save, not mcp__engram__*.`
+- Memory: use mcp__hw_engram__mem_search, mcp__hw_engram__mem_get_observation and mcp__hw_engram__mem_save, not mcp__engram__*.`

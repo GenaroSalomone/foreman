@@ -86,14 +86,16 @@ type chanSend struct {
 	sigDone   chan struct{} // closed when onSignal has finished speaking; nil until a signal arrives
 	afterKill func()        // a test seam: runs in onSignal right after the child is signalled, before it speaks
 
-	required, deliveryKey, replyHold, reportState string
-	allowTurnEnded, isReport, isRuling, queue     bool
-	wait                                          bool // --wait: no detaching, the caller needs the proof inline
-	holdProven, reportProven                      bool
-	vendor, tgt, endpoint, message                string
-	witnessDetail, pane                           string
-	paneRead                                      bool
-	probeMS                                       int64
+	required, deliveryKey, replyHold, reportState                  string
+	assignmentStatus, assignmentSeq, assignmentDir, assignmentHash string
+	assignmentDirect                                               bool
+	allowTurnEnded, isReport, isRuling, queue                      bool
+	wait                                                           bool // --wait: no detaching, the caller needs the proof inline
+	holdProven, reportProven                                       bool
+	vendor, tgt, endpoint, message                                 string
+	witnessDetail, pane                                            string
+	paneRead                                                       bool
+	probeMS                                                        int64
 }
 
 // runChannelSend is `channel-send <args>`: the exit status.
@@ -144,6 +146,7 @@ func (c *chanSend) runGuarded(args []string) (rc int) {
 			}
 			rc = e.code
 		}
+		c.recordAssignmentOutcome(rc)
 		c.releaseLock() // # MUTATION-ANCHOR: 66-G02
 		c.exitGuard(rc) // # MUTATION-ANCHOR: 66-G01
 		c.outcomeLine(rc)
@@ -306,6 +309,16 @@ parse:
 		case "--allow-turn-ended":
 			c.allowTurnEnded = true
 			args = args[1:]
+		case "--outcome":
+			if len(args) < 2 {
+				c.die("--outcome needs done:<task-generation> or blocked:<task-generation>")
+			}
+			status, seq, ok := strings.Cut(args[1], ":")
+			if !ok || (status != "done" && status != "blocked") || !assignmentPositiveSeq(seq) {
+				c.die("--outcome needs done:<task-generation> or blocked:<task-generation>")
+			}
+			c.assignmentStatus, c.assignmentSeq, c.assignmentDirect = status, seq, true
+			args = args[2:]
 		case "--report":
 			c.isReport = true
 			args = args[1:]
@@ -402,6 +415,7 @@ parse:
 	c.claudeToHC()
 	c.checkHold()
 	c.checkReportState()
+	c.prepareAssignmentOutcome()
 	c.setTarget(c.tgt)
 	c.t0 = nextEpoch() // _CS_T0
 	stop := c.installSignals()

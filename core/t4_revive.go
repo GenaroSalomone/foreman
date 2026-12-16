@@ -11,11 +11,15 @@ package main
 // Every top-level name of the verb starts with `revive` (the packages of the four writers of train T4 merge).
 
 import (
-	"hwcore/internal/mux"
+	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
+
+	"hwcore/internal/mux"
 )
 
 const reviveUsage = "usage: hw revive <lane> <task> [--run <id>] [--dry-run]  (hw revive --help)"
@@ -39,6 +43,7 @@ type reviveRunState struct {
 	rundir      string
 	cwd         string
 	agentArgs   string // AGENT_ARGS
+	piPersonal  bool   // recorded personal Pi profile, not the current lane or ambient environment
 	explorerArm bool   // EXPLORER_ARM: the revived claude gets the cheap explorer by file + function (EXPLORER_RUNDIR is rundir)
 	permissions string // PERMISSIONS
 	permSrc     string
@@ -109,6 +114,66 @@ func reviveTaskRundirs(base string) []string {
 		out = append(out, base+"/.hw/"+r)
 	}
 	return out
+}
+
+func reviveEnvGet(env []KV, key string) string {
+	for _, kv := range env {
+		if kv.Key == key {
+			return kv.Value
+		}
+	}
+	return ""
+}
+
+// Personal Pi resumes the recorded process selection, not the launch's original default nor Pi's cross-provider
+// session recovery. Pi restores the session's thinking entry; the startup adapter checks exact identity and auth
+// configuration after CLI resolution, which can fuzzy-match even with an explicit --provider.
+func revivePersonalPi(rundir, cwd, sid, args string, env []KV) (string, []KV, error) {
+	dir := filepath.Join(rundir, "pi-agent")
+	info, statErr := os.Lstat(dir)
+	if filepath.Dir(rundir) != filepath.Join(cwd, ".hw") || reviveEnvGet(env, "HW_PI_PROFILE") != piPersonalProfile ||
+		reviveEnvGet(env, "PI_CODING_AGENT_DIR") != dir || statErr != nil || !info.IsDir() {
+		return "", nil, fmt.Errorf("the recorded per-run personal Pi settings are unavailable at %s; refusing ambient model routing", dir)
+	}
+	settings := filepath.Join(dir, "settings.json")
+	file, statErr := os.Lstat(settings)
+	if statErr != nil || !file.Mode().IsRegular() {
+		return "", nil, fmt.Errorf("the recorded personal Pi settings file is unavailable at %s", settings)
+	}
+	var snapshot struct {
+		Subagents struct {
+			ModelScope struct {
+				Enforce, Strict bool
+				Allow           []string
+			}
+		}
+	}
+	settingsBytes, readErr := os.ReadFile(settings)
+	scope := &snapshot.Subagents.ModelScope
+	if readErr != nil || json.Unmarshal(settingsBytes, &snapshot) != nil || !scope.Enforce || !scope.Strict || !slices.Equal(scope.Allow, piPersonalModels) {
+		return "", nil, fmt.Errorf("the recorded personal Pi settings have no usable strict model scope at %s", settings)
+	}
+	var runtime struct {
+		SessionID string `json:"session_id"`
+		Model     string `json:"model_ref"`
+	}
+	raw, err := os.ReadFile(filepath.Join(rundir, "pi-runtime.json"))
+	if err != nil || json.Unmarshal(raw, &runtime) != nil || sid == "" || runtime.SessionID != sid || !has(piPersonalModels, runtime.Model) {
+		return "", nil, fmt.Errorf("no valid recorded personal Pi model for session %s; refusing provider fallback", sid)
+	}
+	if sid[0] == '-' || len(strings.Fields(sid)) != 1 || args != "--session "+sid {
+		return "", nil, fmt.Errorf("personal Pi resume is not the recorded --session command; refusing to replay model arguments from it")
+	}
+	out := make([]KV, 0, len(env)+2)
+	for _, kv := range env {
+		switch kv.Key {
+		case "HW_PI_ASKED_MODEL", "HW_PI_FALLBACK_MODEL", "HW_PI_FALLBACK_THINKING":
+		default:
+			out = append(out, kv)
+		}
+	}
+	return args + " --provider openai --model " + runtime.Model, append(out,
+		KV{"HW_PI_ASKED_MODEL", runtime.Model}, KV{"HW_PI_FALLBACK_MODEL", ""}, KV{"HW_PI_FALLBACK_THINKING", ""}), nil
 }
 
 // reviveDoneMarker is _run_done_marker: the done marker of the run's CURRENT task.
@@ -246,13 +311,27 @@ func (a *app) reviveCmd(proj, task string, dry bool, wantRun string) {
 	}
 	var envShown []string
 	var envArgs []string
+	personalPi := vendor == "pi" && (nextReceiptValue(receipt, "pi_roster") == piPersonalProfile ||
+		reviveEnvGet(envKVs, "HW_PI_PROFILE") == piPersonalProfile)
+	if personalPi {
+		var pinErr error
+		cmdArgs, envKVs, pinErr = revivePersonalPi(rundir, cwd, sid, cmdArgs, envKVs)
+		if pinErr != nil {
+			a.reviveDie(pinErr.Error())
+		}
+	}
 	for _, kv := range envKVs {
-		if !reviveEnvAllowed(kv.Key) {
+		if !reviveEnvAllowed(kv.Key) || (!personalPi && (kv.Key == "PI_CODING_AGENT_DIR" || kv.Key == piRealAgentDirEnv)) {
 			a.reviveDie(rundir + "/env carries " + kv.Key + ", a name hw's run env writer never writes: the run dir is the executor's to write, so nothing is revived from this file")
 		}
 		rec := kv.Key + "=" + kv.Value
 		envArgs = append(envArgs, "--env", rec)
 		envShown = append(envShown, rec)
+	}
+	if personalPi {
+		scope := "HW_PI_PRODUCT_CONTEXT=" + (&dsp{app: a, proj: proj}).piProductContext()
+		envArgs = append(envArgs, "--env", scope)
+		envShown = append(envShown, scope)
 	}
 	if len(envArgs) == 0 { // # MUTATION-ANCHOR: 863-G20
 		a.reviveDie(rundir + "/env holds no variables")
@@ -267,7 +346,6 @@ func (a *app) reviveCmd(proj, task string, dry bool, wantRun string) {
 	if envWorkdir != "" && envWorkdir != cwd { // # MUTATION-ANCHOR: 863-G19
 		a.reviveDie("the env file says HW_WORKDIR=" + envWorkdir + " and the receipt's resume says cd " + cwd + " — two recorded facts disagree, and hw will not pick one")
 	}
-
 	a.printf("\n  %srevive %s:%s%s  run %s  (%s)\n", a.cB, proj, task, a.c0, filepath.Base(rundir), chosen)
 	a.printf("    cwd      %s\n", cwd)
 	a.printf("    vendor   %s\n", vendor)
@@ -283,7 +361,7 @@ func (a *app) reviveCmd(proj, task string, dry bool, wantRun string) {
 	}
 	a.printf("\n")
 
-	st := &reviveRunState{proj: proj, task: task, rundir: rundir, cwd: cwd}
+	st := &reviveRunState{proj: proj, task: task, rundir: rundir, cwd: cwd, piPersonal: personalPi}
 	marker := reviveDoneMarker(rundir)
 	if dry {
 		if isFile(marker) {

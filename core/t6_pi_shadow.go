@@ -26,6 +26,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -100,7 +101,7 @@ func piShadowThemeFile(real string, raw []byte, name string) string {
 			if !filepath.IsAbs(p) {
 				p = real + "/" + p
 			}
-			if isFile(p+"/"+file) {
+			if isFile(p + "/" + file) {
 				return p + "/" + file
 			}
 			if isFile(p) && filepath.Base(p) == file {
@@ -198,14 +199,19 @@ func piThemeInPackage(dir, file string) string {
 	return ""
 }
 
-// piShadowDir is where a pi launch's private agent directory goes: "" when this launch does not need one (another
-// vendor, or no plugin declared). `cwd` is the work directory the artifacts directory is resolved for.
+// piShadowDir is shared by plugin isolation and the personal profile's per-run subagent settings.
 func (l *lch) piShadowDir(cwd string) string {
-	if l.agent != "pi" || len(l.pluginsDeclaredInstalled()) == 0 {
+	if l.agent != "pi" || (!l.piPersonal() && len(l.pluginsDeclaredInstalled()) == 0) {
 		return ""
 	}
-	// THIS run's directory, never the HW_ARTIFACTS of the environment: a dispatch from inside another hw run inherits the
-	// parent's, and exportHwEnv sets this run's only after the pi block.
+	if l.piPersonal() {
+		// Another dispatch can reuse cwd, but never this run's settings. Revive uses the same recorded run directory.
+		if cwd == "" || l.hwRun == "" {
+			return ""
+		}
+		return filepath.Join(cwd, ".hw", l.hwRun, "pi-agent")
+	}
+	// Plugin-only isolation retains its legacy artifacts path.
 	art := l.artifactsDirFor(l.proj, cwd)
 	if art == "" {
 		return ""
@@ -230,6 +236,8 @@ func piShadowSettings(raw []byte) ([]byte, string, bool) {
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &fields); err != nil {
 			fields, why, ok = map[string]json.RawMessage{}, err.Error(), false
+		} else if fields == nil {
+			fields = map[string]json.RawMessage{}
 		}
 	}
 	delete(fields, "packages")
@@ -240,6 +248,62 @@ func piShadowSettings(raw []byte) ([]byte, string, bool) {
 		return []byte("{}\n"), err.Error(), false
 	}
 	return append(out, '\n'), why, ok
+}
+
+// piPersonalSettings pins models above native frontmatter and runtime definitions, but below an explicit per-run
+// override. Pi-subagents reads user settings from PI_CODING_AGENT_DIR; -na leaves project settings untrusted. Only
+// model fields change: the selected agent, tools, runner and permission restrictions stay package-owned.
+func (l *lch) piPersonalSettings(raw []byte) ([]byte, error) {
+	var settings map[string]any
+	if err := json.Unmarshal(raw, &settings); err != nil {
+		return nil, err
+	}
+	object := func(o map[string]any, key string) map[string]any {
+		if v, exists := o[key]; exists {
+			obj, _ := v.(map[string]any)
+			return obj
+		}
+		obj := map[string]any{}
+		o[key] = obj
+		return obj
+	}
+	sub := object(settings, "subagents")
+	if sub == nil {
+		return nil, fmt.Errorf("subagents settings are not an object")
+	}
+	scope, providers := object(sub, "modelScope"), object(sub, "agentOverridesByProvider")
+	if scope == nil || providers == nil {
+		return nil, fmt.Errorf("subagents modelScope or agentOverridesByProvider is not an object")
+	}
+	// Do not replace an independent global allowlist with a potentially wider one.
+	if scope["enforce"] == true && scope["allow"] != nil {
+		return nil, fmt.Errorf("an enforced global subagent modelScope already exists; reconcile it with pi_profile personal")
+	}
+	scope["enforce"], scope["strict"], scope["allow"] = true, true, piPersonalModels
+	agents := object(scope, "agents")
+	if agents == nil || agents["ops-worker"] != nil {
+		return nil, fmt.Errorf("reconcile the existing ops-worker model scope with pi_profile personal")
+	}
+	agents["ops-worker"] = map[string]any{"allow": []string{piPersonalTerra, piPersonalSol}}
+	openai := object(providers, "openai")
+	if openai == nil {
+		return nil, fmt.Errorf("OpenAI subagent overrides are not an object")
+	}
+	profile := l.piSubagentProfile()
+	def := profile[l.piSubagentDefaultAlias()]
+	sub["defaultModel"], sub["defaultThinking"] = def.Model, def.Thinking
+	for name, tier := range profile {
+		if has(piTierNames, name) {
+			continue
+		}
+		row := object(openai, name)
+		if row == nil {
+			return nil, fmt.Errorf("OpenAI subagent override for %s is not an object", name)
+		}
+		row["model"], row["thinking"] = tier.Model, tier.Thinking
+	}
+	out, err := json.MarshalIndent(settings, "", "  ")
+	return append(out, '\n'), err
 }
 
 // piShadowPrepare creates (or refreshes) the private agent directory and reports what it did, "" on success; `usable`
@@ -309,7 +373,7 @@ func (l *lch) piShadowPrepare(dir string) (string, bool) {
 			}
 			continue
 		}
-		if err := l.fs.mkdirAll(dir+"/themes"); err != nil {
+		if err := l.fs.mkdirAll(dir + "/themes"); err != nil {
 			return "cannot create " + dir + "/themes: " + err.Error(), false
 		}
 		// a reused directory may hold a link to where the theme USED to be (the real themes/ before it moved into a
@@ -327,7 +391,16 @@ func (l *lch) piShadowPrepare(dir string) (string, bool) {
 		}
 	}
 	data, why, ok := piShadowSettings(raw)
-	// an unparsable real file still exports the "{}" one: no packages is the point
+	if l.piPersonal() {
+		if !ok {
+			return "cannot preserve the real settings: " + why, false
+		}
+		var err error
+		if data, err = l.piPersonalSettings(data); err != nil {
+			return "cannot apply the personal model profile: " + err.Error(), false
+		}
+	}
+	// An unparsable real file can still be shadowed for plugins alone: no packages is the point.
 	if err := l.fs.write(dir+"/settings.json", data, 0o644); err != nil {
 		return "cannot write " + dir + "/settings.json: " + err.Error(), false
 	}
@@ -403,11 +476,18 @@ func (l *lch) piShadowRefusal(what string) string {
 func (l *lch) piShadowExport(cwd string) string {
 	dir := l.piShadowDir(cwd)
 	if dir == "" {
+		if l.agent == "pi" && l.piPersonal() {
+			l.die(l.piShadowRefusal("pi_profile personal needs a private pi agent directory, but this launch has no artifacts directory."))
+		}
 		return ""
 	}
 	why, usable := l.piShadowPrepare(dir)
 	if !usable {
-		l.die(l.piShadowRefusal("the private pi agent directory cannot be made — " + why + "; a plugin dispatch is not launched without it."))
+		need := "a plugin dispatch"
+		if l.piPersonal() {
+			need = "pi_profile personal"
+		}
+		l.die(l.piShadowRefusal("the private pi agent directory cannot be made — " + why + "; " + need + " is not launched without it."))
 	}
 	if why != "" {
 		l.warn("pi agent dir: " + why)

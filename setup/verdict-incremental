@@ -62,7 +62,15 @@ IT FALLS BACK TO A FULL RUN, saying why, when any of these holds:
     projects.json, setup/tests/_*_checks.py, and the data under setup/tests/fixtures/ and setup/tests/contract-hw/ unless a runner script
     sources it): the plan runs what setup/suite-data/subject-deps.txt says reads them (a fixture ADDED or DELETED: the readers of any file
     of its directory), the Go partitions go-test-deps.txt maps them to, and every subject that has no fresh row there (no proof is no
-    skip). A data file no subject and no partition reads, nor anything of its directory, is a full run;
+    skip). A data file no subject and no partition reads, nor anything of its directory, is a full run; and EXCEPT three scoped mappings
+    of runner files (anything else is a full run):
+      - VERDICT_NEUTRAL (they decide no job's verdict in the full gate): their subject-deps.txt readers (and the no-fresh-row subjects),
+        plus what gate-select names for them;
+      - setup/go-test-core.sh (it runs the Go partitions and nothing else): every partition, its readers, what gate-select `touched`
+        and gate-when name for it;
+      - setup/tests/_common.sh when only function definitions changed (split_common) and no MUTATION-ANCHOR line did: the
+        subjects naming a changed one, closed over the functions and helper files that name it, their subject-deps.txt readers,
+        and gate-select's lines other than `all`;
   · gate-select FAILS (an error is not an answer).
 
 A path gate-select cannot map (`all`: built at runtime, named by no fast
@@ -112,11 +120,27 @@ EXTRA_SHARED = ("setup/verify-for-push", "setup/verdict-incremental", "guards.js
 BUDGETS = "setup/suite-data/test-budgets.json"
 # Runner paths a subject READS but the runner does not run on: test-hw names them (the budgets, projects.json) or the
 # runner rule catches them (a helper beside the subjects). Their verdicts move only the subjects that read them, and
-# subject-deps.txt is the measured proof of which those are. NOT go-test-core.sh nor setup/heavy: they run every job.
+# subject-deps.txt is the measured proof of which those are.
 CHECKS_PY = re.compile(r"^setup/tests/_[A-Za-z0-9_]+_checks\.py$")
 # Data under setup/tests that subjects and Go partitions read and nothing loads as code (2026-12-07: three merge gates ran the whole suite,
 # 6018 s and 2840 s, for a fixtures/ro/helpers.sh and a golden edit that subject-deps.txt says 12 and 9 subjects read).
 DATA_DIRS = ("setup/tests/fixtures/", "setup/tests/contract-hw/")
+SUBJECT_PATH = re.compile(r"^setup/tests/[0-9]+-[^/]*\.sh$")
+# Runner files that decide neither how a job of the full gate runs nor how it is judged (read off setup/test-hw, 2026-12-12: a
+# setup/heavy change paid a 654-job full run). A change to one reruns what reads it; gate-select is asked for it as for any path.
+VERDICT_NEUTRAL = (
+    "setup/heavy",                        # test-hw reads only SHORT_CAP from it; a full gate's jobs run in test-hw's own pool
+    "bin/suite-gate",                     # the machine turnstile: scheduling only
+    "setup/gate-receipt.sh",              # writes the executor's receipt row after the run
+    "setup/first-exec-count",             # the fast gate only
+    "setup/measure/subject-deps-refresh",  # runs after a green whole-suite gate
+    "setup/hw-test-prune",                # temp-dir pruning
+    "setup/sparse-widen",                 # review worktrees
+)
+# Runner machinery gate-select answers `all` for: scoped here instead, so its `all` line is not asked for.
+GO_CORE = "setup/go-test-core.sh"  # runs the Go partitions, no bash subject
+COMMON_SH = "setup/tests/_common.sh"
+FN_OPEN = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)[ \t]*\(\)[ \t]*\{")
 
 
 def git(root, *args, check=True):
@@ -146,7 +170,7 @@ def read(path):
 def runner_files(root):
     """Repo-relative paths the runner names or sources; globs allowed."""
     found = {"setup/test-hw"}
-    text = re.sub(r"(?m)^\s*#.*$", "", read(os.path.join(root, "setup", "test-hw")))
+    text = uncommented(read(os.path.join(root, "setup", "test-hw")))
     todo = []
     for m in re.finditer(r"\$\{?(HERE|SOURCE_ROOT)\}?/([A-Za-z0-9_./-]+)", text):
         base = "setup" if m.group(1) == "HERE" else ""
@@ -170,7 +194,7 @@ def runner_files(root):
         found.add(rel)
         # One level of what a loaded script sources: `. "$HERE/x"`, `source x`.
         for sm in re.finditer(r"(?m)^\s*(?:\.|source)\s+[\"']?[^\s\"';]*?([A-Za-z0-9_-]+\.sh)\b",
-                              re.sub(r"(?m)^\s*#.*$", "", read(full))):
+                              uncommented(read(full))):
             for d in ("setup", "bin", "setup/tests"):
                 cand = os.path.join(d, sm.group(1))
                 if os.path.isfile(os.path.join(root, cand)) and cand not in seen:
@@ -195,7 +219,14 @@ HEREDOC = re.compile(r"<<(?!<)(?P<dash>-?)[ \t]*(?P<q>['\"]?)(?P<delim>[A-Za-z_]
 
 
 def comment_offsets(text):
-    """One entry per line: where a shell COMMENT starts on it, or None.
+    """One entry per line: where a shell COMMENT starts on it, or None."""
+    offsets, _plain, certain = shell_lex(text)
+    return offsets if certain else [None] * len(offsets)  # not certain: compared as it is
+
+
+def shell_lex(text):
+    """-> (offsets, plain, certain), one entry per line: where a comment starts on it, or None; and whether the line starts in
+    plain code (not in a string, a heredoc body, a substitution or a continuation).
 
     A marker is a declaration only inside a comment, and `# MUTATION-ANCHOR:` is also TEXT: inside a quoted
     string, inside a heredoc body, or on a line a backslash continues. Stripping it there would trust a change
@@ -203,11 +234,12 @@ def comment_offsets(text):
     double-quoted string included, where quoting restarts — and where it is not certain it answers None, which
     the caller compares as it is: a real change stays a real change, at most paying a full run, never the
     other direction. A file whose quoting does not close is one this lexer does not trust at all."""
-    out = []
+    out, plain = [], []
     lex = ShellLexer()
     heredocs = []         # [(delimiter, strips_tabs)] opened on a line already read
     continuation = False  # the line before ended in an unquoted backslash: this one continues it
     for line in text.split("\n"):
+        plain.append(not heredocs and lex.kind == "N" and not continuation)
         if heredocs:  # a body: not code, and a marker here is text the subject prints or writes
             delim, tabs = heredocs[0]
             if (line.lstrip("\t") if tabs else line) == delim:
@@ -222,9 +254,8 @@ def comment_offsets(text):
         out.append(at)
         continuation = (lex.in_code() and at is None
                         and (len(line) - len(line.rstrip("\\"))) % 2 == 1)
-    if not lex.in_code() or heredocs or lex.unsure:
-        return [None] * len(out)  # quoting that never closed, or a `<<` it cannot read: compared as it is
-    return out
+    # quoting that never closed, or a `<<` it cannot read
+    return out, plain, lex.in_code() and not heredocs and not lex.unsure
 
 
 class ShellLexer:
@@ -352,6 +383,12 @@ def python_comment_offsets(text):
     return out, True
 
 
+def trim(code):
+    """<code> without trailing blanks, except after a backslash: there they tell an escaped blank from a continued line."""
+    t = code.rstrip(" \t")
+    return code if t.endswith("\\") else t
+
+
 def without_anchor_markers(text, lang="shell"):
     if lang == "python":
         offsets, _certain = python_comment_offsets(text)
@@ -368,7 +405,7 @@ def without_anchor_markers(text, lang="shell"):
             out.append(line)
         elif not stripped.strip(" \t"):
             if code.strip(" \t"):
-                out.append(code.rstrip(" \t"))  # markers closing a line of code
+                out.append(trim(code))  # markers closing a line of code
             # else: a whole line that was only markers: dropped
         else:
             out.append(code + stripped)  # markers closing a comment that says something else
@@ -390,7 +427,7 @@ def only_anchor_markers_changed(root, base, tree, path):
 def is_runner_path(path, shared):
     if in_shared(path, shared):
         return True
-    if path.startswith("setup/tests/") and not re.match(r"^setup/tests/[0-9]+-[^/]*\.sh$", path):
+    if path.startswith("setup/tests/") and not SUBJECT_PATH.match(path):
         return True  # _common.sh, lib*, fixtures: every subject can read them
     return False
 
@@ -427,13 +464,8 @@ def budget_rows_moved(root, base, tree):
     return {n for n in set(old) | set(new) if old.get(n) != new.get(n)}
 
 
-def subject_readers(root, paths, tests, dirs=()):
-    """({subject: why}, [data paths nothing reads]) for mapped runner paths: what setup/suite-data/subject-deps.txt says read one of them
-    (a data path added or deleted, i.e. its directory in <dirs>, or one no subject reads by name: any file of its directory, since the
-    names of a directory key the subjects that read a file of it), and every subject whose row there is not fresh (unmeasured, or its
-    stamp moved): nobody proved it does not read them. None when there is no proof at all (no verdict-cache, or no rows in
-    subject-deps.txt). The unread are data paths no subject reads, itself or by its directory, and no Go partition lists
-    (go-test-deps.txt): no proof either way."""
+def subject_deps(root):
+    """(setup/verdict-cache as a module, {subject: its read paths}), or None when nothing says who reads what."""
     path = os.path.join(root, "setup", "verdict-cache")
     if not os.path.isfile(path):
         return None
@@ -443,9 +475,21 @@ def subject_readers(root, paths, tests, dirs=()):
         spec.loader.exec_module(vc)
     except Exception:
         return None
-    _measured, reads = vc.parse_subject_deps()
-    if not reads:
+    reads = vc.parse_subject_deps()[1]
+    return (vc, reads) if reads else None
+
+
+def subject_readers(root, paths, tests, dirs=()):
+    """({subject: why}, [data paths nothing reads]) for mapped runner paths: what setup/suite-data/subject-deps.txt says read one of them
+    (a data path added or deleted, i.e. its directory in <dirs>, or one no subject reads by name: any file of its directory, since the
+    names of a directory key the subjects that read a file of it), and every subject whose row there is not fresh (unmeasured, or its
+    stamp moved): nobody proved it does not read them. None when there is no proof at all (no verdict-cache, or no rows in
+    subject-deps.txt). The unread are data paths no subject reads, itself or by its directory, and no Go partition lists
+    (go-test-deps.txt): no proof either way."""
+    deps = subject_deps(root)
+    if deps is None:
         return None
+    vc, reads = deps
     by_dir = {}  # directory -> the files of it a subject reads
     for rs in reads.values():
         for q in rs:
@@ -467,6 +511,96 @@ def subject_readers(root, paths, tests, dirs=()):
     go_dirs = {os.path.dirname(l.split("\t")[0]) for l in read(os.path.join(root, "setup", "suite-data", "go-test-deps.txt")).split("\n") if "\t" in l}
     unread = sorted(p for p in paths if p.startswith(DATA_DIRS) and not (want[p] & named) and os.path.dirname(p) not in go_dirs)
     return out, unread
+
+
+# ── _common.sh, by function ──────────────────────────────────────────────────
+
+def split_common(text):
+    """-> (top level: everything outside a function, comments and blank lines dropped; {function: its text}), or None when it
+    cannot be split for certain. A function is `name() {` to the column-0 `}`, or a one-liner `name() { ...; }`; any other shape
+    stays top level, where a change is a full run."""
+    offsets, plain, certain = shell_lex(text)
+    if not certain:
+        return None
+    lines = text.split("\n")
+    top, funcs, name = [], {}, None
+    for i, (line, at) in enumerate(zip(lines, offsets)):
+        code = trim(line if at is None else line[:at])
+        if name:
+            funcs[name] += line + "\n"
+            if plain[i] and line.startswith("}"):
+                if code != "}":
+                    return None  # `} >x`: where it ends is not certain
+                name = None
+            continue
+        if plain[i]:
+            if not code.strip():
+                continue
+            m = FN_OPEN.match(code)
+            if m:
+                opens = m.end() == len(code)
+                closers = re.findall(r"[;&][ \t]*\}", code)
+                one_line = (len(closers) == 1 and code.endswith(closers[0])
+                            and (i + 1 == len(lines) or plain[i + 1]))
+                if opens or one_line:
+                    funcs[m.group(1)] = funcs.get(m.group(1), "") + line + "\n"
+                    name = m.group(1) if opens else None
+                    continue
+            line = code
+        top.append(line)
+    return None if name else ("\n".join(top), funcs)
+
+
+def uncommented(text):
+    return re.sub(r"(?m)^\s*#.*$", "", text)
+
+
+def names_any(text, words):
+    return any(w in text and re.search(r"(?<![\w-])%s(?![\w-])" % re.escape(w), text) for w in words)
+
+
+def common_reach(root, base, tree, tests):
+    """{subject: why} for a _common.sh change that only moved functions, or None when it can move any verdict."""
+    docs, marks = [], []
+    for rev in (base, tree):
+        r = git(root, "show", "%s:%s" % (rev, COMMON_SH), check=False)
+        docs.append(split_common(r.stdout) if r.returncode == 0 else None)
+        marks.append([l for l in r.stdout.split("\n") if "MUTATION-ANCHOR" in l])
+    # a touched marker line is not "only functions": 540 judges it, and it is in no function's reach
+    if None in docs or marks[0] != marks[1] or docs[0][0] != docs[1][0]:
+        return None
+    (top, old), (_, new) = docs
+    words = {f for f in set(old) | set(new) if old.get(f) != new.get(f)}
+    if not words:
+        return {}
+    said = ", ".join(sorted(words))
+    bodies = {f: uncommented(old.get(f, "") + new.get(f, "")) for f in set(old) | set(new)}
+    helpers = {}  # the code beside the subjects that is neither one of them nor _common.sh
+    for d, _dirs, files in os.walk(os.path.join(root, "setup", "tests")):
+        for f in files:
+            rel = os.path.relpath(os.path.join(d, f), root)
+            if rel == COMMON_SH or SUBJECT_PATH.match(rel):
+                continue
+            text = read(os.path.join(root, rel))
+            if f.endswith((".sh", ".bash", ".py")) or text.startswith("#!"):
+                helpers[rel] = uncommented(text)
+    reached = set()  # helper files
+    while True:
+        more = {f for f, body in bodies.items() if f not in words and names_any(body, words)}
+        found = {h for h, text in helpers.items() if h not in reached and names_any(text, words)}
+        if not more and not found:
+            break
+        reached |= found
+        words |= more | {os.path.basename(h) for h in found}
+    if names_any(top, words):
+        return None  # every subject runs it as it sources the file
+    deps = subject_deps(root) if reached else (None, {})
+    if deps is None:
+        return None
+    reads = deps[1]
+    why = "_common.sh: only functions changed (%s), and it reaches one" % said
+    return {n: why for n in tests
+            if reads.get(n, set()) & reached or names_any(uncommented(read(os.path.join(root, "setup", "tests", n))), words)}
 
 
 # ── records ──────────────────────────────────────────────────────────────────
@@ -730,6 +864,8 @@ def go_partitions(root, changed, rows):
     if a.returncode != 0:
         return None, []
     affected = set(a.stdout.split())
+    if GO_CORE in changed:
+        affected = set(names)
     sel = {}
     for n in names:
         row = rows.get("go-test-core.sh:" + n) if rows is not None else ("go-test", "ok")  # rows=None: the diff's reach alone
@@ -760,6 +896,8 @@ def select_jobs(root, base, tree, changed, tests, shared, rows):
 
     marked = set()  # runner paths changed only by anchor markers: not code, so not a reason for a full run
     mapped_paths = set()  # runner paths with a dependency proof (is_mapped): the subjects that read them run, nothing else
+    scoped = set()  # runner paths whose readers run too, and gate-select is still asked about (VERDICT_NEUTRAL, GO_CORE)
+    machinery = set()  # GO_CORE and COMMON_SH: gate-select's lines for them other than `all`
     # fixtures/goldens added or deleted: the names of their directory moved, so the readers of any file there run
     added_deleted = set(x for x in git(root, "diff", "--name-only", "--no-renames", "--diff-filter=AD", "-z", base, tree, check=False).stdout.split("\0") if x)
     data_dirs = set()
@@ -780,12 +918,23 @@ def select_jobs(root, base, tree, changed, tests, shared, rows):
             for n in moved:
                 run.setdefault(n, "its row of %s moved" % p)
             continue
+        if p in VERDICT_NEUTRAL or p == GO_CORE:
+            scoped.add(p)
+            if p == GO_CORE:
+                machinery.add(p)
+            continue
+        if p == COMMON_SH:
+            reach = common_reach(root, base, tree, tests)
+            if reach is not None:
+                machinery.add(p)
+                run.update(reach)
+                continue
         return cannot("%s is the runner or something it loads: any verdict can move" % p)  # MUTATION-ANCHOR: 820-M02
 
-    if mapped_paths:
-        found = subject_readers(root, mapped_paths, tests, data_dirs)
+    if mapped_paths or scoped:
+        found = subject_readers(root, mapped_paths | scoped, tests, data_dirs)
         if found is None:
-            return cannot("%s changed and setup/suite-data/subject-deps.txt cannot say what reads it" % ", ".join(sorted(mapped_paths)))
+            return cannot("%s changed and setup/suite-data/subject-deps.txt cannot say what reads it" % ", ".join(sorted(mapped_paths | scoped)))
         readers, unread = found
         if unread:
             return cannot("%s: no subject (subject-deps.txt) and no Go partition (go-test-deps.txt) is recorded as reading it or its directory" % ", ".join(unread[:3]))
@@ -803,10 +952,21 @@ def select_jobs(root, base, tree, changed, tests, shared, rows):
             add(name, "red in the recorded run %s" % base[:9])
     try:
         # gate-select reads a runner path as `all` (the whole fast gate): a marker-only one is no change to it.
-        code_changed = [p for p in changed if p not in marked and p not in mapped_paths]
+        code_changed = [p for p in changed if p not in marked and p not in mapped_paths and p not in machinery]
         sel = run_gate_select(root, code_changed) if code_changed else []
+        if COMMON_SH in machinery:
+            sel += [l for l in run_gate_select(root, [COMMON_SH]) if l.split()[0] != "all"]
+        if GO_CORE in machinery:
+            code_changed.append(GO_CORE)
         tch = run_gate_select(root, code_changed, "touched") if code_changed else []
-    except RuntimeError as e:
+        if machinery:  # the fast `# gate-when:` and `# gate-core:` subjects are inside the `all` not asked for
+            gs = gate_select_module(root)
+            for n, p in gs.when_hits(root, sorted(machinery)).items():
+                add(n, "gate-select gate-when <- %s" % p)
+            for n in tests:
+                if gs.header_declares(os.path.join(root, "setup", "tests", n), "gate-core"):
+                    add(n, "gate-select core")
+    except Exception as e:
         return cannot(str(e))
     guards_changed = False
     for line in sel:

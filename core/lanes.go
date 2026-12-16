@@ -11,6 +11,7 @@ import (
 	"math"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -32,7 +33,8 @@ type table struct {
 	operator                         string
 	piRosterName                     string // projects.json `pi_roster`, "" when the key is absent (= go)
 	retArtifact, retBackup, retBuild string
-	survey                           []string // HW_LANES_SURVEY: survey_order first, then the other lanes in table order
+	sources                          []vdMCPSource // `tool_sources`, in file order
+	survey                           []string      // HW_LANES_SURVEY: survey_order first, then the other lanes in table order
 }
 
 var (
@@ -48,8 +50,8 @@ var (
 var laneFields = []string{"product_repo", "hw_aliases", "brain_aliases", "space", "engram", "vendor", "model", "account", "artifacts", "repoless",
 	"checkout", "checkout_var", "base", "base_ref_prefix", "branch", "worktree_root", "worktree", "ports",
 	"hint_aliases", "build", "agents_from", "deps", "db", "devserver", "reap", "sweep", "brain_guard", "brief_note", "qa_note",
-	"model_floor", "model_pins", "subagent_model", "pi_subagent_models", "requested_by", "suite_lock", "org",
-	"review_default", "review_post", "review_seed", "ui_paths", "plugins", "migrations", "self", "opencode_config_dir", "qa_target"} // opencode_config_dir: RETIRED (OpenCode left hw), accepted and ignored for one release; bin/project-spaces.sh agrees. qa_target: RETIRED (it is qa_note now), same
+	"model_floor", "model_pins", "mcp", "subagent_model", "pi_profile", "turn_close", "pi_subagent_models", "requested_by", "suite_lock", "org",
+	"review_default", "review_post", "review_qa", "review_seed", "review_model", "ui_paths", "migrations", "self", "opencode_config_dir", "qa_target"} // opencode_config_dir: RETIRED (OpenCode left hw), accepted and ignored for one release; bin/project-spaces.sh agrees. qa_target: RETIRED (it is qa_note now), same
 
 var laneSub = map[string][]string{
 	"model_floor": {"tier", "accepts"},
@@ -227,6 +229,12 @@ func loadTable(file, home string) (*table, []string) {
 	inList := func(list ...string) func(*jval) bool {
 		return func(v *jval) bool { return v.kind == vStr && has(list, v.s) }
 	}
+	if badpi := collect("pi_profile", inList(piPersonalProfile)); len(badpi) > 0 {
+		return bad("pi_profile must be personal or omitted: " + strings.Join(badpi, ", "))
+	}
+	if badclose := collect("turn_close", inList("observe", "enforce")); len(badclose) > 0 {
+		return bad("turn_close is observe or enforce: " + strings.Join(badclose, ", "))
+	}
 	badreq := collect("requested_by", inList("required", "warn"))
 	if len(badreq) > 0 {
 		return bad("requested_by is required or warn: " + strings.Join(badreq, ", "))
@@ -249,6 +257,14 @@ func loadTable(file, home string) (*table, []string) {
 	if len(badrd) > 0 {
 		return bad("review_default is a list of " + strings.Join(reviewDefaultItems, ", ") + " (judgment-day is a risk call made per brief, never a lane default): " + strings.Join(badrd, ", "))
 	}
+	badrm := collect("review_model", func(v *jval) bool { return v.kind == vStr && has([]string{"haiku", "sonnet", "opus"}, v.s) })
+	if len(badrm) > 0 {
+		return bad("review_model is haiku, sonnet or opus: " + strings.Join(badrm, ", "))
+	}
+	badrq := collect("review_qa", inList("staging"))
+	if len(badrq) > 0 {
+		return bad("review_qa is staging: " + strings.Join(badrq, ", "))
+	}
 	badrp := collect("review_post", inList("pr-description", "none"))
 	if len(badrp) > 0 {
 		return bad("review_post is pr-description or none: " + strings.Join(badrp, ", "))
@@ -266,20 +282,6 @@ func loadTable(file, home string) (*table, []string) {
 	})
 	if len(badui) > 0 {
 		return bad("ui_paths is a list of non-empty paths or globs, with no comma: " + strings.Join(badui, ", "))
-	}
-	badplug := collect("plugins", func(v *jval) bool {
-		if v.kind != vArr {
-			return false
-		}
-		for _, e := range v.arr {
-			if e.kind != vStr || !reWord.MatchString(e.s) {
-				return false
-			}
-		}
-		return true
-	})
-	if len(badplug) > 0 {
-		return bad("plugins is a list of plugin names (lowercase words): " + strings.Join(badplug, ", "))
 	}
 	badart := collect("artifacts", inList("deny", "default", "personal"))
 	if len(badart) > 0 {
@@ -315,6 +317,21 @@ func loadTable(file, home string) (*table, []string) {
 		}
 		return true
 	})
+	sources, srcErr := toolSources(root)
+	if srcErr != "" {
+		return bad(srcErr)
+	}
+	badmcp := collect("mcp", func(v *jval) bool {
+		if v.kind != vObj {
+			return false
+		}
+		for _, m := range v.obj {
+			if !slices.ContainsFunc(sources, func(t vdMCPSource) bool { return t.name == m.k }) || m.v.kind != vStr || !has([]string{"read", "send", "brainer"}, m.v.s) {
+				return false
+			}
+		}
+		return true
+	})
 	badsubm := collect("subagent_model", func(v *jval) bool { return v.kind == vStr && reSub.MatchString(v.s) })
 	badpi := collect("pi_subagent_models", func(v *jval) bool {
 		if v.kind != vObj {
@@ -342,6 +359,18 @@ func loadTable(file, home string) (*table, []string) {
 		}
 		return true
 	})
+	for _, m := range lanesV.obj {
+		if v := field(m.v, "pi_profile"); v == nil || v.s != piPersonalProfile {
+			continue
+		}
+		if rows := field(m.v, "pi_subagent_models"); rows != nil {
+			for _, row := range rows.obj {
+				if v := field(row.v, "model"); v == nil || !has(piPersonalModels, v.s) {
+					return bad("pi_profile personal requires a profile model in " + m.k + ".pi_subagent_models." + row.k)
+				}
+			}
+		}
+	}
 	if len(badpi) > 0 {
 		return bad("pi_subagent_models maps a tier (haiku, sonnet, opus) or an agent name to {model: provider/id, or inherit with no thinking, thinking: a pi level or inherit}; `default` is not a key (subagent_model decides it): " + strings.Join(badpi, ", "))
 	}
@@ -351,12 +380,15 @@ func loadTable(file, home string) (*table, []string) {
 	if len(badpins) > 0 {
 		return bad("model_pins maps an alias (haiku, sonnet, opus, fable) to a full claude-* id: " + strings.Join(badpins, ", "))
 	}
+	if len(badmcp) > 0 {
+		return bad("mcp maps a tool source declared in the top-level tool_sources to read, send or brainer: " + strings.Join(badmcp, ", "))
+	}
 	if len(badfloor) > 0 {
 		return bad("model_floor.tier is haiku, sonnet or opus, and accepts is a list of model ids: " + strings.Join(badfloor, ", "))
 	}
 	var top []string
 	for _, k := range sortedKeys(root) {
-		if !has([]string{"comment", "root", "work", "orgs", "operator", "metrics_direct", "survey_order", "retention", "pi_roster", "lanes"}, k) {
+		if !has([]string{"comment", "root", "work", "orgs", "operator", "metrics_direct", "survey_order", "retention", "pi_roster", "tool_sources", "lanes"}, k) {
 			top = append(top, k)
 		}
 	}
@@ -444,7 +476,7 @@ func loadTable(file, home string) (*table, []string) {
 			survey = append(survey, n)
 		}
 	}
-	t := &table{file: file, names: names, survey: survey, lanes: map[string]*lane{}, aliasH: map[string]string{}, aliasB: map[string]string{}, work: expandHome(workS, home)}
+	t := &table{file: file, names: names, survey: survey, sources: sources, lanes: map[string]*lane{}, aliasH: map[string]string{}, aliasB: map[string]string{}, work: expandHome(workS, home)}
 	for _, a := range aliases {
 		if a.kind == "hw" {
 			t.aliasH[a.alias] = a.lane
@@ -495,11 +527,17 @@ func loadTable(file, home string) (*table, []string) {
 		l.f["checkout_var"] = str("checkout_var", "")
 		l.f["engram"] = str("engram", "brain")
 		l.f["org"] = str("org", "")
+		l.f["pi_profile"] = str("pi_profile", "")
+		l.f["turn_close"] = str("turn_close", "")
 		l.f["review_default"] = joinStrs(field(v, "review_default"), ",")
 		l.f["review_post"] = str("review_post", "none")
+		l.f["review_qa"] = str("review_qa", "")
+		l.f["review_model"] = str("review_model", "")
 		l.f["review_seed"] = str("review_seed", "")
 		l.f["ui_paths"] = joinStrs(field(v, "ui_paths"), ",")
-		l.f["plugins"] = joinStrs(field(v, "plugins"), ",")
+		if m := field(v, "mcp"); m != nil { // the sources the lane names, what brainerHiddenPlugins keeps
+			l.f["mcp"] = strings.Join(sortedKeys(m), ",")
+		}
 		l.f["migrations"] = str("migrations", "")
 		if p := field(v, "product_repo"); p != nil && p.kind == vBool && p.b {
 			l.f["product_repo"] = "1"
@@ -535,6 +573,49 @@ func loadTable(file, home string) (*table, []string) {
 		t.lanes[m.k] = l
 	}
 	return t, nil
+}
+
+// toolSources reads the top-level `tool_sources` (name -> {plugin, server, outward}), or returns the jq error text. Absent, no
+// source exists and a lane naming one is refused. File order is kept: it is the order of the settings JSON's lists.
+func toolSources(root *jval) ([]vdMCPSource, string) {
+	v := field(root, "tool_sources")
+	if v == nil {
+		return nil, ""
+	}
+	const shape = "tool_sources maps a source name (a lowercase word) to {plugin, server, outward}: two strings and a list of tool names"
+	if v.kind != vObj {
+		return nil, shape
+	}
+	var out []vdMCPSource
+	for _, m := range v.obj {
+		if !validToolSource(m.k, m.v) {
+			return nil, shape + ": " + m.k
+		}
+		out = append(out, vdMCPSource{m.k, orDefault(field(m.v, "plugin"), ""), orDefault(field(m.v, "server"), ""), strList(field(m.v, "outward"))})
+	}
+	return out, ""
+}
+
+// validToolSource is one `tool_sources` entry: a lowercase name, and only plugin and server (strings) and outward (strings).
+func validToolSource(name string, v *jval) bool {
+	if !reWord.MatchString(name) || v.kind != vObj {
+		return false
+	}
+	for _, f := range v.obj {
+		switch f.k {
+		case "plugin", "server":
+			if f.v.kind != vStr {
+				return false
+			}
+		case "outward":
+			if f.v.kind != vArr || slices.ContainsFunc(f.v.arr, func(e *jval) bool { return e.kind != vStr }) {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // orgProblems checks `root`, `orgs` and each lane's `org`, in project-spaces.sh's order, and returns the jq error

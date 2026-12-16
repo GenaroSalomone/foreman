@@ -56,10 +56,38 @@ func (b *brainRun) planBrainer(proj string) (brainerLaunch, bool) {
 	if accountFlag != "" {
 		p.pairs = append(p.pairs, accountFlag) // # MUTATION-ANCHOR: go-122-M02
 	}
+	// The caller's environment can select observation only. The turn close (and its enforcement) is the lane's own
+	// `turn_close` in projects.json, for a personal Pi brainer.
+	turnClose := ""
+	if b.kind == "pi" && b.tab.get(proj, "account") == "personal" && b.tab.get(proj, "pi_profile") == piPersonalProfile {
+		turnClose = b.tab.get(proj, "turn_close")
+	}
+	if turnClose != "" {
+		p.pairs = append(p.pairs, "HW_CONTINUITY="+turnClose)
+	} else if b.tab.get(proj, "account") == "personal" && assignmentMode(b.getenv) == "observe" {
+		p.pairs = append(p.pairs, "HW_CONTINUITY=observe")
+	}
 	// what brain read is what the pi brainer runs with (the core's own environment is not ours): the agent directory of pi's
 	// sessions and extensions, and the brain whose ledger, stop hook and lane settings its adapter asks
 	if b.kind == "pi" {
-		p.pairs = append(p.pairs, "PI_CODING_AGENT_DIR="+b.piAgentDir(), "HW_BRAIN_ROOT="+b.brain)
+		// Always overwrite a stale grant, even if this lane keeps the pane's CLAUDE_CONFIG_DIR.
+		jobs, profile, context := "0", "", "0"
+		if b.tab.get(proj, "account") == "personal" {
+			jobs, profile = "1", piPersonalProfile
+			models := ""
+			d := &dsp{app: b.a, proj: proj}
+			if d.piPersonal() {
+				models = d.piSubagentModelsEnv()
+			}
+			// Account selection alone does not opt a lane into native Personal Pi context.
+			if b.tab.get(proj, "pi_profile") == piPersonalProfile {
+				context = "1"
+			}
+			p.pairs = append(p.pairs, "HW_BRAINER_DIR="+b.dir, "HW_PI_SUBAGENT_MODELS="+models)
+		}
+		p.pairs = append(p.pairs, "PI_CODING_AGENT_DIR="+b.piAgentDir(), "HW_BRAIN_ROOT="+b.brain,
+			"HW_PI_BRAINER_MCP="+b.piBrainerMCP(proj), "HW_PI_BRAINER_JOBS="+jobs, "HW_PI_PROFILE="+profile,
+			"HW_PI_BRAINER_CONTEXT="+context, "HW_PI_TURN_CLOSE="+turnClose) // always written: it overwrites an inherited grant
 	}
 	if b.kind == agyVendor { // its hooks ask bin/hw-stop-hook.sh, whose brainer branch finds the brain's table from here
 		p.pairs = append(p.pairs, "HW_BRAIN_ROOT="+b.brain)
@@ -128,9 +156,9 @@ func (b *brainRun) brainerAgentArgs(p brainerLaunch, pane, tab string, hc bool) 
 		agentArgs = []string{"--", "--dangerously-skip-permissions", "--mcp-config", mcpFile}
 	}
 	// THE TOOLS AND LISTINGS NO BRAINER USES stay out of its first turn, as they do for executors (same table, same settings JSON).
-	// MEASURED 2026-12-11: dead tools -4.6k tokens, the elevenlabs plugin a lane does not list -16.4k.
+	// MEASURED 2026-12-11: dead tools -4.6k tokens, a plugin tool source a lane does not list -16.4k.
 	settingsFile := cache + "/hw/brainer-settings-" + b.proj + ".json"
-	doc := executorSettings("", brainerHiddenPlugins(b.tab.getList(b.proj, "plugins"))...)
+	doc := claudeSettings("", brainerHiddenPlugins(b.tab.sources, b.tab.getList(b.proj, "mcp")), nil, nil)
 	if err := writeFileAtomic(settingsFile, []byte(doc+"\n")); err != nil {
 		b.errf("brain: could not write the brainer's --settings at %s\n", settingsFile)
 		return nil, 1

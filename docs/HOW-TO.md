@@ -241,7 +241,7 @@ hw train status myapp
 hw train push myapp
 ```
 
-`add` merges a reported task's branch into `train-myapp`. Only a `setup/suite-data/test-budgets.json` conflict is resolved; any other is named with the task that should resolve it. `push` runs the full suite on the [train](CONCEPTS.md#train) once, then moves the base to it, keeping uncommitted edits in your checkout. It pushes nothing to a remote. If the suite is red, `push` takes off the train only the tasks whose diff reaches a red job and lands the rest; `hw train status myapp` lists the ejected ones until `hw train add` puts one back ([REFERENCE](REFERENCE.md)).
+`add` merges a reported task's branch into `train-myapp`. Only a `setup/suite-data/test-budgets.json` conflict is resolved; any other is named with the task that should resolve it. `push` runs the full suite on the [train](CONCEPTS.md#train) once, then moves the base to it, keeping uncommitted edits in your checkout. It pushes nothing to a remote. If the suite is red, `push` takes off the train only the tasks that turn a red job red on their own (all that reach it, if none does) and lands the rest; `hw train status myapp` lists the ejected ones until `hw train add` puts one back ([REFERENCE](REFERENCE.md)).
 
 ## Clean up after merging (`hw reap`)
 
@@ -261,7 +261,7 @@ hw reap myapp --apply    # removes it
 
 ## Reopen brainers
 
-A brainer is open without the cockpit, or the machine rebooted.
+A Claude Code brainer is open without the cockpit, or the machine rebooted. For Pi, see [personal Pi continuity](#use-continuity-in-a-personal-pi-brainer).
 
 ```sh
 brain relaunch --all          # every idle Claude Code brainer, in place
@@ -362,6 +362,14 @@ A lane's executors default to Claude Code. To use another agent:
 - Antigravity CLI: `--agent antigravity`, per dispatch. It runs on the herdr app only.
 
 Both have limits that Claude Code does not. The Antigravity executor is not at full parity ([L4](KNOWN-LIMITATIONS.md#l4-an-antigravity-cli-executor-is-not-at-full-parity)): it refuses `kind: review` briefs and a brief's own `plugins:`, and a review of its build runs on Claude Code.
+
+## Use continuity in a personal Pi brainer
+
+In `projects.json`, set the existing lane's `account` and `pi_profile` to `personal`. Set `turn_close` to `observe` to start. Launch with `brain myapp --agent pi`; the lane's `vendor` does not pick the brainer. Omit `turn_close` to leave the tool off. Claude Code remains the default.
+
+Ask the brainer to use `turn_close` as its last tool call, with `{"remaining":"none"}` if the turn leaves nothing new, or with 1–32 items in `open`, `human`, `wait`, `done` or `dropped`. A `wait` needs a live, unreported run and a deadline no more than one hour away. For another lane's run supply its `lane`, herdr app `terminal` and exact `run` ID. See [lane settings](REFERENCE.md#customizing-a-lane-projectsjson) for the two modes.
+
+The tool grants no permissions. `none` does not clear existing items and cannot be checked against unregistered promises. A live idle session can be prompted again under `enforce`; a missing Pi process cannot. Check `hw status` and the run's receipt; resume a known Pi transcript explicitly with `brain myapp --agent pi --resume <session-id>`, rather than relying on automatic restore.
 
 ## Use the herdr app
 

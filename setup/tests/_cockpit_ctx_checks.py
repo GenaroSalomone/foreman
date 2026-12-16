@@ -169,6 +169,23 @@ def pi_ctx_is_live():
     assert ctx(s, "nofile") == EMPTY, "no file is n/a: %s" % ctx(s, "nofile")
 
 
+def pi_model_tracks_selection():
+    w = cw.World(tmpdir())
+    x = w.executor(task="pi", vendor="pi", model="openai/launch-model")
+    claude = w.executor(task="claude")
+    pi_file(claude, raw='{"model_ref":"openai/wrong-vendor"}')
+    w.publish()
+
+    def models():
+        return {r["task"]: r["model"] for r in state(w)["rows"]}
+
+    assert models() == {"pi": "openai/launch-model", "claude": "claude-sonnet-5-5"}, "launch model and Claude receipt must stand"
+    for measured in ("openai/selected-model", "opencode-go/switched-model", None):
+        pi_file(x, raw=json.dumps({"model_ref": measured, "ctx": None}))
+        got = models()
+        assert got == {"pi": measured, "claude": "claude-sonnet-5-5"}, f"current Pi selection {measured!r}, got {got}"
+
+
 def pi_garbled_file_is_na():
     """A file of any shape but the one pi writes is n/a on its card: no crash, no other card touched."""
     w = cw.World(tmpdir())
@@ -271,7 +288,7 @@ def brainers_do_not_share_reads_or_cache():
 
 CHECKS = {f.__name__: f for f in (statusline_is_the_source, unknown_percent_is_tokens_only, no_window_is_assumed,
                                   falls_back_when_the_pane_cannot_be_read, reads_are_cached, read_timeout_is_bounded, brainers_do_not_share_reads_or_cache,
-                                  pi_ctx_is_live, pi_garbled_file_is_na, pi_tokens_stand_alone_without_a_percent,
+                                  pi_ctx_is_live, pi_model_tracks_selection, pi_garbled_file_is_na, pi_tokens_stand_alone_without_a_percent,
                                   pi_and_claude_sources_do_not_cross)}
 
 if __name__ == "__main__":

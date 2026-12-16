@@ -377,7 +377,9 @@ func (l *lch) receiptModel(pane string, drc int) int {
 	}
 	if l.agent == "pi" {
 		l.piReceiptThinking(piThinking)
-		if n := l.c.t.piRosterName; n != "" {
+		if l.piPersonal() {
+			l.receipt("pi_roster", piPersonalProfile, "projects.json lane pi_profile")
+		} else if n := l.c.t.piRosterName; n != "" {
 			l.receipt("pi_roster", n, "projects.json pi_roster")
 		}
 	}
@@ -576,6 +578,11 @@ func (l *lch) ledgerDispatch(pane string, drc int) {
 	}}
 	if l.fs.appendTo(f, []byte(obj.toJSON()+"\n"), 0o666) != nil {
 		l.warn("ledger: could not append to " + f + "; this dispatch is NOT recorded")
+	}
+	if drc == 0 && l.reviewerOf() == "" && assignmentMode(l.env) != "" && l.env("HW_CORE_READONLY") != "1" {
+		if err := assignmentDispatch(l.c.brain, l.proj, l.hwRun, rundir, pane, l.invokerPane(), l.task, l.env); err != nil {
+			l.warn("assignment gate: dispatch accounting unavailable")
+		}
 	}
 	l.laneLedgerRunning(pane, drc)
 }

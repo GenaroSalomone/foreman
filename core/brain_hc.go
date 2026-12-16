@@ -265,7 +265,7 @@ func (b *brainRun) launchHC() int {
 	// focus that never lands does not skip the outbox flush — the report is owed to the brainer whether or not it is shown.
 	focused := b.hcFocus(addr)
 	b.repointRuns(addr, ended)
-	b.cockpitWriter(b.kind, addr) // one per brainer (its lock): a re-run, a focus or a reset never stacks writers; it leaves when `hc get` says the terminal is gone
+	b.cockpitWriter(b.kind, addr) // one writer for all brainers (its lock): a re-run, a focus or a reset never stacks writers; it drops this one when `hc get` says the terminal is gone
 	if replaced {
 		how := "NEW conversation"
 		if b.resume != "" && !b.noConversation {

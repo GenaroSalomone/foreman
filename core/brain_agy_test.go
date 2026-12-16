@@ -62,9 +62,11 @@ func TestBrainAgentAgyOpensAnAgyBrainerOnTheApp(t *testing.T) {
 		t.Fatalf("rc %d out %q err %q", rc, out, errs)
 	}
 	run := hcRunOf(*calls)
-	dir := blReal(t, l.brain) + "/demo"
+	// the lane directory as brain is given it (HW_BRAIN_ROOT + lane), never its symlink-resolved form: brain does not resolve it, and
+	// on macOS t.TempDir() under the default TMPDIR (/var/folders -> /private/var/folders) differs from its EvalSymlinks
+	dir := l.brain + "/demo"
 	for _, want := range []string{
-		"--name brain-demo", "--label label=brain", "ENGRAM_PROJECT=demo", "HW_BRAIN_ROOT=" + blReal(t, l.brain),
+		"--name brain-demo", "--label label=brain", "ENGRAM_PROJECT=demo", "HW_BRAIN_ROOT=" + l.brain,
 		" " + l.home + `/.local/bin/agy --dangerously-skip-permissions --model gemini-4-hydrogen-high --settings {"trustedWorkspaces":["` + dir + `"]}`,
 	} {
 		if !strings.Contains(run, want) {
@@ -80,7 +82,7 @@ func TestBrainAgentAgyOpensAnAgyBrainerOnTheApp(t *testing.T) {
 	var ptr struct{ Entries []struct{ Path string } }
 	data, _ := os.ReadFile(dir + "/.agents/plugins.json")
 	if json.Unmarshal(data, &ptr) != nil || len(ptr.Entries) != 1 || ptr.Entries[0].Path != dir+"/.hw-agy" {
-		t.Fatalf(".agents/plugins.json: %s", data)
+		t.Fatalf(".agents/plugins.json does not name the one plugin %s/.hw-agy: %s", dir, data)
 	}
 	hooks, _ := os.ReadFile(dir + "/.hw-agy/foreman/hooks.json")
 	for _, want := range []string{
@@ -125,7 +127,7 @@ func TestBrainAgyPluginCarriesTheBrainerSkillsAndAgents(t *testing.T) {
 	if _, errs, rc := l.run("demo", "--agent", "antigravity"); rc != 0 {
 		t.Fatalf("rc %d err %q", rc, errs)
 	}
-	plug := blReal(t, l.brain) + "/demo/.hw-agy/foreman"
+	plug := l.brain + "/demo/.hw-agy/foreman"
 	files := func() string {
 		var out []string
 		filepath.WalkDir(plug, func(p string, e os.DirEntry, err error) error {
@@ -278,11 +280,43 @@ func TestAgyBrainerHooksForTheContractSubject(t *testing.T) {
 	if out == "" {
 		l, _ := agyBrainerWorld(t)
 		l.run("demo", "--agent", "antigravity")
-		dir := blReal(t, l.brain) + "/demo"
-		want, _ := json.MarshalIndent(agyBrainerHooks(cleanJoin(l.bn+"/..", "setup/guards/agy_hook.py"), dir), "", "  ")
+		dir := l.brain + "/demo" // unresolved, as brain is given it
 		got, _ := os.ReadFile(dir + "/.hw-agy/foreman/hooks.json")
-		if strings.TrimSpace(string(got)) != string(want) {
-			t.Fatalf("the plugin's hooks.json is not agyBrainerHooks':\n%s\n%s", got, want)
+		// literal expectations: the guard is the physical <brain>/setup/guards/agy_hook.py (bash `cd -P`), the lane the path brain was given
+		script := blReal(t, l.brain) + "/setup/guards/agy_hook.py"
+		py := "python3 -I " + script
+		want := `{
+  "foreman": {
+    "PreInvocation": [
+      {
+        "command": "` + py + ` brainer-invocation --project ` + dir + `",
+        "timeout": 60,
+        "type": "command"
+      }
+    ],
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "command": "env HW_WORKDIR=` + dir + ` ` + py + ` pre --budget 150",
+            "timeout": 180,
+            "type": "command"
+          }
+        ],
+        "matcher": "*"
+      }
+    ],
+    "Stop": [
+      {
+        "command": "` + py + ` brainer-stop --project ` + dir + `",
+        "timeout": 60,
+        "type": "command"
+      }
+    ]
+  }
+}`
+		if strings.TrimSpace(string(got)) != want {
+			t.Fatalf("the plugin's hooks.json:\n got %s\nwant %s", got, want)
 		}
 		return
 	}

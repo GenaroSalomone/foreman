@@ -73,7 +73,7 @@ func piUsageLine(body []byte) (line string, ok bool) {
 // piUsageManifest is the `pi usage` line, or "" when the dispatch does not run on opencode-go or no key can be read.
 // The key comes from pi's own auth.json and never reaches argv or any output.
 func (d *dsp) piUsageManifest() string {
-	if d.model != "" && !strings.HasPrefix(d.model, "opencode-go/") {
+	if d.piPersonal() || (d.model != "" && !strings.HasPrefix(d.model, "opencode-go/")) {
 		return ""
 	}
 	raw, err := os.ReadFile(filepath.Join(d.piAgentDir(), "auth.json"))

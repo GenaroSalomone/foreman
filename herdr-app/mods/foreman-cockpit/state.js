@@ -344,6 +344,9 @@ export function queueFold(saved, ids) {
   return { state: next, changed: !same };
 }
 
+// A full 40-hex commit id as its first 7 (display only: the row's wrap broke a long id across lines).
+export const shortShas = (text) => text.replace(/\b([0-9a-f]{7})[0-9a-f]{33}\b/g, "$1");
+
 // A report's summary line, or null when there is nothing to say: empty, a blocked report (its own line says
 // it) or just "Done", which the status already told.
 export function summaryText(r) {

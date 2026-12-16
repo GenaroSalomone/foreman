@@ -4,7 +4,7 @@ import { exec, focused, hc, home, layout, openOverlay, props, readTextFile, run,
 import * as fs from "fs/promises";
 import {
   attentionParts, brainerLane, classify, cut, dur, metaText, noProgressAfterMs, parseState, progressText,
-  ctxLevel, filterId, FILTERS, READ_SAYS, folderError, keeps, lastOf, leftOf, modelsByPane, onlyLeft, queueFold, queueGroups, queueTier, queueTitleParts, reviewLabel, summaryText, scrub, statusText, subagentLine, subagentsSummary, terminalFor, waitingQueue, waitWord,
+  ctxLevel, filterId, FILTERS, READ_SAYS, folderError, keeps, lastOf, leftOf, modelsByPane, onlyLeft, queueFold, queueGroups, queueTier, queueTitleParts, reviewLabel, shortShas, summaryText, scrub, statusText, subagentLine, subagentsSummary, terminalFor, waitingQueue, waitWord,
 } from "./state.js";
 import { activeChild, LOOK_LAYOUTS, shownLook, SWITCH_ROW2, switchOf } from "./switcher.js";
 import { ageText, lineOf, parseUsage, sortAccounts } from "./usage.js";
@@ -141,6 +141,18 @@ export default class Cockpit extends View {
         if (u !== null) us.push(u);
       }
       this.usage = sortAccounts(us);
+      // The helper serializes and throttles across every panel, including failed attempts.
+      const chat = us.find((u) => u.account === "chatgpt");
+      if (this.bin && !this.chatBusy && (!chat || Date.now() / 1000 - chat.writtenAt > 300)) {
+        this.chatBusy = true;
+        exec(`${this.bin}/codex-usage-tee`, [], { timeout: 15000 }).catch(() => null).finally(() => { this.chatBusy = false; });
+      }
+      // OpenCode Go's plan has no status line to tee: its file is refreshed here, at most every 5 min, never awaited
+      const oc = us.find((u) => u.account === "opencode");
+      if (this.bin && !this.ocBusy && (!oc || Date.now() / 1000 - oc.writtenAt > 300)) {
+        this.ocBusy = true;
+        exec(`${this.bin}/opencode-usage-tee`, [], { timeout: 15000 }).catch(() => null).finally(() => { this.ocBusy = false; });
+      }
     } finally {
       this.reading = false;
     }
@@ -370,19 +382,20 @@ export default class Cockpit extends View {
       .children(rows);
   }
 
-  // One line per Claude account, above everything: its name and its 5-hour and 7-day windows, amber from 80 %,
-  // red from 95 %, dimmed (and aged) when no session has refreshed the file for 15 min.
+  // Cached limits; ChatGPT stays clickable even when its reading is unavailable.
   usageLines(now, t, look) {
-    if (this.usage.length === 0) return null;
     const color = (lv) => (lv === "crit" ? t.blocked : lv === "warn" ? t.ansi3 ?? t.working : t.muted);
-    const rows = this.usage.map((u) => {
+    const chat = this.usage.find((u) => u.account === "chatgpt");
+    const accounts = [...this.usage.filter((u) => u.account !== "personal" && u.account !== "chatgpt"), chat ?? { account: "chatgpt", writtenAt: Math.floor(now / 1000), five: null, seven: null, thirty: null }];
+    const rows = accounts.map((u) => {
       const l = lineOf(u, Math.floor(now / 1000));
       return h_flex().id(`usage-${l.account}`).w_full().min_w(0).h(24).gap(10).items_center().text_size(TEXT.label)
         .child(div().flex_none().size(6).rounded(3).bg(l.stale ? t.dim : color(l.level)))
         .child(div().flex_none().w(60).truncate().text_color(l.stale ? t.dim : t.foreground).child(scrub(l.account)))
         .children(l.parts.map((p) => div().flex_none().text_color(l.stale ? t.dim : color(p.level))
           .when(p.level !== "ok" && !l.stale, (e) => e.font_semibold()).child(`${p.label} ${p.text}`)))
-        .when(l.stale, (e) => e.child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(`${ageText(l.ageS)} ago`)));
+        .when(l.stale, (e) => e.child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(`${ageText(l.ageS)} ago`)))
+        .when(l.account === "chatgpt", (e) => e.cursor_pointer().on_click((_e, cx) => cx.open_url("https://chatgpt.com/settings/usage")));
     });
     return v_flex().id("usage").w_full().flex_none().px(14).py(6).border_b(1).border_color(t.border).children(rows);
   }
@@ -460,8 +473,8 @@ export default class Cockpit extends View {
   group(g, now, t, look) {
     const c = look.id === "c";
     return v_flex().w_full().min_w(0).flex_none().pt(6).when(c, (e) => e.px(14))
-      .child(h_flex().w_full().min_w(0).gap(8).items_center().text_size(TEXT.label).text_color(t.muted)
-        .child(div().flex_none().w(14).text_center().text_size(10).text_color(t.dim).child("▾"))
+      .child(h_flex().w_full().min_w(0).gap(8).items_center().pb(2).text_size(TEXT.label).text_color(t.muted)
+        .child(div().flex_none().w(14).text_center().text_size(10).text_color(t.muted).child("▾"))
         .child(div().flex_none().text_size(c ? 12.5 : 13).font_weight(500).text_color(t.foreground).child(g.build.task))
         .child(div().flex_1().min_w(0).truncate().child(`${g.build.project} · ${g.reviews} review${g.reviews === 1 ? "" : "s"}`)))
       .child(v_flex().w_full().min_w(0).ml(6).pl(8).border_l(1).border_color(t.border)
@@ -484,20 +497,18 @@ export default class Cockpit extends View {
     if (values.length === 0 || !(onlyLeft(r) || r.ask?.kind === "secret")) {
       lines.push(this.clickable(h_flex().id(`q-${r.id}`).w_full().min_w(0).h(20).gap(8).items_center(), r)
         .child(mark(look, kind, t, 12))
-        .child(div().flex_1().min_w(0).truncate().text_size(c ? 12.5 : 13).font_weight(stop ? 600 : 400).text_color(t.foreground).child(nested && r.review_of ? reviewLabel(r) : r.task))
-        .child(div().flex_none().text_size(TEXT.label).text_color(t.dim).child(`${r.project} · ${waitWord(r)}`))
+        .child(div().flex_1().min_w(0).truncate().text_size(c ? 12.5 : 13).font_weight(stop ? 600 : 400).text_color(nested && !stop ? t.muted : t.foreground).child(nested && r.review_of ? reviewLabel(r) : r.task))
+        .child(div().flex_none().text_size(TEXT.label).text_color(t.muted).child(nested ? waitWord(r) : `${r.project} · ${waitWord(r)}`))
         .child(div().flex_none().w(34).text_right().text_size(TEXT.label).text_color(stop ? color : t.dim).when(stop, (e) => e.font_bold()).child(age(r, now))));
       const detail = summaryText(r) ?? attentionParts(r, now, Infinity).join(" · ");
       const buttons = idle ? offered.filter((o) => !named(o)).map((o) => this.verbButton(r, o, t, look, inv)) : [];
-      if (detail !== "" || buttons.length > 0) {
-        lines.push(h_flex().w_full().min_w(0).gap(8).items_start().pl(22)
-          .child(div().flex_1().min_w(0).text_size(TEXT.label).line_height(1.45).text_color(stop && kind === "blocked" ? t.foreground : t.muted).child(cut(detail, 110)))
-          .children(buttons));
-      }
+      // The summary takes the row's whole width (a button beside it squeezed it to a few words); the buttons sit under it.
+      if (detail !== "") lines.push(div().w_full().min_w(0).pl(22).text_size(TEXT.label).line_height(1.5).text_color(stop && kind === "blocked" ? t.foreground : t.muted).child(cut(shortShas(detail), 110)));
+      if (buttons.length > 0) lines.push(h_flex().w_full().min_w(0).gap(8).pl(22).pt(2).children(buttons));
     }
     if (idle) for (const o of values) lines.push(this.valueRow(r, o, t, look, inv, now, stop));
     lines.push(...this.pending(r, offered, t, look, 22));
-    const el = v_flex().id(`qrow-${r.id}`).w_full().min_w(0).flex_none().gap(3).py(6).children(lines);
+    const el = v_flex().id(`qrow-${r.id}`).w_full().min_w(0).flex_none().gap(3).py(nested ? 8 : 6).children(lines);
     if (!c) return el;
     return stop ? el.border_l(2).border_color(color).pl(nested ? 8 : 12).when(!nested, (e) => e.pr(14)) : nested ? el : el.px(14);
   }
@@ -727,7 +738,7 @@ export default class Cockpit extends View {
           ? `HERDR UNREACHABLE — rows unknown (${silent.why})`
           : `NO STATE — no writer's file is live (${silent.why})`, null, t).text_size(TEXT.label)))
       .when(this.verbsProblem !== null, (e) => e.child(alarm(this.verbsProblem, null, t).text_size(TEXT.label)))
-      .children([this.usageLines(now, t, look), this.vaultBar(t, look), this.callout(loud, now, t, look)].filter((x) => x !== null))
+      .children([this.usageLines(now, t, look), this.vaultBar(t, look)].filter((x) => x !== null))
       .when(drawn.length > 0, (e) => e.child(this.filters(t, look)))
       .when(stale, (e) => e.child(div().flex_none().px(14).py(4).text_size(TEXT.label).text_color(t.dim).child("stale — a writer has not beaten for 15 s; its rows are dimmed")))
       .when(silent === null && drawn.length === 0, (e) => e.child(div().px(14).py(SPACE.sm).text_size(TEXT.label).text_color(t.dim).child("no executors")))
@@ -735,7 +746,8 @@ export default class Cockpit extends View {
         div().flex_1().min_h(0).relative()
           .child(
             v_flex().id("cockpit-rows").absolute().inset_0().overflow_y_scroll()
-              .children([...drawn.filter((g) => g.rows.some((r) => keeps(this.filter, r))).map((g) => this.section(g, now, t, look)), ...(empty.length > 0 ? [this.idle(empty, t, look)] : [])]),
+              // The queue scrolls with the rows: a long queue (eight short rows with actions) in a fixed band left the last actions under overflow_hidden.
+              .children([...[this.callout(loud, now, t, look)].filter((x) => x !== null), ...drawn.filter((g) => g.rows.some((r) => keeps(this.filter, r))).map((g) => this.section(g, now, t, look)), ...(empty.length > 0 ? [this.idle(empty, t, look)] : [])]),
           )
           .child(Scrollbar.vertical("cockpit-rows").absolute().inset_0()),
       )

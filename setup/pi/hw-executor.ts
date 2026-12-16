@@ -73,8 +73,9 @@
 // whose log then lives under the system temp dir.
 
 import { execFile, spawn, spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import { appendFileSync, createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { appendFileSync, createWriteStream, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { createServer, type Server } from "node:net";
 import { homedir, tmpdir, userInfo } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -1090,43 +1091,61 @@ export function claudeAgentDefinition(content: string, parse: any, webAccessDir?
 
 // Registers every specialist of HW_PI_CLAUDE_AGENT_DIRS and returns what it did, for the receipt. A name a `.pi/agents`
 // copy already provides (PI_SUBAGENT_EXTRA_AGENT_DIRS) is left to that copy.
-async function registerClaudeSpecialists(pi: any, sub: string): Promise<{ registered: string[]; skipped: string[]; dropped: string[]; runs: string[]; disposers: Array<() => void> }> {
+export async function registerClaudeSpecialists(pi: any, sub: string, brainer?: { dir: string; inherited?: { dir: string; name: string } }): Promise<{ registered: string[]; skipped: string[]; dropped: string[]; runs: string[]; disposers: Array<() => void> }> {
   const out = { registered: [] as string[], skipped: [] as string[], dropped: [] as string[], runs: [] as string[], disposers: [] as Array<() => void> };
   const tiers = piSubagentTiers();
-  const dirs = (process.env.HW_PI_CLAUDE_AGENT_DIRS || "").split(":").filter(Boolean);
+  const dirs = brainer ? [brainer.dir] : (process.env.HW_PI_CLAUDE_AGENT_DIRS || "").split(":").filter(Boolean);
   // THE DECLARED PLUGINS' OWN AGENTS, `<plugin>=<dir>` (HW_PI_PLUGIN_AGENT_DIRS): a Claude executor reads them from
   // --plugin-dir as `plugin:name` (pstack:comment-sicko, which the review closing names), so that is the name registered.
-  const pluginDirs = (process.env.HW_PI_PLUGIN_AGENT_DIRS || "").split(":").filter(Boolean)
+  const pluginDirs = (brainer ? "" : process.env.HW_PI_PLUGIN_AGENT_DIRS || "").split(":").filter(Boolean)
     .map((spec) => { const eq = spec.indexOf("="); return eq > 0 ? { plugin: spec.slice(0, eq), dir: spec.slice(eq + 1) } : null; })
     .filter((x): x is { plugin: string; dir: string } => x !== null);
   if ((!dirs.length && !pluginDirs.length) || typeof pi.events?.emit !== "function") return out;
   const parse = await import(pathToFileURL(join(sub, "src", "agents", "frontmatter.js")).href);
   const webDir = join(dirname(sub), "pi-web-access");
-  const webAccessDir = existsSync(join(webDir, "package.json")) ? webDir : undefined;
+  const webAccessDir = !brainer && existsSync(join(webDir, "package.json")) ? webDir : undefined;
   const own = new Set<string>();
-  for (const d of (process.env.PI_SUBAGENT_EXTRA_AGENT_DIRS || "").split(":").filter(Boolean)) {
+  for (const d of (brainer ? "" : process.env.PI_SUBAGENT_EXTRA_AGENT_DIRS || "").split(":").filter(Boolean)) {
     try { for (const f of readdirSync(d)) if (f.endsWith(".md")) own.add(f.slice(0, -3)); } catch { /* absent */ }
   }
   const seen = new Set<string>(); // the first directory wins, as the lane's agent shadows the account's in Claude
+  const inherited = brainer?.inherited;
+  let laneShadowsInherited = false;
   const filesIn = (d: string): string[] => { try { return readdirSync(d).filter((f) => f.endsWith(".md")).sort(); } catch { return []; } };
   // One agent file -> one runtime registration. `plugin` is the only difference between a lane's directory and a
   // declared plugin's: the name a Claude executor reads from --plugin-dir is `<plugin>:<file name>` (pstack's own pi
   // extension resolves the same `pstack:<file name>`, setup/vendor/plugins/pstack/pi/config.ts), and hw's framework
   // prefixes and `.pi/agents` copies are the LANE's rules, not a plugin declaration's.
-  const registerDir = (dir: string, plugin?: string): void => {
-    for (const f of filesIn(dir)) {
+  const registerDir = (dir: string, plugin?: string, expected?: string): void => {
+    if (brainer && existingPath(dir) !== dir) return;
+    for (const f of expected ? [`${expected}.md`] : filesIn(dir)) {
       const base = f.slice(0, -3);
+      if (!expected && base === inherited?.name) laneShadowsInherited = true;
       if (!plugin && NOT_SPECIALIST.test(base)) continue;
       try {
-        const def = claudeAgentDefinition(readFileSync(join(dir, f), "utf8"), parse, webAccessDir, tiers);
+        const file = join(dir, f);
+        if (brainer && (existingPath(file) !== file || !statSync(file).isFile())) continue;
+        const def = claudeAgentDefinition(readFileSync(file, "utf8"), parse, webAccessDir, tiers);
         if (!def) { out.skipped.push(`${plugin ? `${plugin}:${base}` : base} (no name/description)`); continue; }
         // a lane's agent goes by its frontmatter name (Claude's rule); a plugin's by `plugin:<file name>`, the name
         // hw's manifest prints and pstack's own pi extension resolves (setup/vendor/plugins/pstack/pi/config.ts)
         const agent = plugin ? `${plugin}:${base}` : def.name;
-        if (seen.has(agent)) continue;
+        if ((expected && agent !== expected) || seen.has(agent)) continue;
         seen.add(agent);
         if (!plugin && own.has(base)) { out.skipped.push(`${agent} (a .pi/agents copy provides it)`); continue; }
-        const req: any = { version: 1, name: agent, definition: def.definition };
+        // Brainer parity only adds explicitly bounded, read-only specialists. No implicit tool set
+        // and no plugin/web/MCP grants; Bash remains subject to the mandatory brainer child guard.
+        const protectedSpecialist = agent === brainer?.inherited?.name;
+        const freshGuard = join(HERE, "hw-brain-explorer-fresh.ts");
+        if (brainer) {
+          if (!def.definition.tools?.length || def.definition.tools.some(t => !["read", "grep", "find", "ls", "bash"].includes(t))) continue;
+          if (def.definition.model && !Array.from(tiers.values()).some(t => t.model === def.definition.model)) continue;
+          if (protectedSpecialist && (!tiers.get(agent)?.model || existingPath(freshGuard) !== freshGuard || !statSync(freshGuard).isFile())) continue;
+        }
+        const definition = protectedSpecialist ? { ...def.definition, defaultContext: "fresh", inheritGlobalContext: false,
+          inheritProjectContext: false, inheritSkills: false, allowNestedSubagents: false,
+          subagentOnlyExtensions: [freshGuard] } : def.definition;
+        const req: any = { version: 1, name: agent, definition };
         pi.events.emit("pi-subagents:runtime-agent-register:v1", req);
         if (!req.result) { out.skipped.push(`${agent} (pi-subagents did not answer)`); continue; }
         if (!req.result.ok) { out.skipped.push(`${agent} (${String(req.result.error?.message ?? req.result.error).slice(0, 80)})`); continue; }
@@ -1139,6 +1158,10 @@ async function registerClaudeSpecialists(pi: any, sub: string): Promise<{ regist
     }
   };
   for (const d of dirs) registerDir(d);
+  // A lane-local definition wins, even when its named file was rejected; don't hide a broken override.
+  if (inherited && !seen.has(inherited.name) && !laneShadowsInherited) {
+    registerDir(inherited.dir, undefined, inherited.name);
+  }
   for (const { plugin, dir } of pluginDirs) registerDir(dir, plugin);
   return out;
 }
@@ -1197,7 +1220,7 @@ const MONITOR_TOOL = "monitor";
 const BG_MAX_RUNNING = 25;      // gentle-pi's cap; a runaway fleet is not a wait
 const BG_TAIL_LINES = 20;
 
-interface BgJob {
+export interface BgJob {
   id: string; label: string; command: string; cwd: string; log: string;
   started: number; status: "running" | "exited" | "stopped" | "failed" | "timeout";
   monitor?: MonitorState;
@@ -1260,9 +1283,9 @@ function bgTail(job: BgJob): string[] {
   return lines.slice(-BG_TAIL_LINES);
 }
 
-function bgRunning(): number {
+function bgRunning(jobs = BG_JOBS): number {
   let n = 0;
-  for (const j of BG_JOBS.values()) if (j.status === "running") n++;
+  for (const j of jobs.values()) if (j.status === "running") n++;
   return n;
 }
 
@@ -1343,7 +1366,7 @@ function fallbackOps(log: string) {
 
 // Starts one job (a plain background command, or a monitor when `mon` is given) and returns its record at once. The caller has
 // checked the cap and the arguments; the call was judged by the guards before this runs.
-function startJob(pi: any, dir: string | null, ctx: any, command: string, label: string, mon?: { pattern: RegExp | null; timeoutMs: number; maxEvents: number }): BgJob {
+function startJob(pi: any, dir: string | null, ctx: any, command: string, label: string, mon?: { pattern: RegExp | null; timeoutMs: number; maxEvents: number }, jobs = BG_JOBS, changed?: () => void): BgJob {
   const dirOf = bgLogDir(dir);
   const cwd = ctx?.cwd || process.cwd();
   const id = `bg-${++bgSeq}`;
@@ -1351,7 +1374,8 @@ function startJob(pi: any, dir: string | null, ctx: any, command: string, label:
   const job: BgJob = { id, label, command, cwd, log, started: Date.now(), status: "running", tail: [], partial: "", abort: new AbortController(), dropped: 0 };
   if (mon) job.monitor = { ...mon, events: 0, pending: [], flushAt: null, timer: null };
   try { mkdirSync(dirOf, { recursive: true }); writeFileSync(log, ""); } catch { /* the stream below will say why */ }
-  BG_JOBS.set(id, job);
+  jobs.set(id, job);
+  changed?.();
   const wake = (customType: string, content: string, details: Record<string, unknown>) => {
     // THE WAKE. deliverAs steer: it joins a turn already running, and triggerTurn starts one when the session is idle — the same
     // call the turn end makes for a queued ruling, and the one pi-subagents makes for a background child.
@@ -1378,6 +1402,7 @@ function startJob(pi: any, dir: string | null, ctx: any, command: string, label:
     const seconds = Math.max(0, Math.round((job.ended - job.started) / 1000));
     try { writeAtomic(join(dirOf, `${id}.json`), JSON.stringify({ id, label, command, log, exit, status, error, seconds, ended: job.ended, ...(job.monitor ? { monitor_events: job.monitor.events } : {}) }) + "\n"); } catch { /* evidence, not a dependency */ }
     receiptRow("pi_background", `${id} ${status === "exited" ? "exit " + exit : status === "timeout" ? "monitor timeout" : status === "stopped" ? "stopped" : "failed: " + (error ?? "")} after ${seconds}s — ${firstLine(command)} (log ${log})${job.monitor ? ` [monitor, ${job.monitor.events} event(s)]` : ""}`, `hw-executor.ts ${job.monitor ? MONITOR_TOOL : BG_TOOL}`);
+    changed?.();
     if (status === "stopped") return;  // whoever stopped it already knows
     wake("hw-bg-exit", bgNotice({ ...job, seconds, lines: bgTail(job) }) + (job.monitor ? `\n[hw monitor] ${job.monitor.events} event line(s) were sent.` : ""),
       { id, label, exit, status, log, seconds });
@@ -1400,6 +1425,7 @@ function startJob(pi: any, dir: string | null, ctx: any, command: string, label:
   if (job.monitor) job.monitor.timer = setTimeout(() => { try { finish("timeout", null, `its timeout (${Math.round((job.monitor?.timeoutMs ?? 0) / 1000)} s)`); } catch { /* ended */ } }, job.monitor.timeoutMs);  // # MUTATION-ANCHOR: 1251-M01
   void (async () => {
     const ops = (await shellOperations()) ?? fallbackOps(log);
+    if (job.abort.signal.aborted) return;  // shutdown/stop may win while loading the shell operations
     const out = createWriteStream(log, { flags: "a" });
     out.on("error", () => { /* a lost log must not crash the session: the tail survives */ });
     const decoder = new TextDecoder("utf-8");
@@ -1426,7 +1452,7 @@ function startJob(pi: any, dir: string | null, ctx: any, command: string, label:
   return job;
 }
 
-function registerBackgroundTools(pi: any, dir: string | null) {
+export function registerBackgroundShell(pi: any, dir: () => string | null, jobs = BG_JOBS, changed?: () => void, authorize?: (ctx: any) => string | null) {
   pi.registerTool({
     name: BG_TOOL,
     label: "Bash (background)",
@@ -1441,7 +1467,7 @@ function registerBackgroundTools(pi: any, dir: string | null) {
       required: ["command"],
       additionalProperties: false,
     },
-    description: "Run a shell command in the background and return at once with a job id. When the command exits this session is woken ONCE, automatically, with its exit code, its last 20 output lines and the path of its full output (pi's answer to Claude's `run_in_background=true`). Do not poll, sleep, `tail -f` or delegate a subagent to wait: the notice is the wait. Put the wait condition inside the command so its exit is the event — `timeout 600 bash -c 'until curl -sf localhost:3000/health; do sleep 2; done'` (the `timeout` is what makes it a bounded wait; an unbounded poll loop or a `tail -f` is refused even here), or `gh run watch <id> --exit-status`. Use it for a long or unknown-duration run — the fast gate, a heavy job, a build, a service — and use `bash` for a finite check you expect within 30 s. Stop it with `job_stop`; at most " + BG_MAX_RUNNING + " run at once.",
+    description: "Run a shell command in the background and return at once with a job id. When the command exits this session is woken ONCE, automatically, with its exit code, its last 20 output lines and the path of its full output (pi's answer to Claude's `run_in_background=true`). Do not poll, sleep, `tail -f` or delegate a subagent to wait: the notice is the wait. Put the wait condition inside the command so its exit is the event — `timeout 600 bash -c 'until curl -sf localhost:3000/health; do sleep 2; done'` (the `timeout` is what makes it a bounded wait; an unbounded poll loop or a `tail -f` is refused even here), or `gh run watch <id> --exit-status`. Use it for a long or unknown-duration run — the fast gate, a heavy job, a build, a service — and use `bash` for a finite check you expect within 30 s. Stop it with " + (authorize ? "/jobs in the interactive session" : "`job_stop`") + "; at most " + BG_MAX_RUNNING + " run at once.",
     promptSnippet: "Run a shell command in the background; the session is woken when it exits",
     async execute(_id: string, params: any, _signal: any, _onUpdate: any, ctx: any) {
       const command = typeof params?.command === "string" ? params.command : "";
@@ -1449,10 +1475,12 @@ function registerBackgroundTools(pi: any, dir: string | null) {
       if (!command.trim()) {
         return { content: [{ type: "text", text: "bash_background needs a `command`." }], isError: true };
       }
-      if (bgRunning() >= BG_MAX_RUNNING) {
-        return { content: [{ type: "text", text: `${BG_MAX_RUNNING} background jobs are already running; stop one with job_stop first.` }], isError: true };
+      const refusal = authorize?.(ctx);
+      if (refusal) return { content: [{ type: "text", text: refusal }], isError: true };
+      if (bgRunning(jobs) >= BG_MAX_RUNNING) {
+        return { content: [{ type: "text", text: `${BG_MAX_RUNNING} background jobs are already running; stop one with ${authorize ? "/jobs" : "job_stop"} first.` }], isError: true };
       }
-      const job = startJob(pi, dir, ctx, command, label);
+      const job = startJob(pi, dir(), ctx, command, label, undefined, jobs, changed);
       return {
         content: [{ type: "text", text:
           `Started ${job.id} ("${firstLine(label, 60)}") in the background.\nlog: ${job.log}\n` +
@@ -1461,7 +1489,10 @@ function registerBackgroundTools(pi: any, dir: string | null) {
       };
     },
   });
+}
 
+function registerBackgroundTools(pi: any, dir: string | null) {
+  registerBackgroundShell(pi, () => dir);
   // MONITOR: a job whose output LINES are events. Same guards (the call is judged before it starts, as a background tool),
   // same output filter (every line passes redactSecretLines before it reaches the log or an event), same registry and cap.
   pi.registerTool({
@@ -1541,10 +1572,7 @@ function registerBackgroundTools(pi: any, dir: string | null) {
       const job = BG_JOBS.get(wanted);
       if (!job) return { content: [{ type: "text", text: `No background job ${wanted || "(none named)"} in this session.` }], isError: true };
       if (job.status !== "running") return { content: [{ type: "text", text: `${job.id} was already ${job.status}.` }], details: { id: job.id, status: job.status } };
-      job.status = "stopped"; job.ended = Date.now();
-      if (job.monitor?.timer) { clearTimeout(job.monitor.timer); job.monitor.timer = null; }
-      if (job.monitor?.flushAt) { clearTimeout(job.monitor.flushAt); job.monitor.flushAt = null; }
-      try { job.abort.abort(); } catch { /* the tree is already gone */ }
+      stopBackgroundJob(job);
       receiptRow("pi_background", `${job.id} stopped by the executor after ${Math.max(0, Math.round((job.ended - job.started) / 1000))}s — ${firstLine(job.command)}`, "hw-executor.ts job_stop");
       return { content: [{ type: "text", text: `Stopped ${job.id} ("${firstLine(job.label, 60)}"). Its log stays at ${job.log}.` }], details: { id: job.id, status: "stopped" } };
     },
@@ -1558,16 +1586,19 @@ export function liveBackgroundTasks(): Array<{ type: string; status: string; com
     .map((j) => ({ type: j.monitor ? "monitor" : "shell", status: "running", command: firstLine(j.command) }));
 }
 
+export function stopBackgroundJob(job: BgJob): boolean {
+  if (job.status !== "running") return false;
+  job.status = "stopped"; job.ended = Date.now();
+  if (job.monitor?.timer) { clearTimeout(job.monitor.timer); job.monitor.timer = null; }
+  if (job.monitor?.flushAt) { clearTimeout(job.monitor.flushAt); job.monitor.flushAt = null; }
+  try { job.abort.abort(); } catch { /* already gone */ }
+  return true;
+}
+
 // Stop what this session started: a pi process that ends must not leave its background shells running.
-export function stopBackgroundJobs(): number {
+export function stopBackgroundJobs(jobs = BG_JOBS): number {
   let n = 0;
-  for (const j of BG_JOBS.values()) {
-    if (j.status !== "running") continue;
-    j.status = "stopped"; j.ended = Date.now(); n++;
-    if (j.monitor?.timer) { clearTimeout(j.monitor.timer); j.monitor.timer = null; }
-    if (j.monitor?.flushAt) { clearTimeout(j.monitor.flushAt); j.monitor.flushAt = null; }
-    try { j.abort.abort(); } catch { /* already gone */ }
-  }
+  for (const job of jobs.values()) if (stopBackgroundJob(job)) n++;
   return n;
 }
 
@@ -1586,6 +1617,109 @@ function explorationNotice(agent: string, lookups: number, bytes: number): strin
   return `[hw] Exploration budget: ${lookups} lookups and ${bytes.toLocaleString("en-US")} bytes read inline this turn. ` +
     `Past this point, delegate the reading: call the \`subagent\` tool with agent "${agent}" and work from its answer — it runs on the cheap tier and returns facts, not files. ` +
     `Read only what you need to make your own edit.`;
+}
+
+// ── personal Pi: role-scoped context on top of Pi discovery ──────────────────
+
+function existingPath(path: string): string | undefined {
+  if (!path) return undefined;
+  try { return realpathSync(path); } catch { return undefined; }
+}
+
+// Hand Pi individual SKILL.md files, not a directory it can recursively follow into another lane.
+// A brainer's lane may point at the same named skill under the brain's shared skill root.
+export function laneSkillPaths(root: string, shared?: string): string[] {
+  const base = join(root, ".claude", "skills");
+  if (existingPath(base) !== base) return [];
+  let names: string[];
+  try { names = readdirSync(base).sort(); } catch { return []; }
+  return names.flatMap((name) => {
+    if (name.startsWith(".") || (!shared && (name.startsWith("speckit-") || name === "agent-browser"))) return [];
+    const dir = join(base, name);
+    const target = existingPath(dir);
+    if (target !== dir && (!shared || target !== join(shared, name))) return [];
+    const file = join(dir, "SKILL.md");
+    try {
+      return target && existingPath(file) === join(target, "SKILL.md") && statSync(file).isFile() ? [file] : [];
+    } catch { return []; }
+  });
+}
+
+export function brainerContextLane(brain: string, lane: string, cwd: string): string | undefined {
+  const root = existingPath(brain);
+  const selected = root && join(root, basename(lane));
+  return root && selected && existingPath(lane) === selected && existingPath(cwd) === selected ? selected : undefined;
+}
+
+export function executorSkillPaths(cwd: string): string[] {
+  const root = existingPath(process.env.HW_WORKDIR || "");
+  return process.env.HW_PI_PRODUCT_CONTEXT === "1" && root && existingPath(cwd) === root ? laneSkillPaths(root) : [];
+}
+
+type ContextFile = { path: string; content: string };
+
+// Scope Pi's selected native files, without doing a second AGENTS/override search. Add only
+// named Claude companions; do not interpret imports, settings or permissions from their text.
+export function executorContext(brain: string) {
+  const root = existingPath(brain);
+  const checkout = existingPath(process.env.HW_WORKDIR || "");
+  const account = existingPath(process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"));
+  const agent = existingPath(process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent"));
+  const realAgent = existingPath(process.env.HW_PI_REAL_AGENT_DIR || "") || agent;
+  const project = process.env.HW_PROJECT || "";
+  const scope = process.env.HW_PI_PRODUCT_CONTEXT;
+  const product = scope === "1";
+  const lane = root && /^[a-zA-Z0-9_-]+$/.test(project) ? join(root, project) : undefined;
+  const requiredSeen = new Set<string>();
+
+  return (cwd: string, native: ContextFile[] | undefined) => {
+    const missing: string[] = [];
+    const contextFiles: ContextFile[] = [];
+    const seen = new Set<string>();
+    const add = (file: ContextFile, target: string) => {
+      const content = file.content.replace(/^\uFEFF/, "");
+      if (seen.has(target) || contextFiles.some((f) => f.content === content)) return;
+      seen.add(target);
+      contextFiles.push({ ...file, content });
+    };
+    const rules = (name: string, path: string | undefined, always: boolean, alias?: string) => {
+      try {
+        if (!path) throw new Error();
+        if (!always && !requiredSeen.has(name)) {
+          try { lstatSync(path); } catch (e: any) { if (e?.code === "ENOENT") return; throw e; }
+        }
+        requiredSeen.add(name);
+        const target = existingPath(path);
+        if (!target || (target !== path && target !== alias) || !statSync(target).isFile()) throw new Error();
+        const content = readFileSync(target, "utf8");
+        if (!content.trim()) throw new Error();
+        add({ path, content }, target);
+        return target;
+      } catch { missing.push(name); }
+    };
+    if (!Array.isArray(native) || !checkout || existingPath(cwd) !== checkout || !lane || (scope !== "0" && scope !== "1")) {
+      return { contextFiles, missing: ["executor scope"] };
+    }
+    const shared = root && join(root, "CLAUDE.shared.md");
+    const laneFile = join(lane, ".claude", "CLAUDE.md");
+    rules("account CLAUDE.md", account && join(account, "CLAUDE.md"), true);
+    rules("shared CLAUDE.shared.md", shared, true);
+    // A checkout alias may resolve through the lane to shared policy. Only use the
+    // canonical destination if the lane rule itself passed the path and content checks.
+    const laneTarget = rules("lane .claude/CLAUDE.md", laneFile, false, shared);
+    for (const f of native) {
+      const parent = existingPath(dirname(f.path));
+      const target = existingPath(f.path);
+      if (!parent || !target) continue;
+      if (parent === agent && (dirname(target) === agent || dirname(target) === realAgent)) add(f, target);
+      else if (parent === checkout && dirname(target) === checkout && (product || basename(f.path).startsWith("AGENTS"))) add(f, target);
+    }
+    if (product) {
+      rules("checkout CLAUDE.md", join(checkout, "CLAUDE.md"), false, shared);
+      rules("checkout .claude/CLAUDE.md", join(checkout, ".claude", "CLAUDE.md"), false, laneTarget);
+    }
+    return { contextFiles, missing };
+  };
 }
 
 // The account's global rules file: $CLAUDE_CONFIG_DIR/CLAUDE.md, default ~/.claude/CLAUDE.md. "" when absent or empty.
@@ -1664,6 +1798,17 @@ export function registerGuards(pi: any, before?: (event: any, ctx: any) => any):
   });
 }
 
+// The public pi-subagents tool honors the model suffix, not the watchdog's `thinking` option.
+// An explicit model without a suffix uses its profile tier, not the other model's role effort.
+function defaultPersonalModelThinking(input: any): void {
+  if (!input || input.action) return;
+  const model = typeof input.model === "string" ? /^(?:openai\/)?(gpt-6-luna|gpt-6\.1-terra|gpt-6\.2-sol)$/.exec(input.model) : null;
+  if (model) input.model += model[1] === "gpt-6-luna" ? ":low" : ":medium";
+  for (const group of [input.tasks, input.chain, input.parallel]) {
+    if (Array.isArray(group)) for (const child of group) defaultPersonalModelThinking(child);
+  }
+}
+
 export default function (pi: any) {
   // THE BACKGROUND SHELL IS A PLAIN TOOL, not executor state: every pi session that loads this file gets it, so a
   // probe with no HW_* environment can use it too (its log then lives under the temp dir). A pi-subagents child
@@ -1689,6 +1834,9 @@ export default function (pi: any) {
     if (isHwExecutor() && /^subagents?$/.test(String(event?.toolName ?? "")) && !(globalThis as any)[Symbol.for("hw.pi.required-child")]) {  // # MUTATION-ANCHOR: 988-M05
       return { block: true, reason: "Blocked: the subagent tool is refused because this executor's write guard is NOT registered as a required child extension of pi-subagents (see the pi_child_guard row of the receipt), so a child would run unguarded." };
     }
+    if (isHwExecutor() && process.env.HW_PI_PROFILE === "personal" && event?.toolName === "subagent") {
+      defaultPersonalModelThinking(event.input);
+    }
     return undefined;
   });
 
@@ -1711,10 +1859,8 @@ export default function (pi: any) {
     try { pi.registerMcpServer("hw_engram", server); G[MCP_FLAG] = true; } catch { /* reported by pi */ }  // # MUTATION-ANCHOR: 986-M12
   }
 
-  // THE ROOT SESSION IS THE ONE THAT OPENED THE PROCESS. pi-subagents' children are sessions of
-  // this same process and load this file too (that is how the guard reaches them); a child's
-  // turn end, inputs and model are not the executor's. The first session to start claims the
-  // process-wide slot; the same instance re-claims it when its own session changes.
+  // A root replacement gets a fresh extension instance. Keep its process-wide slot reserved
+  // across shutdown; only the corresponding lifecycle event may take over, not a child startup.
   let isRoot = false;
   const sessionOf = (ctx: any): string | null => {
     try { return ctx?.sessionManager?.getSessionFile?.() || ctx?.sessionManager?.getSessionId?.() || null; } catch { return null; }
@@ -1724,7 +1870,7 @@ export default function (pi: any) {
     const s = sessionOf(ctx);
     if (!s) return isRoot;
     if (G[ROOT_SESSION] === undefined || isRoot) { G[ROOT_SESSION] = s; isRoot = true; }
-    else isRoot = G[ROOT_SESSION] === s;  // # MUTATION-ANCHOR: 988-M02
+    else return false;  // # MUTATION-ANCHOR: 988-M02
     return isRoot;
   };
 
@@ -1732,9 +1878,47 @@ export default function (pi: any) {
   let turns = 0, inputs = 0, switchedTo: string | null = null;
   let lastError: { message: string; model: string } | null = null;
   let inputSinceSettle = false;
+  let reportTurn: string | undefined;
+  let closeProbe: Server | undefined;
+  let unrecordedLaterInput: string | undefined;
+  const currentTask = (): string | undefined => {
+    try {
+      const seq = readFileSync(join(dir, "task"), "utf8").trim();
+      return /^[1-9][0-9]*$/.test(seq) ? seq : undefined;
+    } catch (err: any) {
+      return err?.code === "ENOENT" ? "1" : undefined;
+    }
+  };
+  const clearReportTurn = () => {
+    reportTurn = undefined;
+    delete process.env.HW_PI_REPORT_TURN;
+  };
   let exploration = { lookups: 0, bytes: 0, notified: false };
 
   const modelOf = (ctx: any): string => (ctx?.model ? `${ctx.model.provider}/${ctx.model.id}` : "");
+  const personalRoot = !subagentChild && process.env.HW_PI_PROFILE === "personal";
+  let modelAdmitted = !personalRoot; // personal prompts are closed before session_start as well as after a refusal
+  const scopedContext = personalRoot ? executorContext(BRAIN) : null;
+  let contextStatus = "";
+  const verifyContext = (ctx: any, options: any, apply: boolean) => {
+    if (!scopedContext) return true;
+    const { contextFiles, missing } = scopedContext(ctx.cwd, apply ? options?.contextFiles : []);
+    if (options?.forceSystemPrompt !== undefined) missing.push("structured system prompt");
+    const status = missing.length ? `REFUSED — missing required context: ${missing.join(", ")}` : apply ?
+      `${contextFiles.length} rule files in system prompt; ${options.skills?.length ?? 0} skills loaded (not invocation evidence)` :
+      `${contextFiles.length} checked rule files available; prompt not yet built`;
+    if (status !== contextStatus) {
+      contextStatus = status;
+      receiptRow("pi_context", status, `hw-executor.ts ${apply ? "before_agent_start" : "session_start"}`);
+      if (missing.length) ctx.ui?.notify?.(status, "error");
+    }
+    if (missing.length) return false;
+    if (apply) options.contextFiles.splice(0, options.contextFiles.length, ...contextFiles);
+    return true;
+  };
+  if (personalRoot) pi.on("resources_discover", (event: any, ctx: any) => {
+    if (modelAdmitted && ensureRoot(ctx)) return { skillPaths: executorSkillPaths(event.cwd) };
+  });
   const thinkingOf = (ctx: any): string => {
     try { return String(pi.getThinkingLevel?.() ?? ctx?.thinkingLevel ?? ""); } catch { return String(ctx?.thinkingLevel ?? ""); }
   };
@@ -1747,13 +1931,13 @@ export default function (pi: any) {
     } catch { return null; }
   };
   const publishRuntime = (ctx: any) => {
-    if (!ensureRoot(ctx)) return;
+    if (!modelAdmitted || !ensureRoot(ctx)) return;
     try {
       mkdirSync(dir, { recursive: true });
       const model = modelOf(ctx);
       writeAtomic(join(dir, "pi-runtime.json"), JSON.stringify({
         session_file: sessionOf(ctx), session_id: (() => { try { return ctx.sessionManager.getSessionId(); } catch { return null; } })(),
-        provider: ctx?.model?.provider ?? null, model: ctx?.model?.id ?? null, model_ref: model || null,
+        pid: process.pid, provider: ctx?.model?.provider ?? null, model: ctx?.model?.id ?? null, model_ref: model || null,
         thinking: thinkingOf(ctx) || null, ctx: ctxUsage(ctx), turns, fallback: switchedTo,
         at: new Date().toISOString(),
       }) + "\n");
@@ -1765,7 +1949,13 @@ export default function (pi: any) {
   // instructions" is systemPromptOptions.contextFiles, which an extension may add to in before_agent_start: the file is
   // read, not copied, and nothing is written under ~/.pi. The executor only (a child is not this session).
   pi.on("before_agent_start", (event: any, ctx: any) => {
+    // Extension-triggered turns need not pass through input. Pi records this abort before starting the agent.
+    if (!modelAdmitted) { ctx.abort(); return; }
     if (!ensureRoot(ctx)) return;
+    if (scopedContext) {
+      if (!verifyContext(ctx, event.systemPromptOptions, true)) ctx.abort();
+      return;
+    }
     const file = globalRulesFile();
     const files = event?.systemPromptOptions?.contextFiles;
     if (!file || !Array.isArray(files) || files.some((f: any) => f?.path === file)) return;
@@ -1775,10 +1965,74 @@ export default function (pi: any) {
   });
 
   pi.on("session_start", async (event: any, ctx: any) => {
+    if (subagentChild) return;
+    const pending = G[ROOT_SESSION];
+    const handoff = pending?.reason && pending.reason === event.reason && (event.reason === "reload"
+      ? pending.previousSession === sessionOf(ctx)
+      : pending.previousFile === (event.previousSessionFile ?? null) &&
+        pending.targetSessionFile === (ctx.sessionManager.getSessionFile() ?? null));
+    if (handoff) isRoot = true;
     if (!ensureRoot(ctx)) return;
+    if (personalRoot) {
+      // Pi's interactive model picker can select an authenticated model outside this profile.
+      // Keep the outgoing selection only within the same exact model list as launch/revive.
+      const reloading = handoff && event.reason === "reload";
+      const pinned = reloading ? pending.model : process.env.HW_PI_ASKED_MODEL;
+      const current = modelOf(ctx);
+      const outsideProfile = reloading && current && !["openai/gpt-6-luna", "openai/gpt-6.1-terra", "openai/gpt-6.2-sol"].includes(current);
+      // Pi can synthesize the requested ID from another model of this provider. The resolved ID
+      // and provider-level auth alone do not prove that the requested model is in the registry.
+      modelAdmitted = false;
+      try {
+        if (!outsideProfile && pinned && current === pinned) {
+          const { provider, id } = ctx.model;
+          const registered = ctx.modelRegistry.find(provider, id);
+          modelAdmitted = registered?.provider === provider && registered?.id === id && ctx.modelRegistry.hasConfiguredAuth(registered) === true &&
+            (pinned === "openai/gpt-6-luna" || (ctx.modelRegistry.isUsingOAuth(registered) === true &&
+              ctx.modelRegistry.getProvider(provider)?.auth?.oauth?.isSubscription === true));
+        }
+      } catch { /* a registry or auth check failure leaves admission closed */ }
+      if (!modelAdmitted) {
+        const reason = outsideProfile ? `REFUSED — selected model ${current} is outside the personal profile; no fallback` :
+          `REFUSED — recorded model ${pinned} is unavailable or lacks its configured OpenAI login; no fallback (Pi resolved ${current || "none"})`;
+        receiptRow("pi_profile_running", reason, "hw-executor.ts session_start");
+        ctx.ui?.notify?.(reason, "error");
+        ctx.shutdown();
+        return;
+      }
+    }
+    if (personalRoot) {
+      if (!verifyContext(ctx, undefined, false)) {
+        modelAdmitted = false;
+        ctx.shutdown();
+        return;
+      }
+      receiptRow("pi_profile_running", "personal", "HW_PI_PROFILE observed in hw-executor.ts session_start");
+    } else {
+      const rules = globalRulesFile();
+      receiptRow("pi_global_rules", rules ? `${rules} (added to the system prompt as a context file by hw-executor.ts)` : "none: no CLAUDE.md in the account's config dir", "hw-executor.ts before_agent_start");
+    }
+    // Server on the run's existing private TMPDIR, not the potentially long worktree path.
+    // Only answer a fresh connection; never export or persist the editor text.
+    const tmp = process.env.TMPDIR;
+    if (ctx.hasUI === true && tmp && isAbsolute(tmp) && basename(tmp) === process.env.HW_RUN && basename(dirname(tmp)) === "hw-run-tmp") {
+      closeProbe = createServer(socket => {
+        socket.on("error", () => {});
+        let state = "unknown";
+        const seq = currentTask();
+        try {
+          const draft = ctx.ui.getEditorText();
+          if (seq === unrecordedLaterInput && seq) state = "input";
+          else if (typeof draft === "string" && draft.length) state = "draft";
+          else if (draft === "" && ctx.isIdle() === true && ctx.hasPendingMessages() === false) state = "clear";
+        } catch { /* absence of an editor answer is not an empty editor */ }
+        socket.end(`${seq ?? "?"} ${state}\n`);
+      });
+      closeProbe.on("error", () => { /* a missing probe is a close veto */ });
+      // Revive can reuse the run directory after an unclean exit left a socket behind.
+      closeProbe.listen(join(tmp, `pi-close-${process.pid}.sock`)).unref();
+    }
     publishRuntime(ctx);
-    const rules = globalRulesFile();
-    receiptRow("pi_global_rules", rules ? `${rules} (added to the system prompt as a context file by hw-executor.ts)` : "none: no CLAUDE.md in the account's config dir", "hw-executor.ts before_agent_start");
     // The guard travels with the subagents (see the header). Only where pi-subagents is loaded.
     try {
       const sub = process.env.HW_PI_SUBAGENTS_DIR
@@ -1818,8 +2072,20 @@ export default function (pi: any) {
       receiptRow("pi_specialists", `NOT REGISTERED — ${String(e?.message ?? e).slice(0, 200)}`, "hw-executor.ts session_start");
     }
   });
-  pi.on("session_shutdown", () => {
+  pi.on("session_shutdown", (event: any, ctx: any) => {
     if (!isRoot) return; // a child's shutdown is not the process's
+    if (event.reason === "reload" || event.reason === "new" || event.reason === "resume" || event.reason === "fork") {
+      G[ROOT_SESSION] = {
+        reason: event.reason, previousSession: sessionOf(ctx), previousFile: ctx.sessionManager.getSessionFile() ?? null,
+        targetSessionFile: event.targetSessionFile ?? null, model: modelAdmitted ? modelOf(ctx) : null,
+      };
+    }
+    isRoot = false;
+    closeProbe?.close();
+    closeProbe = undefined;
+    clearReportTurn();
+    inputSinceSettle = false;
+    modelAdmitted = !personalRoot;
     try { stopBackgroundJobs(); } catch { /* nothing left to stop */ }
     try { G[Symbol.for("hw.pi.required-child")]?.dispose?.(); } catch { /* idempotent */ }
     G[Symbol.for("hw.pi.required-child")] = undefined;
@@ -1831,7 +2097,23 @@ export default function (pi: any) {
   // THE `processed` PROOF. The first thing a prompt does inside pi is arrive here, so what lands in the
   // session is hashed as it lands; hw compares it with the brief's own hash (receipt `brief_sha256`).
   pi.on("input", (event: any, ctx: any) => {
+    // HC submits the positional brief even if graceful shutdown is still pending. `handled`
+    // vetoes this and later prompts before auth, compaction or any other provider work.
+    if (!modelAdmitted) return { action: "handled" };
     if (!ensureRoot(ctx)) return;
+    clearReportTurn();
+    const seq = currentTask();
+    if (seq) {
+      // A submitted prompt owns this task even if Esc or a provider error prevents settle.
+      const taskDir = seq === "1" ? dir : join(dir, `t${seq}`);
+      if (existsSync(join(taskDir, "done"))) {
+        try { writeFileSync(join(taskDir, "pi-input-after-report"), ""); }
+        catch { unrecordedLaterInput = seq; }
+      }
+      // A second input could be a real conversation queued inside this same Pi run. Do not
+      // exempt that boundary, even if the report tool ran after that input was enqueued.
+      if (!inputSinceSettle) process.env.HW_PI_REPORT_TURN = reportTurn = `${seq}:${randomUUID()}`;
+    }
     inputSinceSettle = true;
     quotaReported = false; // a new prompt (a re-task, a resume) is a new chance to be told
     const text = typeof event?.text === "string" ? event.text : "";
@@ -1892,6 +2174,8 @@ export default function (pi: any) {
 
   pi.on("agent_before_settle", async (event: any, ctx: any) => {
     if (!ensureRoot(ctx)) return; // a child's boundary is not the executor's
+    const turn = reportTurn;
+    clearReportTurn();
     // A MODEL ERROR IS THE ROSTER'S WAY OUT; A SPENT QUOTA IS NOT (see modelErrorFallback): the cap is
     // shared dollars, so there is no other Go model to go to. The executor is told, in the receipt, and
     // the run ends: reporting it blocked is the brainer's/executor's call, not a silent switch.
@@ -1905,7 +2189,7 @@ export default function (pi: any) {
         lastError = null;
         return;
       }
-      const to = modelErrorFallback(lastError.message, current, process.env.HW_PI_FALLBACK_MODEL);
+      const to = process.env.HW_PI_PROFILE === "personal" ? null : modelErrorFallback(lastError.message, current, process.env.HW_PI_FALLBACK_MODEL);
       if (to) {
         const [prov, ...rest] = to.split("/");
         const target = ctx?.modelRegistry?.find?.(prov, rest.join("/"));
@@ -1935,7 +2219,12 @@ export default function (pi: any) {
     // An abort is a person at the keyboard (Esc), and an error is a provider
     // that failed: continuing either would loop against the thing that stopped it.
     if (event?.outcome && event.outcome !== "completed") return;
-    const hadInput = inputSinceSettle;
+    let pending: boolean | undefined, draft: string | undefined;
+    try {
+      pending = ctx.hasPendingMessages?.();
+      draft = ctx.ui?.getEditorText?.();
+    } catch { /* no usable proof: continue with the ordinary input count */ }
+    const hadInput = inputSinceSettle || pending === true || (typeof draft === "string" && draft.length > 0);
     inputSinceSettle = false;
     const usage = ctxUsage(ctx);
     // A TURN THAT ENDS WHILE A BACKGROUND SHELL RUNS IS LEGAL. hw's turn-end predicate refuses a "handback" — a turn
@@ -1946,6 +2235,7 @@ export default function (pi: any) {
     const live = liveBackgroundTasks();
     const reason = await runTurnEnd(hadInput, {
       session_id: sessionOf(ctx), model: modelOf(ctx) || null, thinking: thinkingOf(ctx) || null,
+      ...(turn && ctx.hasUI === true && pending === false && draft === "" ? { pi_report_turn: turn } : {}),
       ...(usage ? { ctx: usage } : {}),
       ...(live.length ? { background_tasks: live } : {}),
     });

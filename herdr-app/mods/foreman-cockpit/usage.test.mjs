@@ -37,5 +37,16 @@ eq("stale after 15 min", lineOf(u, 1000 + 901).stale, true);
 eq("sort: default first", sortAccounts([{ account: "personal" }, { account: "default" }]).map((x) => x.account), ["default", "personal"]);
 eq("age", [ageText(30), ageText(600), ageText(7200), ageText(200000)], ["1m", "10m", "2h", "2d"]);
 
+// OpenCode Go's file carries a monthly window: it draws a third part, "30d"; a Claude account draws two
+const oc = parseUsage(JSON.stringify({ account: "opencode", written_at: 1000, rate_limits: { five_hour: { used_percentage: 10, resets_at: 5000 }, seven_day: { used_percentage: 20, resets_at: 9000 }, thirty_day: { used_percentage: 96, resets_at: 9000 } } }));
+eq("opencode-go draws 5h 7d 30d", lineOf(oc, 2000).parts.map((p) => `${p.label} ${p.text}`), ["5h 10%", "7d 20%", "30d 96%"]);
+eq("the monthly window sets the level", lineOf(oc, 2000).level, "crit");
+
+const chat = (rate_limits, account = "chatgpt") => lineOf(parseUsage(file({ account, rate_limits })), 2000).parts.map((p) => `${p.label} ${p.text}`);
+const weekly = { seven_day: { used_percentage: 41 } };
+eq("chatgpt weekly only omits 5h", chat(weekly), ["7d 41%"]);
+eq("chatgpt zero 5h remains visible", chat({ ...weekly, five_hour: { used_percentage: 0 } }), ["5h 0%", "7d 41%"]);
+eq("other accounts retain missing 5h", chat(weekly, "personal"), ["5h —", "7d 41%"]);
+
 if (failed > 0) { console.error(`${failed} of ${checks} usage checks failed`); process.exit(1); }
 console.log(`usage: ${checks} checks hold`);

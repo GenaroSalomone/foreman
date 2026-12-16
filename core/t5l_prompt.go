@@ -239,7 +239,7 @@ Your brief is below, and on disk at ` + brief + ` if you lose it.
 The task is open until you run done-invoker.
 done-invoker and ask-invoker are shell commands in ` + f.binDir + `, not tools:
 
-    ` + f.binDir + `/done-invoker "<what you established; the engram #ids; 900 chars max>"   # rehearse: done-invoker --check
+    ` + f.binDir + `/done-invoker "<what you established; the engram #ids; 900 chars max>"   # rehearse: done-invoker --check "<same paragraph>"
     ` + f.binDir + `/done-invoker --blocked "<what stopped you; what would unblock it>"   # you stay; a ruling resumes this task — never --retask it
     ` + f.binDir + `/ask-invoker "<one question, 600 chars max>"   # 3 per task; then END YOUR TURN: the reply arrives as your next prompt
     ` + f.binDir + `/ask-invoker --challenge "<what the brief forbids> :: <your evidence against it>"   # own budget
@@ -460,9 +460,9 @@ changes no expectation, and one that does has broken something.`
 	if f.fastGate {
 		s += `
 
-Verify touched subjects only, in the background (a foreground call is cut at 600 s):
+Verify touched subjects only, in the background (foreground: cut at 600 s):
 git diff --name-only "$(git merge-base HEAD main)" > "$HW_ARTIFACTS/changed"; HW_TEST_CHANGED="$HW_ARTIFACTS/changed" HW_TEST_GATE=fast bash setup/test-hw --keep-going
-The full fast gate is the brainer's: do not run it. If that line exits 75 the change reaches the whole gate and nothing ran: run the subjects it lists, each as bash setup/tests/<n>.sh, and a focused go test -run.`
+The full fast gate is the brainer's: do not run it. If that line exits 75 nothing ran: run each subject it lists (bash setup/tests/<n>.sh); Go: setup/heavy --short -- sh -c 'cd core && go test -count=1 -timeout 110s -run <T> .'.`
 	}
 	return s
 }

@@ -1130,7 +1130,7 @@ func (s *statusRun) reportTasks(out *bufio.Writer) (map[string]bool, []*orphanRe
 					notes = append(notes, ns...)
 				}
 			}
-			if (state == "working" || state == "idle") && newest != nil && newest.stalledSince != 0 {
+			if state == "idle" && newest != nil && newest.stalledSince != 0 { // MUTATION-ANCHOR: s6-st-working (a working pane is never STALLED: a long turn is work, t4d2)
 				mark, state, tint = "!", "STALLED since "+time.Unix(int64(newest.stalledSince), 0).Format("15:04"), c.warn
 				notes = append(notes, "its last turn ended legally (a background child, a reply to its ask, a human-boundary) and no new turn came in "+itoa(int(math.Floor((statusNow(s.getenv)-newest.stalledSince)/60)))+" min (the brainer was alerted once by bin/stall-watch; HW_STALL_MIN changes the threshold)")
 				notes = append(notes, "look at: `"+paneReadCmd(aPane())+"` (what it waits on), `setup/heavy --status` (a long heavy run is legitimate); then `hw ruling "+aPane()+" \"<the unblock>\"` or `hw done "+keyArg+"`")

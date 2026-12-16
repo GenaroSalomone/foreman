@@ -271,7 +271,7 @@
     },
     "982-pi-turn-end.sh": {
       "exit": 0,
-      "seconds": 0.56
+      "seconds": 15.06
     },
     "983-pi-write-guard.sh": {
       "exit": 0,

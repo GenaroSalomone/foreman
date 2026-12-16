@@ -2,7 +2,9 @@ package invokers
 
 import (
 	"encoding/json"
+	neturl "net/url"
 	"os"
+	"strconv"
 	"strings"
 
 	"hwcore/internal/engramhealth"
@@ -77,4 +79,32 @@ func (c *Ctx) engramObservationProject(id, url string) string {
 		return jqRawString(v)
 	}
 	return ""
+}
+
+// engramSavedIDs is the ids of the observations saved under topic_key
+// <lane>/<task>/findings or <lane>/<task>/open-questions in project: the
+// search is fuzzy, so each row is held to the exact key and project.
+func (c *Ctx) engramSavedIDs(url, project, lane, task string) []string {
+	var ids []string
+	for _, suffix := range []string{"findings", "open-questions"} {
+		key := lane + "/" + task + "/" + suffix
+		r := c.engramGet(url + "/search?q=" + neturl.QueryEscape(key) + "&limit=50&project=" + neturl.QueryEscape(project))
+		if !r.OK {
+			continue
+		}
+		var rows []struct {
+			ID       int    `json:"id"`
+			Project  string `json:"project"`
+			TopicKey string `json:"topic_key"`
+		}
+		if json.Unmarshal([]byte(r.Body), &rows) != nil {
+			continue
+		}
+		for _, row := range rows {
+			if row.TopicKey == key && row.Project == project {
+				ids = append(ids, strconv.Itoa(row.ID))
+			}
+		}
+	}
+	return ids
 }

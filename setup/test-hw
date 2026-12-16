@@ -439,6 +439,13 @@ _exec_verdict_prepare() {
   EXEC_VERDICT_PIN="$line"; EXEC_VERDICT_LIVE="$live"
 }
 _exec_verdict_prepare
+# THE GATE RUN LEAVES ITS ROW IN THE RUN RECEIPT (receipt-records-gate): the executor's gate line (a whole run, or the touched form; not HW_TEST_ONLY's narrowing, not
+# pre-commit's mktemp paths file) writes `gate_run` {cmd, head, tree, exit, seconds, clean} by itself, which is what a reviewer's rule 3 reads (setup/gate-receipt.sh).
+if [ -z "${HW_TEST_ONLY:-}" ] && { [ -z "${HW_TEST_CHANGED:-}" ] || _exec_touched_form; } && [ -f "$HERE/gate-receipt.sh" ]; then
+  . "$HERE/gate-receipt.sh"
+  gate_receipt_begin "${TEST_HW_LIVE_ROOT:-$SOURCE_ROOT}" "HW_TEST_GATE=$HW_TEST_GATE${HW_TEST_CHANGED:+ HW_TEST_CHANGED=$HW_TEST_CHANGED} bash setup/test-hw${HW_TEST_KEEP_GOING:+ --keep-going}" "${HW_TEST_CHANGED:-}"
+fi
+_gate_receipt_end() { ! declare -F gate_receipt_end >/dev/null || gate_receipt_end "$1"; }
 _exec_verdict_stage() { # <the run's exit status>
   local live="$EXEC_VERDICT_LIVE" common sum dir f tmp
   [ "$1" -eq 0 ] && [ -n "$EXEC_VERDICT_TREE" ] || return 0
@@ -600,6 +607,7 @@ if [ "$HW_TEST_GATE" = fast ] && [ -n "${HW_TEST_CHANGED:-}" ]; then
     # shellcheck disable=SC2086 — the names are file names without spaces
     _run_named $_gs_refs && _rc=0 || _rc=$?
     _exec_verdict_stage "$_rc"   # the named-subjects form leaves the executor's verdict too
+    _gate_receipt_end "$_rc"
     exit "$_rc"
   fi
   if [ -n "$_gs_why" ]; then
@@ -1475,7 +1483,9 @@ fi
 # nested runner (its parent holds the turn), a run with no WORK (no pool
 # either, and it says so above), and a fixture that sets
 # TEST_HW_SUITE_QUEUE=off to race two full runners on purpose (tests/176,
-# which is about the pool, not about this queue). Not an HW_* name, so
+# which is about the pool, not about this queue) — and `hw train push`, for its
+# narrow reruns beside its own still-running suite (core/t6_train_alone.go,
+# with HW_SUITE_GATE_WAIT_MS=0): waiting here would be a deadlock. Not an HW_* name, so
 # tests/_common.sh does not sweep it out of the subject that sets it.
 QUEUE_DIR="${SUITE_WORK:+$SUITE_WORK/.locks/suite-queue}"
 QUEUE_TICKET=""; QUEUE_RUNNING_MINE=0
@@ -2289,7 +2299,7 @@ _subject_deps_refresh() { # <the run's exit status>
     "$log" env SUBJECT_DEPS_VERIFIED="$verified" bash "$clone/setup/measure/subject-deps-refresh" "$clone" "$main" $stale || { rm -rf "$(dirname "$clone")"; return 0; }
   printf 'runner: %s stale subject-deps row(s) — re-measured on their own under setup/heavy, then committed on main; log %s\n' "$(printf '%s\n' "$stale" | grep -c .)" "$log" >&2
 }
-trap '_gate_rc=$?; _gate_runs_row "$_gate_rc"; _waits_row "$_gate_rc"; _exec_verdict_stage "$_gate_rc"; _subject_deps_refresh "$_gate_rc"; _reap_job_groups; rm -f "$TALLY" "$TALLY.subject"; [ -z "$WITNESS_PID" ] || kill "$WITNESS_PID" 2>/dev/null || true; rm -rf "$JOBDIR"; [ -z "${LABEL_BASE:-}" ] || label_base_drop; _pool_release_all; _gocache_trim_at_exit; _queue_release; _gate_release' EXIT  # MUTATION-ANCHOR: 1004-M07
+trap '_gate_rc=$?; _gate_runs_row "$_gate_rc"; _waits_row "$_gate_rc"; _exec_verdict_stage "$_gate_rc"; _gate_receipt_end "$_gate_rc"; _subject_deps_refresh "$_gate_rc"; _reap_job_groups; rm -f "$TALLY" "$TALLY.subject"; [ -z "$WITNESS_PID" ] || kill "$WITNESS_PID" 2>/dev/null || true; rm -rf "$JOBDIR"; [ -z "${LABEL_BASE:-}" ] || label_base_drop; _pool_release_all; _gocache_trim_at_exit; _queue_release; _gate_release' EXIT  # MUTATION-ANCHOR: 1004-M07
 
 # ── THE PANE A FULL RUN IS STARTED FROM IS A WITNESS, NOT A TARGET ──────────
 #
@@ -2414,6 +2424,20 @@ fi
 if [ -z "$SCHED_ORDER" ]; then
   _i=0
   while [ "$_i" -lt "$JOB_TOTAL" ]; do SCHED_ORDER="$SCHED_ORDER $_i"; _i=$((_i + 1)); done
+fi
+
+# WHAT THE TRAIN ASKS FOR FIRST (HW_TEST_FIRST=<file>, one job name per line: `hw train push`, the jobs its tasks reach) starts first, in
+# the order above among themselves. Print order is untouched, so no verdict moves. Unset after reading: a nested runner is not asked.
+RUN_FIRST="${HW_TEST_FIRST:-}"; RED_LIVE="${HW_TEST_RED_LIVE:-}"
+unset HW_TEST_FIRST HW_TEST_RED_LIVE
+_rf_list=""
+if [ -n "$RUN_FIRST" ] && [ -r "$RUN_FIRST" ]; then
+  _rf_head=""; _rf_tail=""; _rf_list=$'\n'"$(cat "$RUN_FIRST")"$'\n'
+  for _i in $SCHED_ORDER; do
+    _rf_n="$(_job_name "$_i")"
+    case "$_rf_list" in *$'\n'"${_rf_n%%=*}"$'\n'*) _rf_head="$_rf_head $_i" ;; *) _rf_tail="$_rf_tail $_i" ;; esac
+  done
+  SCHED_ORDER="$_rf_head$_rf_tail"
 fi
 
 # _run_job <index> — runs one job into its own files and says so by writing
@@ -2757,6 +2781,14 @@ _reap() {
   for idx in $ACTIVE; do
     if [ -f "$JOBDIR/$idx.status" ] || _job_died "$idx"; then
       wait "${JOB_PID[$idx]}" 2>/dev/null || true
+      # A RED IS SEEN WHEN ITS JOB ENDS, not at its turn to print (see _name_red). A cut by the ceiling is not one yet: it is retried alone.
+      if [ -n "$RED_LIVE" ] && [ ! -s "$JOBDIR/$idx.timeout" ] && grep -qE '^(parse_rc|rc|cov_rc)=[1-9]' "$JOBDIR/$idx.status" 2>/dev/null; then
+        if [ "$RETRY_ON" != 1 ] || grep -qE '^(parse_rc|cov_rc)=[1-9]' "$JOBDIR/$idx.status"; then
+          _name_red "$idx"   # never retried
+        elif [ "$RED_COUNT" -eq "$DEFER_N" ] && _train_reaches "$idx" && _charge_retry; then
+          EARLY_Q="$EARLY_Q $idx"
+        fi
+      fi
       RUNNING=$((RUNNING - 1))
       if [ "${JOB_LANE[$idx]}" = exclusive ]; then
         EXCLUSIVE_OWED=$((EXCLUSIVE_OWED - 1))
@@ -2787,6 +2819,10 @@ _reap() {
 _top_up() {
   local idx
   [ "$ABORTED" -eq 0 ] || return 0
+  if [ -n "$EARLY_Q" ]; then   # nothing new starts until the running jobs finish and the retry has had the run to itself
+    [ "$RUNNING" -eq 0 ] || return 0
+    _early_retry
+  fi
   # ALONE MEANS ALONE, and it means last. Anything still running would make the
   # exclusive job's own timing readings wrong, which is the only reason it is in
   # this lane; anything started after it would be measuring a machine it shares.
@@ -2887,6 +2923,8 @@ RETRY_ON=1; RETRY_MAX=3
 case "${HW_TEST_NO_RETRY:-}" in 1|yes|true) RETRY_ON=0 ;; esac
 [ "${HW_TEST_GATE:-}" != fast ] || RETRY_ON=0
 DEFER_RED=""; DEFER_N=0; _RED_DEFER=0
+# RETRY_USED is the one count against RETRY_MAX, charged when a retry is DECIDED (queued mid-run, or deferred as the red prints), not when it has run.
+EARLY_Q=""; RETRY_USED=0; EARLY_RC=(); EARLY_GREEN=()
 JOB_REDRC=(); JOB_REDLINE=()
 FLAKE_COUNT=0; FLAKE_LINES=""
 # _cut_line <name> <elapsed> <ceiling> [<suffix>] — the red a subject cut by its ceiling is named with.
@@ -2933,6 +2971,90 @@ _job_red() {
   return 1
 }
 
+_retry_job() { # <idx> → the job's own command run again into $JOBDIR/<idx>.rt.out and .rt.err; its exit
+  local idx="$1" f="${JOB_PATH[$1]}" kind="${JOB_KIND[$1]}" _r=bash
+  rm -f "$JOBDIR/$idx.rt.timeout"
+  if [ "$kind" = subject ]; then
+    fg_time_cmd "$JOBDIR/$idx.rt.out" "$JOBDIR/$idx.rt.err" fg_capped "$HERE/suite-data/test-budgets.json" "$(basename "$f")" "$JOBDIR/$idx.rt.timeout" bash "$f"
+    return
+  fi
+  [ "$kind" != guard-node ] || _r=node
+  if [ "${JOB_LANE[$idx]}" = guards ]; then
+    mkdir -p "$JOBDIR/artifacts.$idx.rt"
+    env HOME="$GUARD_HOME" HW_ARTIFACTS="$JOBDIR/artifacts.$idx.rt" "$_r" "$f" ${JOB_ARG[$idx]:+"${JOB_ARG[$idx]}"} > "$JOBDIR/$idx.rt.out" 2> "$JOBDIR/$idx.rt.err" < /dev/null
+  else
+    fg_time_cmd "$JOBDIR/$idx.rt.out" "$JOBDIR/$idx.rt.err" "$_r" "$f" ${JOB_ARG[$idx]:+"${JOB_ARG[$idx]}"}
+  fi
+}
+# _judge_retry <idx> <rc> — what the retry of a red job concluded: 0 green alone (absorbed: tallied, named, ledgered), 1 still red.
+_judge_retry() {
+  local _d="$1" rc="$2" f _jn _first_fail _rt_bad _cov_rc
+  f="${JOB_PATH[$_d]}"; _jn="$(_job_name "$_d")"
+  _ledger="$(_flaky_ledger)"; mkdir -p "$(dirname "$_ledger")" 2>/dev/null || true
+  _first_fail="$(grep -m1 '^not ok' "$JOBDIR/$_d.out" "$JOBDIR/$_d.err" 2>/dev/null | sed 's/^[^:]*:not ok - //; s/^not ok - //' || true)"
+  [ -n "$_first_fail" ] || _first_fail="exit ${JOB_REDRC[$_d]:-$rc}"
+  cat "$JOBDIR/$_d.rt.out"
+  [ ! -s "$JOBDIR/$_d.rt.err" ] || cat "$JOBDIR/$_d.rt.err" >&2
+  _rt_bad=""
+  if [ "$rc" -ne 0 ]; then  # MUTATION-ANCHOR: 1129-M02
+    _rt_bad="$_jn failed (exit $rc) again on its retry, alone"
+    printf '\nnot ok - suite: %s — first failure: %s\n' "$_rt_bad" "$_first_fail" >&2
+  elif [ "${JOB_KIND[$_d]}" = subject ]; then
+    _cov_rc=0
+    "$COVERAGE" "$f" "$JOBDIR/$_d.rt.out" > "$JOBDIR/$_d.rt.cov" 2>&1 || _cov_rc=$?
+    if [ "$_cov_rc" -ne 0 ]; then
+      _rt_bad="$_jn failed mutation coverage (exit $_cov_rc) on its retry, alone"
+      printf '\nnot ok - suite: %s: %s\n' "$_rt_bad" "$(cat "$JOBDIR/$_d.rt.cov" 2>/dev/null)" >&2
+    else
+      [ ! -s "$JOBDIR/$_d.rt.cov" ] || cat "$JOBDIR/$_d.rt.cov"
+    fi
+  fi
+  if [ -n "$_rt_bad" ]; then
+    return 1
+  fi
+  # green alone: the run that counts is this one, tallied as any job's
+  cat "$JOBDIR/$_d.rt.out" >> "$TALLY"
+  count_into "$f" "$JOBDIR/$_d.rt.out"
+  JOB_RED[$_d]=""
+  FLAKE_COUNT=$((FLAKE_COUNT + 1))
+  FLAKE_LINES="$FLAKE_LINES
+  flaky - $_jn (red in the pool, green alone): $_first_fail"
+  printf 'flaky - %s (red in the pool, green alone): %s\n' "$_jn" "$_first_fail"
+  if [ ! -s "$_ledger" ]; then
+    printf 'date\tcommit\tsubject\tfirst_failing_line\n' >> "$_ledger" 2>/dev/null || true
+  fi
+  printf '%s\t%s\t%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    "$(git -C "$SOURCE_ROOT" rev-parse --short=12 HEAD 2>/dev/null || echo unknown)" "$_jn" \
+    "$(printf '%s' "$_first_fail" | tr '\t\n' '  ' | cut -c1-300)" >> "$_ledger" 2>/dev/null \
+    || printf 'runner: cannot append to the flaky ledger %s — the flake is still named above\n' "$_ledger" >&2
+}
+
+# THE TRAIN DOES NOT WAIT FOR THE END (HW_TEST_RED_LIVE=<file>, one name per line: `hw train push` stops the run on it). A name in it is
+# a FINAL red. A red that will not be retried is final as its job ends. A retryable red of a job a train task reaches (HW_TEST_FIRST
+# names it; a line `*` is every job) gets its one retry NOW: nothing new starts, the running jobs finish, it runs alone, and it is named
+# when red again or absorbed when green. Any other retryable red waits for the end, as without the variable.
+_charge_retry() { [ "$RETRY_USED" -lt "$RETRY_MAX" ] && RETRY_USED=$((RETRY_USED + 1)); }
+_name_red() { printf '%s\n' "$(_job_name "$1")" >> "$RED_LIVE"; }
+_train_reaches() { local n; n="$(_job_name "$1")"; [[ "$_rf_list" == *$'\n'"${n%%=*}"$'\n'* || "$_rf_list" == *$'\n*\n'* ]]; }
+_early_retry() {
+  local idx rc
+  for idx in $EARLY_Q; do
+    if [ "$POOL_ON" = 1 ]; then
+      until _pool_excl_step "$idx"; do sleep 0.5; done
+    fi
+    rc=0; _retry_job "$idx" || rc=$?
+    [ "$POOL_ON" != 1 ] || _pool_excl_release
+    EARLY_RC[$idx]="$rc"
+    if [ "$rc" -eq 0 ] && { [ "${JOB_KIND[$idx]}" != subject ] || "$COVERAGE" "${JOB_PATH[$idx]}" "$JOBDIR/$idx.rt.out" > "$JOBDIR/$idx.rt.cov" 2>&1; }; then
+      EARLY_GREEN[$idx]=1
+    else
+      printf 'runner: %s is red again, alone: named to the train now\n' "$(_job_name "$idx")" >&2
+      _name_red "$idx"
+    fi
+  done
+  EARLY_Q=""
+}
+
 GATE_RUN_STARTED=1
 _top_up
 _i=0
@@ -2949,6 +3071,8 @@ while [ "$_i" -lt "$JOB_TOTAL" ]; do
   done
   _reap || true
   _top_up
+  # its own retry may still be waiting for the run to drain
+  while [[ " $EARLY_Q " == *" $_i "* ]]; do _reap || true; _top_up; sleep 0.1; done
   f="${JOB_PATH[$_i]}"
   parse_rc=0; rc=0; cov_rc=0; elapsed=0; wall_ms=0; cpu_ms=0; first_ms=0; rerun_rc=0; retried=0; first_rc=0; started_at=0; ended_at=0
   . "$JOBDIR/$_i.status"
@@ -2982,11 +3106,18 @@ while [ "$_i" -lt "$JOB_TOTAL" ]; do
     TIMEOUT_DEFER="$TIMEOUT_DEFER $_i"
     _i=$((_i + 1)); NEXT_EMIT="$_i"; continue
   fi
+  if [ -n "${EARLY_GREEN[$_i]:-}" ]; then   # retried mid-run and green alone
+    cat "$JOBDIR/$_i.out"
+    [ ! -s "$JOBDIR/$_i.err" ] || cat "$JOBDIR/$_i.err" >&2
+    _judge_retry "$_i" 0 || true
+    rm -f "$JOBDIR/$_i.out" "$JOBDIR/$_i.err" "$JOBDIR/$_i.cov" "$JOBDIR/$_i.parse"
+    _i=$((_i + 1)); NEXT_EMIT="$_i"; continue
+  fi
   # A RED THE RETRY MAY ABSORB (see RETRY_ON): its output is shown now but not tallied or counted — only the run
   # that decides is, and for a job that stays red there is no number at all.
   _defer=0
-  if [ "$rc" -ne 0 ] && [ "$RETRY_ON" = 1 ] && [ ! -s "$JOBDIR/$_i.timeout" ] && [ "$RED_COUNT" -eq "$DEFER_N" ] && [ "$RED_COUNT" -lt "$RETRY_MAX" ]; then  # MUTATION-ANCHOR: 1129-M01
-    _defer=1
+  if [ "$rc" -ne 0 ] && [ "$RETRY_ON" = 1 ] && [ ! -s "$JOBDIR/$_i.timeout" ] && [ "$RED_COUNT" -eq "$DEFER_N" ] && { [ -n "${EARLY_RC[$_i]:-}" ] || _charge_retry; }; then  # MUTATION-ANCHOR: 1129-M01
+    _defer=1   # one retried mid-run was charged when queued
   fi
   cat "$JOBDIR/$_i.out"
   [ "$_defer" = 1 ] || cat "$JOBDIR/$_i.out" >> "$TALLY"
@@ -3022,6 +3153,8 @@ while [ "$_i" -lt "$JOB_TOTAL" ]; do
       DEFER_RED="$DEFER_RED $_i"; DEFER_N=$((DEFER_N + 1))
       JOB_REDRC[$_i]="$rc"; JOB_REDLINE[$_i]="$(_job_name "$_i") failed (exit $rc)"
       _RED_DEFER=1
+    elif [ -n "$RED_LIVE" ] && [ "$RETRY_ON" = 1 ] && [ -z "${EARLY_RC[$_i]:-}" ] && [ ! -s "$JOBDIR/$_i.timeout" ]; then
+      _name_red "$_i"   # over the retry bound, or beside a red that already ends the retries: final
     fi
     _job_red "$rc" "$(_job_name "$_i") failed (exit $rc)" || { _i=$((_i + 1)); NEXT_EMIT="$_i"; continue; }
   fi
@@ -3210,68 +3343,19 @@ done
 # THE REDS THE RETRY MAY ABSORB (see RETRY_ON), run one at a time with nothing else of this run beside them. Only when
 # EVERY red of the run was deferred and there are at most RETRY_MAX of them: a plain red (no exit to retry) or a
 # fourth red means the run fails as it always did, and nothing here runs.
-_retry_job() { # <idx> → the job's own command run again into $JOBDIR/<idx>.rt.out and .rt.err; its exit
-  local idx="$1" f="${JOB_PATH[$1]}" kind="${JOB_KIND[$1]}" _r=bash
-  rm -f "$JOBDIR/$idx.rt.timeout"
-  if [ "$kind" = subject ]; then
-    fg_time_cmd "$JOBDIR/$idx.rt.out" "$JOBDIR/$idx.rt.err" fg_capped "$HERE/suite-data/test-budgets.json" "$(basename "$f")" "$JOBDIR/$idx.rt.timeout" bash "$f"
-    return
-  fi
-  [ "$kind" != guard-node ] || _r=node
-  if [ "${JOB_LANE[$idx]}" = guards ]; then
-    mkdir -p "$JOBDIR/artifacts.$idx.rt"
-    env HOME="$GUARD_HOME" HW_ARTIFACTS="$JOBDIR/artifacts.$idx.rt" "$_r" "$f" ${JOB_ARG[$idx]:+"${JOB_ARG[$idx]}"} > "$JOBDIR/$idx.rt.out" 2> "$JOBDIR/$idx.rt.err" < /dev/null
-  else
-    fg_time_cmd "$JOBDIR/$idx.rt.out" "$JOBDIR/$idx.rt.err" "$_r" "$f" ${JOB_ARG[$idx]:+"${JOB_ARG[$idx]}"}
-  fi
-}
 if [ "$DEFER_N" -gt 0 ] && [ "$RED_COUNT" -eq "$DEFER_N" ] && [ "$DEFER_N" -le "$RETRY_MAX" ]; then
-  _ledger="$(_flaky_ledger)"; mkdir -p "$(dirname "$_ledger")" 2>/dev/null || true
   _still=""
   for _d in $DEFER_RED; do
-    f="${JOB_PATH[$_d]}"; _i="$_d"; _jn="$(_job_name "$_d")"
-    _first_fail="$(grep -m1 '^not ok' "$JOBDIR/$_d.out" "$JOBDIR/$_d.err" 2>/dev/null | sed 's/^[^:]*:not ok - //; s/^not ok - //' || true)"
-    [ -n "$_first_fail" ] || _first_fail="exit ${JOB_REDRC[$_d]}"
-    if [ "$POOL_ON" = 1 ]; then
-      until _pool_excl_step "$_d"; do sleep 0.5; done
-    fi
-    rc=0; _retry_job "$_d" || rc=$?
-    [ "$POOL_ON" != 1 ] || _pool_excl_release
-    cat "$JOBDIR/$_d.rt.out"
-    [ ! -s "$JOBDIR/$_d.rt.err" ] || cat "$JOBDIR/$_d.rt.err" >&2
-    _rt_bad=""
-    if [ "$rc" -ne 0 ]; then  # MUTATION-ANCHOR: 1129-M02
-      _rt_bad="$_jn failed (exit $rc) again on its retry, alone"
-      printf '\nnot ok - suite: %s — first failure: %s\n' "$_rt_bad" "$_first_fail" >&2
-    elif [ "${JOB_KIND[$_d]}" = subject ]; then
-      _cov_rc=0
-      "$COVERAGE" "$f" "$JOBDIR/$_d.rt.out" > "$JOBDIR/$_d.rt.cov" 2>&1 || _cov_rc=$?
-      if [ "$_cov_rc" -ne 0 ]; then
-        _rt_bad="$_jn failed mutation coverage (exit $_cov_rc) on its retry, alone"
-        printf '\nnot ok - suite: %s: %s\n' "$_rt_bad" "$(cat "$JOBDIR/$_d.rt.cov" 2>/dev/null)" >&2
-      else
-        [ ! -s "$JOBDIR/$_d.rt.cov" ] || cat "$JOBDIR/$_d.rt.cov"
+    f="${JOB_PATH[$_d]}"; _i="$_d"
+    rc="${EARLY_RC[$_d]:-}"   # already retried mid-run (_early_retry): that was its one retry
+    if [ -z "$rc" ]; then
+      if [ "$POOL_ON" = 1 ]; then
+        until _pool_excl_step "$_d"; do sleep 0.5; done
       fi
+      rc=0; _retry_job "$_d" || rc=$?
+      [ "$POOL_ON" != 1 ] || _pool_excl_release
     fi
-    if [ -n "$_rt_bad" ]; then
-      _still="$_still $_d"
-      continue
-    fi
-    # green alone: the run that counts is this one, tallied as any job's
-    cat "$JOBDIR/$_d.rt.out" >> "$TALLY"
-    count_into "$f" "$JOBDIR/$_d.rt.out"
-    JOB_RED[$_d]=""
-    FLAKE_COUNT=$((FLAKE_COUNT + 1))
-    FLAKE_LINES="$FLAKE_LINES
-  flaky - $_jn (red in the pool, green alone): $_first_fail"
-    printf 'flaky - %s (red in the pool, green alone): %s\n' "$_jn" "$_first_fail"
-    if [ ! -s "$_ledger" ]; then
-      printf 'date\tcommit\tsubject\tfirst_failing_line\n' >> "$_ledger" 2>/dev/null || true
-    fi
-    printf '%s\t%s\t%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-      "$(git -C "$SOURCE_ROOT" rev-parse --short=12 HEAD 2>/dev/null || echo unknown)" "$_jn" \
-      "$(printf '%s' "$_first_fail" | tr '\t\n' '  ' | cut -c1-300)" >> "$_ledger" 2>/dev/null \
-      || printf 'runner: cannot append to the flaky ledger %s — the flake is still named above\n' "$_ledger" >&2
+    _judge_retry "$_d" "$rc" || _still="$_still $_d"
   done
   # what stays red is exactly what stayed red alone: the run fails with those, and with the first one's exit
   RED_LINES=""; RED_COUNT=0; RED_RC=0

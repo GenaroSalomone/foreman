@@ -83,6 +83,18 @@ func (c *Ctx) draftPRGate(receipt, status, project, workdir string, preflight *[
 // core package (this one cannot import it), and a test there holds the two together.
 func KnownAccount(name string) bool { return name == "default" || name == "personal" }
 
+func (c *Ctx) personalPiReview(receipt string) bool {
+	return (receiptValue(receipt, "pi_roster") == "personal" || c.get("HW_PI_PROFILE") == "personal") &&
+		receiptValue(receipt, "review_of_t"+c.taskSeq()) != ""
+}
+
+func (c *Ctx) reviewPluginProof(receipt, skills, summary string, proof *TranscriptProof, why string) (string, error) {
+	if c.personalPiReview(receipt) && (proof == nil || proof.Vendor != "pi") {
+		return "", die("personal Pi reviewer: no usable Pi transcript (%s); close with done-invoker --blocked. NOTHING was sent or marked.", why)
+	}
+	return PluginReviewGate(skills, summary, proof, why)
+}
+
 // reviewDispatchedHere is whether done-invoker dispatches the independent review itself: a delivered build that owes it, at task 1.
 func (c *Ctx) reviewDispatchedHere(receipt, status string) bool {
 	return status == "done" && c.taskSeq() == "1" && receiptValue(receipt, "review_owed") != ""
@@ -162,12 +174,14 @@ func (c *Ctx) reviewAfterDelivery(hwBin, receipt, status, project, task string) 
 	// `review` is a brainer verb: bin/hw refuses it for an executor (HW_TASK/HW_RUN set), so the invoker, which is hw's own, runs it
 	// without them, as qaLedgerRow does for `ledger` (setup/tests/1338).
 	env := c.environWithout("HW_TASK=", "HW_RUN=")
-	// the review runs on the account the build ran on (the dispatch's `account` receipt): `hw review`'s own default is the lane's
 	args := []string{"review", project, task}
-	if account := receiptValue(receipt, "account"); KnownAccount(account) {
-		args = append(args, "--account", account)
-	} else if account != "" { // the receipt is the executor's to write: a value hw would refuse on its command line is not carried
-		c.errf("the receipt names account %q, which hw does not know: the review runs on the lane's own account.\n", account)
+	// Only a Claude review inherits the build's Claude account. Pi chooses its login independently.
+	if c.laneEntry(project)["pi_profile"] != "personal" {
+		if account := receiptValue(receipt, "account"); KnownAccount(account) {
+			args = append(args, "--account", account)
+		} else if account != "" {
+			c.errf("the receipt names account %q, which hw does not know: the review runs on the lane's own account.\n", account)
+		}
 	}
 	// --wait: a machine over the load/memory cap holds the dispatch (hw status lists it as waiting) instead of leaving the review owed
 	// for a brainer to re-run by hand. A wait is minutes, longer than this command may live (its Bash call is cut): a detached copy

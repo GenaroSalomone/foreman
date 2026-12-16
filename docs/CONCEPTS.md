@@ -58,7 +58,7 @@ A helper an agent starts inside its own session, such as `cheap-explorer` or a l
 A subagent that one of the lane's specialists defines for one job, such as `qa-tester`: a file in the lane's specialists (in the repo's `.claude/agents/` or linked from the brain's `<lane>/.claude/agents/`).
 
 ### account
-The Claude Code configuration a session runs under (`CLAUDE_CONFIG_DIR`): `default`, or `personal` for a second login. It is set by the `account` key or by `--account`, and pi does not read it.
+The Claude Code configuration (`CLAUDE_CONFIG_DIR`), set by `account` or by Claude's dispatch flag `--account`: `default`, or `personal` for a second login. A Pi brainer uses the lane's declared `account` to select [personal features](HOW-TO.md#use-continuity-in-a-personal-pi-brainer), not to log in to Claude.
 
 ### operator
 The person an agent leaves a decision to (the `operator` key). These pages say "you"; "operator" appears only as the key's name.

@@ -498,8 +498,11 @@ func (c *ctx) devServerMode(lane string) string {
 // reviewQAMissing is what a lane lacks to run `qa`, "" when nothing: the lane's qa-tester agent, in the product repo
 // (<checkout>/.claude/agents/qa-tester.md) or where the lane keeps its own specialists and its build links them into the worktree
 // (<brain>/<lane>/.claude/agents/qa-tester.md), and a dev server hw starts for a task (projects.json
-// devserver.start always, or opt-in, which `hw review` opts its reviewer into).
+// devserver.start always, or opt-in, which `hw review` opts its reviewer into). A lane with review_qa: staging has no local qa at all.
 func (c *ctx) reviewQAMissing(lane string) string {
+	if c.t.get(lane, "review_qa") == "staging" { // the lane's qa-tester refuses localhost: its QA is not a reviewer's piece
+		return "its QA on staging (projects.json review_qa: staging), which the reviewer's localhost qa cannot run"
+	}
 	var miss []string
 	co := c.checkout(lane)
 	inRepo := co != "" && isFile(co+"/.claude/agents/"+reviewQAPiece+".md")

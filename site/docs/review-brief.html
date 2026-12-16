@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="foreman-source" content="docs/REVIEW-BRIEF.md sha256:5e9a898053bb1311d1906050243debd09839fac46293ec9d80356b486bc9a70e">
+<meta name="foreman-source" content="docs/REVIEW-BRIEF.md sha256:5d4376ae9589b2c1f49edf2eee410d774391ba7be64660b5a5ce3e52386a632b">
 <title>REVIEW-BRIEF — foreman</title>
 <link rel="canonical" href="https://foremanhq.genarosalomone.workers.dev/docs/review-brief.html">
 <link rel="icon" href="../favicon.svg" type="image/svg+xml">
@@ -25,8 +25,8 @@
 <article>
 <p>The template as it ships in <code>docs/REVIEW-BRIEF.md</code>. Copy it whole.</p><div><button class="copy" type="button" data-copy-from="raw">Copy</button></div><pre class="raw" id="raw" tabindex="0" aria-label="docs/REVIEW-BRIEF.md"><code class="language-md">---
 kind: review
-model: {{model}}
-review: [{{review_list}}]
+{{agent_line}}model: {{model}}
+{{effort_line}}review: [{{review_list}}]
 review_of: {{review_of}}
 requested_by: "{{requested_by}}"
 asked: {{asked}}
@@ -56,7 +56,7 @@ the builder's. Judge the bytes at `{{head}}`; change nothing and post nothing to
 
 ## What you run, in this one session
 
-Run each skill piece yourself with the Skill tool under its full name; done-invoker reads your transcript (and your subagents') for each call. To parallelise one, use the Agent tool with `model: sonnet` and have that subagent invoke the skill (a subagent sees this session's plugin skills); never leave a skill piece to a `general-purpose` agent you did not ask to invoke it:
+{{skill_how}}
 
 {{skills}}
 

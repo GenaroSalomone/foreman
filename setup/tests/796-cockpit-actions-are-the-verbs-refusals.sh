@@ -17,24 +17,32 @@
 #   · mutants of hw-actions (an idle ruling accepted, one done reason's text
 #     altered, a receipt refusal dropped) turn the comparison red.
 #
+# The old side runs only on files archived from $OLD_REV: at that revision hw is
+# bash all the way down (no core binary), and its refusal paths source nothing
+# but bin/ and read projects.json, so `git archive bin projects.json` is the
+# whole of what it reads; each side is handed its projects.json explicitly.
+#
 # Run alone while working on this subject:
 #     bash setup/tests/796-cockpit-actions-are-the-verbs-refusals.sh
 . "$(dirname "${BASH_SOURCE[0]}")/_common.sh"
 
 [ -r "$ROOT/bin/hw-actions" ] || { pass "796: this tree carries no hw-actions"; exit 0; }
 OLD_REV=e3d56b00
-git -C "$ROOT" cat-file -e "$OLD_REV:bin/hw" 2>/dev/null \
+git -C "$LIVE_ROOT" cat-file -e "$OLD_REV:bin/hw" 2>/dev/null \
   || { pass "796: $OLD_REV is not in this history, so there is no old verb to compare against"; exit 0; }
 
+# The pane id carries a colon, as every herdr pane id does: hw-core reads a colon-less one as an hc terminal and never asks herdr.
 export WORK="$TMP/work"
 RUN=20260101-000000-3
 
 mkstub() {  # $1=bindir
+  # The shebang matters: bash runs a script without one, hw-core's exec does not.
   cat > "$1/herdr" <<'STUB'
+#!/usr/bin/env bash
 case "$1 ${2:-}" in
   "agent get"*)
     [ -z "${STUB_ABSENT:-}" ] || exit 0
-    printf '{"result":{"agent":{"pane_id":"pIU","cwd":"%s","agent_status":"%s","focused":false,"agent":"claude","tokens":%s}}}\n' \
+    printf '{"result":{"agent":{"pane_id":"w1:pIU","cwd":"%s","agent_status":"%s","focused":false,"agent":"claude","tokens":%s}}}\n' \
       "${STUB_CWD-/x}" "${STUB_STATUS:-idle}" "${STUB_TOKENS:-null}" ;;
   "agent list") printf '{"result":{"agents":[]}}\n' ;;
   *) printf '{"result":{}}\n' ;;
@@ -42,13 +50,11 @@ esac
 STUB
   chmod +x "$1/herdr"
 }
-mkbin() {  # $1=dir $2=old|new
-  mkdir -p "$1"; cp -R "$ROOT/bin/." "$1/"; mkstub "$1"
-  [ "$2" = new ] || git -C "$ROOT" show "$OLD_REV:bin/hw" > "$1/hw"
-  chmod +x "$1/hw"
-}
-OLDBIN="$TMP/old"; NEWBIN="$TMP/new"
-mkbin "$OLDBIN" old; mkbin "$NEWBIN" new
+mkbin() { mkdir -p "$1"; cp -R "$ROOT/bin/." "$1/"; mkstub "$1"; }  # $1=dir
+# The old side is $OLD_REV's own tree (bin + projects.json, all its refusal paths read): its bash hw sources libs that today's tree has deleted, and rejects today's lane fields.
+OLDROOT="$TMP/old"; OLDBIN="$OLDROOT/bin"; OLDPROJ="$OLDROOT/projects.json"; NEWBIN="$TMP/new"; NEWPROJ="$ROOT/projects.json"
+mkdir -p "$OLDROOT"; git -C "$LIVE_ROOT" archive "$OLD_REV" bin projects.json | tar -x -C "$OLDROOT"; mkstub "$OLDBIN"
+mkbin "$NEWBIN"
 
 # A run dir the way hw writes one. $1=task $2=flags: any of done blocked reporting
 # $3=post-report turns. The pane receipt is always there.
@@ -56,9 +62,9 @@ mkrun() {
   local task="$1" flags="${2:-}" post="${3:-}" dir
   dir="$WORK/setup/$task/.hw/$RUN"
   rm -rf "$WORK/setup/$task"; mkdir -p "$dir"
-  printf '{"key": "pane", "value": "pIU"}\n' > "$dir/receipt.jsonl"
+  printf '{"key": "pane", "value": "w1:pIU"}\n' > "$dir/receipt.jsonl"
   case " $flags " in *" done "*) : > "$dir/done" ;; esac
-  case " $flags " in *" blocked "*) : > "$dir/blocked-waiting" ;; esac
+  case " $flags " in *" blocked "*) printf 'since=1767225600\n' > "$dir/blocked-waiting" ;; esac
   case " $flags " in *" reporting "*)
     printf '%s\n%s\n' "$LIVE_PID" "$(ps -o lstart= -p "$LIVE_PID" | tr -s ' ' | sed 's/^ *//; s/ *$//')" > "$dir/reporting" ;; esac
   [ -z "$post" ] || printf '1 %s\n' "$post" > "$dir/turns-post-report"
@@ -104,7 +110,7 @@ setup_case() {  # $1=verb $2=task $3=flags $4=post $5=extra
 }
 verb_argv() {  # $1=verb $2=task
   case "$1" in
-    ruling) printf '%s\n' ruling pIU "a correction" --dry-run ;;
+    ruling) printf '%s\n' ruling w1:pIU "a correction" --dry-run ;;
     done) printf '%s\n' done setup "$2" ;;
     receipt) printf '%s\n' receipt setup "$2" ;;
   esac
@@ -112,14 +118,14 @@ verb_argv() {  # $1=verb $2=task
 
 # One case on one bindir: rebuild the state, run the verb, print the filtered
 # output (the refusal lines, the exit code, and the close marker).
-run_case() {  # $1=bindir $2=case-spec
+run_case() {  # $1=bindir $2=its projects.json $3=case-spec
   local name verbk task status tokens flags post extra argv=() a out cwd absent=""
-  IFS='|' read -r name verbk task status tokens flags post extra <<< "$2"
+  IFS='|' read -r name verbk task status tokens flags post extra <<< "$3"
   setup_case "$verbk" "$task" "$flags" "$post" "$extra"
   cwd="$WORK/setup/$task"
   case "$extra" in STUB_CWD=*) cwd="${extra#STUB_CWD=}" ;; STUB_ABSENT=1) absent=1 ;; esac
   while IFS= read -r a; do argv+=("$a"); done < <(verb_argv "$verbk" "$task")
-  out="$(set +e; STUB_STATUS="$status" STUB_TOKENS="$tokens" STUB_CWD="$cwd" STUB_ABSENT="$absent" \
+  out="$(set +e; HW_PROJECTS_JSON="$2" STUB_STATUS="$status" STUB_TOKENS="$tokens" STUB_CWD="$cwd" STUB_ABSENT="$absent" \
            PATH="$1:$PATH" HW_DONE_TURN_WAIT=1 HW_DONE_TURN_POLL=1 "$1/hw" "${argv[@]}" 2>&1 | strip; printf 'rc=%s\n' "${PIPESTATUS[0]}")"
   case "$verbk" in
     receipt) out="$(printf '%s\n' "$out" | rg '✗|!|rc=' || true)" ;;
@@ -127,11 +133,11 @@ run_case() {  # $1=bindir $2=case-spec
   esac
   printf '%s' "$out"
 }
-run_all() {  # $1=bindir
+run_all() {  # $1=bindir $2=its projects.json
   local c name
   for c in "${CASES[@]}"; do
     name="${c%%|*}"
-    printf '%s\t%s\n' "$name" "$(run_case "$1" "$c" | python3 -c 'import sys;print(sys.stdin.read().encode("unicode_escape").decode())')"
+    printf '%s\t%s\n' "$name" "$(run_case "$1" "$2" "$c" | python3 -c 'import sys;print(sys.stdin.read().encode("unicode_escape").decode())')"
   done
 }
 
@@ -146,7 +152,7 @@ spec = importlib.util.spec_from_loader("hw_actions", loader)
 m = importlib.util.module_from_spec(spec); loader.exec_module(m)
 tok = (json.loads(tokens) or {}) if tokens else {}
 tok.update({"hw_project": "setup", "hw_task": wt.rsplit("/", 1)[-1]})
-item = {"pane_id": "pIU", "agent_status": status, "cwd": cwd, "tokens": tok}
+item = {"pane_id": "w1:pIU", "agent_status": status, "cwd": cwd, "tokens": tok}
 print(json.dumps(m.actions_for_row(m.facts_from_pane(item))))
 PY
 }
@@ -154,7 +160,7 @@ check_actions() {  # $1=bindir
   local c name verbk task status tokens flags post extra out act cwd bad=0 rc=0
   for c in "${CASES[@]}"; do
     IFS='|' read -r name verbk task status tokens flags post extra <<< "$c"
-    out="$(run_case "$OLDBIN" "$c")"          # also rebuilds the state
+    out="$(run_case "$OLDBIN" "$OLDPROJ" "$c")"          # also rebuilds the state
     cwd="$WORK/setup/$task"; case "$extra" in STUB_CWD=*) cwd="${extra#STUB_CWD=}" ;; esac
     [ "$extra" != STUB_ABSENT=1 ] || status=""
     # a --dry-run ruling that would queue prints "would queue"; a resume "would RESUME"
@@ -185,8 +191,8 @@ PY
 }
 
 # ── OLD/NEW on the real bytes ───────────────────────────────────────────────
-old_out="$(run_all "$OLDBIN")"
-new_out="$(run_all "$NEWBIN")"
+old_out="$(run_all "$OLDBIN" "$OLDPROJ")"
+new_out="$(run_all "$NEWBIN" "$NEWPROJ")"
 [ -n "$old_out" ] || fail "796: the old verbs produced nothing — the stubs are not reaching them"
 if [ "$old_out" = "$new_out" ]; then
   pass "796: OLD ($OLD_REV) and NEW verbs print the same refusal and exit with the same code in all ${#CASES[@]} cases"
@@ -208,7 +214,7 @@ act_report="$(check_actions "$NEWBIN")" && pass "796: actions_for_row says false
 
 # ── mutants of hw-actions: each must turn the comparison red ────────────────
 mutate_file() {  # $1=name $2=python replace expr: old\0new
-  local d="$TMP/mut-$1"; [ -d "$d" ] || mkbin "$d" new
+  local d="$TMP/mut-$1"; [ -d "$d" ] || mkbin "$d"
   python3 - "$d/hw-actions" "$2" "$3" <<'PY' || fail "796: mutant $1 did not apply"
 import sys
 p, a, b = sys.argv[1:4]
@@ -220,7 +226,7 @@ PY
 }
 caught() {  # $1=name $2=bindir
   local out
-  out="$(run_all "$2")"
+  out="$(run_all "$2" "$NEWPROJ")"
   if [ "$out" != "$old_out" ]; then return 0; fi
   check_actions "$2" >/dev/null 2>&1 || return 0
   return 1

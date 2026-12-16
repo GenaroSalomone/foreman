@@ -86,6 +86,13 @@ func (d *dsp) effortDeclaredDefault() (level, src string, ok bool) {
 	if d.agent != "pi" {
 		return "", "", false
 	}
+	if d.piPersonal() {
+		level := "medium"
+		if d.model == piPersonalLuna {
+			level = "low"
+		}
+		return level, "pi profile personal", true
+	}
 	kind := d.vdBriefKind()
 	if kind == "explore" {
 		return "off", "pi roster, kind explore", true

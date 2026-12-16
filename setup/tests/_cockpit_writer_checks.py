@@ -34,9 +34,13 @@ def tmpdir():
     return d
 
 
+def timing_scale():
+    return float(os.environ.get("HW_TIMING_SCALE", "1") or 1)
+
+
 def hang_guard():
     """The moment a wait gives up on a writer that stopped: 60 s x HW_TIMING_SCALE from now. A guard against a hang, not a window to fit in."""
-    return time.time() + 60 * float(os.environ.get("HW_TIMING_SCALE", "1") or 1)
+    return time.time() + 60 * timing_scale()
 
 
 def poll(pred, alive=lambda: True):
@@ -676,7 +680,7 @@ def _alive(pid):
 
 def loop_binds_to_pane():
     """`bin/brain` starts the heartbeat and exits; claude lives in the PANE. So the writer is
-    detached, there is ONE per brainer, it outlives the shell that started it, survives a
+    detached, there is ONE for every brainer, it outlives the shell that started it, survives a
     herdr outage, and leaves when the brainer's pane does."""
     w = cw.World(tmpdir())
     w.executor(task="a", status="working")
@@ -714,6 +718,90 @@ def loop_binds_to_pane():
     finally:
         if _alive(first):
             os.kill(first, 9)
+
+
+def one_writer_for_every_brainer():
+    """N brainers started -> ONE process that writes all N files. It outlives the shells that started it, the next start
+    after it dies serves every brainer again, and a brainer that leaves takes only its own files."""
+    w = cw.World(tmpdir())
+    brainers = ["w1:p1", "w1:p2", "w1:p3"]
+    w.panes += [{"pane_id": b, "agent_status": "idle", "cwd": w.tmp} for b in brainers]
+    w.publish()
+    pids = []
+
+    def start(brainer):
+        cmd = '"%s/cockpit-state" --loop 1 --bind-pane --invoker %s >/dev/null 2>&1 & echo $!' % (BIN, brainer)
+        pids.append(int(subprocess.run(["sh", "-c", cmd], env=w.env(), capture_output=True, text=True, timeout=20).stdout.strip()))
+        return pids[-1]
+
+    def writer(brainer):
+        try:
+            return json.load(open(w.state_path(brainer)))["writer"]
+        except (OSError, ValueError, KeyError):
+            return {}
+
+    try:
+        for b in brainers:
+            start(b)
+        assert poll(lambda: all(writer(b) for b in brainers)), "not every brainer got its state file"
+        poll(lambda: sum(map(_alive, pids)) <= 1)
+        live = [p for p in pids if _alive(p)]
+        assert len(live) == 1, "%d brainers started -> %d pollers" % (len(brainers), len(live))             # 797-M19
+        one = live[0]
+        seen = {b: writer(b)["seq"] for b in brainers}
+        assert poll(lambda: all(writer(b).get("seq", 0) >= seen[b] + 2 and writer(b)["pid"] == one for b in brainers), alive=lambda: _alive(one)), \
+            "the one writer does not keep every file fresh: %s" % {b: writer(b) for b in brainers}
+        os.kill(one, 9)
+        assert _gone_within(one, 5)
+        again = start(brainers[0])
+        assert poll(lambda: all(writer(b).get("pid") == again for b in brainers), alive=lambda: _alive(again)), \
+            "the next start after the writer died does not serve every brainer"
+        w.panes[:] = [p for p in w.panes if p["pane_id"] != brainers[2]]
+        w.publish()
+        assert poll(lambda: not os.path.exists(w.state_path(brainers[2])), alive=lambda: _alive(again)), "a gone brainer's file stays"
+        seen = writer(brainers[0])["seq"]
+        assert poll(lambda: writer(brainers[0]).get("seq", 0) >= seen + 2, alive=lambda: _alive(again)), "a brainer leaving stopped the others"
+        w.panes[:] = []
+        w.publish()
+        assert _gone_within(again, 8), "the writer outlived its last brainer"
+    finally:
+        for p in pids:
+            if _alive(p):
+                os.kill(p, 9)
+
+
+def hung_read_delays_no_brainer():
+    """8 brainers, each with a working executor whose `herdr agent read` never answers, one writer at --loop 1: every
+    brainer's file still advances every beat. A serial, unbounded read costs one timeout PER brainer per beat, so the
+    files of all of them go stale together (cockpit/schema.json: older than 15 s is stale)."""
+    w = cw.World(tmpdir())
+    brainers = ["w1:b%d" % i for i in range(8)]
+    w.panes += [{"pane_id": b, "agent_status": "idle", "cwd": w.tmp} for b in brainers]
+    for b in brainers:
+        w.executor(invoker=b, status="working")
+    w.publish(hang_reads=True)
+    pids = []
+    for b in brainers:
+        cmd = '"%s/cockpit-state" --loop 1 --bind-pane --invoker %s >/dev/null 2>&1 & echo $!' % (BIN, b)
+        pids.append(int(subprocess.run(["sh", "-c", cmd], env=w.env(), capture_output=True, text=True, timeout=20).stdout.strip()))
+
+    def seq(b):
+        try:
+            return json.load(open(w.state_path(b)))["writer"]["seq"]
+        except (OSError, ValueError, KeyError):
+            return 0
+    try:
+        assert poll(lambda: all(seq(b) for b in brainers)), "not every brainer got its state file"
+        first, t0 = {b: seq(b) for b in brainers}, time.time()
+        scale = timing_scale()
+        late = lambda: [b for b in brainers if seq(b) < first[b] + 4]
+        while late() and time.time() - t0 < 15 * scale:  # serial: 8 hung reads x 2-3 s per beat, ~70 s for 4 beats
+            time.sleep(0.2)
+        assert not late(), "4 beats took more than %d s: %d of 8 brainers' files lag behind a hung read (%s)" % (15 * scale, len(late()), {b: seq(b) - first[b] for b in brainers})  # 797-M37
+    finally:
+        for p in pids:
+            if _alive(p):
+                os.kill(p, 9)
 
 
 def loop_reloads_its_code():
@@ -1000,8 +1088,40 @@ def timing_40():
     assert ts[0] < 300 * scale, "best of 7 is %.0f ms, the budget is %d (300 x load scale %d)" % (ts[0], 300 * scale, scale)
 
 
+def deferred_read_keeps_its_brainers_env():
+    """One writer serves brainer A, then set_env()s brainer B while A's reads are still queued (40 due panes, 32 pool
+    threads, a read that takes 0.5 s): every pane still answers from the environment of the brainer that asked. A read
+    that inherits os.environ when its pool thread forks runs the queued ones under B's (here MARK=222)."""
+    d = tmpdir()
+    stub = os.path.join(d, "herdr")
+    with open(stub, "w") as fh:
+        fh.write('#!/bin/sh\nsleep 0.5\necho "Model: x | Ctx: ${MARK}k | Ctx Used: 10% | y"\n')
+    os.chmod(stub, 0o755)
+    loader = importlib.machinery.SourceFileLoader("cs_env", os.path.join(BIN, "cockpit-state"))
+    mod = importlib.util.module_from_spec(importlib.util.spec_from_loader("cs_env", loader))
+    loader.exec_module(mod)
+    saved = dict(os.environ)
+    # the read timeout follows the suite's load factor: a read that times out is None, not a leaked env
+    scale = timing_scale()
+    a = dict(os.environ, HW_COCKPIT_HERDR=stub, MARK="111", HW_COCKPIT_CTX_TIMEOUT_S=str(int(5 * scale)))
+    try:
+        mod.set_env(a)
+        panes = ["w1:p%02d" % i for i in range(40)]
+        mod._BEAT, mod._BEAT_UNTIL = {}, time.monotonic() + 0.1  # one shared beat that does not wait for the queued reads
+        mod.statuslines(panes, int(time.time() * 1000))
+        mod.set_env(dict(a, MARK="222"))  # serve() moves on to brainer B
+        assert poll(lambda: all("pane:" + p in mod._CACHE for p in panes)), "the reads never landed"
+        unread = [p for p in panes if mod._CACHE["pane:" + p][1] is None]
+        assert not unread, "%d of %d reads returned nothing (timed out under load, not an env leak) (%s)" % (len(unread), len(panes), unread[:3])
+        wrong = [p for p in panes if mod._CACHE["pane:" + p][1] != 111000]
+        assert not wrong, "%d of %d panes of brainer A answered with brainer B's environment (%s)" % (len(wrong), len(panes), wrong[:3])  # 797-M38
+    finally:
+        mod._POOL.shutdown(wait=True)
+        mod.set_env(saved)
+
+
 CHECKS = {f.__name__: f for f in (classes, secret_ask, left_for_person, done_tokens_outlive_the_task, report_unconfirmed, row_order, private_files, killed_writer, loop_survives_a_failed_write, herdr_down, rows_cap, size_cap, summary_rejoin, effort_published, strings_are_clean, atomic, debounce,
-                                  loop_dies_with_parent, loop_binds_to_pane, loop_reloads_its_code, dead_writers_files_are_swept, loop_revives_a_dead_train_push, ctx_from_transcript, ctx_live, cut_rule, timing_40, kick_names_its_brainer, lane_published, kick_of_a_gone_brainer_leaves_no_file)}
+                                  loop_dies_with_parent, loop_binds_to_pane, one_writer_for_every_brainer, hung_read_delays_no_brainer, deferred_read_keeps_its_brainers_env, loop_reloads_its_code, dead_writers_files_are_swept, loop_revives_a_dead_train_push, ctx_from_transcript, ctx_live, cut_rule, timing_40, kick_names_its_brainer, lane_published, kick_of_a_gone_brainer_leaves_no_file)}
 
 if __name__ == "__main__":
     BIN = os.path.abspath(sys.argv[1])

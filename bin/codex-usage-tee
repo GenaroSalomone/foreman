@@ -1,0 +1,129 @@
+#!/usr/bin/env python3
+"""Refresh the cockpit's ChatGPT limits through the existing Codex login."""
+import fcntl
+import json
+import os
+import selectors
+import signal
+import subprocess
+import time
+from pathlib import Path
+
+
+def windows(limits):
+    result = {}
+    for w in (limits.get("primary"), limits.get("secondary")):
+        if not isinstance(w, dict):
+            continue
+        name = {300: "five_hour", 10080: "seven_day"}.get(w.get("windowDurationMins"))
+        pct = w.get("usedPercent")
+        if not name or name in result or isinstance(pct, bool) or not isinstance(pct, (int, float)) or not 0 <= pct <= 100:
+            continue
+        item = {"used_percentage": pct}
+        reset = w.get("resetsAt")
+        if isinstance(reset, (int, float)) and not isinstance(reset, bool):
+            item["resets_at"] = reset
+        result[name] = item
+    return result
+
+
+def query(command=("codex", "-s", "read-only", "-a", "never", "app-server"), timeout=10):
+    proc = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
+    deadline = time.monotonic() + timeout
+    selector = selectors.DefaultSelector()
+    selector.register(proc.stdout, selectors.EVENT_READ)
+    buffer = b""
+    def send(message):
+        proc.stdin.write((json.dumps(message) + "\n").encode())
+        proc.stdin.flush()
+    def request(n, method, params=None):
+        nonlocal buffer
+        send({"id": n, "method": method, "params": params or {}})
+        while True:
+            while b"\n" in buffer:
+                line, buffer = buffer.split(b"\n", 1)
+                obj = json.loads(line)
+                if obj.get("id") == n:
+                    if "error" in obj:
+                        raise ValueError("RPC error")
+                    return obj["result"]
+            wait = deadline - time.monotonic()
+            if wait <= 0 or not selector.select(wait):
+                raise TimeoutError()
+            chunk = os.read(proc.stdout.fileno(), 65536)
+            if not chunk or len(buffer) + len(chunk) > 1048576:
+                raise ValueError("RPC closed or oversized")
+            buffer += chunk
+    try:
+        request(1, "initialize", {"clientInfo": {"name": "foreman-cockpit", "version": "1"}})
+        send({"method": "initialized"})
+        account = request(2, "account/read", {"refreshToken": False}).get("account")
+        if not isinstance(account, dict) or account.get("type") != "chatgpt":
+            return None
+        result = request(3, "account/rateLimits/read")
+        return windows(result.get("rateLimits") or {})
+    finally:
+        selector.close()
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        proc.wait()
+        proc.stdin.close()
+        proc.stdout.close()
+
+
+def main():
+    directory = Path(os.environ.get("HW_USAGE_DIR", str(Path.home() / ".cache/hw/claude-usage")))
+    directory.mkdir(parents=True, exist_ok=True)
+    lockpath = directory / ".codex-refresh.lock"
+    with lockpath.open("a+") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        lock.seek(0)
+        try:
+            last = float(lock.read())
+        except ValueError:
+            last = 0
+        now = time.time()
+        if now - last < 300:
+            return
+        lock.seek(0)
+        lock.truncate()
+        lock.write(str(now))
+        lock.flush()
+        try:
+            limits = query()
+        except (OSError, ValueError, KeyError, TypeError, TimeoutError):
+            limits = None
+        if not limits:
+            # A failed refresh must not make the last successful reading look current.
+            path = directory / "chatgpt.json"
+            try:
+                previous = json.loads(path.read_text())
+                previous["written_at"] = min(previous["written_at"], int(now) - 901)
+                tmp = directory / (".chatgpt." + str(os.getpid()))
+                try:
+                    tmp.write_text(json.dumps(previous))
+                    os.replace(tmp, path)
+                finally:
+                    tmp.unlink(missing_ok=True)
+            except (OSError, ValueError, KeyError, TypeError):
+                pass
+            return
+        data = {"account": "chatgpt", "written_at": int(time.time()), "rate_limits": limits}
+        tmp = directory / (".chatgpt." + str(os.getpid()))
+        try:
+            tmp.write_text(json.dumps(data))
+            os.replace(tmp, directory / "chatgpt.json")
+        finally:
+            tmp.unlink(missing_ok=True)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, KeyError, TypeError, TimeoutError, json.JSONDecodeError):
+        pass

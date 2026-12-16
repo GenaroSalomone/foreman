@@ -29,8 +29,11 @@
 #   · killed_writer  kill -9 in the middle of a write leaves a whole file, and the next writer removes the tmp it left
 #   · debounce     15 events in 100 ms are at most 3 writes, and none is dropped
 #   · loop_dies_with_parent  --loop leaves when the shell that started it is gone
+#   · one_writer_for_every_brainer  3 brainers started -> 1 process writing 3 files; restarted by the next start when dead
+#   · hung_read_delays_no_brainer  8 brainers whose pane reads never answer: the one writer still advances every file each beat (a serial unbounded read is one timeout per brainer per beat)
+#   · deferred_read_keeps_its_brainers_env  a pane read still queued when the one writer moves on to the next brainer runs under the environment of the brainer that asked (40 due panes, 32 threads), not the process's
 #   · loop_reloads_its_code  --loop re-executes in place (same pid, lock kept) when its own file changes; a half-written file or an unchanged one does not
-#   · loop_binds_to_pane  the detached writer `bin/brain` starts: one per brainer, survives its
+#   · loop_binds_to_pane  the detached writer `bin/brain` starts: one for all brainers, survives its
 #                  launching shell and a herdr outage, leaves when the brainer's pane does
 #   · dead_writers_files_are_swept  a bound writer removes the stale files (and .cache/.lock) of writers that did not leave, never a fresh one, a held one or the event logs
 #   · loop_revives_a_dead_train_push  a bound writer with a lane runs `hw train status <lane>` at its first beat and then every HW_COCKPIT_REVIVE_S (60), with nobody typing: that is what re-pushes a dead train push; one with no lane never does
@@ -85,7 +88,9 @@ mutant_dir 797-M10; mutate_anchor 797-M10 "$MD/cockpit-state" 'return (0, 0, r["
 mutant_dir 797-M11; mutate_anchor 797-M11 "$MD/cockpit-state" 'if False:'; kill_mutant 797-M11 loop_dies_with_parent "outlived the shell"
 mutant_dir 797-M17; mutate_anchor 797-M17 "$MD/cockpit-state" 'if False:'; kill_mutant 797-M17 loop_dies_with_parent "exited at once"
 mutant_dir 797-M18; mutate_anchor 797-M18 "$MD/cockpit-state" 'if False:'; kill_mutant 797-M18 loop_binds_to_pane "outlived its brainer's pane"
-mutant_dir 797-M19; mutate_anchor 797-M19 "$MD/cockpit-state" 'pass'; kill_mutant 797-M19 loop_binds_to_pane "second writer"
+mutant_dir 797-M19; mutate_anchor 797-M19 "$MD/cockpit-state" 'pass'; kill_mutant 797-M19 one_writer_for_every_brainer "3 brainers started -> 3 pollers"
+mutant_dir 797-M37; mutate_anchor 797-M37 "$MD/cockpit-state" 'wait(reads.values())'; kill_mutant 797-M37 hung_read_delays_no_brainer "lag behind a hung read"
+mutant_dir 797-M38; mutate_anchor 797-M38 "$MD/cockpit-state" 'reads[pid] = _READING[pid] = _POOL.submit(statusline_fetch, pid, statusline_argv(pid), None, timeout, now)'; kill_mutant 797-M38 deferred_read_keeps_its_brainers_env "answered with brainer B's environment"
 mutant_dir 797-M29; mutate_anchor 797-M29 "$MD/cockpit-state" 'if sig is None:'; kill_mutant 797-M29 loop_reloads_its_code "unchanged file was re-executed"
 mutant_dir 797-M30; mutate_anchor 797-M30 "$MD/cockpit-state" 'raise OSError("no exec")'; kill_mutant 797-M30 loop_reloads_its_code "still publishes the old code"
 mutant_dir 797-M31; mutate_anchor 797-M31 "$MD/cockpit-state" 'if True:'; kill_mutant 797-M31 dead_writers_files_are_swept "dead writer's files stay"

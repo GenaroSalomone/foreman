@@ -106,7 +106,8 @@ func (a *app) nextEnvFacts(e nextMsgEnv) *promptFacts {
 		f.vendor = a.getenv("AGENT")
 	}
 	l := &lch{dsp: &dsp{app: a, proj: e.proj, envOver: map[string]string{
-		"HW_EXECUTOR_VENDOR": f.vendor, "HW_WORKDIR": e.workdir, "HW_PI_ASKED_MODEL": a.nextEnvVal(e.rundir, "HW_PI_ASKED_MODEL")}}}
+		"HW_EXECUTOR_VENDOR": f.vendor, "HW_WORKDIR": e.workdir, "HW_PI_ASKED_MODEL": a.nextEnvVal(e.rundir, "HW_PI_ASKED_MODEL"),
+		"HW_PI_PROFILE": a.nextEnvVal(e.rundir, "HW_PI_PROFILE")}}}
 	if f.vendor == "pi" && l.piPromptApplies(f.specialists) {
 		f.piNote = l.piSpecialistNote(f.specialists)
 	}
@@ -115,8 +116,13 @@ func (a *app) nextEnvFacts(e nextMsgEnv) *promptFacts {
 	f.fastGate = isFile(e.workdir + "/setup/test-hw")
 	// DELEGATE BY MODEL TIER: only when the session being re-tasked was LAUNCHED with the explorer (its receipt says
 	// so), so the prompt never names an agent that session does not have.
-	if strings.HasPrefix(nextReceiptValue(e.rundir+"/receipt.jsonl", "explorer"), explorerName+" on ") {
-		if t, ok := a.explorerFor(e.proj).tier(f.vendor); ok {
+	if detail, ok := strings.CutPrefix(nextReceiptValue(e.rundir+"/receipt.jsonl", "explorer"), explorerName+" on "); ok {
+		x := a.explorerFor(e.proj)
+		if f.vendor == "pi" {
+			// A kept session's explorer does not move when the lane or roster changes.
+			x.piModel, _, _ = strings.Cut(detail, " — ")
+		}
+		if t, ok := x.tier(f.vendor); ok {
 			f.explorer = &t
 		}
 	}

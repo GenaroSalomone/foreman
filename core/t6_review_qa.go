@@ -15,7 +15,7 @@ const reviewQAPrompt = `## What you look at: ` + "`qa`" + `
 
 This review runs ` + "`qa`" + `: the build changes what a person sees, so you check it on the screen, at ` + "`{{head}}`" + `, before you write ` + "`review.md`" + `.
 
-- Launch the lane's ` + "`qa-tester`" + ` agent with the Agent tool, ` + "`subagent_type`" + ` ` + "`qa-tester`" + `, **once**, in the foreground (a background one proves only once it completes: wait for its notice). done-invoker proves that call from your transcript and refuses a review without it.
+- Launch the lane's ` + "`qa-tester`" + ` agent with {{qa_agent}} done-invoker proves that call from your transcript and refuses a review without it.
 - Target: ` + "`http://localhost:$HW_PORT_WEB`" + `, the dev server hw started on this worktree. A cold boot takes tens of seconds: prove an HTTP 200 before the launch. Never staging, never another port.
 - Its prompt carries the cases below, each at two viewports, **375** and **1440** px wide, one capture per case and viewport in ` + "`$HW_ARTIFACTS/qa/`" + ` (` + "`<case>-375.png`, `<case>-1440.png`" + `); ONE browser launch for the whole run, never a retry of a failed launch, closed at the end with ` + "`{{brain}}/bin/browser-close`" + `; it changes no file.
 - A case that fails, at either viewport, is a ` + "`blocker`" + ` row of ` + "`review.md`" + ` naming its capture. A QA that cannot run (no 200, a failed launch, no ` + "`qa-tester`" + ` among your agents, ` + "`gh-attach --check`" + ` refuses) is ` + "`done-invoker --blocked`" + ` naming it: never a ` + "`review-skip:`" + `, never an approve.

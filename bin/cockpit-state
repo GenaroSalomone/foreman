@@ -3,8 +3,9 @@
 
     cockpit-state [--once]              write the file once and exit
     cockpit-state --loop N              write now and every N seconds; leaves when its
-                                        parent dies, or (--bind-pane) when the brainer
-                                        pane is gone from herdr
+                                        parent dies. With --bind-pane: register this brainer with the
+                                        ONE writer of its state directory, which serves every brainer
+                                        until its pane is gone from herdr; be that writer if none runs
     cockpit-state --kick                an EVENT happened: write, debounced to one write
                                         per 250 ms, in the background; returns at once
     cockpit-state --print-path          the state file this brainer's mod reads
@@ -78,6 +79,7 @@ Environment: HW_COCKPIT_HERDR (the herdr command, default `herdr`; tests stub it
 HW_COCKPIT_WORK / WORK (the work root), HW_BRAIN_ROOT.
 """
 import argparse
+from concurrent.futures import ThreadPoolExecutor, wait
 import datetime
 import fcntl
 import glob
@@ -109,8 +111,9 @@ NO_PROGRESS_MS = 30 * 60 * 1000
 PROGRESS_TTL_S = 30           # a worktree is walked at most this often (plus up to as much again, by path)
 PROGRESS_MAX_FILES = 20_000   # a walk gives up here: the newest mtime so far is the answer
 PROGRESS_SKIP = {".git", ".hw", "node_modules", ".venv", "venv", "__pycache__", ".next", ".cache", ".pytest_cache", ".mypy_cache", ".gradle"}
-CACHE_SUFFIX = ".cache"   # <state file>.cache: one cache per brainer, so two writers never overwrite each other's entries
+CACHE_SUFFIX = ".cache"   # <state file>.cache: one cache file per brainer's state file, kept by the one writer (and by a --kick-run)
 STATUSLINE_TTL_S = 10         # a pane's statusline is read at most this often
+STATUSLINE_WAIT_S = 1         # the shared writer's beat waits this long, once, for the statusline reads of every brainer
 STATUSLINE_TIMEOUT_S = 2      # one bounded wait for all the panes, read side by side (hw status: HW_STATUS_CTX_TIMEOUT)
 COMMIT_REFLOG = ("commit", "merge", "cherry-pick", "revert")
 
@@ -239,6 +242,25 @@ def hw_rev():
 
 # ── herdr ────────────────────────────────────────────────────────────────────
 
+_BEAT = None  # the shared writer's answers of this beat; None outside it: every call asks
+# what may decide WHICH herdr or hc answers (all of these but the brainer's own identity): brainers that agree on it share the answer
+SERVER_ENV = re.compile(r"^(HOME$|PATH$|HERDR_|HC_|XDG_|HW_COCKPIT_)")
+OWN_ENV = ("HERDR_PANE_ID", "HERDR_TAB_ID", "HERDR_WORKSPACE_ID", "HC_TERMINAL_ID", "HW_COCKPIT_INVOKER", "HW_COCKPIT_LANE")
+
+
+def once_per_beat(ask):
+    def answer(*args):
+        if _BEAT is None:
+            return ask(*args)
+        server = sorted((k, v) for k, v in os.environ.items() if SERVER_ENV.match(k) and k not in OWN_ENV)
+        key = (ask.__name__, args, tuple(server))
+        if key not in _BEAT:
+            _BEAT[key] = ask(*args)
+        return _BEAT[key]
+    return answer
+
+
+@once_per_beat
 def herdr_panes():
     """(ok, panes, error). One RPC; any failure is ok=False and rows empty."""
     cmd = os.environ.get("HW_COCKPIT_HERDR", "herdr")
@@ -280,6 +302,7 @@ def hc_gone(addr):
         return False
 
 
+@once_per_beat
 def hc_panes():
     """(answered, panes). The executors that run as herdr-core terminals (labelled hw_task), in the shape of a
     `herdr pane list` entry: the address is the pane_id, the labels are the tokens (hw_turn_state is also
@@ -397,16 +420,20 @@ def statusline_parse(text):
         return None
 
 
-def statusline_read(pane_id, timeout):
-    """One bounded `herdr agent read <pane> --source visible` (an app terminal, an address with no colon:
-    `hc read <terminal> --lines 40`, as `hw status` reads it): the parsed statusline, None when the pane has none,
-    cannot be read or does not answer in time. The child gets its own process group so a hang is killed whole."""
+def statusline_argv(pane_id):
+    """`herdr agent read <pane> --source visible` (an app terminal, an address with no colon: `hc read <terminal> --lines 40`,
+    as `hw status` reads it), under the environment of whoever asks: the shared writer swaps it per brainer."""
     if ":" in pane_id:
-        argv = [os.environ.get("HW_COCKPIT_HERDR", "herdr"), "agent", "read", pane_id, "--source", "visible"]
-    else:
-        argv = [os.environ.get("HW_COCKPIT_HC", "hc"), "read", pane_id, "--lines", "40"]
+        return [os.environ.get("HW_COCKPIT_HERDR", "herdr"), "agent", "read", pane_id, "--source", "visible"]
+    return [os.environ.get("HW_COCKPIT_HC", "hc"), "read", pane_id, "--lines", "40"]
+
+
+def statusline_read(argv, env, timeout):
+    """One bounded read: the parsed statusline, None when the pane has none, cannot be read or does not answer in time.
+    The child gets its own process group so a hang is killed whole, and the environment of the brainer that asked: a pool
+    thread may run it after serve() has moved on to the next brainer, so it never reads os.environ."""
     try:
-        p = subprocess.Popen(argv, stdout=subprocess.PIPE,
+        p = subprocess.Popen(argv, env=env, stdout=subprocess.PIPE,
                              stderr=subprocess.DEVNULL, text=True, errors="replace", start_new_session=True)
     except OSError:
         return None
@@ -425,6 +452,17 @@ def statusline_read(pane_id, timeout):
     return statusline_parse(out) if p.returncode == 0 else None
 
 
+_POOL = ThreadPoolExecutor(max_workers=32)  # the threads (started on first use) that read statuslines, for every brainer of the shared writer
+_READING = {}     # pane -> the Future of its read
+_BEAT_UNTIL = 0.0  # time.monotonic() until which this beat waits for statusline reads
+
+
+def statusline_fetch(pane_id, argv, env, timeout, now):
+    got = statusline_read(argv, env, timeout)
+    _CACHE["pane:" + pane_id] = [now, None, None] if got is None else [now, got[0], got[1]]
+    return got
+
+
 def statuslines(pane_ids, now):
     """{pane: (tokens, pct|None) | None}. Each pane is read once per STATUSLINE_TTL_S (shared by the writers through
     the cache file, a miss included), the ones due side by side so the whole beat costs one timeout at worst."""
@@ -440,11 +478,17 @@ def statuslines(pane_ids, now):
         else:
             due.append(pid)
     if due:
-        from concurrent.futures import ThreadPoolExecutor
-        with ThreadPoolExecutor(max_workers=min(32, len(due))) as ex:  # one timeout for the lot, not one per batch of 8
-            for pid, got in zip(due, ex.map(lambda x: statusline_read(x, timeout), due)):
-                out[pid] = got
-                _CACHE["pane:" + pid] = [now, None, None] if got is None else [now, got[0], got[1]]
+        reads = {}
+        for pid in due:
+            reads[pid] = _READING.get(pid)
+            if reads[pid] is None or reads[pid].done():  # a read still running from an earlier beat is not doubled
+                reads[pid] = _READING[pid] = _POOL.submit(statusline_fetch, pid, statusline_argv(pid), dict(os.environ), timeout, now)  # MUTATION-ANCHOR: 797-M38
+        # alone, wait for the lot (one timeout). The shared writer waits once per beat, for every brainer: a pane that
+        # does not answer by then keeps its last answer, lands in the cache when it ends, and costs nobody else a beat.
+        wait(reads.values(), timeout=None if _BEAT is None else max(0.0, _BEAT_UNTIL - time.monotonic()))  # MUTATION-ANCHOR: 797-M37
+        for pid, f in reads.items():
+            hit = _CACHE.get("pane:" + pid)
+            out[pid] = f.result() if f.done() else (None if hit is None or hit[1] is None else (int(hit[1]), hit[2]))
     return out
 
 
@@ -580,7 +624,7 @@ def load_cache(path):
 def save_cache(path):
     """Write the entries this build used (the rest is dead weight), through a tmp file; never raises."""
     try:
-        keep = {k: v for k, v in _CACHE.items() if k in _CACHE_SEEN}
+        keep = {k: v for k, v in list(_CACHE.items()) if k in _CACHE_SEEN}  # a statusline read may land meanwhile
         tmp = "%s.tmp.%d" % (path, os.getpid())
         with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as fh:
             json.dump(keep, fh)
@@ -724,6 +768,7 @@ def commits_of(root, base, now):
     return None if count is None else {"count": count, "last_at": last}
 
 
+@once_per_beat
 def slot_owners(work):
     """The live holders of the suite gate's slots (bin/suite-gate): [{task, cmd, at}], liveness by pid AND start
     time, as cut_state reads them."""
@@ -993,23 +1038,14 @@ def live_ctx(rundir, env):
     return hit[1], int(st.st_mtime_ns // 1_000_000)
 
 
-# THE LIVE READ OF A PI EXECUTOR. pi publishes its own account of its context in the run directory
-# (`<rundir>/pi-runtime.json`, rewritten atomically at every turn and message end by the pi extension),
-# so a pi card has no transcript to parse and no statusline to read: a pi pane's screen is not a claude
-# statusline, and the statusline reader above only ever looks at claude panes. Unlike a claude transcript,
-# the file carries the window pi MEASURED for the model, so its percent is allowed here. The file is
-# foreign input, read defensively: anything off its shape is "no ctx", never an exception.
-_PI_LIVE = {}  # file path -> ((mtime_ns, size), ctx or None)
+# pi publishes its measured model and context atomically in <rundir>/pi-runtime.json.
+# The model changes even while idle; context from this file is only for a working card.
+_PI_LIVE = {}  # file path -> ((mtime_ns, size), runtime dict)
 
 
-def pi_ctx_from_file(path):
-    """{pct, tokens} of a pi-runtime.json, None when it is missing, garbled or says no tokens."""
-    try:
-        with open(path, encoding="utf-8") as fh:
-            data = json.load(fh)
-    except (OSError, ValueError):
-        return None
-    c = data.get("ctx") if isinstance(data, dict) else None
+def pi_ctx(runtime):
+    """{pct, tokens}, or None when Pi has no usable context measurement."""
+    c = runtime.get("ctx")
     if not isinstance(c, dict):
         return None
     toks, pct = c.get("tokens"), c.get("pct")
@@ -1020,19 +1056,24 @@ def pi_ctx_from_file(path):
     return {"pct": float(pct) if ok else None, "tokens": toks}
 
 
-def pi_live_ctx(rundir):
-    """(ctx, file mtime in ms) of the run's pi-runtime.json, (None, None) when there is no usable one."""
+def pi_runtime(rundir):
+    """(runtime, file mtime in ms); a missing or unreadable runtime has no measurements."""
     path = os.path.join(rundir, "pi-runtime.json")
     try:
         st = os.stat(path)
     except OSError:
-        return None, None
+        return {}, None
     sig = (st.st_mtime_ns, st.st_size)
     hit = _PI_LIVE.get(path)
     if hit is None or hit[0] != sig:
+        try:
+            with open(path, encoding="utf-8") as fh:
+                data = json.load(fh)
+        except (OSError, ValueError, RecursionError):
+            data = None
         if len(_PI_LIVE) >= CACHE_MAX:
             _PI_LIVE.clear()
-        hit = _PI_LIVE[path] = (sig, pi_ctx_from_file(path))
+        hit = _PI_LIVE[path] = (sig, data if isinstance(data, dict) else {})
     return hit[1], int(st.st_mtime_ns // 1_000_000)
 
 
@@ -1171,13 +1212,11 @@ def build_row(pane, invoker, mods, sl=None, suites=None):
             live, live_at = None, None
         if live and (ctx["tokens"] is None or turn_at is None or live_at > turn_at):  # MUTATION-ANCHOR: 797-M27
             ctx = {"pct": live["pct"], "tokens": live["tokens"], "source": "live"}
-    if attention == "working" and harness == "pi":  # MUTATION-ANCHOR: 985-M01
+    runtime, runtime_at = pi_runtime(rundir) if harness == "pi" else ({}, None)  # MUTATION-ANCHOR: 985-M01
+    if attention == "working" and harness == "pi":
         # Same rule as claude's live read: the turn-end value stands when it is newer than the file.
-        try:
-            live, live_at = pi_live_ctx(rundir)
-        except Exception:  # a file of a shape nobody foresaw is n/a on one card, not a failed row
-            live, live_at = None, None
-        if live and (ctx["tokens"] is None or turn_at is None or live_at > turn_at):  # MUTATION-ANCHOR: 985-M03
+        live = pi_ctx(runtime)
+        if live and (ctx["tokens"] is None or turn_at is None or runtime_at > turn_at):  # MUTATION-ANCHOR: 985-M03
             ctx = {"pct": live["pct"], "tokens": live["tokens"], "source": "live"}
     # THE SOURCE OF TRUTH is the pane's own statusline, which carries Claude Code's tokens and its percent of the
     # window it really has. Everything above is the fallback: a transcript knows the tokens, never the window.
@@ -1215,9 +1254,10 @@ def build_row(pane, invoker, mods, sl=None, suites=None):
     except Exception:  # a repository of a shape nobody foresaw is no count, not a failed row
         commits = None
 
+    model = runtime["model_ref"] if "model_ref" in runtime else running_model(rundir)
     return {
         "id": "%s:%s" % (project, task), "project": project, "task": task, "pane": pane_id, "run": run,
-        "task_n": task_seq(rundir), "title": title_of(rundir), "commits": commits, "gate": gate, "vendor": harness or "unknown", "model": running_model(rundir),
+        "task_n": task_seq(rundir), "title": title_of(rundir), "commits": commits, "gate": gate, "vendor": harness or "unknown", "model": model if isinstance(model, str) else None,
         "effort": effort_of(rundir),
         "agent_status": status, "turn_state": turn_state, "turn_ended_at": turn_at,
         "dispatched_at": dispatched, "turn_started_at": turn_started, "last_progress_at": progress,
@@ -1227,6 +1267,7 @@ def build_row(pane, invoker, mods, sl=None, suites=None):
     }
 
 
+@once_per_beat
 def cut_state(work):
     """Is a release cut holding a suite-gate slot? Its slot's `owner.cmd` starts
     `release cut` (setup/release/cut: sg_take "release cut $VERSION" cut)."""
@@ -1607,13 +1648,14 @@ def _leave(path):
 
 
 DEAD_FILE_S = int(os.environ.get("HW_COCKPIT_DEAD_FILE_S", "3600"))  # 60x the mod's own "no state" age: nothing alive writes this rarely
-SIDE_FILES = (".cache", ".lock", ".loop.lock")  # what a state file keeps beside it
+REG_SUFFIX = ".brainer"  # <state file>.brainer: what a brainer's `--bind-pane` start leaves for the one writer to serve
+WRITER_LOCK = "writer.lock"  # held by that one writer, one per state directory
+SIDE_FILES = (".cache", ".lock", ".loop.lock", REG_SUFFIX)  # what a state file keeps beside it
 
 
-def sweep_dead(path, now=None):
+def sweep_dead(d, now=None):
     """The files of writers that did not leave (killed, app shut down), and the side files a leaving one forgot: a state file
     nobody has written for DEAD_FILE_S and whose loop lock is free goes with its side files (QA5 G7)."""
-    d = os.path.dirname(path or "")
     now = time.time() if now is None else now
     try:
         names = os.listdir(d)
@@ -1622,8 +1664,6 @@ def sweep_dead(path, now=None):
     bases = {n[:-len(sfx)] if n.endswith(sfx) else n for n in names for sfx in SIDE_FILES + ("",) if n.endswith(sfx)}
     for b in sorted(b for b in bases if b.endswith(".json")):
         f = os.path.join(d, b)
-        if f == path:
-            continue
         try:
             newest = max(os.stat(f + sfx).st_mtime for sfx in ("",) + SIDE_FILES if os.path.exists(f + sfx))
             if now - newest < DEAD_FILE_S:  # MUTATION-ANCHOR: 797-M31
@@ -1644,20 +1684,110 @@ def sweep_dead(path, now=None):
                 pass
 
 
+_TRAINS = []  # (the running `hw train status`, when to kill it): a beat never waits for one
+
+
 def revive_train(last):
     """The trigger for a train push that died with no verdict: this beat runs with nobody typing, so every REVIVE_EVERY_S it runs
     `hw train status <lane>`, which starts `hw train push` once for a dead push (core/t6_train_notes.go reviveDeadPush; a live push is
     never doubled, a second death is owed in the ledger). A lane with no train makes it exit at once. Returns the time of the last run."""
     now = time.time()
+    for proc, deadline in list(_TRAINS):
+        if proc.poll() is not None:
+            _TRAINS.remove((proc, deadline))
+        elif now > deadline:
+            proc.kill()
     if not LANE or now - last < env_seconds("HW_COCKPIT_REVIVE_S", REVIVE_EVERY_S):
         return last
     hw = os.environ.get("HW_COCKPIT_HW") or os.path.join(os.path.dirname(os.path.realpath(__file__)), "hw")
     try:
-        subprocess.run([hw, "train", "status", LANE], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                       stderr=subprocess.DEVNULL, timeout=60, start_new_session=True)
-    except (OSError, subprocess.SubprocessError):
+        _TRAINS.append((subprocess.Popen([hw, "train", "status", LANE], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                         stderr=subprocess.DEVNULL, start_new_session=True), now + 60))
+    except OSError:
         pass
     return now
+
+
+# ── the one writer ───────────────────────────────────────────────────────────
+
+# what of a brainer's environment the writer needs to answer for it; a credential is never written to disk
+KEPT_ENV = re.compile(r"^(HW_|HC_|HERDR_|XDG_|CLAUDE_CONFIG_DIR$|WORK$|HOME$|PATH$)")
+SECRET_ENV = re.compile(r"TOKEN|PASSWORD|CREDENTIAL|_KEY$")
+
+
+def register(invoker, path):
+    """Leave this brainer where the one writer reads it; a second start of the same pane replaces it."""
+    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+    env = {k: v for k, v in os.environ.items() if KEPT_ENV.match(k) and not SECRET_ENV.search(k)}
+    clean_stale_tmps(path + REG_SUFFIX)  # a start killed mid-write must not leave an environment on disk
+    tmp = "%s%s.tmp.%d" % (path, REG_SUFFIX, os.getpid())
+    with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as fh:
+        json.dump({"invoker": invoker, "lane": LANE, "env": env}, fh)
+    os.replace(tmp, path + REG_SUFFIX)
+
+
+def registrations(d):
+    """The state paths of the brainers registered in `d`."""
+    return sorted(f[:-len(REG_SUFFIX)] for f in glob.glob(os.path.join(glob.escape(d), "*" + REG_SUFFIX)))
+
+
+def set_env(env):
+    os.environ.clear()
+    os.environ.update(env)
+
+
+def serve_brainer(path, held, base_env, every):
+    """One beat of one brainer, under the environment its start left."""
+    global LANE
+    with open(path + REG_SUFFIX, encoding="utf-8") as fh:
+        reg = json.load(fh)
+    set_env(dict(base_env, **reg["env"]))
+    invoker, LANE = reg["invoker"], reg["lane"]
+    me = held.get(path)
+    if me is None:
+        lock = open(path + ".loop.lock", "a")
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            lock.close()
+            return  # a writer from before the shared one still serves it
+        me = held[path] = {"lock": lock, "rev": hw_rev(), "revived": 0.0}
+    ok, panes, _ = herdr_panes()
+    if (ok and not any(p.get("pane_id") == invoker for p in panes) and not hc_live(invoker)) or hc_gone(invoker):  # MUTATION-ANCHOR: 797-M18
+        _leave(path)  # the brainer's pane is gone: its files and its registration go with it
+        held.pop(path)["lock"].close()
+        return
+    write_once(invoker, path, every, me["rev"])
+    me["revived"] = revive_train(me["revived"])
+
+
+def serve(d, every):
+    """The one writer of state directory `d`: it serves every registered brainer, one after the other, and leaves
+    when none is left. A second start finds the lock held and leaves; its registration is already there."""
+    global _BEAT, _BEAT_UNTIL
+    own_env = dict(os.environ)
+    base_env = {k: v for k, v in own_env.items() if not KEPT_ENV.match(k)}
+    booted_sig, held = _self_sig(), {}
+    while registrations(d):  # looked at again AFTER letting go: a start that lost the lock has registered by now
+        with open(os.path.join(d, WRITER_LOCK), "a") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)  # MUTATION-ANCHOR: 797-M19
+            except OSError:
+                return 0
+            while paths := registrations(d):
+                began = time.monotonic()
+                _BEAT, _BEAT_UNTIL = {}, began + env_seconds("HW_COCKPIT_CTX_WAIT_S", STATUSLINE_WAIT_S)
+                for path in paths:
+                    try:
+                        serve_brainer(path, held, base_env, every)
+                    except Exception as e:  # MUTATION-ANCHOR: 797-M21  # one bad beat (a full disk, a herdr hiccup in a reader) must not end the heartbeat
+                        print("cockpit-state: write failed: %s" % (str(e) or type(e).__name__), file=sys.stderr)
+                _BEAT = None
+                set_env(own_env)  # a re-exec registers this process's own brainer as it was started
+                sweep_dead(d)  # after the locks: a served brainer's files are never swept
+                time.sleep(max(0.2, every - (time.monotonic() - began)))  # the period is `every`, however many are served
+                reexec_if_changed(booted_sig, lock)
+    return 0
 
 
 def loop(invoker, path, every, bind_pane):
@@ -1666,40 +1796,26 @@ def loop(invoker, path, every, bind_pane):
     · default — it dies with the shell that started it (parent pid changes, or was already
       1 when it booted: python takes ~100 ms to start and the shell may be gone by then);
     · --bind-pane — it is detached (`bin/brain` starts it and exits, claude runs in the PANE,
-      not under brain) and dies with the brainer's pane: gone from `herdr pane list`, the
-      next beat leaves. A herdr that does not answer keeps it alive writing herdr.ok:false —
-      an outage is not a closed pane. ONE per brainer: a second one finds the lock held and
-      leaves, so a repeated `brain` start never stacks writers.
+      not under brain). ONE process for every brainer of a state directory: this start registers
+      its brainer and either becomes that writer or leaves. A brainer is dropped when its pane is
+      gone from `herdr pane list`; a herdr that does not answer keeps it, written as herdr.ok:false —
+      an outage is not a closed pane.
     """
-    lock = None
     if bind_pane and path:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        lock = open(path + ".loop.lock", "a")
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)  # MUTATION-ANCHOR: 797-M19
-        except OSError:
-            return 0
+        register(invoker, path)
+        return serve(os.path.dirname(path), every)
     ppid, rev, booted_sig = os.getppid(), hw_rev(), _self_sig()
-    if not bind_pane and ppid == 1:  # MUTATION-ANCHOR: 797-M17
+    if ppid == 1:  # MUTATION-ANCHOR: 797-M17
         return 0  # orphaned before it started (the shell that launched it already exited)
-    revived = 0.0
     while True:
-        if bind_pane:
-            ok, panes, _ = herdr_panes()
-            if (ok and not any(p.get("pane_id") == invoker for p in panes) and not hc_live(invoker)) or hc_gone(invoker):  # MUTATION-ANCHOR: 797-M18
-                return _leave(path)  # the brainer's pane is gone: this writer dies with it
-        if bind_pane:
-            sweep_dead(path)
         try:
             write_once(invoker, path, every, rev)
-        except Exception as e:  # MUTATION-ANCHOR: 797-M21  # one bad beat (a full disk, a herdr hiccup in a reader) must not end the heartbeat
+        except Exception as e:
             print("cockpit-state: write failed: %s" % (str(e) or type(e).__name__), file=sys.stderr)
-        if bind_pane:
-            revived = revive_train(revived)
-        if not bind_pane and os.getppid() != ppid:  # MUTATION-ANCHOR: 797-M11
+        if os.getppid() != ppid:  # MUTATION-ANCHOR: 797-M11
             return _leave(path)  # the brainer's shell is gone: this writer dies with the pane
         time.sleep(every)
-        reexec_if_changed(booted_sig, lock)
+        reexec_if_changed(booted_sig, None)
 
 
 # ── ctx ──────────────────────────────────────────────────────────────────────

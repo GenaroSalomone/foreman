@@ -22,9 +22,16 @@ func (c *Ctx) channelSend() string { return c.BinDir + "/channel-send" }
 // state dir done-invoker names for the held-for-reply fact. A send the receiver took whose turn then failed (exit 4 off herdr)
 // is delivered, and comes back as 0.
 func (c *Ctx) deliver(message, reportState string) int {
+	return c.deliverOutcome(message, reportState, "", "")
+}
+
+func (c *Ctx) deliverOutcome(message, reportState, status, digest string) int {
 	route := c.route()
 	o := runOpts{stdin: c.Stdin, stdout: c.Stdout, stderr: c.Stderr}
 	args := []string{"--report"}
+	if status != "" {
+		o.env = append(c.environ(), "HW_ASSIGNMENT_REPORT_STATUS="+status, "HW_ASSIGNMENT_REPORT_DIGEST="+digest)
+	}
 	if reportState != "" {
 		args = append(args, "--report-state", reportState)
 	}

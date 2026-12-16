@@ -11,6 +11,7 @@
 //   brain-guard       HW_PI_BRAIN_GUARD=1: the inverse guard of a product executor
 //   turn-end          agent_before_settle against a stub hw (turn-end expects HW_BRAIN_ROOT
 //                     to point at a tree whose bin/hw is a stub)
+//   report-turn       adapter + real turn-end, after a synthetic delivered report
 //   post-tool         tool_result: hw's PostToolUse text (the clock line) appended to the result, against a stub hook
 //   post-tool-ruling  the REAL hook and hw-core (HW_CORE a slow wrapper): a ruling is recorded delivered only once its text is in the result
 //   runtime           pi-runtime.json, pi-inputs.jsonl, the child that is not the root
@@ -25,6 +26,7 @@
 //                     Claude executor reads from --plugin-dir: `pstack:comment-sicko` was `Unknown agent` before
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
+import { pathToFileURL } from "node:url";
 import { resolve } from "node:path";
 // The policy's product repos, read from the Python guard the adapter asks (setup/guards/deny_repo_writes_ask.py).
 const productRepos = () => JSON.parse(spawnSync("python3", [`${process.env.HW_BRAIN_ROOT}/setup/guards/deny_repo_writes_ask.py`],
@@ -336,6 +338,95 @@ if (mode === "guard") {
   process.env.STUB_ALLOW = "1";
   r = await call("agent_before_settle", { type: "agent_before_settle", outcome: "completed", entries: [], continue: false }, fakeCtx());
   ok(r === undefined, "a legal turn end (no block from hw) settles");
+} else if (mode === "report-turn") {
+  const { existsSync, mkdirSync, readFileSync, watch, writeFileSync } = await import("node:fs");
+  const task = process.env.HW_TASK;
+  const run = `${process.env.HW_WORKDIR}/.hw/${process.env.HW_RUN}`;
+  const scenario = task.slice("pi-proof-".length);
+  let draft = scenario === "draft" ? "not sent yet" : "", editorReads = 0;
+  const ctx = { ...fakeCtx(), hasUI: scenario !== "unknown-ui", isIdle: () => true, hasPendingMessages: () => scenario === "queued", ui: {
+    getEditorText: () => {
+      // Read 1 is settle, read 2 is the initial check, read 3 is after verification.
+      if (++editorReads === 3 && scenario === "draft-at-recheck") draft = "not sent yet";
+      return draft;
+    },
+  } };
+  await call("session_start", { reason: "startup" }, ctx);
+  const input = () => call("input", { type: "input", source: "interactive", text: scenario === "unproved" ? "done-invoker" : "user input" }, ctx);
+  const settle = () => call("agent_before_settle", { type: "agent_before_settle", outcome: "completed", entries: [], continue: false }, ctx);
+  let state = run, seq = 1;
+  const task2 = () => {
+    seq = 2;
+    state = `${run}/t2`;
+    mkdirSync(state);
+    writeFileSync(`${run}/task`, "2\n");
+  };
+  if (scenario === "own-task2") task2();
+  await input();
+  if (scenario === "task-changed") task2();
+  // Fixture for the done-invoker successful-delivery writer (exercised separately in Go).
+  const nonce = process.env.HW_PI_REPORT_TURN;
+  writeFileSync(`${state}/done`, nonce && scenario !== "unproved" ? `pi_report_turn=${nonce}\n` : "");
+  if (scenario === "intervening") await input();
+  await settle();
+  if (scenario === "later") { await input(); await settle(); }
+  if (scenario === "later-aborted") {
+    await input();
+    await call("agent_before_settle", { outcome: "aborted", entries: [], continue: false }, ctx);
+  }
+  if (scenario.startsWith("late-draft")) draft = "not sent yet";
+  if (scenario === "no-probe") await call("session_shutdown", { reason: "quit" }, ctx);
+  const atList = scenario.endsWith("-at-list");
+  const cleanBoundary = atList || scenario.startsWith("own") || scenario.startsWith("late-draft") || ["later-aborted", "draft-at-recheck", "no-probe"].includes(scenario);
+  const record = readFileSync(`${run}/turns-post-report`, "utf8").trim();
+  console.log(`${scenario}: turns-post-report=${record}`);
+  ok(record === `${seq} ${cleanBoundary ? 0 : 1}`, `${scenario}: only the proved report boundary is exempt`);
+  const { execFile } = await import("node:child_process");
+  const done = () => new Promise(resolve => execFile(`${process.env.HW_BRAIN_ROOT}/bin/hw`, ["done", "setup", task],
+    { timeout: 20000 }, (err, stdout, stderr) => resolve({ rc: err?.code ?? 0, out: stdout + stderr })));
+  const kill = `${run}/closed-by-guard`;
+  let readsAtList;
+  const watcher = atList ? watch(run, async (_event, name) => {
+    if (name !== "closed-by-guard.listing" || readsAtList !== undefined) return;
+    readsAtList = editorReads;
+    if (scenario === "draft-at-list") draft = "not sent yet";
+    if (scenario === "abort-at-list") {
+      await input();
+      await call("agent_before_settle", { outcome: "aborted", entries: [], continue: false }, ctx);
+    }
+    writeFileSync(`${kill}.listing-ready`, "");
+  }) : undefined;
+  if (atList) writeFileSync(`${state}/reopened`, "");
+  const close = await done();
+  watcher?.close();
+  if (atList) ok(readsAtList === 3, `${scenario}: listing held after both clean close checks (editor reads=${readsAtList})`);
+  const closed = existsSync(kill);
+  const empty = scenario.startsWith("empty-");
+  const absent = scenario === "empty-at-list";
+  const allow = scenario.startsWith("own") || absent;
+  const draftVeto = scenario.startsWith("late-draft") || ["draft-at-recheck", "draft-at-list"].includes(scenario);
+  const want = ["later-aborted", "abort-at-list"].includes(scenario) ? "input AFTER its report" : draftVeto ? "unsent draft" :
+    scenario === "no-probe" ? "could not establish" : empty ? "CLOSE FAILED" : atList ? "close destination" : "AFTER its report";
+  const waited = !scenario.endsWith("-wait") || close.out.includes("waiting up to");
+  const verdict = waited && (allow ? close.rc === 0 && closed !== absent : close.rc === 1 && !closed && close.out.includes(want));
+  console.log(`${scenario}: hw done rc=${close.rc}; hc kill=${closed}${!allow && close.out.includes(want) ? `; reason=${want}` : ""}`);
+  ok(verdict, `${scenario}: actual done guard ${allow ? "allowed" : "refused"} close${verdict ? "" : `: ${close.out.trim()}`}`);
+  if (empty) ok(existsSync(`${kill}.confirmation`), `${scenario}: first empty list was checked a second time`);
+  if (absent) ok(close.out.includes("is already gone") && existsSync(`${state}/closed-ok`), `${scenario}: confirmed absence records a no-op close`);
+  if (scenario === "own-sidecar-at-list") {
+    ok(existsSync(`${kill}.kills`) && readFileSync(`${kill}.kills`, "utf8") === "pIU\npDev\n",
+      `${scenario}: the checked Pi is killed first, then its identified dev sidecar`);
+  }
+  if (atList && !allow) {
+    ok(existsSync(`${state}/reopened`) && !existsSync(`${state}/closed-by-hand`) && !existsSync(`${state}/closed-ok`),
+      `${scenario}: refusal leaves reopened and no close markers`);
+    if (scenario === "draft-at-list" && verdict) {
+      draft = "";
+      const retry = await done();
+      ok(retry.rc === 0 && existsSync(kill), "draft-at-list: retry closes once the draft is cleared");
+    }
+  }
+  await call("session_shutdown", { reason: "quit" }, ctx);
 } else if (mode === "post-tool") {
   const { readFileSync } = await import("node:fs");
   const res = (text) => ({ type: "tool_result", toolName: "bash", toolCallId: "c1", input: {}, content: [{ type: "text", text }], isError: false });
@@ -734,6 +825,232 @@ if (mode === "guard") {
   ok(r === undefined, "a child's turn end is not handed to hw");
   const g = await call("tool_call", { type: "tool_call", toolCallId: "t", toolName: "mcp__engram__mem_save", input: {} }, ctx);
   ok(g?.block === true, "the guard still applies in a child");
+} else if (mode === "profile-preflight") {
+  // Real pi-subagents discovery and model precedence, with a fake registry and no launcher/inference.
+  const sub = process.env.HW_PI_SUBAGENTS_DIR;
+  // Pi supplies its SDK to extensions; bare Node needs the equivalent import resolution.
+  const sdk = pathToFileURL(process.env.PI_TEST_CLI).href;
+  const { registerHooks } = await import("node:module");
+  registerHooks({ resolve(specifier, context, next) {
+    if (specifier.startsWith("@earendil-works/")) return next(specifier, { ...context, parentURL: sdk });
+    return next(specifier, context);
+  } });
+  const { resolveSubagentLaunchContract: preflight } = await import(`${sub}/src/api/preflight.js`);
+  const { applyRuntimeAgentSettings } = await import(`${sub}/src/agents/agents.js`);
+  const parse = await import(`${sub}/src/agents/frontmatter.js`);
+  const personal = process.argv[4] === "personal";
+  const cwd = process.cwd();
+  const ids = ["openai/gpt-6-luna", "openai/gpt-6.1-terra", "openai/gpt-6.2-sol", "openai-codex/gpt-5.6-terra", "opencode-go/deepseek-v4.1-flash", "openai-codex/gpt-5.6-luna"];
+  const availableModels = ids.map((ref) => { const [provider, id] = ref.split("/"); return { provider, id, reasoning: true }; });
+  const parentModel = availableModels[personal ? 1 : 4];
+  const check = async (agent, want, level, override, tools) => {
+    const r = await preflight({ agent, cwd, projectTrusted: false, parentModel, availableModels, intercomBridge: { mode: "off" }, ...override });
+    const c = r.contract;
+    ok(r.ok && c.model?.split(":")[0] === want && c.thinking === level,
+      `${agent}: ${c?.model}/${c?.thinking} (want ${want}/${level})${r.message ? ` — ${r.message}` : ""}`);
+    if (tools) ok(JSON.stringify(c?.tools.effectiveAllowlist?.toSorted()) === JSON.stringify(tools.toSorted()), `${agent}: existing tool allowlist preserved (${c?.tools.effectiveAllowlist})`);
+  };
+  await check("ops-worker", ids[personal ? 2 : 3], personal ? "medium" : "high", {}, ["bash", "read"]);
+  await check("code-reviewer", ids[personal ? 2 : 3], personal ? "medium" : "high");
+  await check("cheap-explorer", ids[personal ? 0 : 4], personal ? "low" : "off");
+  await check("luna", ids[personal ? 0 : 5], personal ? "low" : "high", {}, ["read", "grep", "find"]);
+  const def = mod.claudeAgentDefinition("---\nname: qa-tester\ndescription: Bounded QA\nmodel: opus\ntools: Read, Grep, Task\n---\nTest.\n", parse);
+  const [qa] = applyRuntimeAgentSettings([{ name: def.name, ...def.definition }], { cwd, scope: "user", preferredModelProvider: parentModel.provider, projectTrusted: false });
+  ok(qa.model === (personal ? ids[1] : "opencode-go/deepseek-v4-pro") && qa.thinking === (personal ? "medium" : "high") && qa.tools.join(",") === "read,grep",
+    `translated QA: ${qa.model}/${qa.thinking}; tools ${qa.tools.join(",")}`);
+  if (personal) {
+    // Drive the real public tool through its child factory, which captures the resolved launcher
+    // argument and stops before creating a Pi child or a provider request.
+    process.env.HW_PI_PROFILE = "personal";
+    process.env.HW_TASK = "probe";
+    process.env.HW_RUN = "probe";
+    process.env.HW_WORKDIR = cwd;
+    globalThis[Symbol.for("hw.pi.required-child")] = { dispose() {} };
+    const { default: registerSubagents } = await import(`${sub}/src/extension/index.js`);
+    const { setChildSessionFactory } = await import(`${sub}/src/runs/shared/child-session.js`);
+    const launches = [];
+    setChildSessionFactory({ async create(launch) { launches.push(launch.model); throw new Error("offline child factory: no session created"); } });
+    const { EventEmitter } = await import("node:events");
+    const bus = new EventEmitter();
+    Object.assign(pi, {
+      events: { on(event, cb) { bus.on(event, cb); return () => bus.off(event, cb); }, emit: bus.emit.bind(bus) },
+      registerCommand() {}, registerShortcut() {}, registerMessageRenderer() {}, appendEntry() {}, getSessionName: () => "profile fixture",
+      _thinking: "low",
+    });
+    registerSubagents(pi);
+    const ctx = {
+      cwd, model: availableModels[0], hasUI: false, isProjectTrusted: () => false,
+      modelRegistry: { getAvailable: () => availableModels, getAll: () => availableModels },
+      sessionManager: { getSessionId: () => "offline", getSessionFile: () => undefined, getLeafId: () => null, getEntries: () => [], getBranch: () => [] },
+    };
+    for (const [model, want] of [[ids[2], `${ids[2]}:medium`], [`${ids[2]}:low`, `${ids[2]}:low`], [ids[1], `${ids[1]}:medium`], [ids[0], `${ids[0]}:low`]]) {
+      launches.length = 0;
+      const input = { agent: "cheap-explorer", task: "Offline launch argument fixture", model, async: false, options: { context: "fresh", artifacts: false, share: false } };
+      await call("tool_call", { toolName: "subagent", input }, ctx);
+      let stopped;
+      try { await tools.subagent.execute("offline-launch", input, new AbortController().signal, undefined, ctx); }
+      catch (error) { stopped = String(error); }
+      ok(launches.join() === want && stopped?.includes("offline child factory"),
+        `public dispatch from Luna low for ${model}: child launch ${launches.join() || "not reached"}; want ${want}${launches.length ? "" : `; ${stopped}`}`);
+    }
+    const chain = { chain: [{ model: ids[2] }, { parallel: [{ model: ids[0] }, { model: `${ids[2]}:low` }, {}] }] };
+    await call("tool_call", { toolName: "subagent", input: chain }, ctx);
+    ok(chain.chain[0].model === `${ids[2]}:medium` && chain.chain[1].parallel.map(x => x.model).join() === `${ids[0]}:low,${ids[2]}:low,`,
+      "structured steps: default known unsuffixed overrides, preserve an explicit suffix and the role default");
+    for (const [agent, model] of [["cheap-explorer", ids[4]], ["ops-worker", ids[0]]]) {
+      let reason;
+      try {
+        const r = await preflight({ agent, cwd, projectTrusted: false, parentModel, availableModels, model });
+        if (!r.ok) reason = r.message;
+      } catch (e) { reason = String(e); }
+      ok(/outside the configured subagent model scope/.test(reason), `${agent}: ${model} refused; no fallback`);
+    }
+  }
+} else if (mode === "personal-startup") {
+  const { existsSync, readFileSync } = await import("node:fs");
+  const dir = `${process.env.HW_WORKDIR}/.hw/${process.env.HW_RUN}`;
+  const expected = process.env.HW_PI_ASKED_MODEL;
+  const scenario = process.argv[4];
+  const current = scenario === "fallback" ? "opencode-go/legacy" : scenario === "fuzzy" ? `${expected}-preview` : expected;
+  const [provider, id] = current.split("/");
+  let shutdown = false;
+  const ctx = { ...fakeCtx(), cwd: process.env.HW_WORKDIR, model: { provider, id }, modelRegistry: {
+    find: () => ({ provider, id }), hasConfiguredAuth: () => scenario !== "unavailable",
+    isUsingOAuth: () => true, getProvider: () => ({ auth: { oauth: { isSubscription: true } } }),
+  }, shutdown() { shutdown = true; } };
+  await call("session_start", { type: "session_start", reason: "startup" }, ctx);
+  const live = existsSync(`${dir}/pi-runtime.json`);
+  const rows = existsSync(`${dir}/receipt.jsonl`) ? readFileSync(`${dir}/receipt.jsonl`, "utf8") : "";
+  ok(scenario === "valid" ? (!shutdown && live && rows.includes('"value":"personal"')) : (shutdown && !live && rows.includes("no fallback")),
+    `personal startup ${scenario}: ${shutdown ? "refused" : "continued"}; only a verified selection becomes a runtime receipt`);
+} else if (mode === "personal-sdk-startup") {
+  // Use installed Pi's actual CLI resolver, registry, extension runner and prompt path: HC's
+  // positional brief ends up in AgentSession.prompt(). The provider transport never leaves Node.
+  const cli = pathToFileURL(process.env.PI_TEST_CLI);
+  const dist = new URL(cli.pathname.endsWith("/bundle/cli.js") ? "../" : "./", cli);
+  const { createAgentSession, createAgentSessionRuntime, DefaultResourceLoader, ModelRuntime, SessionManager } = await import(new URL("index.js", dist).href);
+  const { resolveCliModel } = await import(new URL("core/model-resolver.js", dist).href);
+  const { existsSync, readFileSync } = await import("node:fs");
+  const cwd = process.cwd();
+  const dir = `${cwd}/.hw/${process.env.HW_RUN}`;
+  const expected = process.env.HW_PI_ASKED_MODEL;
+  const [provider, id] = expected.split("/");
+  const scenario = process.argv[4];
+  const replacement = scenario.startsWith("replacement");
+  const reload = scenario.startsWith("reload");
+  const valid = scenario === "registered" || replacement || reload;
+  const selectedId = valid ? id : scenario === "fuzzy" ? `${id}-preview` : "fixture-unrelated";
+  const alternateProvider = scenario === "reload-external" ? "fixture-external" : "openai";
+  const alternate = scenario === "reload-unlisted" ? "gpt-6-luna-preview" : "gpt-6-luna";
+  let network = 0;
+  globalThis.fetch = async () => { network++; throw new Error("network is not permitted in this fixture"); };
+  const calls = [], dispositions = [], errors = [];
+  const modelRuntime = await ModelRuntime.create({ authPath: `${cwd}/fixture-auth.json`, modelsPath: null, refreshOnCreate: false });
+  const register = (ids, apiKey = "fake-fixture-key", providerId = provider) => modelRuntime.registerProvider(providerId, {
+    api: "openai-completions", baseUrl: "https://offline.invalid", apiKey,
+    models: ids.map(id => ({ id, name: id, input: ["text"], reasoning: true, contextWindow: 32768, maxTokens: 4096,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } })),
+    streamSimple(model) { calls.push(`${model.provider}/${model.id}`); throw new Error("offline provider sentinel"); },
+  });
+  register([...new Set([selectedId, ...(reload && alternateProvider === provider ? [alternate] : [])])]);
+  if (reload && alternateProvider !== provider) register([alternate], "fake-fixture-key", alternateProvider);
+  const { model, warning, error } = resolveCliModel({ cliProvider: provider, cliModel: expected, modelRuntime });
+  ok(!error && model?.id === (scenario === "fuzzy" ? selectedId : id) && modelRuntime.hasConfiguredAuth(provider) &&
+    !!modelRuntime.getModel(provider, id) === valid, `${scenario}: Pi resolved ${model?.id}, auth configured, requested ID ${valid ? "present" : "absent"} in registry${warning ? ` (${warning})` : ""}`);
+  const sm = replacement ? SessionManager.create(cwd, cwd) : SessionManager.inMemory(cwd);
+  const seed = (manager, modelId) => {
+    manager.appendModelChange(provider, modelId);
+    const entry = manager.appendMessage({ role: "user", content: "Saved input", timestamp: Date.now() });
+    manager.appendMessage({ role: "assistant", content: [{ type: "text", text: "Saved answer" }],
+      api: "openai-completions", provider, model: modelId, stopReason: "stop", timestamp: Date.now(),
+      usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } });
+    return entry;
+  };
+  if (scenario === "missing-resume") seed(sm, id);
+  // Deliberately don't complete shutdown: the TUI may submit a prompt in this window.
+  let session, shutdown = 0;
+  const bind = () => session.bindExtensions({ mode: "tui", shutdownHandler: () => { shutdown++; }, onError: e => errors.push(e.error) });
+  const prompt = (text) => session.prompt(text, { preflightResult: d => dispositions.push(d) });
+  const receipt = path => readFileSync(`${dir}/${path}`, "utf8");
+  const createRuntime = async ({ sessionManager, sessionStartEvent }) => {
+    const resourceLoader = new DefaultResourceLoader({ cwd, agentDir: cwd, noExtensions: true, noSkills: true, noContextFiles: true,
+      extensionFactories: [api => {
+        if (valid) api.on("session_start", async (event, ctx) => {
+          if (event.reason === "reload" && scenario === "reload-missing") register(["fixture-other"], "fake-fixture-key", alternateProvider);
+          if (event.reason === "reload" && scenario === "reload-unauthenticated") {
+            register([alternate], "$HW_FIXTURE_MISSING_AUTH", alternateProvider);
+            await modelRuntime.refresh({ allowNetwork: false });
+            ok(!!modelRuntime.getModel(alternateProvider, alternate) && !modelRuntime.hasConfiguredAuth(alternateProvider),
+              "/reload: alternate still registered; configured auth withdrawn");
+          }
+          if (event.reason === "new") {
+            // Try the actual target file both as ordinary child startup and with the child marker
+            // on a matching lifecycle event. Neither instance may take the root handoff.
+            const previous = receipt("pi-runtime.json");
+            const child = makePi();
+            process.env.PI_SUBAGENT_CHILD = "1";
+            let marked;
+            try { marked = makePi(); } finally { delete process.env.PI_SUBAGENT_CHILD; }
+            await callOn(child, "session_start", { type: "session_start", reason: "startup" }, ctx);
+            await callOn(marked, "session_start", event, ctx);
+            ok(receipt("pi-runtime.json") === previous, "replacement: no child can claim the pending root handoff");
+          }
+          await prompt("Before profile admission");
+        });
+      }, mod.default],
+    });
+    await resourceLoader.reload();
+    // Pi's CLI resolves --model again when creating a replacement runtime.
+    if (sessionStartEvent?.reason === "resume" && scenario === "replacement-mismatch") register([`${id}-preview`]);
+    const resolved = sessionStartEvent ? resolveCliModel({ cliProvider: provider, cliModel: expected, modelRuntime }).model : model;
+    const created = await createAgentSession({ cwd, agentDir: cwd, modelRuntime, model: resolved, sessionManager, sessionStartEvent, resourceLoader, noTools: "all" });
+    session = created.session;
+    return { ...created, services: { cwd, agentDir: cwd } };
+  };
+  const runtime = await createAgentSessionRuntime(createRuntime, { cwd, agentDir: cwd, sessionManager: sm });
+  runtime.setRebindSession(bind);
+  try {
+    await bind();
+    for (const text of ["HC positional initial brief", "Subsequent interactive prompt"]) {
+      await session.prompt(text, { preflightResult: d => dispositions.push(d) });
+    }
+    const wantDispositions = valid ? ["handled", "started", "started"] : ["handled", "handled"];
+    ok(dispositions.join() === wantDispositions.join() && calls.join() === (valid ? `${expected},${expected}` : "") &&
+      shutdown === (valid ? 0 : 1) && !network && !errors.length,
+      `${scenario}: prompt gate ${dispositions.join("/")}; ${calls.length} provider calls (${calls.join() || "none"}); shutdown requests ${shutdown}; network ${network}; hook errors ${errors.join() || "none"}`);
+    ok(existsSync(`${dir}/pi-runtime.json`) === valid && existsSync(`${dir}/pi-inputs.jsonl`) === valid,
+      `${scenario}: only admitted prompts publish proof of a running session or processed brief`);
+    const checkTransition = async (label, transition, ref, changesFile) => {
+      const readRuntime = () => JSON.parse(receipt("pi-runtime.json"));
+      const before = readRuntime(), inputs = receipt("pi-inputs.jsonl");
+      const oldFile = session.sessionFile;
+      dispositions.length = calls.length = shutdown = 0;
+      await transition();
+      await prompt("After lifecycle transition");
+      const current = readRuntime(), newest = JSON.parse(receipt("pi-inputs.jsonl").trim().split("\n").at(-1));
+      const evidence = ref ? current.model_ref === ref && current.session_file === (session.sessionFile ?? session.sessionManager.getSessionId()) &&
+        newest.session_file === current.session_file && receipt("pi-inputs.jsonl") !== inputs :
+        current.at === before.at && receipt("pi-inputs.jsonl") === inputs;
+      ok(evidence && (session.sessionFile !== oldFile) === changesFile && dispositions.join() === (ref ? "handled,started" : "handled,handled") &&
+        calls.join() === (ref ?? "") && shutdown === (ref ? 0 : 1) && !network && !errors.length,
+        `${label}: gate ${dispositions.join("/")}; transport ${calls.join() || "none"}; shutdown ${shutdown}; correct root proof ${evidence}; network ${network}; hook errors ${errors.join() || "none"}`);
+    };
+    if (replacement) {
+      const resume = SessionManager.create(cwd, cwd);
+      const entry = seed(resume, id);
+      if (scenario !== "replacement-mismatch") await checkTransition("/new", () => runtime.newSession(), expected, true);
+      await checkTransition("/resume", () => runtime.switchSession(resume.getSessionFile()), scenario === "replacement-mismatch" ? null : expected, true);
+      if (scenario !== "replacement-mismatch") await checkTransition("/fork", () => runtime.fork(entry, { position: "at" }), expected, true);
+    }
+    if (reload) {
+      const candidate = modelRuntime.getModel(alternateProvider, alternate);
+      const switched = `${alternateProvider}/${alternate}`;
+      ok(!!candidate && modelRuntime.hasConfiguredAuth(alternateProvider), `/model: ${switched} is registered and authenticated in the fixture`);
+      await session.setModel(candidate);
+      ok(JSON.parse(receipt("pi-runtime.json")).model_ref === switched, `/model: Pi selected and published ${switched}`);
+      await checkTransition("/reload", () => session.reload(), scenario === "reload" ? switched : null, false);
+    }
+  } finally { session.dispose(); }
 } else if (mode === "specialists") {
   const { readFileSync, existsSync } = await import("node:fs");
   const regs = [], disposed = [];

@@ -647,12 +647,17 @@ func (l *lch) writeRunEnv(workdir, invoker string) {
 		"HW_PI_ASKED_MODEL":            env("HW_PI_ASKED_MODEL"),
 		"HW_PI_SUBAGENTS_DIR":          env("HW_PI_SUBAGENTS_DIR"),
 		"HW_PI_SUBAGENT_MODELS":        env("HW_PI_SUBAGENT_MODELS"),
+		"HW_PI_PROFILE":                env("HW_PI_PROFILE"),
 		"HW_PI_EXPLORE_AGENT":          env("HW_PI_EXPLORE_AGENT"),
 		"HW_PI_CLAUDE_AGENT_DIRS":      env("HW_PI_CLAUDE_AGENT_DIRS"),
 		"HW_PI_PLUGIN_AGENT_DIRS":      env("HW_PI_PLUGIN_AGENT_DIRS"),
 		"PI_SUBAGENT_EXTRA_AGENT_DIRS": env("PI_SUBAGENT_EXTRA_AGENT_DIRS"),
 	} {
 		values[k] = v
+	}
+	if l.agent == "pi" && l.piPersonal() {
+		values["PI_CODING_AGENT_DIR"] = env("PI_CODING_AGENT_DIR")
+		values[piRealAgentDirEnv] = env(piRealAgentDirEnv)
 	}
 	if invoker != "" {
 		values["HW_INVOKER_PANE"] = invoker

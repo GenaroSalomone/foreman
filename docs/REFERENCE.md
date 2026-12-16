@@ -348,7 +348,7 @@ RECOVERY AND CLEANUP
 ```
 <!-- END GENERATED -->
 
-`hw train push` on a red suite ejects. It matches the red jobs to the jobs each task's diff reaches, and takes off the train only the tasks that reach a red job, or carry one that does. It verifies the rest again and lands it. `hw train status` lists each ejected task (when, commit, red jobs) until `hw train add <lane> <task>` puts it back. When the red reaches no task (a flake, the base's own red), cannot be pinned to one, or a live `add` holds the train, nothing is taken off and the push holds. Each push stands on the verdict of the one before it and runs only what its own diff reaches; `HW_VERDICT_MAX_CHAIN` caps that chain (see [Environment variables](#environment-variables)), and a cold run restarts it.
+`hw train push` on a red suite ejects. It matches the red jobs to the jobs each task's diff reaches, runs those jobs again on the base plus each such task alone, and takes off the train only the tasks that are red alone, or carry one that is. A job that is red on the base alone ejects nobody. If every reaching task is green alone (an interaction or a flake), all of them are ejected. It verifies the rest again and lands it. `hw train status` lists each ejected task (when, commit, red jobs) until `hw train add <lane> <task>` puts it back. When the red reaches no task (a flake, the base's own red), cannot be pinned to one, or a live `add` holds the train, nothing is taken off and the push holds. Each push stands on the verdict of the one before it and runs only what its own diff reaches; `HW_VERDICT_MAX_CHAIN` caps that chain (see [Environment variables](#environment-variables)), and a cold run restarts it.
 
 Whether `hw review` is sent is one decision, which `hw help commands` prints and [the review tier](CONCEPTS.md#review-tier) tabulates (`hw help review` is not a topic): no code, none; a clean rebase of an approved head, carried; a fix round of up to 40 code-only lines after an approve, not sent, closed with `hw done --accept-review "<why>"`; more than 40, named and not sent; after a `changes-needed`, an automatic re-review of the delta; a guard, hook, secret, auth, send or install path, a full review. A review launch skips the load1 cap; the live-executor cap and memguard still hold it.
 
@@ -656,6 +656,16 @@ EXIT CODES, because callers branch on them:
     ledger [--lane L] add order|owed|fact "<text>" [--expires YYYY-MM-DD]
     ledger [--lane L] done <n>
     ledger [--lane L] show
+    ledger [--lane L] assign add <id> complete|unknown|goal "<quoted order>"
+    ledger [--lane L] assign scope <id> complete|goal "<quoted order>"
+    ledger [--lane L] assign human <goal-id> "<whole-goal blocker>"
+    ledger [--lane L] assign close <id>
+    ledger [--lane L] item add <assignment-id> <item-id> [brief-slug]
+    ledger [--lane L] item human|dropped <assignment-id> <item-id> "<reason>"
+    ledger [--lane L] item open|done <assignment-id> <item-id>
+    ledger [--lane L] item wait <assignment-id> <item-id> <until RFC3339>
+    ledger [--lane L] turn-close <json>               (written by the Pi brainer's turn_close tool, not by hand)
+    ledger [--lane L] wake claim|peek|ack <id>...    (asked by the Pi brainer's idle timer, not by hand)
     ledger [--lane L] running <task> <pane>           (written by `hw <lane> <task>`, not by hand)
     ledger [--lane L] report <task> done|blocked|closed   (written by done-invoker and `hw done`, not by hand)
     ledger [--lane L] acted <prefix>...                  (written by `hw done` of a build, not by hand)
@@ -823,8 +833,8 @@ A brief is a Markdown file whose front matter (the lines between the two `---`) 
 `projects.json` at the brain root is the one place a lane's settings live.
 `hw`, `brain` and the invokers read it once per process, and a lane you add
 there needs no change to `bin/`. An unknown key, or a value of a shape the
-loader checks (`requested_by`, `suite_lock`, `review_default`, `review_post`, `ui_paths`, `artifacts`, `model_floor`,
-`model_pins`, `ports`), makes the whole file fail to load:
+loader checks (`requested_by`, `suite_lock`, `review_default`, `review_post`, `review_qa`, `ui_paths`, `artifacts`, `model_floor`,
+`model_pins`, `mcp`, `ports`) or a malformed `tool_sources`, makes the whole file fail to load:
 nothing is read from it. Other values are not checked.
 `hw help lanes` prints this table in short form.
 
@@ -837,14 +847,17 @@ name and `{task}` the task name.
 | `space` | string | The herdr workspace label for the lane. Required. | none: the file fails to load |
 | `org` | string | The organisation the lane works for: a key of the top-level `orgs`. A `product_repo` lane's `checkout` must sit under that org's directory or the file fails to load; a rule that applies to one organisation reads `org`. Every lane of your table should name one. | none |
 | `engram` | string | The memory label the lane's memories are filed under. | `brain` |
-| `vendor` | string | The agent `brain <lane>` and `hw` default to: `claude` or `pi` (`--agent antigravity` is chosen per dispatch). Not validated at load. | `claude` |
+| `vendor` | string | The agent `hw` defaults to: `claude` or `pi` (`--agent antigravity` is chosen per dispatch). Not validated at load. Brainers default to Claude Code; choose Pi per launch with `brain <lane> --agent pi`. | `claude` |
 | `model` | string | The model executors get when the dispatch passes no `--model`. | empty: the agent's own |
 | `model_floor` | object | `tier` (`haiku`, `sonnet` or `opus`) is the lowest Claude model tier `hw` launches without `--below-floor-why`; `accepts` lists off-ladder model ids the lane admits. | no floor |
 | `model_pins` | object | Maps an alias (`haiku`, `sonnet`, `opus`, `fable`) to the full `claude-*` id `hw` passes in its place. | the alias as typed |
+| `mcp` | object | Which of the declared `tool_sources` a lane keeps, each `read` (its executors load it, its tools that message or call a person denied), `send` (loaded, those tools callable) or `brainer` (kept for the brainer only). An executor loads no source the lane does not name. A brainer is affected only by plugins: one the lane does not name is hidden from it (`--settings enabledPlugins`). Naming a source `tool_sources` does not declare fails the load. | none: no executor loads any; the brainer's plugins hidden |
 | `subagent_model` | string | The model a Claude Code executor's subagents run on when they name none: `inherit`, an alias (`haiku`, `sonnet`, `opus`, `fable`) or a `claude-*` id. `hw` exports it as `CLAUDE_CODE_SUBAGENT_MODEL`, to Claude Code only (the manifest says `NOT APPLIED` for the others); `--subagent-model` overrides it per dispatch. An agent that pins its own `model:` keeps it. | `inherit` |
 | `pi_subagent_models` | object | A pi executor's profile: `haiku`, `sonnet` and `opus` map a Claude agent's `model:` to `{model: a pi provider/id, thinking: a pi level}`, and an entry keyed by an agent's name outranks what its file says (`default` is not a key: `subagent_model` decides it, and `model: inherit` takes no thinking). Explore agents read cheap at off/low, build and review agents run strong at medium/high; the receipt's `pi_specialists` row names what each runs. | the pi roster's model tiers in `core/t6_pi.go` |
-| `pi_roster` | string | Which models a pi executor runs: `go` (opencode-go, paid; the lanes' `pi_subagent_models` apply) or `free` (the free models; pi for testing only, and the dry run warns so). Switching back is changing the word. | `go` |
-| `account` | string | The Claude Code account the lane's sessions run under: `default`, or `personal`, the second account. | `default` |
+| `pi_profile` | string | Lane opt-in for fresh executors: `personal` defaults to Pi and OpenAI. Explore uses GPT-6 Luna (low), routine build uses GPT-6.1 Terra (medium), and design, audit and review use GPT-6.2 Sol (medium). Native and translated subagents use the same profile via private launch settings, without changing their tools. An explicit model must be in the profile; there is no automatic provider fallback. This does not switch an existing session or select the brainer's agent. Independent reviews on personal Pi lanes use Pi by default. | omitted |
+| `turn_close` | string | Opt-in for a Pi brainer launched with `--agent pi`, with `account` and `pi_profile` both `personal`. `observe` shows unresolved work; `enforce` can also prompt a continuation or wake a live idle session, with separate limits of two continuations and two wakes per new input. See [personal Pi continuity](HOW-TO.md#use-continuity-in-a-personal-pi-brainer). | omitted |
+| `pi_roster` | string | Global model roster for Pi executors without a lane profile: `go` (opencode-go, paid; the lanes' `pi_subagent_models` apply) or `free` (the free models; Pi for testing only, and the dry run warns so). | `go` |
+| `account` | string | The Claude Code account the lane's sessions run under: `default`, or `personal`, the second account. A Pi brainer uses `personal` as a grant for personal features, not as a Pi login selector. | `default` |
 | `artifacts` | string | Where executors may publish claude.ai artifacts: `deny`, `default` or `personal` (an account opts the lane in). | `deny` |
 | `requested_by` | string | `required` refuses a dispatch whose brief cites no request; `warn` says so and launches. | off |
 | `brief_note` | string | Text `hw` appends to the preamble of every executor prompt of this lane. How to use it: [HOW-TO.md](HOW-TO.md#give-every-executor-of-a-lane-one-rule). | none |
@@ -854,9 +867,10 @@ name and `{task}` the task name.
 | `self` | boolean | `true` marks the lane that works on foreman itself (the retro batch, the setup-build brief warnings, the restore order). | the lane named `setup` |
 | `review_default` | list | Pieces the independent reviewer of every build in this lane runs besides its review tier and the brief's `review:`: `thermo`, `tests`, `ponytail`, `pstack`, `comment-sicko`. `judgment-day` is refused: it is a risk call made per brief. | none |
 | `review_post` | string | `pr-description`: the reviewer writes its findings into one `## Review` section of the build's PR body (never a comment); `none` posts nothing. | `none` |
+| `review_model` | string | `haiku`, `sonnet` or `opus`: the model `hw review` runs the lane's reviewers on when no `--model` is given, `--auto` included. `--model` wins. | `opus` |
 | `review_seed` | string | A shell command run in a reviewer's worktree (a `kind: review` brief) right after the lane provisions its database, so the reviewer's QA finds data. Builders are never seeded; `--no-db` skips it; a failure is printed and the review goes on. Only a lane with `db.provisioned` runs it. | none |
+| `review_qa` | `staging` | For a lane whose `qa-tester` runs only on staging (refuses localhost): its reviews get no `qa` piece, and `done-invoker` never owes the `qa-tester` call; a `qa` named in a brief's `review:` list is refused. | none: the UI default applies |
 | `ui_paths` | list | What this lane's diffs call UI: a `dir/` prefix, a base-name glob (`*.tsx`) or a whole-path glob. A build whose code files touch it gets the reviewer's `qa` (the lane's `qa-tester` on its dev server) by default (added to an explicit `review:` list too), when the lane has both and the brief's `review:` is not `none`. | none: nothing is UI |
-| `plugins` | list | The optional plugins this lane's brainer keeps in its first turn (today `elevenlabs`). One not listed is hidden from the brainer (`--settings enabledPlugins`), about 16k tokens a session. | none: every optional plugin hidden |
 | `migrations` | string | A path glob (`drizzle/*`) naming the lane's migrations. A brief that declares `epic: <name>` and names a path it owns is refused while another live phase of the same epic names one too (`--ignore-after --why` overrides). | none: no check |
 | `checkout` | path | The lane's repository checkout. | none: no checkout |
 | `checkout_var` | string | An upper-case environment variable that overrides `checkout` when set. | none |
@@ -887,9 +901,22 @@ written: brain is `root`/brain, work `root`/work, the archive `root`/archive), `
 live), `lanes` (required),
 `operator` (the person messages tell an agent to leave a decision to),
 `survey_order` (the order `hw reap` and `hw worktrees` walk the lanes),
+`tool_sources` (the plugins and MCP servers a lane's `mcp` line can name),
 `retention` (how long `hw reap` keeps the artifacts of a task that reported and
 its backups: `artifact_retention_days`, 14, and `backup_retention_days`, 60;
 0 disables a window), `metrics_direct` and `comment`.
+
+Each entry of `tool_sources` is a name of your choosing and up to three keys:
+`plugin` (a Claude Code plugin id, hidden from a session that does not keep
+it), `server` (an MCP server name, not loaded by an executor that does not keep
+it) and `outward` (the tools that message or call a person, denied in `read`
+mode). foreman declares none. An **example**, not a default:
+
+```json
+"tool_sources": {
+  "whatsapp": { "server": "whatsapp", "outward": ["mcp__whatsapp__send_message"] }
+}
+```
 
 ## Environment variables
 
@@ -1063,7 +1090,7 @@ Each has code here that installs, pins, launches or reads it. A version is a flo
 |---|---|---|---|
 | [herdr](https://herdr.dev) | Opens every brainer and executor in its tabs or app terminals, and delivers reports through it. | required | 0.9.1 or newer |
 | [Claude Code](https://claude.com/claude-code) | Runs the brainer, and a lane's executors by default. | one of the supported agents; needed for the brainer | 2.1.289 or newer |
-| [pi](https://github.com/earendil-works/pi) | Runs executors with `--agent pi`, through foreman's own extension. | one of the supported agents | |
+| [pi](https://github.com/earendil-works/pi) | Runs executors with `--agent pi`, through foreman's own extension. Also runs opt-in Pi brainers. | one of the supported agents | |
 | Antigravity CLI (`agy`) | Runs executors with `--agent antigravity` ([L4](KNOWN-LIMITATIONS.md)). | one of the supported agents | 1.5.19 or newer |
 | [Go](https://go.dev/dl) | `install.sh` builds `hw-core` with it. | required | 1.22 or newer |
 | [engram](https://github.com/Gentleman-Programming/engram) | Brainer memory across sessions and executors' findings; without it nothing is saved to memory, and a report that names no stored `#<id>` is refused only for a run `hw` registered a memory session for. | recommended | 3.0.0 or newer |

@@ -254,6 +254,8 @@ done
 for _v in ${!HC_@}; do  # MUTATION-ANCHOR: 145-M04
   unset "$_v" 2>/dev/null || true
 done
+# tools/fat-host's stub seam (read through bin/fat-host): a subject that drives the tool sets it on its own command line.
+unset FAT_HOST_SSH
 unset _v _HERDR_TEST_INPUTS 2>/dev/null || true
 
 # One directory deeper than the old single file, so two levels up, not one.
@@ -301,14 +303,45 @@ unset _tmp_root
 _hw_errline=; _hw_errcmd=
 # Under `bash -c` the stack has ONE frame: index n-2 is -1, a "bad array subscript" under `set -u` that turned a failing exit into 0 (115).
 _hw_err() { _hw_errcmd="${BASH_COMMAND:0:100}"; local n="${#BASH_LINENO[@]}"; if [ "$n" -gt 1 ]; then _hw_errline="${BASH_LINENO[$((n-2))]:-?}"; else _hw_errline="${1:-?}"; fi; }
+# BASH 3.2 LEAVES AN ABORT AS rc 0 once an EXIT trap is set: an unbound variable, `${x:?}`, a bad substitution or subscript,
+# a syntax error. The subject died halfway and was judged green (820, 2026-12-13: 34 of 40 ok lines). `$?` carries nothing then;
+# what does is the line: a subject that reached its end leaves $LINENO PAST its last line, at top level, and one that left
+# through `exit` has it as the command. Anything else at rc 0 is an abort. bash 4+ reports these itself.
+# (A subject killed by TERM/HUP reads as an abort too: red either way, with rc 1 instead of the signal's.)
+_hw_lines=0
+case "$0" in *.sh) [ "${BASH_VERSINFO[0]}" -ge 4 ] || _hw_lines="$(grep -c '' "$0" 2>/dev/null)" || _hw_lines=0 ;; esac
 _hw_exit() {
-  local rc="$1"
+  local rc="$1" line="${_hw_ln:-${BASH_LINENO[0]}}" aborted=0
   # Only a subject file speaks: a `bash -c` that sources this file (115 does, on purpose) is not a subject and prints no verdict.
   case "$0" in *.sh) ;; *) rc=0 ;; esac
-  if [ "$rc" -ne 0 ] && [ ! -e "$TMP/.verdict" ]; then  # MUTATION-ANCHOR: 1322-M01
+  if [ "$rc" -eq 0 ] && [ "$_hw_lines" -gt 0 ]; then
+    case "$BASH_COMMAND" in
+      exit|'exit '*) ;;
+      *) if [ "${#FUNCNAME[@]}" -gt 2 ] || [ "$line" -le "$_hw_lines" ]; then  # MUTATION-ANCHOR: 1507-M01
+           rc=1; aborted=1; _hw_errline="$line"; _hw_errcmd="aborted: ${BASH_COMMAND:0:100}"
+         fi ;;
+    esac
+  fi
+  if [ "$rc" -ne 0 ] && [ -z "${_hw_said:-}" ] && [ ! -e "$TMP/.verdict" ]; then  # MUTATION-ANCHOR: 1322-M01
     printf 'not ok - %s exited rc=%s at line %s (%s)\n' "${0##*/}" "$rc" "${_hw_errline:-?}" "${_hw_errcmd:-no command recorded}" >&2
   fi
   rm -rf "$TMP"
+  [ "$aborted" = 0 ] || exit 1
+}
+_hw_ret() { return "$1"; }
+# A subject's OWN `trap … EXIT` replaces the one below, and with it the verdict: keep its commands and end them in _hw_exit.
+# They still see the subject's `$?`. One that already calls _hw_exit is left as written, and so is a subshell's.
+trap() {
+  if [ "$#" -eq 2 ] && [ "$2" = EXIT ] && [ "$BASH_SUBSHELL" -eq 0 ]; then
+    case "$1" in
+      -|*_hw_exit*) ;;
+      *) builtin trap "_hw_st=\$? _hw_ln=\$LINENO; [ ! -e \"\$TMP/.verdict\" ] || _hw_said=1; _hw_ret \$_hw_st && :
+$1
+_hw_exit \$_hw_st" EXIT  # MUTATION-ANCHOR: 1507-M02
+         return ;;
+    esac
+  fi
+  builtin trap "$@"
 }
 trap '_hw_err $LINENO' ERR
 trap '_hw_exit $?' EXIT
@@ -573,6 +606,22 @@ PY
 # pin_pi_go_roster — HW_PROJECTS_JSON becomes a copy of the lane table with pi_roster=go (the paid roster, $TMP/pi-go-roster.json): a subject
 # that dispatches --agent pi asserts that roster, and the real projects.json may select another (free) one.
 pin_pi_go_roster() { table_mutant "$TMP/pi-go-roster.json" 't["pi_roster"] = "go"' && export HW_PROJECTS_JSON="$TMP/pi-go-roster.json"; }
+
+# Subjects exercising Claude or Go routing through the setup worktree use a work-profile fixture.
+# The production setup profile is tested separately by 11-lane-defaults with the real table.
+pin_setup_work_profile() {
+  table_mutant "$TMP/setup-work-profile.json" '
+s = t["lanes"]["setup"]
+s.pop("pi_profile", None)
+s["pi_subagent_models"] = {
+    "haiku": {"model": "opencode-go/deepseek-v4.1-flash", "thinking": "off"},
+    "sonnet": {"model": "opencode-go/glm-5.3-flash", "thinking": "medium"},
+    "opus": {"model": "opencode-go/deepseek-v4-pro", "thinking": "high"},
+    "brain-explorer": {"model": "opencode-go/deepseek-v4.1-flash", "thinking": "low"},
+    "brainer-auditor": {"model": "opencode-go/deepseek-v4-pro", "thinking": "high"},
+}
+' && export HW_PROJECTS_JSON="$TMP/setup-work-profile.json"
+}
 
 lane_account() { jq -r --arg l "$1" '.lanes[$l].account // "default"' "${2:-$HW_PROJECTS_JSON}"; }
 other_account() { if [ "$1" = personal ]; then echo default; else echo personal; fi; }

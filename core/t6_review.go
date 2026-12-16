@@ -2,7 +2,7 @@ package main
 
 // `hw review <lane> <task> [--dry-run] [--here] [--at <sha>] [--account <name>] [--model <m>] [--effort <e>]`: the independent review of a build (design: brain/archive/setup/
 // review-by-default-design/design.md §2, §3, §6 «Brief 1», §8 C1 C3 S1 S2). It measures the build's diff, picks the
-// tier, writes the reviewer's brief from docs/REVIEW-BRIEF.md and dispatches a fresh claude opus executor on a branch
+// tier, writes the reviewer's brief from docs/REVIEW-BRIEF.md and dispatches an independent executor on a branch
 // cut at the reviewed SHA. It is a brainer verb: an executor reaches only its `--dry-run`.
 //
 //	tier 0   no code-only line changed        no reviewer; review_head is recorded all the same
@@ -13,8 +13,8 @@ package main
 // What the build's receipt gains: review_head and review_tier always, review_run (the reviewer's brief) when one was
 // dispatched. `--at <sha>` is the exception: a blind review of a past head, for benchmarking, records nothing in the build's
 // receipt, so its verdict can never satisfy `hw done`'s merge gate. `--account <name>` is the dispatch's own flag, carried as it
-// is: the reviewer's account is chosen, checked for parity and printed in the manifest by the one code path every dispatch uses
-// (t5_vendor_account.go), and without it the reviewer takes the lane's default. review_owed=1 is the build dispatch's (t5l_env.go): a failed `hw review` leaves it standing, so the
+// is on the Claude path: the dispatch checks account parity and prints its source (t5_vendor_account.go). The personal Pi
+// profile takes its configured OpenAI login instead. review_owed=1 is the build dispatch's (t5l_env.go): a failed `hw review` leaves it standing, so the
 // absence of a verdict is never read as "nothing owed" (C1).
 
 import (
@@ -288,7 +288,8 @@ type reviewPlan struct {
 	retaskWhy                               string       // what ruled the kept reviewer out
 	retaskModel                             string       // the model the kept reviewer's pane was launched with: what a re-task brief declares (hw next refuses any other)
 	jdDropped                               bool         // the build declared judgment-day and the delta is below tier L, so the re-check does not run it
-	model                                   string       // the reviewer's model: opus unless --model, and what its brief declares
+	modelFrom                               string       // where the model came from: --model, the lane's review_model or the default
+	agent, model, effort                    string       // fresh reviewer's selection, also used in its brief
 }
 
 const reviewUsage = "hw review <lane> <task> [--dry-run] [--here] [--no-report] [--auto] [--at <sha>] [--account <name>] [--model <m>] [--effort <e>] [--lift-cap \"<why>\"] [--wait[=MIN]]"
@@ -370,7 +371,7 @@ func (a *app) cmdReview() int {
 				continue
 			}
 			if x == "--agent" || strings.HasPrefix(x, "--agent=") { // no antigravity review tier until a reader proves its skills ran (setup/decisions.md, the antigravity ruling)
-				a.die("hw review: --agent is not an option: the independent review runs on claude, whatever agent built the task (an --agent antigravity build is reviewed by a claude reviewer). agy has no transcript reader that proves a review skill ran, so an antigravity reviewer could not close (docs/antigravity-vendor.md). Drop --agent. Nothing was built.")
+				a.die("hw review: --agent is not an option: the lane profile selects the independent reviewer, not the build's agent. Outside the personal Pi profile an antigravity build is reviewed by a claude reviewer. agy has no transcript reader that proves a review skill ran (docs/antigravity-vendor.md). Drop --agent. Nothing was built.")
 			}
 			if strings.HasPrefix(x, "-") {
 				a.die("hw review: unknown option " + x + " (usage: " + reviewUsage + ")")
@@ -419,6 +420,46 @@ func (a *app) cmdReview() int {
 		return 0
 	}
 
+	p.model = model // the brief declares it too: the dispatch refuses a brief and a flag that disagree
+	p.modelFrom = "--model"
+	p.agent, p.effort = "claude", effort
+	if a.c.t.get(p.lane, "pi_profile") == piPersonalProfile {
+		p.agent = "pi"
+		if account != "" && account != "personal" {
+			a.die("hw review: --account " + account + " does not select a Pi login; omit it on a personal Pi lane. Nothing was dispatched.")
+		}
+		account = "" // even --account personal is a Claude selector, not the Pi login
+		if p.model == "" {
+			p.model, p.modelFrom = piPersonalRoster.review, "lane pi_profile: personal"
+		}
+		if p.model != piPersonalSol && p.model != piPersonalTerra {
+			a.die("hw review: personal Pi requires a ChatGPT chat model (" + piPersonalSol + " or " + piPersonalTerra + "). Nothing was dispatched.")
+		}
+		if p.effort == "" {
+			p.effort = "medium"
+		}
+		if msg := effortRefusal(p.agent, p.effort); msg != "" {
+			a.die(msg)
+		}
+		if len(p.tierMissing) != 0 {
+			a.die("hw review: personal Pi reviewer is missing tier plugins: " + strings.Join(p.tierMissing, ", ") + ". Nothing was dispatched.")
+		}
+	} else {
+		if p.model == "" {
+			p.model, p.modelFrom = a.c.t.get(p.lane, "review_model"), "lane review_model"
+		}
+		if p.model == "" {
+			p.model, p.modelFrom = "opus", "default"
+		}
+		if p.effort == "" { // Claude preserves tier effort, including the high-risk tier
+			p.effort = "high"
+			if p.tier == "S" && !p.jd {
+				p.effort = "medium"
+			}
+		}
+	}
+	a.printf("  model        %s (%s)\n", p.model, p.modelFrom)
+
 	a.reviewQAGate(p, here) // before anything is claimed
 
 	if !p.at { // a past head is a benchmark, never a round of the build
@@ -428,19 +469,6 @@ func (a *app) cmdReview() int {
 			return 0
 		}
 		a.reviewRoundCapCheck(p, liftCap)
-	}
-	// the reviewer's effort follows the tier (plain S: medium, L and S+JD: high, a declared high-risk build is not lowered; a delta's tier is
-	// its own); --model and --effort override, and the dispatch validates them
-	p.model = model // the brief declares it too: the dispatch refuses a brief and a flag that disagree
-	if p.model == "" {
-		p.model = "opus"
-	}
-	reviewEffort := effort
-	if reviewEffort == "" {
-		reviewEffort = "high"
-		if p.tier == "S" && !p.jd {
-			reviewEffort = "medium"
-		}
 	}
 	a.reviewRoute(p, account)
 	a.reviewPrintRoute(p)
@@ -479,7 +507,7 @@ func (a *app) cmdReview() int {
 	// No --keep-pane: a reviewer closes at its report like any non-build task. Of 133 re-checks in 14 days (setup/pane-lifecycle-advisor)
 	// 94 went to a fresh reviewer and only 14% of reviewers were ever re-tasked; the re-task cost 732k token units against 318k, and the
 	// kept pane held a dev server and a database for 4 h. reviewRoute still re-tasks a reviewer whose lease is live (one a person kept).
-	args := []string{p.lane, p.rtask, "--agent", "claude", "--model", p.model, "--effort", reviewEffort, "--base", p.rbase, "--brief", path, "--fresh"}
+	args := []string{p.lane, p.rtask, "--agent", p.agent, "--model", p.model, "--effort", p.effort, "--base", p.rbase, "--brief", path, "--fresh"}
 	if account != "" { // the dispatch parses it, verifies parity (or refuses) and prints the manifest's account line
 		args = append(args, "--account", account)
 	}
@@ -488,9 +516,10 @@ func (a *app) cmdReview() int {
 	}
 	if here {
 		args = append(args, "--here")
-	} else {
-		// the reviewer's brief is asked: investigate, which defaults a dispatch to worktree none (e38cf7ec0); the reviewer must
-		// check `git rev-parse HEAD` == the reviewed SHA and done-invoker's head gate reads the workdir HEAD, so it needs a checkout
+	}
+	// An investigation defaults to no worktree. A personal Pi reviewer needs its own checkout at the reviewed SHA even
+	// when it splits a TUI pane; an explicit --worktree new overrides --here's default without bypassing the QA or HC gates.
+	if !here || p.agent == "pi" {
 		args = append(args, "--worktree", "new")
 	}
 	if noReport {
@@ -1116,8 +1145,19 @@ func (a *app) reviewBriefText(p *reviewPlan) (string, error) {
 		fns = strings.TrimRight(fns, "\n")
 	}
 	skills := ""
+	runtime := ""
+	skillHow := "Run each skill piece yourself with the Skill tool under its full name; done-invoker reads your transcript (and your subagents') for each call. To parallelise one, use the Agent tool with `model: sonnet` and have that subagent invoke the skill (a subagent sees this session's plugin skills); never leave a skill piece to a `general-purpose` agent you did not ask to invoke it:"
+	if p.agent == "pi" {
+		runtime = "agent: pi\n"
+		skillHow = "With Pi's `read` tool, read and apply each skill from the exact `SKILL.md` path below (not through bash or a mirror path). `done-invoker` requires successful reads and completed calls from this run's Pi transcript. If a required capability is missing, close `--blocked`."
+	}
 	for _, q := range p.pieces {
-		skills += "- `" + q + "`\n"
+		plugin, piece, _ := strings.Cut(q, ":")
+		if p.agent == "pi" && piece != reviewerOnlyItem && q != reviewQAPiece {
+			skills += "- `" + q + "`: `" + a.c.brain + "/plugins/" + plugin + "/skills/" + piece + "/SKILL.md`\n"
+		} else {
+			skills += "- `" + q + "`\n"
+		}
 	}
 	if skills == "" && len(p.tierMissing) > 0 {
 		skills = "- none: " + strings.Join(p.tierMissing, ", ") + " are not installed here, so read the diff yourself against the list below"
@@ -1130,7 +1170,13 @@ func (a *app) reviewBriefText(p *reviewPlan) (string, error) {
 	if p.pr == "" { // the PR the head was pushed to: only the brief reads it, so the probe and a skip never pay the `gh` calls
 		p.pr = resolvePRRef(a.getenv, a.c.checkout(p.lane), p.head, nextFmValue("base", p.buildBrief), p.branch)
 	}
-	own := strings.NewReplacer("{{base}}", p.from, "{{head}}", p.head, "{{pr}}", p.pr)
+	commentAgent := "the Agent tool, its `subagent_type` that full name. Foreground or background both prove it, but a background agent proves only once it **completes**: wait for its completion notice (the task-notification) before you write `review.md` and close, since done-invoker refuses one that never completed."
+	qaAgent := "the Agent tool, `subagent_type` `qa-tester`, **once**, in the foreground (a background one proves only once it completes: wait for its notice)."
+	if p.agent == "pi" {
+		commentAgent = "`subagent` (`agent: pstack:comment-sicko`, a task, `async: false`). Wait for its successful foreground result before writing `review.md`."
+		qaAgent = "`subagent` (`agent: qa-tester`, a task, `async: false`) **once** and wait for its successful foreground result."
+	}
+	own := strings.NewReplacer("{{base}}", p.from, "{{head}}", p.head, "{{pr}}", p.pr, "{{comment_agent}}", commentAgent, "{{qa_agent}}", qaAgent)
 	agents, post, qa, postWhy := "", "", "", ""
 	if has(p.pieces, reviewerOnlyItems[reviewerOnlyItem].piece) { // the agents clause is comment-sicko's report-only contract; qa has its own
 		agents = own.Replace(reviewAgentsPrompt)
@@ -1153,6 +1199,11 @@ func (a *app) reviewBriefText(p *reviewPlan) (string, error) {
 	}
 	guards := a.reviewGuardsSlot(p)
 	tests := strings.NewReplacer("{{base}}", p.from).Replace(a.reviewTestsSlot(p))
+	effortLine := ""
+	if p.agent == "pi" {
+		effortLine = "effort: " + p.effort + "\n"
+		tests = strings.ReplaceAll(tests, "with `run_in_background: true`", "with `bash_background`")
+	}
 	asked := "investigate"
 	rb := p.requestedBy
 	if rb == "" {
@@ -1165,7 +1216,7 @@ func (a *app) reviewBriefText(p *reviewPlan) (string, error) {
 		"{{tier}}", reviewTierLabel(p.tier, p.jd), "{{code_lines}}", strconv.Itoa(p.code),
 		"{{build_brief}}", orDefaultStr(p.buildBrief, "(the build had no brief on disk)"),
 		"{{skills}}", strings.TrimRight(skills, "\n"), "{{jd}}", jd, "{{agents}}", agents, "{{qa}}", qa, "{{guards}}", guards, "{{tests}}", tests, "{{post_exception}}", post, "{{functions}}", fns,
-		"{{requested_by}}", strings.ReplaceAll(rb, `"`, `'`), "{{asked}}", asked, "{{model}}", orDefaultStr(p.retaskModel, p.model),
+		"{{requested_by}}", strings.ReplaceAll(rb, `"`, `'`), "{{asked}}", asked, "{{agent_line}}", runtime, "{{model}}", orDefaultStr(p.retaskModel, p.model), "{{effort_line}}", effortLine, "{{skill_how}}", skillHow,
 		"{{delta_from}}", p.from, "{{delta_how}}", prior.tHow, "{{prior_head}}", prior.v, "{{prior_verdict}}", prior.verdict, "{{prior_review}}", prior.priorPath(),
 	)
 	return r.Replace(string(tpl)), nil
@@ -1206,9 +1257,9 @@ func (a *app) reviewTestsSlot(p *reviewPlan) string {
 const reviewTestsGreen = "- **The build's gate is already green on this head: do not run it again.** {{gate}} ran green on exactly this tree (verdict of {{when}}; a verdict is keyed by the head's tree, so the base it sits on is the same too). Run only the tests the diff reaches, as below; a head or base that is not this one gets the whole of today's brief.\n"
 
 // reviewGateGreen is the gate that already ran green on the head's tree, and when, "" when none did: the full suite's verdict
-// (hw-push-verified/<tree>, which the speculative suite and `hw train push` leave), or the build's pinned verification line's
-// (hw-cmd-verified, left by the executor's own touched run and by `hw done`; the build's receipt has no gate row when the review is
-// dispatched). A verdict is keyed by the tree, so it names the head and the base it sits on at once. A build that pinned no single line has only the first.
+// (hw-push-verified/<tree>, which the speculative suite and `hw train push` leave), a gate run the build's own receipt records (reviewGateRows),
+// or the build's pinned verification line's (hw-cmd-verified, left by the executor's own touched run and by `hw done`). A verdict is keyed by
+// the tree, so it names the head and the base it sits on at once.
 func (a *app) reviewGateGreen(p *reviewPlan) (gate, when string) {
 	if p.at {
 		return "", ""
@@ -1227,6 +1278,9 @@ func (a *app) reviewGateGreen(p *reviewPlan) (gate, when string) {
 	if p.buildRunDir == "" {
 		return "", ""
 	}
+	if gate, when := reviewGateRows(p.buildRunDir, tree); gate != "" {
+		return gate, when
+	}
 	pinned, ok := donePinnedLine(p.buildRunDir + "/verify")
 	if !ok {
 		return "", ""
@@ -1237,6 +1291,34 @@ func (a *app) reviewGateGreen(p *reviewPlan) (gate, when string) {
 		return "", ""
 	}
 	return "`" + pinned + "`", when
+}
+
+// reviewGateRows is the gate runs the build's receipt records of itself (`gate_run` rows, written by setup/gate-receipt.sh whenever an executor runs
+// the gate line or `go-test-core.sh --affected --run`: the receipt carried the gate in 19 of 366 runs while the builder ran it in nearly all). A
+// row counts only if it exited 0, on a checkout with nothing uncommitted from its start to its end, at exactly this tree: a dirty run or another
+// head names a tree no review reads. The commands are every distinct one that qualified, the time the last one's.
+func reviewGateRows(rundir, tree string) (gate, when string) {
+	recs, _ := receiptRecords(rundir, true)
+	var cmds []string
+	for _, r := range recs {
+		if k, _ := r["key"].(string); k != "gate_run" {
+			continue
+		}
+		rt, _ := r["tree"].(string)
+		clean, _ := r["clean"].(bool)
+		cmd, _ := r["cmd"].(string)
+		if fmt.Sprint(r["exit"]) != "0" || !clean || rt != tree || cmd == "" {
+			continue
+		}
+		if !slices.Contains(cmds, cmd) {
+			cmds = append(cmds, cmd)
+		}
+		when, _ = r["at"].(string)
+	}
+	if len(cmds) == 0 {
+		return "", ""
+	}
+	return "`" + strings.Join(cmds, "` and `") + "`", when
 }
 
 // reviewGuardsPath is the one path whose reviews carry a checklist (setup/guards/REVIEW.md): the 2026-11 retro found 22 of the 82
@@ -1261,7 +1343,7 @@ const reviewPostPR = "pr-description"
 // reviewAgentsPrompt fills {{agents}}: how a reviewer runs an agent piece (comment-sicko). The agent's own definition edits comments, and
 // a reviewer changes nothing, so the prompt is report-only and the tree is checked after; its findings map to review.md severities here,
 // never a blocker (the review-lane-default design verdict).
-const reviewAgentsPrompt = `The pieces above that name an agent (` + "`pstack:comment-sicko`" + `) are not skills: launch each with the Agent tool, its ` + "`subagent_type`" + ` that full name. Foreground or background both prove it, but a background agent proves only once it **completes**: wait for its completion notice (the task-notification) before you write ` + "`review.md`" + ` and close, since done-invoker refuses one that never completed.
+const reviewAgentsPrompt = `The pieces above that name an agent (` + "`pstack:comment-sicko`" + `) are not skills: launch each with {{comment_agent}}
 
 - Its prompt is report-only: "Review the lines added by ` + "`{{base}}..{{head}}`" + ` (read ` + "`git diff {{base}}..{{head}}`" + `). Report: files touched, deletion count, ` + "`MUST KILL`" + ` flags with one line each, skips. Change no file."
 - Afterwards ` + "`git status --porcelain`" + ` prints nothing. If it prints a path, the agent edited it against the prompt: restore exactly those paths to ` + "`{{head}}`" + ` (delete an added file) and say so in ` + "`review.md`" + `.

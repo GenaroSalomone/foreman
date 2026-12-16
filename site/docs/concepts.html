@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="foreman-source" content="docs/CONCEPTS.md sha256:33e6dcd92acd70a10f2cc76d51593abd81da4b7a7a5ced34fae72a9ae1fee144">
+<meta name="foreman-source" content="docs/CONCEPTS.md sha256:ad087eeb056d08d2d772cb6531c4a081437601612abb6b131ad04fbe8af2aefe">
 <title>Concepts — foreman</title>
 <link rel="canonical" href="https://foremanhq.genarosalomone.workers.dev/docs/concepts.html">
 <link rel="icon" href="../favicon.svg" type="image/svg+xml">
@@ -61,7 +61,7 @@ because the <a href="reference.html#what-10-promises">1.0 promise</a> covers it.
 <h3 id="specialist">specialist</h3>
 <p>A subagent that one of the lane's specialists defines for one job, such as <code>qa-tester</code>: a file in the lane's specialists (in the repo's <code>.claude/agents/</code> or linked from the brain's <code>&lt;lane&gt;/.claude/agents/</code>).</p>
 <h3 id="account">account</h3>
-<p>The Claude Code configuration a session runs under (<code>CLAUDE_CONFIG_DIR</code>): <code>default</code>, or <code>personal</code> for a second login. It is set by the <code>account</code> key or by <code>--account</code>, and pi does not read it.</p>
+<p>The Claude Code configuration (<code>CLAUDE_CONFIG_DIR</code>), set by <code>account</code> or by Claude's dispatch flag <code>--account</code>: <code>default</code>, or <code>personal</code> for a second login. A Pi brainer uses the lane's declared <code>account</code> to select <a href="how-to.html#use-continuity-in-a-personal-pi-brainer">personal features</a>, not to log in to Claude.</p>
 <h3 id="operator">operator</h3>
 <p>The person an agent leaves a decision to (the <code>operator</code> key). These pages say "you"; "operator" appears only as the key's name.</p>
 <p><strong>A task, start to finish</strong></p>

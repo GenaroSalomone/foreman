@@ -33,13 +33,13 @@ func (d *dsp) hcRefusal() string {
 	if d.agent == agyVendor && !d.onHC() { // shortcut: the herdr TUI route is unmeasured for agy (no herdr server on the probe machine); measure it, then drop this
 		return agyTUIRefusal
 	}
-	if d.c.t.piKeyItems(d.agent) != nil && !d.onHC() {
+	if d.piExecutorKeys() != nil && !d.onHC() {
 		return piFreeTUIRefusal
 	}
 	if !d.onHC() {
 		return ""
 	}
-	if d.c.t.piKeyItems(d.agent) != nil && piExe(d.env("PATH"), d.env("HOME")) == "" {
+	if d.agent == "pi" && piExe(d.env("PATH"), d.env("HOME")) == "" { // every roster: the hc terminal's PATH is the launcher's and lacks npm's directory
 		return piExeMissing
 	}
 	switch {
@@ -167,14 +167,18 @@ func (l *lch) hcRunArgs(cwd string) []string {
 	if !(l.accountApplies && l.accountConfigDir != "") {
 		args = append(args, "-u", "CLAUDE_CONFIG_DIR")
 	}
+	if l.agent == "pi" {
+		// The terminal core has its own parent environment; Go's export/unset does not reach it.
+		args = append(args, "-u", "HW_PI_PROFILE", "-u", "HW_PI_PRODUCT_CONTEXT", "-u", "HW_PI_FALLBACK_MODEL", "-u", "HW_PI_FALLBACK_THINKING")
+	}
 	if l.agent == "claude" {
 		args = append(args, "CLAUDE_CODE_FORCE_SESSION_PERSISTENCE=1", "CLAUDE_CODE_BASH_EDIT_DIFF=0")
 	}
 	args = append(args, l.hcEnvWords(cwd)...)
 	args = append(args, hcPathWord(l.binDir(), l.env("PATH")))
 	exe := vendorExe(l.agent)
-	if keys := l.c.t.piKeyItems(l.agent); keys != nil { // the wrapper looks pi up on the terminal's PATH: hand it the path hw found
-		args = append(args, piKeyWords(keys)...)
+	if l.agent == "pi" { // the terminal's PATH (and the free roster's wrapper) lacks npm's directory: hand pi by the path hw found
+		args = append(args, piKeyWords(l.piExecutorKeys())...)
 		exe = piExe(l.env("PATH"), l.env("HOME")) // hcRefusal refused an unresolved pi before this
 	}
 	args = append(args, exe)

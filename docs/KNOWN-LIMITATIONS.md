@@ -25,9 +25,9 @@ How the guards are meant to hold, and where they stop, is in [`THREAT-MODEL.md`]
   (`secret-unlock --lock`); for a hard boundary keep protected repositories on an account or mount the agent user cannot write.
 
 ### L3. foreman needs herdr and Claude Code, and inherits their behaviour
-- **Limit:** every brainer and executor is an herdr pane (or herdr-app terminal) running Claude Code; pi is optional. Without
-  herdr running and its Claude integration installed, `hw` dispatches nothing. What those tools do (their first-run screens,
-  their prompts, their updates) is theirs: foreman does not answer or mask it.
+- **Limit:** every brainer and executor is an herdr pane (or herdr app terminal); Claude Code is the default and Pi is optional. Without
+  herdr running and its Claude integration installed, `hw` dispatches nothing on the default setup. foreman does not answer first-run screens.
+  [Personal Pi continuity](HOW-TO.md#use-continuity-in-a-personal-pi-brainer) cannot detect a false `none` for unregistered work or restart a missing process.
 - **Why:** `hw` reads an agent's state, and delivers reports, through herdr; the agents are the vendors' own CLIs.
 - **Workaround:** run Claude Code once and accept its screens before the first dispatch, then `herdr integration install claude`
   (setup steps and versions: [`INSTALL.md`](INSTALL.md), [`REFERENCE.md`](REFERENCE.md)).

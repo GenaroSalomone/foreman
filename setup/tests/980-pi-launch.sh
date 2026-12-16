@@ -4,6 +4,7 @@
 # setup/briefs/pi-vendor-v1.md, piece 1. OLD (main before this branch) dies
 # with an unknown-agent refusal; NEW reaches the manifest.
 . "$(dirname "${BASH_SOURCE[0]}")/_common.sh"
+pin_setup_work_profile
 pin_pi_go_roster  # these subjects assert the go (paid) roster; projects.json selects free
 
 SOURCE="${HW_SOURCE:-$ROOT/bin/hw}"

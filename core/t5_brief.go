@@ -1216,7 +1216,7 @@ func (d *dsp) checkBriefContract() {
 // ── what the operator asked for ─────────────────────────────────────────────
 
 // simplestRe is a `simplest:` value hw accepts: `as ordered`, or a change and at least one `rejected: <alternative> (<why>)`.
-var simplestRe = regexp.MustCompile(`^(as ordered$|[^\s—-].*\brejected:\s+[^()]*\S\s*\([^()]*\S[^()]*\))`)
+var simplestRe = regexp.MustCompile(`^(as ordered$|-{0,2}[^\s—-].*\brejected:\s+[^()]*\S\s*\([^()]*\S[^()]*\))`)
 
 // simplestPlaceholder is a `<…>` left in a `simplest:` value: the template line copied and never filled in.
 var simplestPlaceholder = regexp.MustCompile(`<[^<>]+>`)
@@ -1511,8 +1511,8 @@ func (d *dsp) checkSecrets() {
 		}
 		items = append(items, got...)
 	}
-	vault := items // what the vault must hold: the brief's items, and the key the free roster's pi starts with (checked, never granted)
-	if keys := d.c.t.piKeyItems(d.agent); keys != nil && d.lint == nil { // the lint reads the brief: the vault's own key is not its input, and a Bitwarden round trip per save is not cheap
+	vault := items                                                // what the vault must hold: the brief's items, and the key the free roster's pi starts with (checked, never granted)
+	if keys := d.piExecutorKeys(); keys != nil && d.lint == nil { // the lint reads the brief: the vault's own key is not its input, and a Bitwarden round trip per save is not cheap
 		vault = append([]string{}, vault...) // items is the brief's own list: append to a copy
 		for _, k := range keys {
 			if !has(vault, k[0]) {

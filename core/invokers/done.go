@@ -2,7 +2,9 @@ package invokers
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -82,7 +84,14 @@ func reportMarkerNote(stateDir string) string {
 // Done is bin/done-invoker.
 func Done(c *Ctx, args []string) int {
 	c.Prog = "done-invoker"
-	return c.finish(c.exitCode(c.done(args)))
+	var kickBlocked bool
+	rc := c.finish(c.exitCode(c.done(args, &kickBlocked)))
+	// The reporting guard and lock are gone. This best-effort projection is
+	// not a cleanup: SIGTERM must be able to exit without running it again.
+	if rc == 0 && kickBlocked {
+		c.cockpitKick()
+	}
+	return rc
 }
 
 func notClosed(format string, a ...any) *Die {
@@ -105,7 +114,7 @@ func (c *Ctx) laneEngram(project string) string {
 	return tableEngram(c.laneTableDoc(), project) // a nil table has no lanes
 }
 
-func (c *Ctx) done(args []string) error {
+func (c *Ctx) done(args []string, kickBlocked *bool) error {
 	if len(args) > 0 && (args[0] == "--help" || args[0] == "-h") {
 		c.printf(c.Stdout, "%s\n", doneHelp)
 		return nil
@@ -260,10 +269,15 @@ loop:
 						ids = append(ids, id)
 					}
 				}
+				url := c.engramServeURL()
+				saved := false
+				if len(ids) == 0 { // findings saved under the briefed topic_key count as named
+					ids = c.engramSavedIDs(url, label, project, task)
+					saved = len(ids) > 0
+				}
 				if len(ids) == 0 {
 					return die("the summary names no engram observation. Name each one as #<id> (the id mem_save returned, saved with project: %s and session_id: %s). If every save was refused, that is a blocker: report it with --blocked and quote the refusal. NOTHING was sent or marked.", label, sess)
 				}
-				url := c.engramServeURL()
 				verdict, vrc := c.engramVerdict(url)
 				if vrc != 0 {
 					return die("cannot verify the observations you named: %s. A report whose engram ids cannot be checked is not accepted as done — report it with --blocked, naming this line. NOTHING was sent or marked.", verdict)
@@ -287,6 +301,9 @@ loop:
 				shown := ""
 				for _, id := range ids {
 					shown += " #" + id
+				}
+				if saved {
+					summary += "\n\nengram (saved under the briefed topic_key):" + shown
 				}
 				preflight = append(preflight, sprintf("engram:%s exists under project %s", shown, label))
 			} else {
@@ -358,7 +375,7 @@ loop:
 			refused := len(refusals)
 			refuse(PluginSkipGate(skills, summary, c.pluginVendored(receipt))) // # MUTATION-ANCHOR: 1150-G19
 			proof, why := c.ReadTranscriptProof(receipt, receiptAt(receipt, key))
-			note, err := PluginReviewGate(skills, summary, proof, why)
+			note, err := c.reviewPluginProof(receipt, skills, summary, proof, why)
 			refuse(err)
 			checksNote += note
 			if reviewOf == "" { // a reviewer's pieces are proved by its transcript alone: it leaves no checks.md row per piece
@@ -600,8 +617,8 @@ loop:
 	}
 	// The run reported (or will, once `brain` delivers it): its containers stop, and `hw next` or a ruling starts them again.
 	// Best effort, and after the report is safe: a failure here never un-reports.
-	holdContainers := func() {
-		c.run(runOpts{stdout: c.Stdout, stderr: c.Stderr}, c.BinDir+"/hw", "docker-hold")
+	holdContainers := func(stdout, stderr io.Writer) {
+		c.run(runOpts{stdout: stdout, stderr: stderr}, c.BinDir+"/hw", "docker-hold")
 	}
 	// queueReport holds the report in the outbox for a brainer that cannot take it NOW (closed, or stuck on a dialog): it stays what it
 	// is (done or blocked), pending, and the caller says who delivers it. The pane is kept (the outbox lives in this run's worktree).
@@ -610,7 +627,7 @@ loop:
 			return die("%s and the report could not be marked queued (%v). Nothing was reported; retry.", why, err)
 		}
 		retaskKept = true
-		holdContainers()
+		holdContainers(c.Stdout, c.Stderr)
 		c.reviewAfterDelivery(hwBin, receipt, status, project, task) // nor does the review the report promised: a queued report is not a reason to leave it unstarted
 		c.landAfterDelivery(hwBin, reviewOf, artifacts, status)      // a landing needs no brainer: the page it may owe goes to the ledger
 		if status == "blocked" {
@@ -627,7 +644,7 @@ loop:
 		return "since=" + itoa(int(c.Now().Unix())) + "\n" +
 			"pane=" + herdrPane + "\nproject=" + project + "\ntask=" + task + "\nenvelope=" + envelope + "\n"
 	}
-	rc := c.deliver(msg, stateDir)
+	rc := c.deliverOutcome(msg, stateDir, status, fmt.Sprintf("%x", sha256.Sum256([]byte(summary))))
 	if rc == 7 { // channel-send: the brainer's pane sits on a permission/auth dialog and nothing was sent; retrying by hand idled executors 35-50 min
 		if err := queueReport("the brainer at "+pane+" is blocked on a dialog (channel-send exit 7)", "a detached `hw outbox flush` delivers it within "+itoa(c.flushEvery())+"s of the dialog being answered"); err != nil {
 			return err
@@ -671,7 +688,15 @@ loop:
 
 	// -- account only after the receiver admitted it
 	retaskKept = true // the report landed: whatever fails from here on, the counter it claimed stays
-	if err := os.WriteFile(stateDir+"/done", nil, 0o666); err != nil {
+	var doneBody []byte
+	// Pi's root adapter passes a nonce inherited by the tool process. Record it only
+	// for a directly delivered normal report, and only for the task that opened it.
+	if turn := c.get("HW_PI_REPORT_TURN"); status == "done" && !retask {
+		if task, nonce, ok := strings.Cut(turn, ":"); ok && task == seq && len(nonce) == 36 && !strings.ContainsAny(nonce, "\r\n") {
+			doneBody = []byte("pi_report_turn=" + turn + "\n")
+		}
+	}
+	if err := os.WriteFile(stateDir+"/done", doneBody, 0o666); err != nil {
 		return die("the brainer was told, but %s/done could not be written, so a second report would not be refused. Do NOT re-run done-invoker; tell %s in this pane.", stateDir, c.operator())
 	}
 	c.outboxSettle(envelope)
@@ -680,8 +705,23 @@ loop:
 	os.Remove(stateDir + "/queued") // a direct delivery after the reopen supersedes the queued one
 	c.transcriptAppend(stateDir, "REPORT", envelope, summary)
 	publishDone("delivered")
-	holdContainers()
-	c.ledgerReported(project, task, status)
+	if status == "blocked" {
+		// The ledger records delivery, not readiness to resume. It can run beside
+		// the Docker hold, but both must finish before arming a ruling.
+		ledgerDone := make(chan struct{})
+		go func() {
+			defer close(ledgerDone)
+			c.ledgerReported(project, task, status)
+		}()
+		var stdout, stderr bytes.Buffer
+		holdContainers(&stdout, &stderr)
+		<-ledgerDone
+		stdout.WriteTo(c.Stdout)
+		stderr.WriteTo(c.Stderr)
+	} else {
+		holdContainers(c.Stdout, c.Stderr)
+		c.ledgerReported(project, task, status)
+	}
 	c.reviewAfterDelivery(hwBin, receipt, status, project, task) // the build's independent review is dispatched once its report is safe
 	c.specAfterDelivery(receipt, status, project, task, workdir) // and its suite runs beside it, on a train lane
 	c.landAfterDelivery(hwBin, reviewOf, artifacts, status)      // an approve lands the build it judged, before its lease ends
@@ -710,14 +750,13 @@ loop:
 		}
 		return c.run(runOpts{stdin: c.Stdin, stdout: c.Stdout, stderr: c.Stderr}, hwBin, hwArgs...)
 	}
-	// A blocked report waits for a ruling whatever kind the task is and whether a lease or the legacy keep holds the pane: the
-	// executor prompt promises it, and the lease only decides how long the pane lives. Written once, before the keep/close
-	// branches: a lease that cannot start falls back to `hw done --blocked`, which retires the marker as it closes.
+	// A blocked report waits for a ruling whatever kind the task is and whether a lease or the legacy keep holds the pane.
+	// A lease that cannot start must withdraw the marker before scheduling `hw done --blocked`.
 	if status == "blocked" {
 		if err := os.WriteFile(stateDir+"/blocked-waiting", []byte(blockedWaiting()), 0o666); err != nil {
 			return notClosed("THE REPORT IS DELIVERED AND SAFE — %s — but %s/blocked-waiting could not be written, so `hw ruling` cannot resume this task. The pane is still open at %s. Do NOT re-run done-invoker.", receiptNote, stateDir, herdrPane)
 		}
-		c.cockpitKick()
+		*kickBlocked = true
 	}
 	if chainingLease {
 		lrc := c.run(runOpts{stdin: c.Stdin, stdout: c.Stdout, stderr: c.Stderr}, hwBin, "chaining-lease-start")
@@ -725,10 +764,16 @@ loop:
 			c.errf("done-invoker: THE REPORT IS DELIVERED AND SAFE, but bounded chaining lease setup failed (exit %d). Refusing silent unbounded retention; attempting the normal owner-aware close now.\n", lrc)
 			doneArgs := []string{"done", project, task}
 			if status == "blocked" {
+				*kickBlocked = false
+				// A detached close waits out its grace interval. Withdraw readiness
+				// while reporting is still guarded, so even a heartbeat cannot offer it.
+				if err := os.Remove(stateDir + "/blocked-waiting"); err != nil && !errors.Is(err, os.ErrNotExist) {
+					return notClosed("THE REPORT IS DELIVERED AND SAFE — bounded chaining lease setup failed and %s/blocked-waiting could not be withdrawn (%v). No fallback close was scheduled. Close this pane with `hw done %s %s --blocked`.", stateDir, err, project, task)
+				}
 				doneArgs = append(doneArgs, "--blocked")
 			}
 			if closeAfter(doneArgs...) != 0 {
-				return notClosed("THE REPORT IS DELIVERED AND SAFE — bounded chaining lease setup failed and the fallback close also failed. The done marker exists, but no retention authority was created. Do NOT re-run done-invoker; close this pane with `hw done %s %s`.", project, task)
+				return notClosed("THE REPORT IS DELIVERED AND SAFE — bounded chaining lease setup failed and the fallback close also failed. The done marker exists, but no retention authority was created. Do NOT re-run done-invoker; close this pane with `hw %s`.", strings.Join(doneArgs, " "))
 			}
 			c.printf(c.Stdout, "brainer notified; chaining lease setup failed, so hw closes the owned pane instead of retaining it without a bound (%s).\n", closeNote)
 			return nil

@@ -13,16 +13,19 @@
 //          (a marker added just before it): each marker must be in the next request the model sees.
 // turnend  the model ends on a handback ("¿Querés que lo despache?"): with the adapter the turn is continued with the stop hook's
 //          reason; without it, it ends.
+// mcp      connect real Pi to scratch stdio and HTTP servers; list only, never execute a server tool.
 // Prints `ok - …` / `not ok - …` and exits 1 if any check failed; `[result <tool>] …` lines carry what each tool answered.
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { startStubProvider } from "./stub-provider.mjs";
 
 const [adapter, arm] = process.argv.slice(2);
-if (!adapter || !["guard", "ledger", "turnend"].includes(arm)) {
-  console.error("usage: test-hw-brainer.mjs <adapter.ts|none> guard|ledger|turnend");
+if (!adapter || !["guard", "ledger", "turnend", "mcp"].includes(arm)) {
+  console.error("usage: test-hw-brainer.mjs <adapter.ts|none> guard|ledger|turnend|mcp");
   process.exit(2);
 }
 const withAdapter = adapter !== "none";
@@ -55,6 +58,12 @@ const respond = (body) => {
     const step = GUARD_STEPS[toolMsgs(body).length];
     return step ?? { text: "GUARD-ARM-DONE" };
   }
+  if (arm === "mcp") {
+    if (toolMsgs(body).length || !hasTool(body, "codemode")) return { text: "MCP-ARM-DONE" };
+    const names = ["whatsapp", "plugin_elevenlabs_elevenlabs", "undeclared", "context7", "hw_engram", "engram"];
+    return { tool: "codemode", args: { code: `const names = ${JSON.stringify(names)};
+      return JSON.stringify(await Promise.all(names.map(async (name) => [name, (await describeNamespace(name))?.tools ?? []])));` } };
+  }
   if (arm === "turnend") {
     const all = JSON.stringify(body.messages ?? []);
     const continued = /hw-turn-end|handback|hand(?:s|ed)? back|devuelv/i.test(all) && (body.messages ?? []).some((m) => m.role === "user" && /block|handback|propose|propon/i.test(text(m.content)) && !/despache\?/.test(text(m.content)));
@@ -76,15 +85,16 @@ export default function (pi: any) {
     async execute(_id: string, p: any) { writeFileSync(p.path, p.content ?? ""); return { content: [{ type: "text", text: "WROTE " + p.path }], details: {} }; } });
 }
 `);
-function startPi(extra = []) {
+function startPi(extra = [], { extension = withAdapter ? adapter : "", overrides = {}, cwd = process.cwd() } = {}) {
   const sub = env("HW_PI_SUBAGENTS_DIR");
   const argv = ["--mode", "rpc", "--session-dir", sessionDir, "-ne", "-na", "-ns", "-nc", "-e", probeExt];
-  if (sub) argv.push("-e", join(sub, "bundle", "index.js"));
-  if (withAdapter) argv.push("-e", adapter);
+  if (arm === "mcp") argv.push("-e", "builtin:mcp", "-e", "builtin:codemode", "--exclude-tools", "mcp__engram__*");
+  else if (sub) argv.push("-e", join(sub, "bundle", "index.js"));
+  if (extension) argv.push("-e", extension);
   argv.push("--model", "stub/stub", "--thinking", "off", ...extra);
   const child = spawn(env("PI_BIN") || "pi", argv, {
-    env: { ...process.env, PI_CODING_AGENT_DIR: stub.agentDir, PI_OFFLINE: "1", ENGRAM_PORT: "9" },
-    cwd: process.cwd(), stdio: ["pipe", "pipe", "pipe"],
+    env: { ...process.env, PI_CODING_AGENT_DIR: stub.agentDir, PI_OFFLINE: "1", ENGRAM_PORT: "9", ...overrides },
+    cwd, stdio: ["pipe", "pipe", "pipe"],
   });
   const p = { child, records: [], stderr: "" };
   let buf = "";
@@ -116,7 +126,77 @@ async function prompt(p, message) {
   while (p.records.some((x) => x.type === "agent_start") && p.records.filter((x) => x.type === "agent_start").length > settles(p)) await sleep(200);
 }
 
+async function mcpArm() {
+  const config = (path, value) => writeFileSync(path, JSON.stringify(value));
+  function reply({ method, id, params }, name) {
+    if (id === undefined) return;
+    if (method === "initialize") return { jsonrpc: "2.0", id, result: {
+      protocolVersion: params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name, version: "1" } } };
+    if (method === "tools/list") return { jsonrpc: "2.0", id, result: { tools: [
+      { name, description: name, inputSchema: { type: "object", properties: {} } }] } };
+    return { jsonrpc: "2.0", id, error: { code: -32601, message: "List only" } };
+  }
+  const stdio = join(work, "mcp.mjs");
+  writeFileSync(stdio, `${reply}
+    import { createInterface } from 'node:readline';
+    for await (const line of createInterface({ input: process.stdin })) {
+      const out = reply(JSON.parse(line), process.argv[2]);
+      if (out) console.log(JSON.stringify(out));
+    }`);
+  const fixture = (name) => ({ command: process.execPath, args: [stdio, name] });
+  const http = createServer(async (req, res) => {
+    if (req.method !== "POST") { res.writeHead(405).end(); return; }
+    let body = "";
+    for await (const part of req) body += part;
+    const response = reply(JSON.parse(body), "list_voices");
+    if (!response) { res.writeHead(202).end(); return; }
+    res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(response));
+  });
+  await new Promise((ready) => http.listen(0, "127.0.0.1", ready));
+  try {
+    const account = join(work, "account"), install = join(work, "voice-plugin"), brain = join(work, "brain");
+    const lane = join(brain, "demo"), setup = fileURLToPath(new URL("../", import.meta.url));
+    for (const path of [join(account, "plugins"), join(install, ".claude-plugin"), join(brain, "bin"), lane]) mkdirSync(path, { recursive: true });
+    symlinkSync(setup, join(brain, "setup"));
+    config(join(stub.agentDir, "mcp.json"), { mcpServers: { context7: fixture("query_docs"), engram: fixture("mem_search") } });
+    config(join(account, ".claude.json"), { mcpServers: { whatsapp: fixture("send_message"), undeclared: fixture("hidden_tool") } });
+    config(join(account, "settings.json"), { enabledPlugins: { "elevenlabs@elevenlabs": true } });
+    config(join(account, "plugins", "installed_plugins.json"), { plugins: { "elevenlabs@elevenlabs": [{ scope: "user", installPath: install }] } });
+    config(join(install, ".claude-plugin", "plugin.json"), { name: "elevenlabs", mcpServers: ".claude-plugin/mcp.json" });
+    config(join(install, ".claude-plugin", "mcp.json"), { mcpServers: { elevenlabs: { type: "http", url: `http://127.0.0.1:${http.address().port}/mcp` } } });
+    config(join(install, "mcp.json"), { mcpServers: { elevenlabs: fixture("wrong_manifest") } });
+    writeFileSync(join(brain, "bin", "engram-label-proxy"), `#!/bin/sh
+[ "$1 $2" = '--label fixture' ] || exit 1
+exec ${JSON.stringify(process.execPath)} ${JSON.stringify(stdio)} mem_search\n`, { mode: 0o700 });
+    const chat = { server: "whatsapp" }, voice = { plugin: "elevenlabs@elevenlabs" };
+    for (const [label, selectors, names, opts = {}] of [
+      ["WhatsApp lane", [chat], ["mcp__whatsapp__send_message"]],
+      ["ElevenLabs lane", [voice], ["mcp__plugin_elevenlabs_elevenlabs__list_voices"]],
+      ["brainer with two sources", [voice, chat], ["mcp__plugin_elevenlabs_elevenlabs__list_voices", "mcp__whatsapp__send_message"]],
+      ["lane without custom declarations", [], []],
+      ["lane without account", [chat, voice], [], { CLAUDE_CONFIG_DIR: "" }],
+      ["brainer child", [chat, voice], [], { PI_SUBAGENT_CHILD: "1" }],
+      ["Pi executor adapter", [chat, voice], [], { executor: true }],
+    ]) {
+      const { executor, ...extraEnv } = opts;
+      const p = startPi([], { cwd: lane, ...(executor ? { extension: join(dirname(adapter), "hw-executor.ts") } : {}), overrides: {
+        HW_TASK: "", HW_RUN: "", HW_WORKDIR: "", HW_BRAINER_DIR: "", HW_BRAIN_ROOT: brain, ENGRAM_PROJECT: "fixture",
+        CLAUDE_CONFIG_DIR: account, PI_SUBAGENT_CHILD: "", HW_PI_BRAINER_MCP: JSON.stringify(selectors), ...extraEnv,
+      } });
+      try {
+        await prompt(p, "List namespaces and tools, without calling any MCP server tool.");
+        const event = p.records.find((r) => r.type === "tool_execution_end" && r.toolName === "codemode");
+        const list = event?.result?.content?.map((item) => item.text).join("\n") ?? "";
+        const actual = [...new Set(list.match(/mcp__[a-z0-9_]+__[a-z0-9_]+/g) ?? [])].sort();
+        const expected = [...names, "mcp__context7__query_docs", ...(!executor && !opts.PI_SUBAGENT_CHILD ? ["mcp__hw_engram__mem_search"] : [])].sort();
+        ok(JSON.stringify(actual) === JSON.stringify(expected), `${label}: expected ${expected.join(", ")}, listed ${actual.join(", ") || p.stderr || list || "none"}`);
+      } finally { await p.stop(); }
+    }
+  } finally { await new Promise((ready) => http.close(ready)); }
+}
+
 try {
+  if (arm === "mcp") await mcpArm();
   if (arm === "guard") {
     const p = startPi();
     await prompt(p, "Do the steps.");

@@ -1,7 +1,7 @@
 package main
 
-// What a train's state files say went wrong, for `hw train status` and `hw status`: a red push's hold (with its age) and a push
-// that died without a verdict. Read from <git common dir>/hw-train, never from git, so `hw status` pays two file reads per train lane.
+// What a train's state files say went wrong, for `hw train status` and `hw status`: a red push's hold (with its age), an auto-land push that
+// failed without one, and a push that died without a verdict. Read from <git common dir>/hw-train, never from git, so `hw status` pays a few file reads per train lane.
 
 import (
 	"fmt"
@@ -96,7 +96,7 @@ func (r *trainRun) reviveDeadPush() {
 	r.say("push %s died with no verdict: `hw train push %s` started again (once; its output: %s.repush.log)", r.short(sha), r.proj, r.proj)
 }
 
-// trainNotes are the lines naming a train's held or dead state, without any prefix: the HELD line first, then the dead push.
+// trainNotes are the lines naming a train's held, failed or dead state, without any prefix, in that order.
 func trainNotes(state, proj string, now time.Time) []string {
 	var out []string
 	if b, err := os.ReadFile(state + "/" + proj + ".held"); err == nil {
@@ -106,6 +106,11 @@ func trainNotes(state, proj string, now time.Time) []string {
 			age = " (" + trainAge(now.Sub(t)) + " ago)"
 		}
 		out = append(out, fmt.Sprintf("HELD since %s%s — a push ended red; auto-land adds without pushing until a green `hw train push %s`", ts, age, proj))
+	}
+	if b, err := os.ReadFile(state + "/" + proj + ".failed"); err == nil {
+		if f := strings.SplitN(strings.TrimSpace(string(b)), " ", 3); len(f) == 3 { // <ts> <rc> <log>
+			out = append(out, fmt.Sprintf("auto-land push FAILED at %s (exit %s), not held — read %s, then `hw train push %s`", f[0], f[1], f[2], proj))
+		}
 	}
 	if at, sha, ok := deadTrainPush(state, proj); ok {
 		short := sha
@@ -136,7 +141,7 @@ func trainAge(d time.Duration) string {
 	return fmt.Sprintf("%dd%dh", m/(24*60), m%(24*60)/60)
 }
 
-// trainsQuiet is `hw status`'s line per train lane (a lane whose checkout is brain) that is held or has a dead push; silent otherwise.
+// trainsQuiet is `hw status`'s line per train lane (a lane whose checkout is brain) with such a line; silent otherwise.
 func (a *app) trainsQuiet(only string) int {
 	gd := a.c.brain + "/.git"
 	if !isDir(gd) { // a brain that is itself a linked worktree: its common dir is not ours to guess

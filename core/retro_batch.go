@@ -152,7 +152,8 @@ func (d *doneRun) retroBatch(proj, task, rundir string) {
 		}
 		return
 	}
-	_, err = f.WriteString(retroBatchBrief(batch, filepath.Dir(a.c.brain)+"/archive/"+a.retroLane(), open))
+	_, err = f.WriteString(retroBatchBrief(batch, filepath.Dir(a.c.brain)+"/archive/"+a.retroLane(),
+		reProjectDirChar.ReplaceAllString(pyRealpath(a.c.work+"/"+a.retroLane()), "-"), open))
 	f.Close()
 	if err == nil {
 		err = retroBatchStart(d.binDir+"/hw", a.retroLane(), batch, brief, filepath.Join(a.c.brain, ".hw-retro-batch.log"))
@@ -199,7 +200,7 @@ func (d *doneRun) retroBatchClose(task, wt string) {
 }
 
 // retroBatchBrief is the fixed template, shaped like setup/briefs/retro-batch-1125.md; only the owed list varies.
-func retroBatchBrief(batch, archive string, open []retroRecord) string {
+func retroBatchBrief(batch, archive, transcripts string, open []retroRecord) string {
 	tasks := make([]string, len(open))
 	for i, r := range open {
 		tasks[i] = r.task
@@ -225,7 +226,7 @@ cat > "$HW_ARTIFACTS/tasks.txt" <<'EOF'
 EOF
 `+"```"+`
 
-Mechanism: the `+"`retro`"+` skill (`+"`setup/.claude/skills/retro/SKILL.md`"+`), applied to a batch. Inputs per run: `+"`archive/setup/<task>/`"+` (transcript, `+"`.artifacts`"+`, `+"`.hw/*/`"+`) and engram (`+"`mem_search`"+`, `+"`all_projects: true`"+`, `+"`match_mode: \"any\"`"+`, the task name). Precheck: `+"`ls %[5]s | head`"+` lists dirs. If the archive dirs are missing, report blocked.
+Mechanism: the `+"`retro`"+` skill (`+"`setup/.claude/skills/retro/SKILL.md`"+`), applied to a batch. Inputs per run: `+"`archive/setup/<task>/`"+` (`+"`.artifacts`"+`, `+"`.hw/*/`"+`), the transcript under `+"`~/.claude*/projects/%[6]s-<task>/`"+`, and engram (`+"`mem_search`"+`, `+"`all_projects: true`"+`, `+"`match_mode: \"any\"`"+`, the task name). Precheck: `+"`ls %[5]s | head`"+` lists dirs. If the archive dirs are missing, report blocked.
 
 Grep every transcript for friction signals first (a refused command retried, `+"`--blocked`"+`, `+"`ask-invoker`"+`, timeouts, `+"`exit 75`"+`, WAITING, a red gate outside the diff, a guard deny, a stall alert) and read only the runs that show them. Also judge the brainer's picks per run (model, effort, review list): was the review round worth it, did a cheaper model fail?
 
@@ -237,5 +238,5 @@ Grep every transcript for friction signals first (a refused command retried, `+"
 
 ## Limits
 Read-only except the engram save and the two files in $HW_ARTIFACTS. Never `+"`pkill -f`"+`. No remote operation.
-`, len(open), batch, strings.Join(tasks, "\n"), key, archive)
+`, len(open), batch, strings.Join(tasks, "\n"), key, archive, transcripts)
 }

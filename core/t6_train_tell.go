@@ -1,0 +1,113 @@
+package main
+
+// An eject's word to the executor: the task red alone gets its red job(s), their failing lines and the log as its next task
+// (`hw next`, after `hw revive` when its pane is closed), so the brainer does not triage it.
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"strings"
+)
+
+const trainTellLines = 40 // failing lines in one message, over all the red jobs
+
+// trainFailing is up to max failing lines of job in a runner log: the marked lines of its own stretch (between the previous
+// job's `not ok - suite:` line and its own), its last lines when none is marked. The last run of a retried job wins.
+func trainFailing(log, job string, max int) []string {
+	var stretch, got []string
+	for _, l := range strings.Split(log, "\n") {
+		if rest, ok := strings.CutPrefix(l, "not ok - suite: setup/"); ok {
+			name, _, _ := strings.Cut(rest, " ")
+			if basename(name) == job {
+				got = stretch
+			}
+			stretch = nil
+			continue
+		}
+		stretch = append(stretch, l)
+	}
+	if got == nil {
+		got = stretch // no summary line for it: the runner's own end
+	}
+	var marked []string
+	for _, l := range got {
+		t := strings.TrimSpace(l)
+		if strings.HasPrefix(t, "not ok") || strings.HasPrefix(t, "--- FAIL") || strings.HasPrefix(t, "FAIL") || strings.HasPrefix(t, "panic:") || strings.Contains(t, "_test.go:") {
+			marked = append(marked, l)
+		}
+	}
+	if len(marked) == 0 {
+		marked = lastNonBlank(strings.Join(got, "\n"), max)
+	}
+	marked = marked[:min(len(marked), max)]
+	for i, l := range marked {
+		if cut := cutRunes(l, 300); cut != l {
+			marked[i] = cut + "…"
+		}
+	}
+	return marked
+}
+
+func (r *trainRun) redMessage(h trainHit) string {
+	log, _ := os.ReadFile(h.log)
+	var b strings.Builder
+	fmt.Fprintf(&b, "The %s train ejected your task %s: it is red ALONE on %s.\nRed job(s): %s\nFirst failing lines:\n", r.proj, h.task, r.base, strings.Join(h.jobs, ", "))
+	left := trainTellLines
+	for i, j := range h.jobs {
+		lines := trainFailing(string(log), j, left/(len(h.jobs)-i))
+		left -= len(lines)
+		fmt.Fprintf(&b, "[%s]\n%s\n", j, strings.Join(lines, "\n"))
+	}
+	fmt.Fprintf(&b, "Full log: %s\nFix it on your branch, commit, and report with done-invoker.", h.log)
+	return b.String()
+}
+
+// tellExecutor hands h's red to its executor: `hw next` to its live pane, else `hw revive` (under the dispatch's caps, never
+// waiting for them) and then `hw next`. The error says why it was not told.
+func (r *trainRun) tellExecutor(h trainHit) error {
+	hw := func(args ...string) error {
+		cmd := exec.Command(r.hwBin(), args...)
+		// brainer verbs: the identity of an executor's run does not come along
+		cmd.Env = envWithout(os.Environ(), func(k string) bool { return k == "HW_TASK" || k == "HW_RUN" })
+		out, err := cmd.CombinedOutput()
+		if err == nil {
+			return nil
+		}
+		why := lastLine([]string{strings.TrimSpace(string(out))})
+		if why == "" {
+			why = err.Error()
+		}
+		return fmt.Errorf("hw %s: %s", args[0], why)
+	}
+	if pane, _ := r.nextLiveExecutor(r.proj, h.task); pane == "" {
+		if why, _ := (&dsp{app: r.app, taskKind: "build"}).loadOver(); why != "" {
+			return errors.New("its pane is closed and hw revive is refused by the dispatch caps: " + why)
+		}
+		if err := hw("revive", r.proj, h.task); err != nil {
+			return err
+		}
+	}
+	return hw("next", r.proj, h.task, r.redMessage(h))
+}
+
+// sayEjected is one line per ejected task, after the train lock is let go. A task red alone is told first, and a `told` event
+// keeps auto-land's notice (done_land.go) to one line.
+func (r *trainRun) sayEjected(ejected []trainHit) {
+	for _, e := range ejected {
+		jobs := strings.Join(e.jobs, ",")
+		head := fmt.Sprintf("EJECTED %s (%s) from %s: its diff reaches the red job(s) %s", e.task, r.short(e.sha), r.t, jobs)
+		why := ""
+		if e.log != "" {
+			err := r.tellExecutor(e)
+			if err == nil {
+				r.event("told", e.task, e.sha)
+				r.say("%s — its executor was told (log %s); nothing for you to do", head, e.log)
+				continue
+			}
+			why = "its executor could NOT be told (" + err.Error() + "); "
+		}
+		r.say("%s — %sfix it, then hw train add %s %s", head, why, r.proj, e.task)
+	}
+}

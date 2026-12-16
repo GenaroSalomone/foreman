@@ -97,8 +97,8 @@ def load_programs(path=None):
 
 
 # A lane adds its own programs without editing a shipped file: `<brain>/<lane>/guard-programs.txt`, the same rows, read
-# for HW_PROJECT's lane only. A row names a program under `<lane>/` or `tools/`; any other path (a shipped program, another
-# lane's, `..`) is ignored, so a lane file cannot widen what the shipped list decides.
+# for HW_PROJECT's lane only. A row names a program under `<lane>/` or `tools/`, or a `bin/` symlink into `tools/` (its PATH
+# name); any other path (a shipped program, another lane's, `..`) is ignored, so a lane file cannot widen what the shipped list decides.
 LANE_PROGRAMS = "guard-programs.txt"
 
 
@@ -108,7 +108,13 @@ def lane_programs(cfg, env):
         return {}
     rows = _rows(os.path.join(cfg["root"], lane, LANE_PROGRAMS))
     return {k: v for k, v in ((os.path.normpath(k), v) for k, v in rows.items())
-            if k.startswith((lane + "/", "tools/"))}
+            if k.startswith((lane + "/", "tools/")) or _tool_link(cfg, k)}
+
+
+def _tool_link(cfg, rel):
+    """Is `rel` a `bin/` symlink to a program under `tools/`: the same program, by the name PATH finds."""
+    path = os.path.join(cfg["root"], rel)
+    return rel.startswith("bin/") and os.path.islink(path) and (_rel(cfg, path) or "").startswith("tools/")  # MUTATION-ANCHOR: 1500-M12
 
 
 # The readers. A verb is here only if no flag of it writes, or the flags that do are refused in _read_verb_ok.

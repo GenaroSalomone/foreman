@@ -58,8 +58,9 @@ func init() {
 		HW_PORT_WEB HW_PORT_API AGENT_BROWSER_NAMESPACE HW_BROWSER_PROFILE AGENT_BROWSER_PROFILE HW_REVIEW_BASE_REF HW_REVIEW_BASE_BRANCH
 		CLAUDE_CONFIG_DIR CLAUDE_CODE_DISABLE_AUTO_MEMORY CLAUDE_CODE_SUBAGENT_MODEL
 		HW_NEXT_WAIT_MS HW_PI_BRAIN_GUARD
-		HW_PI_FALLBACK_MODEL HW_PI_FALLBACK_THINKING HW_PI_ASKED_MODEL HW_PI_SUBAGENTS_DIR HW_PI_SUBAGENT_MODELS
+		HW_PI_FALLBACK_MODEL HW_PI_FALLBACK_THINKING HW_PI_ASKED_MODEL HW_PI_SUBAGENTS_DIR HW_PI_SUBAGENT_MODELS HW_PI_PROFILE
 		HW_PI_EXPLORE_AGENT HW_PI_CLAUDE_AGENT_DIRS HW_PI_PLUGIN_AGENT_DIRS PI_SUBAGENT_EXTRA_AGENT_DIRS HW_INVOKER_PANE
+		PI_CODING_AGENT_DIR HW_PI_REAL_AGENT_DIR
 		HW_NO_REPORT HW_CHAINING_ENABLED HW_CHAINING_LEASE_SECONDS HW_CHAINING_LEASE_REASON HW_CHAINING_LEASE_HOLDER
 		HW_LAUNCH_MODE`) {
 		reviveEnvAllowedNames[k] = true
@@ -247,11 +248,14 @@ func (a *app) reviveFrameworkArgs(st *reviveRunState, vendor, cmdArgs, rundir st
 	// pi's guard, turn-end hook and engram proxy are its extensions: policy, appended exactly as a fresh launch does.
 	if vendor == "pi" {
 		if !reviveHasWord(args, "-e "+a.reviveBrainRoot()+"/setup/pi/hw-executor.ts") { // # MUTATION-ANCHOR: 863-G26
-			ext, skills := a.revivePiArgs(st.proj)
+			ext, skills := a.revivePiArgs(st.proj, st.piPersonal)
+			if st.piPersonal {
+				ext += (&dsp{app: a, proj: st.proj}).piPersonalUIArgs()
+			}
 			args += " " + ext + " " + skills
 		}
-		// the lane's executor rules: pi reads no .claude/CLAUDE.md, so they travel as an appended prompt, as at launch
-		if add := piLaneRulesArgFor(a.c.brain, st.proj); add != "" && !reviveHasWord(args, strings.TrimSpace(add)) {
+		// Work retains its appended lane rules; personal Pi scopes them inside the adapter.
+		if add := piLaneRulesArgFor(a.c.brain, st.proj); !st.piPersonal && add != "" && !reviveHasWord(args, strings.TrimSpace(add)) {
 			args += add
 		}
 	}
@@ -307,7 +311,8 @@ func (a *app) reviveFrameworkArgs(st *reviveRunState, vendor, cmdArgs, rundir st
 		// and the skill listings it never uses, plus the brainer rules a setup worktree's root CLAUDE.md would load: one --settings
 		// file in the run's own directory, as at launch
 		if file := executorSettingsFile(rundir); !reviveHasWord(args, "--settings") && !vdSpace(file) {
-			if os.WriteFile(file, []byte(executorSettings(brainRulesPath(a.reviveLaneObj(st.proj), st.cwd))+"\n"), 0o600) == nil {
+			lane := a.reviveLaneObj(st.proj)
+			if os.WriteFile(file, []byte(executorSettings(a.c.t.sources, brainRulesPath(lane, st.cwd), lane)+"\n"), 0o600) == nil {
 				args += " --settings " + file
 			} else {
 				a.warn("the executor's settings file could not be written to " + file + ": this executor starts with every skill listed")
@@ -376,7 +381,7 @@ func (a *app) reviveLaneFields(proj string) (space, artifacts string, guard bool
 // on a dispatch that holds the lane (cmd_revive sets PROJ) and no brief (BRIEF is never set). So a product lane's own
 // skills ARE named, and the brief's plugins are not (`_plugins_declared` of no brief is empty). A die of the extension
 // builder ends bash's subshell, which `|| _revive_die` then words; the builder's own message has already been said.
-func (a *app) revivePiArgs(proj string) (ext, skills string) {
+func (a *app) revivePiArgs(proj string, personal bool) (ext, skills string) {
 	d := &dsp{app: a, proj: proj} // # MUTATION-ANCHOR: 863-G32
 	func() {
 		defer func() {
@@ -389,5 +394,5 @@ func (a *app) revivePiArgs(proj string) (ext, skills string) {
 		}()
 		ext = d.piExtensionArgs()
 	}()
-	return ext, d.piSkillArgs()
+	return ext, d.piSkillArgsFor(personal)
 }

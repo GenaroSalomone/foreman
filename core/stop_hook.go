@@ -52,8 +52,8 @@ type stopHook struct {
 }
 
 func (h *stopHook) run(args []string, stdin io.Reader) {
-	apiError := len(args) > 0 && args[0] == "stop-failure"  // StopFailure: the turn died on an API error (a spent quota) and Stop never fires
-	postTool := len(args) > 0 && args[0] == "post-tool"     // PostToolUse: between two tool calls of one turn, the one clean boundary inside it
+	apiError := len(args) > 0 && args[0] == "stop-failure"               // StopFailure: the turn died on an API error (a spent quota) and Stop never fires
+	postTool := len(args) > 0 && args[0] == "post-tool"                  // PostToolUse: between two tool calls of one turn, the one clean boundary inside it
 	if len(args) == 0 || (args[0] != "stop" && !apiError && !postTool) { // guard 1: the action this file was wired for  # MUTATION-ANCHOR: 855-G01
 		return
 	}
@@ -84,7 +84,7 @@ func (h *stopHook) run(args []string, stdin io.Reader) {
 	// not `brain`): the same predicate as bin/ledger's SessionStart hook. The lane check inside brainerHandback keeps a
 	// plain interactive session out of it.
 	if g("HW_TASK") == "" && g("HW_RUN") == "" { // # MUTATION-ANCHOR: 855-B01
-		h.brainerHandback()
+		h.brainerHandback(!apiError)
 		return
 	}
 
@@ -346,7 +346,7 @@ func handbackReason(operator string) string {
 		"'Ambiguous: «<" + operator + "'s exact words>» — <reading A> / <reading B>.'"
 }
 
-func (h *stopHook) brainerHandback() {
+func (h *stopHook) brainerHandback(completed bool) {
 	g := h.getenv
 	brain := brainRoot(g)
 	file := g("HW_PROJECTS_JSON")
@@ -389,6 +389,37 @@ func (h *stopHook) brainerHandback() {
 		return
 	}
 
+	// A continuity check supplements rather than replaces an existing refusal.
+	var guardBlocked bool
+	if lane := strings.SplitN(strings.TrimPrefix(cwd, brain+"/"), "/", 2)[0]; completed && assignmentMode(g) != "" {
+		defer func() {
+			if guardBlocked {
+				return
+			}
+			if !assignmentBrainer(brain, lane, cwd, g) {
+				return
+			}
+			now := time.Now()
+			mode := assignmentLaneMode(brain, lane, g)
+			if turn, ok := event["turn_close"].(map[string]any); ok && turnCloseLane(brain, lane, g) {
+				h.out.Write(append(settleTurn(brain, lane, now, mode, turn, g), '\n'))
+				return
+			}
+			use := assignmentPeek
+			if mode == "enforce" {
+				use = assignmentClaim
+			}
+			review, err := assignmentCheck(brain, lane, now, use, func(i *assignmentItem) assignmentRunSignal { return assignmentRunState(i, g, now) })
+			if err != nil {
+				h.out.Write([]byte(`{"assignment_diagnostic":"assignment gate: state unavailable; existing stop policy still applies"}` + "\n"))
+			} else if review.ask != "" {
+				h.out.Write([]byte(`{"decision":"block","reason":` + stopPyJSON(review.ask) + "}\n"))
+			} else if len(review.open) > 0 && mode == "observe" {
+				h.out.Write([]byte(`{"assignment_diagnostic":` + stopPyJSON("assignment gate: observed, nobody was asked: "+strings.Join(review.open, ", ")) + "}\n"))
+			}
+		}()
+	}
+
 	message, ok := event["last_assistant_message"].(string)
 	if !ok || pyStrip(message) == "" {
 		return
@@ -411,7 +442,7 @@ func (h *stopHook) brainerHandback() {
 	if reProposal.MatchString(final) { // # MUTATION-ANCHOR: 855-B04
 		return
 	}
-	okExit := reChecked.MatchString(final) // # MUTATION-ANCHOR: 855-B07
+	okExit := reChecked.MatchString(final)                                                                                              // # MUTATION-ANCHOR: 855-B07
 	if m := reAmbiguous.FindStringSubmatch(final); m != nil && namesTwoReadings(m[2]) && operatorSaid(m[1], event["transcript_path"]) { // # MUTATION-ANCHOR: 855-B05
 		return
 	}
@@ -431,11 +462,12 @@ func (h *stopHook) brainerHandback() {
 	if !hit && !okExit && !active {
 		// the ask counts anywhere in the closing message, not only its last paragraph: a status line after it does not answer it
 		okText := reOKNegated.ReplaceAllString(reGuillemet.ReplaceAllString(pyNorm(withoutExamples(message)), " "), " ") // his words quoted in a report are not a request
-		if hasWord(reOKRequest, okText) { // # MUTATION-ANCHOR: 855-B08
+		if hasWord(reOKRequest, okText) {                                                                                // # MUTATION-ANCHOR: 855-B08
 			reason, hit = okRequestReason(operator), true
 		}
 	}
 	if hit {
+		guardBlocked = true
 		h.out.Write([]byte(`{"decision":"block","reason":` + stopPyJSON(reason) + "}\n"))
 	}
 }

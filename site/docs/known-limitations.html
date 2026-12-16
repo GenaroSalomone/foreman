@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="foreman-source" content="docs/KNOWN-LIMITATIONS.md sha256:1f34969812d6c72087d272be67d90ee933623f07ae750fb24039bd7d3ef7e552">
+<meta name="foreman-source" content="docs/KNOWN-LIMITATIONS.md sha256:f3753e13423fa406a1f3e5bde24d59c0b5fe780ba0d7b4dfe89e0a653e73b44b">
 <title>Known limitations — foreman</title>
 <link rel="canonical" href="https://foremanhq.genarosalomone.workers.dev/docs/known-limitations.html">
 <link rel="icon" href="../favicon.svg" type="image/svg+xml">
@@ -38,9 +38,9 @@ data heredocs) and refuses the rest, naming the construct and the spelling that 
 password sits in your login Keychain: any process of yours can read them.</li></ul></li><li><strong>Why:</strong> a guard that runs as the account it watches cannot be stronger than that account.</li><li><strong>Workaround:</strong> keep in the folder <code>agents</code> only what an agent may be trusted with and lock the vault when done
 (<code>secret-unlock --lock</code>); for a hard boundary keep protected repositories on an account or mount the agent user cannot write.</li></ul>
 <h3 id="l3-foreman-needs-herdr-and-claude-code-and-inherits-their-behaviour">L3. foreman needs herdr and Claude Code, and inherits their behaviour</h3>
-<ul><li><strong>Limit:</strong> every brainer and executor is an herdr pane (or herdr-app terminal) running Claude Code; pi is optional. Without
-herdr running and its Claude integration installed, <code>hw</code> dispatches nothing. What those tools do (their first-run screens,
-their prompts, their updates) is theirs: foreman does not answer or mask it.</li><li><strong>Why:</strong> <code>hw</code> reads an agent's state, and delivers reports, through herdr; the agents are the vendors' own CLIs.</li><li><strong>Workaround:</strong> run Claude Code once and accept its screens before the first dispatch, then <code>herdr integration install claude</code>
+<ul><li><strong>Limit:</strong> every brainer and executor is an herdr pane (or herdr app terminal); Claude Code is the default and Pi is optional. Without
+herdr running and its Claude integration installed, <code>hw</code> dispatches nothing on the default setup. foreman does not answer first-run screens.
+<a href="how-to.html#use-continuity-in-a-personal-pi-brainer">Personal Pi continuity</a> cannot detect a false <code>none</code> for unregistered work or restart a missing process.</li><li><strong>Why:</strong> <code>hw</code> reads an agent's state, and delivers reports, through herdr; the agents are the vendors' own CLIs.</li><li><strong>Workaround:</strong> run Claude Code once and accept its screens before the first dispatch, then <code>herdr integration install claude</code>
 (setup steps and versions: <a href="install.html"><code>INSTALL.md</code></a>, <a href="reference.html"><code>REFERENCE.md</code></a>).</li></ul>
 <h3 id="l4-an-antigravity-cli-executor-is-not-at-full-parity">L4. An Antigravity CLI executor is not at full parity</h3>
 <ul><li><strong>Limit:</strong> <code>--agent antigravity</code> launches on the herdr app (<code>hc</code>) only; the herdr TUI route is refused. It refuses

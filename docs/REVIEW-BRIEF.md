@@ -1,7 +1,7 @@
 ---
 kind: review
-model: {{model}}
-review: [{{review_list}}]
+{{agent_line}}model: {{model}}
+{{effort_line}}review: [{{review_list}}]
 review_of: {{review_of}}
 requested_by: "{{requested_by}}"
 asked: {{asked}}
@@ -31,7 +31,7 @@ the builder's. Judge the bytes at `{{head}}`; change nothing and post nothing to
 
 ## What you run, in this one session
 
-Run each skill piece yourself with the Skill tool under its full name; done-invoker reads your transcript (and your subagents') for each call. To parallelise one, use the Agent tool with `model: sonnet` and have that subagent invoke the skill (a subagent sees this session's plugin skills); never leave a skill piece to a `general-purpose` agent you did not ask to invoke it:
+{{skill_how}}
 
 {{skills}}
 

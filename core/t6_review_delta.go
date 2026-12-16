@@ -141,6 +141,10 @@ func (a *app) reviewRoute(p *reviewPlan, account string) {
 	if p.delta == nil {
 		return
 	}
+	if p.agent == "pi" {
+		p.retaskWhy = "the personal Pi profile requires a fresh reviewer with the selected model and effort"
+		return
+	}
 	pane, rundir := "", ""
 	if p.delta.rtask != "" {
 		pane, rundir = a.reviewReviewerPane(p.lane, p.delta.rtask)

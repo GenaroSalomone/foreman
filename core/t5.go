@@ -11,10 +11,10 @@ package main
 // the first comment of each file).
 
 import (
-	"strconv"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -70,6 +70,13 @@ func (d *dsp) dispatchDefaults(argv []string) {
 	d.hereSrc = "default"
 	d.devserverSrc = "default"
 	d.agentSrc = "lane default for " + d.proj
+	if d.piPersonal() {
+		d.agent, d.agentSrc = "pi", "projects.json pi_profile: personal"
+		// The lane's vendor/model still belong to its brainer and explicit legacy dispatches.
+		if d.c.t.get(d.proj, "vendor") != "pi" {
+			d.model, d.modelSrc = "", "default"
+		}
+	}
 	d.tab = true
 	d.checkHandles = true
 	d.checkReuse = true
@@ -184,8 +191,14 @@ func (d *dsp) run(argv []string) {
 	}
 	d.setEnv("HW_EXECUTOR_VENDOR", d.agent)
 	d.resolveInvokerContext()
-	if d.agentExplicit && d.modelSrc != "chosen" && d.agent != orDefaultStr(d.c.t.get(d.proj, "vendor"), "claude") {
-		d.model, d.modelSrc = "", "default"
+	if d.agentExplicit && d.modelSrc != "chosen" {
+		if d.agent != orDefaultStr(d.c.t.get(d.proj, "vendor"), "claude") {
+			d.model, d.modelSrc = "", "default"
+		} else if d.piPersonal() && d.agent != "pi" {
+			if m := d.c.t.get(d.proj, "model"); m != "" {
+				d.model, d.modelSrc = m, "lane default for "+d.proj
+			}
+		}
 	}
 	d.applyModelDefault()
 	// A reasoning level has ONE door, --effort, on every vendor (t5_vendor_agent.go modelEffortSuffixRefusal). This is

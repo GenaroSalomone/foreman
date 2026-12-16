@@ -30,7 +30,7 @@ type explorerRole struct {
 type explorerSrc struct{ root, haikuPin, piHome, piModel string } // piHome: pi's agent dir (PI_CODING_AGENT_DIR, else ~/.pi/agent)
 
 func (d *dsp) explorer() explorerSrc {
-	return explorerSrc{root: d.vdRoot(), haikuPin: d.modelPinFor(explorerModelClaude), piHome: d.piAgentDir(), piModel: d.c.t.piRoster().explorer}
+	return explorerSrc{root: d.vdRoot(), haikuPin: d.modelPinFor(explorerModelClaude), piHome: d.piAgentDir(), piModel: d.piExecutorRoster().explorer}
 }
 
 func (x explorerSrc) roleFile() string { return x.root + "/_agents/" + explorerName + ".md" }

@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	// A detached tree under the cache root (a gate, a cut, a triage base) is kept this long after it was made, for whoever
+	// A detached cache tree (hwCacheTree: a gate, a cut, a triage base) is kept this long after it was made, for whoever
 	// inspects a red run, and removed after it. The age is its `.git` link's: written once, at `git worktree add`.
 	detachedTreeTTL = 24 * time.Hour
 	// A task that reported less than this ago is not closed yet: its dirty tree is still the brainer's to look at.
@@ -33,39 +33,49 @@ var hwLockRE = regexp.MustCompile(`^hw \S+ run \S+, executor live$`)
 // the executor it names is dead and the lock is a leftover.
 func deadHwLock(reason string) bool { return hwLockRE.MatchString(reason) }
 
-// cacheRoots are the directories hw's own runs make trees in: <cache>/hw and the per-run TMPDIRs (runTmpRoot: <cache>/hw-run-tmp for a caller's XDG_CACHE_HOME, else the short real /private/tmp/hw-run-tmp).
-func cacheRoots(getenv func(string) string) []string {
+// hwCacheTree: real lies where hw's own runs make trees: anywhere under <cache>/hw; under the per-run TMPDIRs (runTmpRoot) only in
+// hw's own scratch, <run>/hw-golden-* (the train's golden check), <run>/hw-label-base.* (test-hw) and <run>/merge-task-verify.*
+// (setup/merge-task). The rest of a TMPDIR is whatever the run put there, not reap's to decide about.
+func hwCacheTree(getenv func(string) string, real string) bool {
 	cache := getenv("XDG_CACHE_HOME")
 	if !filepath.IsAbs(cache) {
 		h := getenv("HOME")
 		if !filepath.IsAbs(h) {
-			return nil
+			return false
 		}
 		cache = h + "/.cache"
 	}
-	var roots []string
-	for _, r := range []string{cache + "/hw", runTmpRoot(getenv)} {
-		if p, err := filepath.EvalSymlinks(r); err == nil {
-			roots = append(roots, p)
+	under := func(root string) (string, bool) {
+		p, err := filepath.EvalSymlinks(root)
+		if err != nil {
+			return "", false
 		}
+		return strings.CutPrefix(real, p+"/")
 	}
-	return roots
-}
-
-// expiredCacheTree: wt lies under a cache root and was made more than detachedTreeTTL ago.
-func expiredCacheTree(getenv func(string) string, wt string, now time.Time) bool {
-	real, err := filepath.EvalSymlinks(wt)
-	if err != nil {
+	if _, ok := under(cache + "/hw"); ok {
+		return true
+	}
+	rel, ok := under(runTmpRoot(getenv))
+	if !ok {
 		return false
 	}
-	for _, root := range cacheRoots(getenv) {
-		if !strings.HasPrefix(real, root+"/") {
-			continue
+	_, scratch, _ := strings.Cut(rel, "/") // rel is <run>/<scratch>[/<tree>]
+	for _, own := range []string{"hw-golden-", "hw-label-base.", "merge-task-verify."} {
+		if strings.HasPrefix(scratch, own) {
+			return true
 		}
-		st, err := os.Stat(wt + "/.git")
-		return err == nil && now.Sub(st.ModTime()) > detachedTreeTTL
 	}
 	return false
+}
+
+// expiredCacheTree: wt is a cache tree (hwCacheTree) made more than detachedTreeTTL ago.
+func expiredCacheTree(getenv func(string) string, wt string, now time.Time) bool {
+	real, err := filepath.EvalSymlinks(wt)
+	if err != nil || !hwCacheTree(getenv, real) {
+		return false
+	}
+	st, err := os.Stat(wt + "/.git")
+	return err == nil && now.Sub(st.ModTime()) > detachedTreeTTL
 }
 
 // closedTaskAt: dir's task reported (runReported) at least closedTaskGrace ago.

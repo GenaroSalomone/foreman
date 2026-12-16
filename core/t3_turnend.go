@@ -27,7 +27,6 @@ import (
 
 	"hwcore/internal/mux"
 	"unicode/utf8"
-
 )
 
 func (t *t3) operator() string {
@@ -553,6 +552,27 @@ func (t *t3) piTurnEndForeign(stateDir string) bool {
 	return true // # MUTATION-ANCHOR: 986-G12
 }
 
+// A Pi tool subprocess can inherit the boundary ID, but only done-invoker's
+// delivered report writes it to the current task's done marker. An old, queued,
+// uncertain or unrelated report supplies no proof for this boundary.
+func (t *t3) piOwnReportTurn(taskDir, seq string) bool {
+	if t.getenv("HW_EXECUTOR_VENDOR") != "pi" {
+		return false
+	}
+	var payload struct {
+		ReportTurn string `json:"pi_report_turn"`
+	}
+	if json.Unmarshal([]byte(t.getenv("HW_TURN_END_PAYLOAD")), &payload) != nil {
+		return false
+	}
+	task, nonce, ok := strings.Cut(payload.ReportTurn, ":")
+	if !ok || task != seq || len(nonce) != 36 || strings.ContainsAny(nonce, "\r\n") {
+		return false
+	}
+	body, err := os.ReadFile(taskDir + "/done")
+	return err == nil && string(body) == "pi_report_turn="+payload.ReportTurn+"\n"
+}
+
 func (t *t3) executorTurnEnd() int {
 	hookJSON, apiError := false, false
 	args := t.args
@@ -631,6 +651,7 @@ func (t *t3) executorTurnEnd() int {
 			t.fs.appendTo(queued, stamp, 0o666) // the turn that queued the report is the report's own, as for a delivered blocked
 		case isFile(blocked) && !t3HasLinePrefix(blocked, "report_turn_ended="):
 			t.fs.appendTo(blocked, stamp, 0o666) // # MUTATION-ANCHOR: 841-T05
+		case !isFile(queued) && !isFile(blocked) && !isFile(taskDir+"/reopened") && t.piOwnReportTurn(taskDir, curSeq):
 		default:
 			post++ // # MUTATION-ANCHOR: 841-T04
 		}

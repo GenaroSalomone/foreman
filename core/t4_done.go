@@ -247,12 +247,41 @@ func (d *doneRun) run(proj, task string) int {
 	if rundir != "" {
 		a.snapshotDoneReport(rundir)
 	}
-	d.inUseGuard(proj, task, rundir)
+	pi := d.inUseGuard(proj, task, rundir)
+	_, _, _, onHC := hcRunRecord(rundir)
+	guardHC := false
+	if onHC && !d.force && !d.keepPreview {
+		vendor, _ := doneReceiptLast(rundir+"/receipt.jsonl", "session_vendor")
+		guardHC = vendor == "pi"
+	}
 	// what can still refuse the close runs before anything is written: a refusal after the ledger says "closed" (and `reopened` is
 	// gone) leaves a live pane the hook no longer tells the brainer about
 	d.brainLeakAtClose(proj, wt, branch)
 	if d.keepPreview {
 		d.leaseSeconds(d.keepFor)
+	}
+	verify := func() {
+		v0 := doneNow()
+		d.verifyAtClose(d.newestRundir(proj, task), wt, proj, task)
+		d.verifySecs = doneNow() - v0
+	}
+	if pi != nil || guardHC {
+		verify()
+		if pi != nil {
+			pi.recheck()
+		}
+	}
+	d.closeResult = ""
+	if guardHC {
+		// A live Pi may refuse at the kill boundary. Do not mark it closed,
+		// clear its reopened marker, or reap anything until close succeeds.
+		if pi == nil {
+			pi = &piCloseCheck{} // no live Pi was established; don't kill an unexpected executor
+		}
+		if !d.closeHC(proj, task, pi) {
+			d.outcome(proj, task, "terminal on herdr-core")
+			return 1
+		}
 	}
 	d.ledgerOwed(proj, task, rundir)
 	d.ledgerReported(proj, task, rundir)
@@ -261,9 +290,9 @@ func (d *doneRun) run(proj, task string) int {
 		a.info("run was reopened by hw revive; closing it clears that marker")
 	}
 
-	v0 := doneNow()
-	d.verifyAtClose(d.newestRundir(proj, task), wt, proj, task)
-	d.verifySecs = doneNow() - v0
+	if pi == nil {
+		verify()
+	}
 	if rundir != "" && endBlockedWait(doneTaskDir(rundir)) {
 		a.info("it had reported BLOCKED and was waiting for a ruling; closing it ends the wait")
 	}
@@ -272,7 +301,6 @@ func (d *doneRun) run(proj, task string) int {
 	d.recordRetro(proj, task, rundir)
 
 	tab := d.latestRunRecord(proj, task, "tab")
-	_, _, _, onHC := hcRunRecord(rundir)
 	if tab == "" && !onHC {
 		out, _ := doneTool("", nil, "herdr", "tab", "list")
 		tab = doneJqSelectFirst(out, "tabs", proj+":"+task, "tab_id")
@@ -283,9 +311,8 @@ func (d *doneRun) run(proj, task string) int {
 	if note := d.reviveLine(proj, task, rundir); note != "" {
 		a.info(note) // # MUTATION-ANCHOR: 861-G06
 	}
-	d.closeResult = ""
 	if onHC {
-		if !d.closeHC(proj, task) {
+		if !guardHC && !d.closeHC(proj, task, nil) {
 			closeFailed = 1
 		}
 		d.outcome(proj, task, "terminal on herdr-core")
@@ -321,7 +348,7 @@ func (d *doneRun) run(proj, task string) int {
 	}
 	// the pane is closed: every browser the run started goes with it, even one a lane script put in its own profile and namespace
 	a.reapBrowsersOfDir(wt)
-	a.dockerHoldTask(wt) // its containers stop (a worktree kept for a fix round keeps its database, not its memory); removal stays with the worktree
+	a.dockerHoldTask(wt)      // its containers stop (a worktree kept for a fix round keeps its database, not its memory); removal stays with the worktree
 	a.reapChannel(proj, task) // what a person gave this task through the channel dies with it
 
 	if d.x.get(proj, "repoless") == "1" {

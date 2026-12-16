@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+#
+# opencode-usage-tee — keep the OpenCode Go plan's usage where the herdr-app cockpit reads
+# the Claude accounts' usage: ~/.cache/hw/claude-usage/opencode.json, in the same shape
+# bin/statusline-usage-tee writes ({account, written_at, rate_limits}), with the plan's three
+# windows as five_hour (rolling 5 h), seven_day (weekly) and thirty_day (monthly).
+#
+# The cockpit runs it when that file is older than 5 minutes. The key is pi's own
+# (PI_CODING_AGENT_DIR/auth.json, "opencode-go".key): it travels to curl through a header
+# file descriptor, never argv, never output. No key, a refusal, a timeout or a body that is
+# not the measured shape write nothing and exit 0: a dead file dims, it never lies.
+#
+# MEASURED 2026-12-14: GET https://opencode.ai/zen/go/v1/usage answers
+# {"usage":{"rolling":{status,percent,resetsAt},"weekly":{…},"monthly":{…}}}, resetsAt ISO-8601.
+set -uo pipefail
+auth="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/auth.json"
+dir="${HW_USAGE_DIR:-$HOME/.cache/hw/claude-usage}"
+url="${HW_OPENCODE_USAGE_URL:-https://opencode.ai/zen/go/v1/usage}"
+[ -r "$auth" ] || exit 0
+key="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("opencode-go",{}).get("key",""))' "$auth" 2>/dev/null)" || exit 0
+[ -n "$key" ] || exit 0
+body="$(curl -sf -m 8 -A hw-cockpit -H @<(printf 'Authorization: Bearer %s\n' "$key") "$url" 2>/dev/null)" || exit 0
+unset key
+out="$(printf '%s' "$body" | python3 -I -c '
+import json, sys, time
+from datetime import datetime
+u = json.load(sys.stdin)["usage"]
+def win(w):
+    if not isinstance(w, dict) or not isinstance(w.get("percent"), (int, float)):
+        return None
+    r = {"used_percentage": w["percent"]}
+    try:
+        r["resets_at"] = int(datetime.fromisoformat(w["resetsAt"].replace("Z", "+00:00")).timestamp())
+    except Exception:
+        pass
+    return r
+rl = {k: v for k, v in (("five_hour", win(u.get("rolling"))), ("seven_day", win(u.get("weekly"))), ("thirty_day", win(u.get("monthly")))) if v}
+if not rl:
+    sys.exit(1)
+print(json.dumps({"account": "opencode", "written_at": int(time.time()), "rate_limits": rl}))
+' 2>/dev/null)" || exit 0
+mkdir -p "$dir" 2>/dev/null || exit 0
+printf '%s\n' "$out" > "$dir/.opencode.$$" && mv -f "$dir/.opencode.$$" "$dir/opencode.json"
+exit 0
