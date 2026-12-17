@@ -99,7 +99,6 @@ Includes everything in [1.7.0-rc.2](#170-rc2--2026-12-12), plus:
 - `hw status` no longer paints a working pane STALLED, and `bin/stall-watch` re-arms instead of alerting while the pane's agent state is working: a long turn after a ruling is work, not a stall.
 - A personal Pi brainer says when its global policy is missing, empty, oversized or unsafe. Who receives the policy is unchanged.
 - Assignment checks re-arm once for an added item, a return from `human` to `open` and an expired `wait`. Observing no longer spends the question enforcement needs.
-- whatsapp-mcp: `download_media` finds a message stored under the chat's LID when asked by phone number, keeps the CDN query in the direct path, and asks the phone to re-upload expired media (403/404/410) before failing.
 
 ### Security
 
