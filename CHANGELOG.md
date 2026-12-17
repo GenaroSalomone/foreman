@@ -22,10 +22,6 @@ Includes everything in [1.7.0-rc.2](#170-rc2--2026-12-12), plus:
 - An owned run can classify a direct HC report with `channel-send --report --outcome done:<task-generation> hc …` (or `blocked:<task-generation>`). This adds no Envelope and does not change delivery; unmarked HC text is not outcome evidence.
 - The cockpit shows OpenCode Go beside the Claude accounts: `opencode 5h 7d 30d`, refreshed every 5 min by `bin/opencode-usage-tee`.
 - The documentation site now has a guide to opting into personal Pi brainer continuity, using its native tools, and diagnosing or resuming a session without assuming it can restart itself.
-- `fat-host db-count DB TABLE` prints only a row count from `state.db` or `fat.db`, with fixed DB and table allowlists and the host path guarded.
-- `fat-host` runs by name, takes `--mode` on `write`/`mkdir`, flags read-only `exec` calls and gains `verify` (OK/FAIL health check).
-- `fat-host` gains `setenv KEY`, `chmod` and `rm`, and `exec` arguments may hold spaces.
-- `fat-host recreate hermes-fat` rebuilds the container so it re-reads `.env`, only if it still matches `deploy/run.sh`.
 - Personal Pi brainers can run guarded background commands with `bash_background`. `/jobs` shows this session’s jobs and can stop a selected running job after confirmation. Completions wake Pi once.
 - `hw` supports an opt-in personal Pi profile: OpenAI Luna for bounded exploration, Terra for routine work, and Sol at medium for complex work and review. Native and translated specialists use the same profile, without automatic provider fallback.
 - An optional Pi footer extension shows the model, thinking level, live context, branch and extension statuses without cost and cache clutter.
@@ -42,7 +38,6 @@ Includes everything in [1.7.0-rc.2](#170-rc2--2026-12-12), plus:
 - The lane field `plugins` (1.7.0-rc.2) is replaced by the lane's `mcp` map. A tool source mapped to `brainer` is kept for the brainer alone, and a plugin source the lane does not name is hidden from its brainer.
 - An executor loads a tool source (a Claude plugin or an MCP server) only when its lane's `mcp` map in `projects.json` names it. A brainer is affected only by the plugins it hides.
 - An executor whose lane keeps a tool source that can reach a person (send a message, place a call) cannot use those tools unless the lane maps the source to `send`.
-- A `setup/go-test-core.sh` change no longer runs the whole suite: the incremental verdict runs every Go partition and the subjects that read it.
 - A change to `setup/heavy`, `bin/suite-gate` or five other runner files that decide no verdict now reruns their readers instead of the whole suite.
 - A `setup/tests/_common.sh` change that only touches helper functions now reruns the subjects that reach them; a top-level change still runs everything.
 - The gate an executor runs now records itself in the run receipt, so a reviewer skips re-running a gate the builder already ran green on the same clean tree.
@@ -55,7 +50,6 @@ Includes everything in [1.7.0-rc.2](#170-rc2--2026-12-12), plus:
 - The cockpit has one state writer per machine instead of one per brainer: each `cockpit-state --bind-pane` start registers its brainer and the running writer serves it.
 - The shared writer waits once per beat, for every brainer together, for the context reads of the panes it serves: a pane that does not answer keeps its last context and no longer holds up the other brainers' files.
 - `done-invoker` accepts a report that names no `#id` when its findings are saved under `<lane>/<task>/findings`, and appends their ids to the report.
-- `fat-host write` replaces the file atomically and prints the sha256, mode and owner it reads back.
 - `setup/heavy --short`: a job killed at the cap (124) is re-run once in a normal slot, exiting with that run's code. Other failures are not re-run; `HW_HEAVY_SHORT_NO_REQUEUE=1` keeps the 124.
 - Personal Pi executor sessions, including revived sessions, use the readable footer and compact shell display already used by personal Pi brainers.
 - Personal Pi brainers start with Astra at low thinking, while resumed sessions keep their selections.
@@ -69,7 +63,6 @@ Includes everything in [1.7.0-rc.2](#170-rc2--2026-12-12), plus:
 ### Fixed
 - `hw status` and `hw train status` now show an auto-land push that failed without holding the train, with its exit code and log path.
 - Executors are told to run one focused Go test in the short lane, so it no longer waits behind a full suite.
-- `go-test-core.sh -run <TestName>` alone runs that test instead of refusing it.
 - Claude executors no longer get the `Monitor` tool, which their guard almost always refused.
 - The executor prompt shows `done-invoker --check` with its paragraph, and a retro brief names where transcripts are.
 - `setup/heavy --wait-idle` no longer waits on a lock with a dead, missing (over a minute) or already-reported owner, and says why.
@@ -109,8 +102,6 @@ Includes everything in [1.7.0-rc.2](#170-rc2--2026-12-12), plus:
 - whatsapp-mcp: `download_media` finds a message stored under the chat's LID when asked by phone number, keeps the CDN query in the direct path, and asks the phone to re-upload expired media (403/404/410) before failing.
 
 ### Security
-- `fat-host` no longer prints secrets: `inspect` masks Env values, and `env`, `.env` and `secret` reads are refused.
-- `fat-host` refuses `exec` of a shell, an interpreter or `ps` with an `e` option, which could print the environment.
 
 ## [1.7.0-rc.2] — 2026-12-12
 
@@ -126,7 +117,6 @@ Includes everything in [1.7.0-rc.2](#170-rc2--2026-12-12), plus:
 - `hw secret` resolves an item in the lane's own Bitwarden subfolder `agents/<lane>` as well as in `agents`; the same name in both is refused as ambiguous, and `put` writes to the lane's subfolder when it exists. ([INSTALL](docs/INSTALL.md#bitwarden))
 - `hw secret move <item> <lane>` re-files an item of the Bitwarden folder `agents` into `agents/<lane>`, creating the folder; `put` now creates it too when missing. ([INSTALL](docs/INSTALL.md#bitwarden))
 - An executor now sees a `[hw clock]` line between tool calls: minutes since dispatch, lease left and 5-hour bar when known. Every 10 minutes, and on every call near a limit. Claude Code, Antigravity and pi.
-- `tools/fat-host/fat-host`: a lane's only route to its VPS, limited to one container and its directory. The executor guard denies raw `ssh`, `scp`, `rsync` and `sftp` to that host (`guards.json` `lane_remote_routes`).
 - A pi executor now sees the `[hw clock]` line too (elapsed, lease, 5-hour bar; every 10 minutes, every call near a limit): the adapter appends the post-tool hook text to the tool result.
 - Lane key `review_seed`: a command run in a reviewer's worktree after the lane provisions its database, so the reviewer's QA finds data; failure is printed, the review goes on. No lane ships a value: each lane sets its own.
 - Every gate run leaves one row in `~/.cache/hw/waits.log` with its queue, full-suite-turn and suite-slot waits, who it sat behind and for how long, load1/swap at start and frozen seconds; `setup/evals/waits.sh` prints wait/(wait+run) per day and cause.
@@ -180,7 +170,6 @@ Includes everything in [1.7.0-rc.2](#170-rc2--2026-12-12), plus:
 - After `done`, for a subagent, a non-executor or another session, the post-tool hook parks `clock-due` ahead, so `bin/hw-stop-hook.sh` stops starting hw-core on every tool call; `hw next` clears it for the next task.
 - The resume after `--blocked` clears the parked `clock-due`; a subagent's hold never moves a due already ahead, replaces a near-limit 0, or passes the lease edge.
 - A build's independent review now starts even when its report reaches a closed brainer (queued) or its delivery is uncertain; before, the promised reviewer never launched.
-- `fat-host docker run` accepts `--memory-swap`, so the fat-asistente lane's own deploy script is no longer refused.
 - A pi executor no longer loses a queued ruling when the post-tool hook is cut short: it is recorded delivered only once its text is in the tool result.
 - A pi executor shows the 5-hour bar only when it runs on Claude, and no longer starts `hw-core` on every tool call for another provider's quota.
 - `hw reap` now retires the loose work dirs of repoless lanes by `artifact_retention_days`, as it does for every lane with a checkout. It used to skip them, so their dirs piled up for good.

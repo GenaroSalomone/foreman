@@ -28,7 +28,7 @@ foreman-setup upgrade --brain DIR
 - A lane lists the brain programs its executors run in `<brain>/<lane>/guard-programs.txt`, same rows as the shipped list, read by the brain guard for that lane only. A row may name only a program under `<lane>/` or `tools/`.
 - Lane field `plugins` (projects.json): the optional plugins a lane keeps in its brainer's first turn. One not listed is hidden from that lane's brainer (about 16k tokens).
 - Writing a brief in `<lane>/briefs/` now shows, in the same turn, the refusals `hw <lane> <task>` would print for what the brief alone decides (`simplest:`, top tier, `review:`, `## Verification`, `secrets:`). `hw-core brief-lint` runs it by hand.
-- A Bash guard, `deny-prose-rules`, refuses `sed -i`, recursive `grep`, name-searching `find`, and in a shared checkout `git add -A` and `git commit`, naming the alternative. Re-run `setup/install/install-guard-dispatcher.sh`.
+- A Bash guard, `deny-prose-rules`, refuses `sed -i`, recursive `grep`, name-searching `find`, and in a shared checkout `git add -A` and `git commit`, naming the alternative.
 - A brainer's Stop hook refuses once a turn that ends asking the operator for an OK; answer from the ledger's orders, or ask one closed question ending `Checked: <orders>`.
 - The Spaces sidebar has one tab per lane `org` (from `projects.json`), each listing only that org's spaces; the choice is kept across restarts and a space selected from elsewhere opens its tab. ([herdr-app](../herdr-app/README.md))
 - An approved review lands its build on the lane's train and starts the push with no brainer command; a red push holds the train and tells the brainer, and a green push clears the hold.
@@ -37,7 +37,6 @@ foreman-setup upgrade --brain DIR
 - `hw secret` resolves an item in the lane's own Bitwarden subfolder `agents/<lane>` as well as in `agents`; the same name in both is refused as ambiguous, and `put` writes to the lane's subfolder when it exists. ([INSTALL](INSTALL.md#bitwarden))
 - `hw secret move <item> <lane>` re-files an item of the Bitwarden folder `agents` into `agents/<lane>`, creating the folder; `put` now creates it too when missing. ([INSTALL](INSTALL.md#bitwarden))
 - An executor now sees a `[hw clock]` line between tool calls: minutes since dispatch, lease left and 5-hour bar when known. Every 10 minutes, and on every call near a limit. Claude Code, Antigravity and pi.
-- `tools/fat-host/fat-host`: a lane's only route to its VPS, limited to one container and its directory. The executor guard denies raw `ssh`, `scp`, `rsync` and `sftp` to that host (`guards.json` `lane_remote_routes`).
 - A pi executor now sees the `[hw clock]` line too (elapsed, lease, 5-hour bar; every 10 minutes, every call near a limit): the adapter appends the post-tool hook text to the tool result.
 - Lane key `review_seed`: a command run in a reviewer's worktree after the lane provisions its database, so the reviewer's QA finds data; failure is printed, the review goes on. No lane ships a value: each lane sets its own.
 - Every gate run leaves one row in `~/.cache/hw/waits.log` with its queue, full-suite-turn and suite-slot waits, who it sat behind and for how long, load1/swap at start and frozen seconds; `setup/evals/waits.sh` prints wait/(wait+run) per day and cause.
@@ -46,10 +45,6 @@ foreman-setup upgrade --brain DIR
 - An owned run can classify a direct HC report with `channel-send --report --outcome done:<task-generation> hc …` (or `blocked:<task-generation>`). This adds no Envelope and does not change delivery; unmarked HC text is not outcome evidence.
 - The cockpit shows OpenCode Go beside the Claude accounts: `opencode 5h 7d 30d`, refreshed every 5 min by `bin/opencode-usage-tee`.
 - The documentation site now has a guide to opting into personal Pi brainer continuity, using its native tools, and diagnosing or resuming a session without assuming it can restart itself.
-- `fat-host db-count DB TABLE` prints only a row count from `state.db` or `fat.db`, with fixed DB and table allowlists and the host path guarded.
-- `fat-host` runs by name, takes `--mode` on `write`/`mkdir`, flags read-only `exec` calls and gains `verify` (OK/FAIL health check).
-- `fat-host` gains `setenv KEY`, `chmod` and `rm`, and `exec` arguments may hold spaces.
-- `fat-host recreate hermes-fat` rebuilds the container so it re-reads `.env`, only if it still matches `deploy/run.sh`.
 - Personal Pi brainers can run guarded background commands with `bash_background`. `/jobs` shows this session’s jobs and can stop a selected running job after confirmation. Completions wake Pi once.
 - `hw` supports an opt-in personal Pi profile: OpenAI Luna for bounded exploration, Terra for routine work, and Sol at medium for complex work and review. Native and translated specialists use the same profile, without automatic provider fallback.
 - An optional Pi footer extension shows the model, thinking level, live context, branch and extension statuses without cost and cache clutter.
@@ -71,23 +66,17 @@ foreman-setup upgrade --brain DIR
 - The architecture diagram in the README and the docs is redrawn dark and minimal: you, the brainer, `hw`, executors, the reviewer, the train, engram, `setup/heavy` and herdr.
 - A reviewer no longer holds its pane after its report; the review's verdict ends the reviewed builder's default lease: `approve` closes it, `changes-needed` leaves 60 minutes for the fix round.
 - `setup/evals/waits.sh` prints metric lines on stdout and its table on stderr, like every other eval; before, its table made the whole `setup/evals/run` fail and save nothing.
-- `setup/release/cut` has an `evals` gate (after `test-hw`): it saves the evals, compares with the previous stable's save, adds the table to the published notes, and refuses a stable whose v2 target is over 10% worse.
 - `setup/suite-data/brain-guard-programs.txt` keeps only foreman's own programs and names no lane.
-- The exported list is that file, now with `bin/docker` and `bin/agent-browser`; the stale `setup/brain-guard-programs.txt` left the overlay.
 - `--ignore-load` on a dispatch lifts the load caps only: a FULL `bin/memguard` still refuses the launch, naming memguard, and `--dry-run` says so.
-- `setup/go-test-core.sh +a,b` compiles core's test binary once and every partition runs it; before, each parallel partition compiled the package cold (~1 GB each).
 - `hw train add` refuses a build whose review did not approve its head, naming the `hw review` command that fixes it; only a `review_accepted` in the build's receipt bypasses it.
 - Every train verb appends a line to `<git common dir>/hw-train/<lane>.events`.
 - A claude brainer's first turn no longer pays for tools no brainer uses: every `brain` launch denies `Workflow`, `ScheduleWakeup`, `SendFeedback`, `ReportFindings` and `ShareOnboardingGuide` (about 4.6k tokens). `Artifact` stays.
 - Save to vault reads plainly: «Vault: a password or token», short prompts, «Saved <item> to the vault.» on success, and every failure in words with what to try.
-- `setup/release/cut` runs its gates on a private worktree of `--ref`: another lane's uncommitted files no longer fail the candidate gate, but an uncommitted change to a file the cut ships still does.
-- `setup/release/cut VERSION --dry-run` also says whether the candidate gate and the cold full-suite verdict would fail, in seconds, writing nothing.
 - `hw next <lane> <task>` re-tasks the task's one live executor and prints the pane it chose; `channel-send <pane> "<msg>"` works without a transport word.
 - `hw status` is faster with many panes open: it reads the open terminals side by side instead of one after another.
 - `hw status` answers faster: its two engram audits are read from a cache they renew beside it, and the app's terminals and the browsers are read beside herdr.
 - `hw train add` (and auto-land) runs the golden-comparing subjects a build's diff reaches, merged on main's tip, and refuses a stale golden by name, adding nothing. A subject red on main alone does not hold the build.
 - Every Bash guard now runs in one process (`setup/guards/guard-dispatcher.py`) instead of one Python start per guard: about 0.09 s of CPU per Bash call instead of 0.32 s.
-- `setup/install/install-guard-dispatcher.sh` replaces the six per-guard installers: it copies every guard and registers the one dispatcher entry in each account's `settings.json`.
 - The executor prompt says when delegating pays instead of ordering it, and its ask, Judgment Day and browser-QA rules give a condition and a reason instead of capital-letter orders.
 - A Claude executor's first turn no longer lists the cowork plugin's skills nor 11 claude.ai skills no executor used; one settings file in the run directory hides them.
 - `ledger add` over the 4096-byte soft cap now lands with a warning that says how many bytes are re-injected each session; it is refused only past 32768 bytes (it was 8192).
@@ -109,7 +98,6 @@ foreman-setup upgrade --brain DIR
 - The lane field `plugins` (1.7.0-rc.2) is replaced by the lane's `mcp` map. A tool source mapped to `brainer` is kept for the brainer alone, and a plugin source the lane does not name is hidden from its brainer.
 - An executor loads a tool source (a Claude plugin or an MCP server) only when its lane's `mcp` map in `projects.json` names it. A brainer is affected only by the plugins it hides.
 - An executor whose lane keeps a tool source that can reach a person (send a message, place a call) cannot use those tools unless the lane maps the source to `send`.
-- A `setup/go-test-core.sh` change no longer runs the whole suite: the incremental verdict runs every Go partition and the subjects that read it.
 - A change to `setup/heavy`, `bin/suite-gate` or five other runner files that decide no verdict now reruns their readers instead of the whole suite.
 - A `setup/tests/_common.sh` change that only touches helper functions now reruns the subjects that reach them; a top-level change still runs everything.
 - The gate an executor runs now records itself in the run receipt, so a reviewer skips re-running a gate the builder already ran green on the same clean tree.
@@ -122,7 +110,6 @@ foreman-setup upgrade --brain DIR
 - The cockpit has one state writer per machine instead of one per brainer: each `cockpit-state --bind-pane` start registers its brainer and the running writer serves it.
 - The shared writer waits once per beat, for every brainer together, for the context reads of the panes it serves: a pane that does not answer keeps its last context and no longer holds up the other brainers' files.
 - `done-invoker` accepts a report that names no `#id` when its findings are saved under `<lane>/<task>/findings`, and appends their ids to the report.
-- `fat-host write` replaces the file atomically and prints the sha256, mode and owner it reads back.
 - `setup/heavy --short`: a job killed at the cap (124) is re-run once in a normal slot, exiting with that run's code. Other failures are not re-run; `HW_HEAVY_SHORT_NO_REQUEUE=1` keeps the 124.
 - Personal Pi executor sessions, including revived sessions, use the readable footer and compact shell display already used by personal Pi brainers.
 - Personal Pi brainers start with Astra at low thinking, while resumed sessions keep their selections.
@@ -149,8 +136,6 @@ foreman-setup upgrade --brain DIR
 - `setup/commit-tree` refuses a test-number clash before running the touched subjects, not after.
 - The repo-write guard's refusal of a worktree write that shares a command with a read of a protected tree says to split it in two calls.
 - `hw review` finds the pull request the build pushed to, so a fix round that pushes to its task's PR branch no longer sends the reviewer to a branch with no PR.
-- A product executor can run `agent-browser …` (it resolves to the `bin/agent-browser` slot shim): the brain guard no longer refuses it, `bin/agent-browser` is in `setup/suite-data/brain-guard-programs.txt`, any verb.
-- `bin/agent-browser` stays judged as the browser it fronts: a path argument naming brain (`screenshot`, `pdf`, `state save`) is still refused, as `bin/docker` already was.
 - `done-invoker` no longer demands `gh pr ready --undo` when the build's PR is already MERGED or CLOSED (it cannot become a draft); an open ready PR is still refused.
 - `ask-invoker`'s too-long refusal now says by how much: «question is 812 chars, limit is 600: cut 212».
 - The cockpit's Give, Look and Save to vault dialogs now close on a click outside them and end their terminal; the row says «cancelled», not a failure.
@@ -164,14 +149,12 @@ foreman-setup upgrade --brain DIR
 - `hw train status` and `hw status` name a train push that died without a verdict («push <sha> started HH:MM died, no verdict») and show how long a HELD train has stood; the next `hw train push` runs it again.
 - The detached auto-land push makes its TMPDIR beside `hw-run-tmp` instead of inside it, so `hw reap` no longer reads the suite's «outside the cache» fixtures as cache and the push stops going red.
 - An executor's per-run `TMPDIR` is now a short real path (`/private/tmp/hw-run-tmp/<run>`), so unix sockets under it fit the 103-character limit.
-- `go-test-core.sh --affected --run` inside an executor runs the focused tests of the changed test files instead of exiting 75 over the budget.
 - The PR-attribution guard expands `$VAR` and `~` in a `--body-file` path, so a footer in `--body-file $HW_ARTIFACTS/pr-body.md` is refused.
 - `hw` refuses at dispatch a `kind: build` brief sent with `--worktree none`, and names `--worktree new`.
 - `hw train push` (and so auto-land) now pushes the landed main to every remote and prints one line per remote; a remote that refuses is named and never holds the train.
 - After `done`, for a subagent, a non-executor or another session, the post-tool hook parks `clock-due` ahead, so `bin/hw-stop-hook.sh` stops starting hw-core on every tool call; `hw next` clears it for the next task.
 - The resume after `--blocked` clears the parked `clock-due`; a subagent's hold never moves a due already ahead, replaces a near-limit 0, or passes the lease edge.
 - A build's independent review now starts even when its report reaches a closed brainer (queued) or its delivery is uncertain; before, the promised reviewer never launched.
-- `fat-host docker run` accepts `--memory-swap`, so the fat-asistente lane's own deploy script is no longer refused.
 - A pi executor no longer loses a queued ruling when the post-tool hook is cut short: it is recorded delivered only once its text is in the tool result.
 - A pi executor shows the 5-hour bar only when it runs on Claude, and no longer starts `hw-core` on every tool call for another provider's quota.
 - `hw reap` now retires the loose work dirs of repoless lanes by `artifact_retention_days`, as it does for every lane with a checkout. It used to skip them, so their dirs piled up for good.
@@ -185,7 +168,6 @@ foreman-setup upgrade --brain DIR
 - The exported hw-core builds again: `review_seed`'s lookup lived in a file the export leaves out.
 - `hw status` and `hw train status` now show an auto-land push that failed without holding the train, with its exit code and log path.
 - Executors are told to run one focused Go test in the short lane, so it no longer waits behind a full suite.
-- `go-test-core.sh -run <TestName>` alone runs that test instead of refusing it.
 - Claude executors no longer get the `Monitor` tool, which their guard almost always refused.
 - The executor prompt shows `done-invoker --check` with its paragraph, and a retro brief names where transcripts are.
 - `setup/heavy --wait-idle` no longer waits on a lock with a dead, missing (over a minute) or already-reported owner, and says why.
@@ -227,8 +209,6 @@ foreman-setup upgrade --brain DIR
 </details>
 
 ### Security
-- `fat-host` no longer prints secrets: `inspect` masks Env values, and `env`, `.env` and `secret` reads are refused.
-- `fat-host` refuses `exec` of a shell, an interpreter or `ps` with an `e` option, which could print the environment.
 
 2 internal changes not listed ([compare](https://github.com/GenaroSalomone/foreman/compare/v1.6.0...v1.7.0)).
 

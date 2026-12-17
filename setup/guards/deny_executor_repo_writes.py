@@ -17,7 +17,7 @@ an executor of a product lane writes in its repo's worktree, a repo-less one in 
 executor may therefore also write its own repo's checkout root; that is the stated limit, not a goal. Without
 `HW_WORKDIR` nothing is left alone.
 
-ONE REMOTE DOOR, TOO: a lane named in guards.json `lane_remote_routes` (the fat-asistente lane's VPS) may reach its
+ONE REMOTE DOOR, TOO: a lane named in guards.json `lane_remote_routes` (that lane's remote host) may reach its
 `hosts` only through its `route` tool. A Bash command that holds ssh/scp/rsync/sftp AND one of those hosts is
 denied, with the route's rewrite in the reason. Other lanes are not judged (`HW_PROJECT` picks the lane).
 

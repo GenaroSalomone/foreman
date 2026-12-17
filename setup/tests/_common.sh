@@ -254,7 +254,7 @@ done
 for _v in ${!HC_@}; do  # MUTATION-ANCHOR: 145-M04
   unset "$_v" 2>/dev/null || true
 done
-# tools/fat-host's stub seam (read through bin/fat-host): a subject that drives the tool sets it on its own command line.
+# a lane's remote-route tool's stub seam: a subject that drives the tool sets it on its own command line.
 unset FAT_HOST_SSH
 unset _v _HERDR_TEST_INPUTS 2>/dev/null || true
 
