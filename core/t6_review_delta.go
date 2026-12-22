@@ -182,6 +182,29 @@ func (a *app) reviewRoute(p *reviewPlan, account string) {
 	}
 }
 
+// reviewPaneFact is the reviewer's pane as it reads after a failed re-task: its status, its turn state and whether the run's task
+// counter moved (it moves only on a delivery hw next proved).
+func (a *app) reviewPaneFact(pane, rundir, before string) string {
+	info, st := (&doneRun{app: a}).paneRead(pane, rundir)
+	var read string
+	switch {
+	case st == paneGone:
+		read = "the terminal is gone"
+	case st != paneLive || !doneJqE(info, "result", "agent"):
+		read = "it could not be read (no agent record for it)"
+	default:
+		read = "agent_status=" + orStr(doneJqRawEmpty(info, "result", "agent", "agent_status"), "none") +
+			", turn_state=" + orStr(doneJqRawEmpty(info, "result", "agent", "tokens", "turn_state"), "none")
+	}
+	if rundir == "" {
+		return read
+	}
+	if now := nextCurrentTask(rundir); now != before {
+		return read + "; the run's task counter moved " + before + " -> " + now + ", so it took the brief"
+	}
+	return read + "; the run's task counter is still " + before
+}
+
 // reviewRunHW runs the brain's own `hw` with args, its output on ours: the verbs `hw review` hands the work to.
 func (a *app) reviewRunHW(args []string) error {
 	cmd := exec.Command(a.c.brain+"/bin/hw", args...)
@@ -234,9 +257,11 @@ func (a *app) reviewRetask(p *reviewPlan, brief string, dry bool) bool {
 		args = append(args, "--dry-run")
 	}
 	a.step("re-task  hw " + strings.Join(args, " "))
+	_, rundir := a.reviewReviewerPane(p.lane, p.rwtTask)
+	before := nextCurrentTask(rundir)
 	if err := a.reviewRunHW(args); err != nil {
 		// hw next may have half-delivered: a fresh reviewer beside it is two reviewers for one round, so nothing more is dispatched
-		a.die("hw next did not take the delta (" + err.Error() + "): the re-task of pane " + p.retask + " failed, so NO other reviewer was dispatched for this round and nothing was recorded. Look at pane " + p.retask + " (it may have taken the brief), then run `hw review " + p.lane + " " + p.task + "` again. If hw next refuses again, the rerun picks this same pane: `hw done " + p.lane + " " + p.rwtTask + "` (it takes <lane> <task>, not a pane), and the rerun dispatches a fresh reviewer.")
+		a.die("hw next did not take the delta (" + err.Error() + "): the re-task of pane " + p.retask + " failed, so NO other reviewer was dispatched for this round and nothing was recorded. Pane " + p.retask + " now: " + a.reviewPaneFact(p.retask, rundir, before) + ". Then run `hw review " + p.lane + " " + p.task + "` again. If hw next refuses again, the rerun picks this same pane: `hw done " + p.lane + " " + p.rwtTask + "` (it takes <lane> <task>, not a pane), and the rerun dispatches a fresh reviewer.")
 	}
 	return true
 }

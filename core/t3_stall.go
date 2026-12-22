@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -159,27 +160,70 @@ func t3ClaudeAbove(tab map[int]t3Proc, pid int) string {
 	return ""
 }
 
-// t3ShellKids counts the background shells of the claude process pid; -1 when that process is not there.
-func t3ShellKids(tab map[int]t3Proc, pid int) int {
+// t3ShellKidPids are the background shells of the claude process pid, sorted; ok is false when that process is not there.
+func t3ShellKidPids(tab map[int]t3Proc, pid int) (kids []int, ok bool) {
 	if _, ok := tab[pid]; !ok {
-		return -1
+		return nil, false
 	}
-	n := 0
-	for _, p := range tab {
+	for k, p := range tab {
 		if p.ppid == pid && strings.Contains(p.cmd, t3ShellSnapshot) {
-			n++
+			kids = append(kids, k)
 		}
 	}
-	return n
+	sort.Ints(kids)
+	return kids, true
+}
+
+// t3ShellKids counts the background shells of the claude process pid; -1 when that process is not there.
+func t3ShellKids(tab map[int]t3Proc, pid int) int {
+	kids, ok := t3ShellKidPids(tab, pid)
+	if !ok {
+		return -1
+	}
+	return len(kids)
 }
 
 // stallWatchStart starts bin/stall-watch for this turn end; why is what the executor ended its turn waiting on. It does
 // nothing when the watcher is off (HW_STALL_MIN=0), the run is read-only (HW_CORE_READONLY), or the tool is not there.
-func (t *t3) stallWatchStart(stateDir string, turns int64, why string) {
+func (t *t3) stallWatchStart(stateDir string, turns int64, why string, childWait bool) {
 	if t.getenv("HW_STALL_MIN") == "0" {
 		return
 	}
-	t.watcherStart(stateDir, strconv.FormatInt(turns, 10), why)
+	var env []string
+	if claude := t3ClaudeAbove(t3ProcTable(), os.Getpid()); claude != "" {
+		env = []string{swClaudeEnv + "=" + claude}
+	}
+	if childWait {
+		if jobs := t3PiJobs(t.getenv("HW_TURN_END_PAYLOAD")); jobs != "" {
+			env = append(env, swPiJobsEnv+"="+jobs)
+		}
+	}
+	t.watcherStartEnv(env, stateDir, strconv.FormatInt(turns, 10), why)
+}
+
+// t3PiJobs binds this watcher to precisely the jobs the Pi turn named, not whatever
+// happens to be running in the terminal when the stall timer expires.
+func t3PiJobs(payload string) string {
+	vals, _ := parseStream([]byte(payload))
+	if len(vals) != 1 || jqRawOr(payload, "", "vendor") != "pi" {
+		return ""
+	}
+	owner := jqRawOr(payload, "", "pi_pid")
+	if !allDigits(owner) {
+		return ""
+	}
+	jobs := []string{owner}
+	tasks, _ := t3RunningTasks(vals[0])
+	for _, task := range tasks {
+		id, _ := task.get("id")
+		if id.kind == vStr && strings.HasPrefix(id.s, "bg-") && allDigits(strings.TrimPrefix(id.s, "bg-")) {
+			jobs = append(jobs, id.s)
+		}
+	}
+	if len(jobs) == 1 {
+		return ""
+	}
+	return strings.Join(jobs, " ")
 }
 
 // childWatchStart starts the child watch of a turn that ended on background shells (`stall-watch --children`): it lowers the pane's
@@ -192,7 +236,9 @@ func (t *t3) childWatchStart(stateDir string, turns int64, claude string) {
 	t.watcherStart("--children", stateDir, strconv.FormatInt(turns, 10), claude)
 }
 
-func (t *t3) watcherStart(args ...string) {
+func (t *t3) watcherStart(args ...string) { t.watcherStartEnv(nil, args...) }
+
+func (t *t3) watcherStartEnv(env []string, args ...string) {
 	if t.fs.readonly {
 		return
 	}
@@ -201,7 +247,7 @@ func (t *t3) watcherStart(args ...string) {
 		return
 	}
 	cmd := exec.Command(bin, args...)
-	cmd.Env = os.Environ()
+	cmd.Env = append(os.Environ(), env...)
 	t3Detach(cmd)
 	if cmd.Start() == nil {
 		cmd.Process.Release()

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -53,9 +54,19 @@ func (c *chanSend) hcSession(t string) string { return hcSessionOf(c.getenv, t) 
 
 // hcSessionOf is hcSession for a caller that is not channel-send (the outbox resolver).
 func hcSessionOf(getenv func(string) string, t string) string {
+	return hcSessionIn(getenv, hcDoc(t))
+}
+
+// hcDoc is what hc says of terminal t, nil when it cannot answer.
+func hcDoc(t string) jmap {
 	raw, ok := hcOut(hcReadTimeout, "get", t, "--json")
-	m, isMap := bjParseMap(raw, ok)
-	if !isMap {
+	m, _ := bjParseMap(raw, ok)
+	return m
+}
+
+// hcSessionIn is hcSessionOf on a terminal already read.
+func hcSessionIn(getenv func(string) string, m jmap) string {
+	if m == nil || hcRunsPi(m) { // a claude a pi started in its own terminal is not the receiver: its transcript proves nothing for the pi
 		return ""
 	}
 	home := getenv("HOME")
@@ -91,14 +102,26 @@ func (c *chanSend) transcriptMark(sid string) (string, bool) {
 // minutes for a brainer that is working. Same witness as the claude route (bin/claude-delivery-receipt.py), whose watermark
 // keeps an earlier send of the same bytes from counting.
 func (c *chanSend) hcLanded(sid, since string, ms int64) (string, bool) {
+	return c.hcPayloadLanded(c.message, sid, since, ms)
+}
+
+func (c *chanSend) hcPayloadLanded(payload, sid, since string, ms int64) (string, bool) {
 	cmd := exec.Command("python3", c.binDir+"/claude-delivery-receipt.py")
-	cmd.Env = append(os.Environ(), "CHANNEL_TARGET="+sid, "CHANNEL_MESSAGE="+c.message, "CHANNEL_LAND_MS="+strconv.FormatInt(ms, 10), "CHANNEL_SINCE="+since)
+	cmd.Env = append(os.Environ(), "CHANNEL_TARGET="+sid, "CHANNEL_MESSAGE="+payload, "CHANNEL_LAND_MS="+strconv.FormatInt(ms, 10), "CHANNEL_SINCE="+since)
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	if cmd.Run() != nil {
 		return "", false
 	}
 	return bashSub(out.String()), true
+}
+
+// hcProofMS is how long an hc receiver has to prove a delivery.
+func (c *chanSend) hcProofMS() int64 {
+	if n, ok := csMS(c.env("HW_HC_PROOF_MS", "15000")); ok {
+		return n
+	}
+	return 15000
 }
 
 // hcWaitIdle returns 0 at a turn boundary, 2 budget spent, 3 terminal gone, 6 blocked on a person.
@@ -157,6 +180,9 @@ func (c *chanSend) routeHC() {
 		lockS = waitMS/1000 + 5
 	}
 	c.takeLock(lockS)
+	if c.turnNotice != nil {
+		c.checkTurnNoticePending()
+	}
 
 	if !skipWait {
 		switch rc := c.hcWaitIdle(c.tgt, waitMS); rc {
@@ -177,18 +203,64 @@ func (c *chanSend) routeHC() {
 		c.releaseLock()
 		c.die(fmt.Sprintf("hc knows no live terminal %s (or `hc get` could not answer). Nothing was sent.", c.tgt))
 	}
-	sid := c.hcSession(c.tgt)
+	term := hcDoc(c.tgt)
+	old := readPiOffer(c.getenv(deliveryOfferEnv))
+	if c.isReport && old.typedPi {
+		c.releaseLock()
+		c.printf("channel-send: the previous Pi typed report remains unconfirmed; nothing sent again.\n")
+		c.exit(5)
+	}
+	if c.handToPi(term, old) {
+		if c.turnNotice == nil {
+			c.releaseLock()
+		}
+		return
+	}
+	if c.isReport && c.getenv(deliveryPiRequiredEnv) == "1" {
+		c.releaseLock()
+		c.printf("channel-send: no Pi receipt adapter answered. NOTHING was sent.\n")
+		c.exit(7)
+	}
+	if c.isReport && old.session != "" {
+		c.releaseLock()
+		c.printf("channel-send: the previous Pi offer is still unconfirmed and no adapter answered; kept its receipt identity, nothing typed.\n")
+		c.exit(5)
+	}
+	// The counter snapshot alone cannot classify its receiver. A failed identity
+	// read must not turn a Pi report into a legacy counter-proved send.
+	app, _ := bjGet(term, "status", "app").(string)
+	knownNonPi := hcStr(term, "state") == "live" && !hcRunsPi(term) &&
+		((app != "" && app != "unknown") || filepath.Base(hcFirstArg(term)) == "claude")
+	requiresReceipt := c.isReport && !knownNonPi
+	sid := ""
+	if !requiresReceipt {
+		sid = hcSessionIn(c.getenv, term)
+	}
 	since := ""
+	if sid == "" { // no receipt can come back from what runs there: say the send began, so a dead sender's report is not typed twice
+		c.recordOffer(piOffer{typedPi: requiresReceipt})
+	}
 	if sid != "" {
+		if c.turnNotice != nil {
+			// The generation key identifies earlier copies even if the question's wording changed.
+			// Reconcile the whole receiver transcript before sending again after a crash.
+			if _, ok := c.hcPayloadLanded(c.turnNotice.marker(), sid, "none", 1); ok {
+				c.setSent(csSent)
+				c.printf("channel-send: turn notice already proven in receiver session %s\n", sid)
+				return
+			}
+		}
 		var ok bool
 		if since, ok = c.transcriptMark(sid); !ok {
 			sid = "" // no watermark, no transcript proof: the counters decide
 		}
 	}
+	c.settleSid, c.settleMark = sid, since
 	c.setSent(csInflight)
 	r := extRun(extCall{Name: "hc", Args: []string{"send", "--", c.tgt, c.message}, Env: childEnv(), Merge: true})
 	if r.RC != 0 {
 		c.setSent(csNotSent)
+		c.forgetOffer()
 		out := bashSub(r.Out)
 		if out != "" {
 			c.printf("channel-send: hc send rejected delivery to %s (exit %d): %s\n", c.tgt, r.RC, out)
@@ -198,11 +270,14 @@ func (c *chanSend) routeHC() {
 		}
 		c.die(fmt.Sprintf("hc send failed before delivery to %s. NOTHING was sent.", c.tgt))
 	}
-	c.releaseLock()
-	proofMS := int64(15000)
-	if n, ok := csMS(c.env("HW_HC_PROOF_MS", "15000")); ok {
-		proofMS = n
+	if c.turnNotice == nil {
+		c.releaseLock()
 	}
+	if requiresReceipt {
+		c.printf("channel-send: hc typed the report to %s, but its receiver is Pi or unclassified and no receipt adapter answered: ADMITTED, NOT CONFIRMED. A turn change is not proof. Do NOT resend.\n", c.tgt)
+		c.exit(5)
+	}
+	proofMS := c.hcProofMS()
 	if sid != "" { // the receiver's transcript first: it answers in a second what the counters answer when the turn ends
 		landMS := int64(3000)
 		if n, ok := csMS(c.env("HW_HC_LAND_MS", "3000")); ok {
@@ -236,7 +311,15 @@ func (c *chanSend) routeHC() {
 		}
 		c.sleep(0.5)
 	}
-	c.printf("channel-send: hc send to %s went in (exit 0), but none of its own signals moved within %dms (status was %q, turn %s, hw_turns %q): ADMITTED, receiver ingestion UNCONFIRMED. It may yet have the message — read it with `hc read %s` before sending anything again; do NOT blind-retry.\n",
-		c.tgt, proofMS, strings.TrimSpace(before.status), before.turn, before.turns, c.tgt)
+	// ONE LAST LOOK: the counters can stay still while the payload lands (a receiver mid-/compact writes it when that ends)
+	if sid != "" {
+		if how, ok := c.hcLanded(sid, since, 1); ok { // MUTATION-ANCHOR: cs-hc-last-look
+			c.setSent(csSent)
+			c.printf("channel-send: delivery PROVEN in receiver session %s's own transcript (%s)\n", sid, how)
+			return
+		}
+	}
+	c.printf("channel-send: hc send to %s went in (exit 0), but none of its own signals moved within %dms (status was %q, turn %s, hw_turns %q): ADMITTED, NOT CONFIRMED YET; %s.\n",
+		c.tgt, proofMS, strings.TrimSpace(before.status), before.turn, before.turns, csSettleNote)
 	c.exit(5)
 }

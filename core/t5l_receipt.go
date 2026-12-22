@@ -535,6 +535,13 @@ func (l *lch) lrcSubagentModelValue() string {
 	return "inherit"
 }
 
+func (l *lch) assignmentBeforeBrief(pane string) (func() error, error) {
+	if l.dispatchDry || l.env("HW_CORE_READONLY") == "1" || l.c.t.get(l.proj, "turn_close") != "enforce" || obligationEnabled(l.c.brain, l.proj) {
+		return nil, nil
+	}
+	return assignmentStage(l.c.brain, l.proj, l.hwRun, "1", filepath.Join(l.wt, ".hw", l.hwRun), pane, l.invokerPane(), l.task, l.task, l.env, l.nextTask, l.nextOrder, l.reviewerOf() != "")
+}
+
 // ledgerDispatch is _ledger_dispatch for a launch (seq 1, rundir the run's): one JSONL line per real dispatch,
 // in $WORK/.hw-ledger/<lane>.jsonl. A dry run writes nothing. Never fails the dispatch. It also leaves the brainer's own lane
 // ledger (bin/ledger, a different store: laneLedgerRunning, t5l_lane_ledger.go) a `running` line for the task.
@@ -548,6 +555,15 @@ func (l *lch) ledgerDispatch(pane string, drc int) {
 	rundir := ""
 	if l.wt != "" {
 		rundir = l.wt + "/.hw/" + l.hwRun
+	}
+	if drc == 0 && l.env("HW_CORE_READONLY") != "1" && !obligationEnabled(l.c.brain, l.proj) {
+		enforced := l.c.t.get(l.proj, "turn_close") == "enforce"
+		reviewer := l.reviewerOf() != ""
+		if !enforced && !reviewer && assignmentMode(l.env) != "" {
+			if err := assignmentDispatch(l.c.brain, l.proj, l.hwRun, rundir, pane, l.invokerPane(), l.task, l.env, l.nextTask, l.nextOrder, reviewer); err != nil {
+				l.warn("assignment gate: dispatch accounting unavailable: " + err.Error())
+			}
+		}
 	}
 	sha := ""
 	if l.brief != "" && isFile(l.brief) {
@@ -578,11 +594,6 @@ func (l *lch) ledgerDispatch(pane string, drc int) {
 	}}
 	if l.fs.appendTo(f, []byte(obj.toJSON()+"\n"), 0o666) != nil {
 		l.warn("ledger: could not append to " + f + "; this dispatch is NOT recorded")
-	}
-	if drc == 0 && l.reviewerOf() == "" && assignmentMode(l.env) != "" && l.env("HW_CORE_READONLY") != "1" {
-		if err := assignmentDispatch(l.c.brain, l.proj, l.hwRun, rundir, pane, l.invokerPane(), l.task, l.env); err != nil {
-			l.warn("assignment gate: dispatch accounting unavailable")
-		}
 	}
 	l.laneLedgerRunning(pane, drc)
 }

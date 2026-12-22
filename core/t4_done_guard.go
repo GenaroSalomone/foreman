@@ -128,8 +128,7 @@ func doneReasons(ev, status string, selfClose bool, post, seq, pane, marker stri
 // branchActedOn is the proof that a report whose delivery stayed unconfirmed (done-invoker exit 5) reached the brainer: the task branch
 // is merged into the lane's base BY ANCESTRY, and it is a branch that did work — its reflog holds more than the line that created it,
 // so a report-only task (a branch still at its start point is an ancestor of everything) is never called delivered on this evidence.
-func (d *doneRun) branchActedOn(proj, task string) bool {
-	a := d.app
+func (a *app) branchActedOn(proj, task string) bool {
 	main := a.c.checkout(proj)
 	branch := a.c.lanePath(proj, "branch", task)
 	if main == "" || branch == "" {
@@ -197,7 +196,7 @@ func (d *doneRun) hcPaneFree(proj, task, pane string) {
 	if answered {
 		why = "still lists it"
 	}
-	a.die("nothing was closed: `hc get " + pane + "` is no record of a live or a finished terminal, and `hc ls` " + why + ", so whether it is free is UNKNOWN. Look at it — and then close it deliberately with: hw done " + proj + " " + task + " --force")
+	d.refuseClose("nothing was closed: `hc get " + pane + "` is no record of a live or a finished terminal, and `hc ls` " + why + ", so whether it is free is UNKNOWN. Look at it — and then close it deliberately with: hw done " + proj + " " + task + " --force")
 }
 
 // piEditorState asks the running adapter, not a snapshot from its last settle.
@@ -243,6 +242,22 @@ func piEditorState(rundir, seq string) string {
 	return ""
 }
 
+// piInputAfterReport: the executor's latest input is not the one its report answers. The adapter writes every input's id to
+// `pi-last-input` as it arrives, and done-invoker writes the id its turn had consumed, so whatever came BEFORE the report (a note to
+// a blocked executor, the ruling that resumed it) is answered by it and only a later one differs. An adapter from before that
+// file left a bare marker instead, which is a veto for good. Unreadable is a veto.
+func piInputAfterReport(taskDir, report string) bool {
+	last, err := os.ReadFile(filepath.Join(taskDir, "pi-last-input"))
+	if err == nil {
+		return len(last) == 0 || strings.TrimSpace(string(last)) != doneFirstKey(filepath.Join(taskDir, report), "pi_report_turn")
+	}
+	if !os.IsNotExist(err) {
+		return true
+	}
+	_, err = os.Stat(filepath.Join(taskDir, "pi-input-after-report"))
+	return !os.IsNotExist(err)
+}
+
 type piCloseCheck struct {
 	pane    string
 	recheck func()
@@ -277,7 +292,7 @@ func (d *doneRun) inUseGuard(proj, task, rundir string) *piCloseCheck {
 	pi := vendor == "pi"
 	checkTask := func() {
 		if pi && doneCurrentTask(rundir) != seq {
-			a.die("nothing was closed: the Pi executor's task changed while checking whether its pane is free; check the current task before closing")
+			d.refuseClose("nothing was closed: the Pi executor's task changed while checking whether its pane is free; check the current task before closing")
 		}
 	}
 	info, st := d.paneRead(pane, rundir)
@@ -292,7 +307,7 @@ func (d *doneRun) inUseGuard(proj, task, rundir string) *piCloseCheck {
 	}
 	if info == "" || !doneJqE(info, "result", "agent") {
 		if pi {
-			a.die("nothing was closed: could not establish that Pi pane " + pane + " is free")
+			d.refuseClose("nothing was closed: could not establish that Pi pane " + pane + " is free")
 		}
 		a.warn("could NOT establish whether pane " + pane + " is free: herdr returned nothing usable for it. It may be long gone, or herdr may simply not have answered — this close cannot tell those apart, and is proceeding WITHOUT the check.")
 		return nil
@@ -302,8 +317,8 @@ func (d *doneRun) inUseGuard(proj, task, rundir string) *piCloseCheck {
 	}
 	ev := d.reportEvidence(pane, rundir)
 	checkTask()
-	if doneReStranded.MatchString(ev) && d.branchActedOn(proj, task) {
-		a.info("the report of " + proj + ":" + task + " exited 5 (delivery unconfirmed) but its branch is already merged into the lane's base: the brainer received and acted on it — treated as delivered")
+	if doneReStranded.MatchString(ev) && a.branchActedOn(proj, task) {
+		a.info("the report of " + proj + ":" + task + " exited 5 (not confirmed) but its branch is already merged into the lane's base: the brainer received and acted on it — treated as delivered")
 		ev = strings.TrimSuffix(strings.TrimRight(ev, "\n"), "undelivered") + "delivered"
 	}
 	status := doneJqRawEmpty(info, "result", "agent", "agent_status")
@@ -314,6 +329,9 @@ func (d *doneRun) inUseGuard(proj, task, rundir string) *piCloseCheck {
 	if !pi && post == "1" && status == "working" && !selfClose {
 		post = ""
 	}
+	if marker := doneMarker(rundir); pi && doneFirstKey(marker, "state") == "uncertain" && !a.branchActedOn(proj, task) {
+		d.refuseClose("nothing was closed: the delivery of " + proj + ":" + task + "'s report is UNCONFIRMED. `hw outbox flush " + proj + " --to <brainer-pane>` settles it when the brainer's own session can prove it; a report typed into a pi has no such proof, and closes once its branch is merged or with --force")
+	}
 	var recheck func()
 	if pi {
 		recheck = func() {
@@ -322,18 +340,17 @@ func (d *doneRun) inUseGuard(proj, task, rundir string) *piCloseCheck {
 			checkTask()
 			// Sample disk after the live probe too: a submitted prompt may have
 			// arrived while close was checking the editor.
-			_, err := os.Stat(filepath.Join(doneTaskDir(rundir), "pi-input-after-report"))
-			if err == nil || state == "input" {
-				a.die("nothing was closed: Pi pane " + pane + " received input AFTER its report")
+			if state == "input" || piInputAfterReport(doneTaskDir(rundir), "done") {
+				d.refuseClose("nothing was closed: Pi pane " + pane + " received input AFTER its report")
 			}
 			if post := d.postReportTurns(rundir, seq, info); post != "" {
-				a.die("nothing was closed: " + post + " turn(s) ended in " + pane + " AFTER its report")
+				d.refuseClose("nothing was closed: " + post + " turn(s) ended in " + pane + " AFTER its report")
 			}
 			if state == "draft" {
-				a.die("nothing was closed: Pi pane " + pane + " has an unsent draft")
+				d.refuseClose("nothing was closed: Pi pane " + pane + " has an unsent draft")
 			}
-			if state != "clear" || !os.IsNotExist(err) {
-				a.die("nothing was closed: could not establish that Pi pane " + pane + " is idle with an empty editor and no queued input")
+			if state != "clear" {
+				d.refuseClose("nothing was closed: could not establish that Pi pane " + pane + " is idle with an empty editor and no queued input")
 			}
 			checkTask()
 		}
@@ -385,7 +402,7 @@ func (d *doneRun) inUseGuard(proj, task, rundir string) *piCloseCheck {
 			}
 			if !doneJqE(ninfo, "result", "agent") {
 				if pi {
-					a.die("nothing was closed: could not establish that Pi pane " + pane + " finished the turn that sent its report")
+					d.refuseClose("nothing was closed: could not establish that Pi pane " + pane + " finished the turn that sent its report")
 				}
 				a.warn("herdr stopped answering for " + pane + " while hw waited for its last turn — it may be gone; closing WITHOUT the rest of the check.")
 				return nil
@@ -400,7 +417,7 @@ func (d *doneRun) inUseGuard(proj, task, rundir string) *piCloseCheck {
 			}
 			if status != "working" {
 				if pi && status != "idle" && status != "done" {
-					a.die("nothing was closed: Pi pane " + pane + " did not reach idle after its report (status: " + status + ")")
+					d.refuseClose("nothing was closed: Pi pane " + pane + " did not reach idle after its report (status: " + status + ")")
 				}
 				check := allow()
 				a.info(pane + " finished the turn that sent the report — closing " + proj + ":" + task)
@@ -430,12 +447,12 @@ func (d *doneRun) inUseGuard(proj, task, rundir string) *piCloseCheck {
 		a.info(note)
 	}
 	if finishing {
-		a.die("NOT CLOSED YET — nothing was closed: the report is in and hw sees no turn after it, so this is most likely the turn that sent it ending (hw already waited HW_DONE_TURN_WAIT seconds for it and it is still working, so somebody is talking to it — hw status). Run the same command again: hw done " + proj + " " + task + "   (--force would cut that turn)")
+		d.refuseClose("NOT CLOSED YET — nothing was closed: the report is in and hw sees no turn after it, so this is most likely the turn that sent it ending (hw already waited HW_DONE_TURN_WAIT seconds for it and it is still working, so somebody is talking to it — hw status). Run the same command again: hw done " + proj + " " + task + "   (--force would cut that turn)")
 	}
 	if stranded {
-		a.die("nothing was closed: the report is STRANDED. Redeliver it first (`hw outbox flush " + proj + " --to <brainer-pane>`; do NOT re-run done-invoker if its exit was 5 — the report may already be there); close it deliberately, discarding the undelivered report, with: hw done " + proj + " " + task + " --force")
+		d.refuseClose("nothing was closed: the report is STRANDED. Redeliver it first (`hw outbox flush " + proj + " --to <brainer-pane>`; do NOT re-run done-invoker if its exit was 5: the delivery settler is on it); close it deliberately, discarding the undelivered report, with: hw done " + proj + " " + task + " --force")
 	}
-	a.die("nothing was closed. Establish who owns that pane — look at it — and then either let it finish, or close it deliberately with: hw done " + proj + " " + task + " --force")
+	d.refuseClose("nothing was closed. Establish who owns that pane — look at it — and then either let it finish, or close it deliberately with: hw done " + proj + " " + task + " --force")
 	return nil
 }
 

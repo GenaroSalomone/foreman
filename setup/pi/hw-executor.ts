@@ -74,8 +74,8 @@
 
 import { execFile, spawn, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { appendFileSync, createWriteStream, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
-import { createServer, type Server } from "node:net";
+import { appendFileSync, createWriteStream, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createServer, type Server, type Socket } from "node:net";
 import { homedir, tmpdir, userInfo } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -905,6 +905,118 @@ function writeAtomic(file: string, text: string) {
   writeFileSync(tmp, text);
   renameSync(tmp, file);
 }
+// A private socket whose NAME can vanish while the process lives: a temp dir is swept by the OS and by the executor's own tests, and
+// a listener nobody can reach reads as "this pi cannot answer" for good. `ensure` binds it again when its path is gone.
+export function privateSocket(path: string, answer: (socket: Socket) => void) {
+  let server: Server | undefined;
+  const ensure = () => {
+    if (server && existsSync(path)) return;
+    server?.close();
+    rmSync(path, { force: true }); // a dead process that had this pid
+    server = createServer((socket) => { socket.on("error", () => {}); answer(socket); });
+    server.on("error", () => { /* an unreachable socket is a veto for whoever asks */ });
+    server.listen(path).unref();
+  };
+  return { ensure, close: () => { server?.close(); server = undefined; } };
+}
+const REPORT_MESSAGE = "hw-delivery";
+
+// Same private HC receipt protocol as the brainer, but reports only: rulings,
+// re-tasks and ordinary prompts keep their existing routing and input guards.
+function executorReportDoor(pi: any, ctx: any) {
+  const terminal = process.env.HC_TERMINAL_ID, session = ctx.sessionManager.getSessionFile?.(), uid = process.getuid?.();
+  if (!terminal || !session || uid === undefined) return;
+  const dir = `/tmp/hw-pi-${uid}`;
+  type Details = { id: string };
+  type Offer = { id: string; text: string; peers: Set<Socket>; details: WeakRef<Details>; entered?: boolean };
+  const pending = new Map<string, Offer>();
+  const peers = new Set<Socket>();
+  const remove = (offer: Offer) => {
+    if (pending.get(offer.id) !== offer) return false;
+    pending.delete(offer.id);
+    discarded.unregister(offer);
+    return true;
+  };
+  const cancel = (offer: Offer) => {
+    if (remove(offer)) for (const socket of offer.peers) socket.destroy();
+  };
+  // The SDK retains details while it can still enter the message, including in its
+  // deferred settlement actions. It exposes no per-custom-message queue-clear event.
+  // A dropped message releases its details; don't infer cancellation from a turn end.
+  const discarded = new FinalizationRegistry(cancel);
+  const shown = (id: string) => ctx.sessionManager.getEntries().find((e: any) =>
+    e.type === "custom_message" && e.customType === REPORT_MESSAGE && e.details?.id === id);
+  const answer = (socket: Socket, id: string, accepted: boolean) => {
+    if (accepted) socket.end(JSON.stringify({ id, accepted: true }) + "\n");
+    else socket.destroy(); // a mismatched replay cannot withdraw the original offer
+  };
+  const flush = () => {
+    for (const [id, offer] of pending) {
+      const entry = shown(id);
+      if (!entry) continue;
+      remove(offer);
+      for (const socket of offer.peers) answer(socket, id, entry.content === offer.text);
+    }
+  };
+  const door = privateSocket(join(dir, `${process.pid}-report.sock`), (socket) => {
+    peers.add(socket);
+    socket.setEncoding("utf8");
+    socket.setTimeout(65_000, () => socket.destroy());
+    let input = "", tracked: Set<Socket> | undefined;
+    socket.on("close", () => { peers.delete(socket); tracked?.delete(socket); });
+    const take = (chunk: string) => {
+      input += chunk;
+      if (input.length > 1024 * 1024) return socket.destroy();
+      const end = input.indexOf("\n");
+      if (end < 0) return;
+      socket.removeListener("data", take);
+      try {
+        const { id, text } = JSON.parse(input.slice(0, end));
+        if (typeof id !== "string" || !/^[0-9a-f-]{36}$/.test(id) || typeof text !== "string" || !text) return socket.destroy();
+        const entry = shown(id);
+        if (entry) return answer(socket, id, entry.content === text);
+        let offer = pending.get(id);
+        if (offer && offer.text !== text) return answer(socket, id, false);
+        if (offer && !offer.details.deref()) { cancel(offer); offer = undefined; }
+        tracked = offer?.peers ?? new Set();
+        tracked.add(socket);
+        if (offer) return;
+        const details = { id };
+        const offered: Offer = { id, text, peers: tracked, details: new WeakRef(details) };
+        pending.set(id, offered);
+        discarded.register(details, offered, offered);
+        const release = () => cancel(offered);
+        try {
+          void Promise.resolve(pi.sendMessage({ customType: REPORT_MESSAGE, content: text, display: true, details },
+            { triggerTurn: true, deliverAs: "steer" })).catch(release);
+        } catch { release(); }
+      } catch { socket.destroy(); }
+    };
+    socket.on("data", take);
+    socket.write(JSON.stringify({ pid: process.pid, terminal, session }) + "\n");
+  });
+  const refresh = () => {
+    try {
+      mkdirSync(dir, { mode: 0o700, recursive: true });
+      const st = lstatSync(dir);
+      if (st.isDirectory() && st.uid === uid && (st.mode & 0o777) === 0o700) door.ensure();
+    } catch { /* no private directory: retry on the next tick */ }
+  };
+  refresh();
+  const tick = setInterval(refresh, 30_000);
+  tick.unref();
+  return {
+    flush,
+    entered: (details: Details | undefined, text: string) => {
+      const offer = details && pending.get(details.id);
+      if (!offer || offer.details.deref() !== details || offer.text !== text || offer.entered) return false;
+      offer.entered = true;
+      return true;
+    },
+    close: () => { clearInterval(tick); door.close(); for (const socket of peers) socket.destroy(); for (const offer of pending.values()) cancel(offer); },
+  };
+}
+
 // The receipt's own format (`hw receipt` reads it): one JSON object per line, a fact with its source.
 function receiptRow(key: string, value: string, source: string) {
   const dir = runDir();
@@ -1374,6 +1486,10 @@ function startJob(pi: any, dir: string | null, ctx: any, command: string, label:
   const job: BgJob = { id, label, command, cwd, log, started: Date.now(), status: "running", tail: [], partial: "", abort: new AbortController(), dropped: 0 };
   if (mon) job.monitor = { ...mon, events: 0, pending: [], flushAt: null, timer: null };
   try { mkdirSync(dirOf, { recursive: true }); writeFileSync(log, ""); } catch { /* the stream below will say why */ }
+  // The SDK does not expose the spawned PID. Have the launched POSIX shell publish its own,
+  // without replacing Pi's configured shell, process group or abort handling.
+  const pidFile = dir && isHwExecutor() && process.platform !== "win32" ? join(dirOf, `${process.pid}-${id}.pid`) : null;
+  if (pidFile) try { rmSync(pidFile, { force: true }); } catch { /* stall-watch also checks process ownership */ }
   jobs.set(id, job);
   changed?.();
   const wake = (customType: string, content: string, details: Record<string, unknown>) => {
@@ -1431,7 +1547,8 @@ function startJob(pi: any, dir: string | null, ctx: any, command: string, label:
     const decoder = new TextDecoder("utf-8");
     const sink = (line: string) => { out.write(line); onLine(line); };
     try {
-      const { exitCode } = await ops.exec(command, cwd, {
+      const script = pidFile ? `printf '%s\\n' "$$" 2>/dev/null > '${pidFile.replace(/'/g, "'\\''")}' || :\n${command}` : command;
+      const { exitCode } = await ops.exec(script, cwd, {
         signal: job.abort.signal,
         onData: (data: Buffer) => {
           const text = decoder.decode(data, { stream: true });
@@ -1447,10 +1564,34 @@ function startJob(pi: any, dir: string | null, ctx: any, command: string, label:
       if (job.partial) { pushTail(job, "\n", cwd, sink); }   // a stopped or failed job keeps its last line too
       await new Promise<void>((r) => out.end(r));
       if (job.status === "running") finish("failed", null, String(e?.message ?? e));
+    } finally {
+      if (pidFile) try { rmSync(pidFile, { force: true }); } catch { /* a dead PID is not liveness */ }
     }
   })();
   return job;
 }
+
+// /jobs keeps the same ID as the stop prompt, before the catalog title so truncation preserves it.
+const JOB_TITLES = ["Build project", "Build docs", "Run tests", "Lint code", "Verify changed components", "Check status", "Watch logs"];
+export function jobLabel(job: BgJob): string {
+  const title = JOB_TITLES.find((name) => name === job.label && name !== job.command);
+  return title ? `${job.id} · ${title}` : `Job ${job.id}`;
+}
+
+const jobState = (job: BgJob) => job.status === "exited"
+  ? job.exit === 0 ? "success" : `failed (exit ${job.exit ?? "?"})`
+  : job.status;
+const jobElapsed = (job: BgJob) => {
+  const s = Math.floor(Math.max(0, (job.ended ?? Date.now()) - job.started) / 1000), m = Math.floor(s / 60);
+  return m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : m ? `${m}m ${s % 60}s` : `${s}s`;
+};
+const jobClock = (ms: number) => new Date(ms).toTimeString().slice(0, 8);
+const jobColor = (job: BgJob) => job.status === "running" ? "accent"
+  : job.status === "exited" && job.exit === 0 ? "success" : job.status === "stopped" ? "warning" : "error";
+// Strip terminal sequences and invisible controls, but keep printable diagnostics in details.
+export const plainText = (line: string) => line
+  .replace(/(?:\x1b[\]PX^_]|[\x90\x98\x9d-\x9f])[^\x07\x1b\x9c]*(?:\x07|\x1b\\|\x9c)?|(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]?|\x1b[ -/]*[0-~]?/g, "")
+  .replace(/(?!\u200d)\p{Cf}/gu, "").replace(/[\p{Cc}\p{Cs}\p{Zl}\p{Zp}]/gu, " ");
 
 export function registerBackgroundShell(pi: any, dir: () => string | null, jobs = BG_JOBS, changed?: () => void, authorize?: (ctx: any) => string | null) {
   pi.registerTool({
@@ -1462,7 +1603,9 @@ export function registerBackgroundShell(pi: any, dir: () => string | null, jobs 
       type: "object",
       properties: {
         command: { type: "string", description: "The shell command to run in the session's working directory." },
-        label: { type: "string", description: "Short human-readable label, e.g. \"fast gate for this branch\"." },
+        label: { type: "string", description: authorize
+          ? `Short label for the details. To name the job in the /jobs list, use one of: ${JOB_TITLES.join(", ")}.`
+          : "Short human-readable label, e.g. \"fast gate for this branch\"." },
       },
       required: ["command"],
       additionalProperties: false,
@@ -1491,8 +1634,8 @@ export function registerBackgroundShell(pi: any, dir: () => string | null, jobs 
   });
 }
 
-function registerBackgroundTools(pi: any, dir: string | null) {
-  registerBackgroundShell(pi, () => dir);
+function registerBackgroundTools(pi: any, dir: string | null, changed?: () => void) {
+  registerBackgroundShell(pi, () => dir, BG_JOBS, changed);
   // MONITOR: a job whose output LINES are events. Same guards (the call is judged before it starts, as a background tool),
   // same output filter (every line passes redactSecretLines before it reaches the log or an event), same registry and cap.
   pi.registerTool({
@@ -1529,7 +1672,7 @@ function registerBackgroundTools(pi: any, dir: string | null) {
         return { content: [{ type: "text", text: `${BG_MAX_RUNNING} background jobs are already running; stop one with job_stop first.` }], isError: true };
       }
       const label = typeof params?.label === "string" && params.label.trim() ? params.label.trim() : command;
-      const job = startJob(pi, dir, ctx, command, label, { pattern, timeoutMs: Math.round(t * 1000), maxEvents });
+      const job = startJob(pi, dir, ctx, command, label, { pattern, timeoutMs: Math.round(t * 1000), maxEvents }, BG_JOBS, changed);
       return {
         content: [{ type: "text", text:
           `Monitoring ${job.id} ("${firstLine(label, 60)}") for up to ${t}s${pattern ? `, events = lines matching /${pattern.source}/` : ""}, at most ${maxEvents} events.\nlog: ${job.log}\n` +
@@ -1573,6 +1716,7 @@ function registerBackgroundTools(pi: any, dir: string | null) {
       if (!job) return { content: [{ type: "text", text: `No background job ${wanted || "(none named)"} in this session.` }], isError: true };
       if (job.status !== "running") return { content: [{ type: "text", text: `${job.id} was already ${job.status}.` }], details: { id: job.id, status: job.status } };
       stopBackgroundJob(job);
+      changed?.();
       receiptRow("pi_background", `${job.id} stopped by the executor after ${Math.max(0, Math.round((job.ended - job.started) / 1000))}s — ${firstLine(job.command)}`, "hw-executor.ts job_stop");
       return { content: [{ type: "text", text: `Stopped ${job.id} ("${firstLine(job.label, 60)}"). Its log stays at ${job.log}.` }], details: { id: job.id, status: "stopped" } };
     },
@@ -1581,9 +1725,9 @@ function registerBackgroundTools(pi: any, dir: string | null) {
 
 // THE LIVE JOBS, for hw's turn end: a turn that ends while one runs is legal (ended_awaiting_child), which is
 // what lets the wake start the next turn instead of hw refusing the handoff.
-export function liveBackgroundTasks(): Array<{ type: string; status: string; command: string }> {
+export function liveBackgroundTasks(): Array<{ id: string; type: string; status: string; command: string }> {
   return [...BG_JOBS.values()].filter((j) => j.status === "running")
-    .map((j) => ({ type: j.monitor ? "monitor" : "shell", status: "running", command: firstLine(j.command) }));
+    .map((j) => ({ id: j.id, type: j.monitor ? "monitor" : "shell", status: "running", command: firstLine(j.command) }));
 }
 
 export function stopBackgroundJob(job: BgJob): boolean {
@@ -1602,6 +1746,110 @@ export function stopBackgroundJobs(jobs = BG_JOBS): number {
   return n;
 }
 
+// The footer status and /jobs view over one session's job map, shared by the personal brainer and the executor.
+// `owns` decides which interactive session may inspect and stop the jobs; `ui` is that session's UI, if any.
+export function registerJobsUi(
+  pi: any,
+  jobs: Map<string, BgJob>,
+  owns: (ctx: any) => boolean,
+  ui: () => any,
+  denied: string,
+): () => void {
+  const changed = () => {
+    const live = [...jobs.values()].filter((job) => job.status === "running").length;
+    // A footer that is being replaced must not prevent cleanup or a completion wake.
+    try { ui()?.setStatus("hw-jobs", jobs.size ? `jobs: ${live} running, ${jobs.size - live} finished` : undefined); }
+    catch { /* presentation only */ }
+  };
+  pi.registerCommand?.("jobs", {
+    description: "Inspect and stop this Pi session's background jobs",
+    handler: async (_args: string, ctx: any) => {
+      if (ctx.mode !== "tui" || !owns(ctx)) {
+        ctx.ui.notify(denied, "warning");
+        return;
+      }
+      const { matchesKey, truncateToWidth, visibleWidth, wrapTextWithAnsi } = await import("@earendil-works/pi-tui");
+      await ctx.ui.custom((tui: any, theme: any, _keys: any, done: () => void) => {
+        let selected = "", details = false, offset = 0, confirm: BgJob | undefined;
+        const rows = () => [...jobs.values()].sort((a, b) =>
+          Number(b.status === "running") - Number(a.status === "running") || b.started - a.started);
+        const current = (list: BgJob[]) => list.find((job) => job.id === selected) ?? list[0];
+        const tick = setInterval(() => tui.requestRender(), 1000); // elapsed display only; never calls the model
+        tick.unref();
+        const page = 6;
+        return {
+          render(width: number) {
+            if (width < 1) return [];
+            const list = rows(), job = current(list);
+            if (job) selected = job.id;
+            const wrap = (text: string) => text.split("\n").flatMap((part) => wrapTextWithAnsi(plainText(part), width));
+            const hint = (text: string) => wrap(text).map((line) => theme.fg("muted", line));
+            const lines = [theme.bold(theme.fg("accent", "Session jobs"))];
+            if (confirm) lines.push(...wrap(`Stop ${confirm.id}? y/n`).map((line) => theme.fg("warning", line)));
+            else if (!job) lines.push(...hint("No jobs in this session."), ...hint("Esc close"));
+            else if (details) {
+              const body = [
+                ...wrap(`${job.id} · ${jobState(job)} · ${jobElapsed(job)}`).map((line) => theme.fg(jobColor(job), line)),
+                ...[`started: ${jobClock(job.started)}${job.ended !== undefined ? ` · ended: ${jobClock(job.ended)}` : ""}`,
+                  `command: ${job.command}`, `log: ${job.log}`, `cwd: ${job.cwd}`, `label: ${job.label}`,
+                  ...(job.error ? [`error: ${job.error}`] : []), "Last output:", ...job.tail].flatMap(wrap),
+              ];
+              offset = Math.min(offset, Math.max(0, body.length - page));
+              lines.push(...body.slice(offset, offset + page), ...hint("↑↓ scroll · Esc back"));
+            } else {
+              const index = list.indexOf(job);
+              const size = width < 46 ? 4 : page;
+              const start = Math.floor(index / size) * size;
+              for (const entry of list.slice(start, start + size)) {
+                const chosen = entry === job;
+                const marker = theme.fg("accent", chosen ? "❯ " : "  ");
+                const label = jobLabel(entry);
+                const state = theme.fg(jobColor(entry), jobState(entry));
+                const time = theme.fg("muted", jobElapsed(entry));
+                const paint = (title: string) => chosen ? theme.bold(theme.fg("text", title)) : theme.fg("text", title);
+                if (width < 46) {
+                  lines.push(marker + paint(truncateToWidth(label, Math.max(0, width - 2))));
+                  lines.push(...wrapTextWithAnsi(`  ${state} · ${time}`, width));
+                } else {
+                  const room = Math.min(width, 80) - 6 - visibleWidth(state) - visibleWidth(time);
+                  const title = truncateToWidth(label, room);
+                  lines.push(marker + paint(title) + " ".repeat(room - visibleWidth(title) + 2) + state + "  " + time);
+                }
+              }
+              lines.push(...hint(`${start + 1}–${Math.min(start + size, list.length)} of ${list.length}`),
+                ...hint("↑↓ select · Enter details"), ...hint(job.status === "running" ? "s stop · Esc close" : "Esc close"));
+            }
+            return lines.map((line) => truncateToWidth(line, width));
+          },
+          handleInput(data: string) {
+            const list = rows(), job = current(list);
+            const esc = matchesKey(data, "escape");
+            const up = matchesKey(data, "up"), down = matchesKey(data, "down");
+            if (confirm) {
+              if (matchesKey(data, "y")) {
+                if (owns(ctx) && jobs.get(confirm.id) === confirm && stopBackgroundJob(confirm)) changed();
+                confirm = undefined;
+              } else if (esc || matchesKey(data, "n")) confirm = undefined;
+            } else if (details) {
+              if (esc) details = false;
+              else if (up || down) offset = Math.max(0, offset + (up ? -1 : 1));
+            } else if (esc) done();
+            else if (job) {
+              if (up || down) selected = list[(list.indexOf(job) + (up ? -1 : 1) + list.length) % list.length].id;
+              else if (matchesKey(data, "enter")) { details = true; offset = 0; }
+              else if (matchesKey(data, "s") && job.status === "running") confirm = job;
+            }
+            tui.requestRender();
+          },
+          invalidate() {},
+          dispose() { clearInterval(tick); },
+        };
+      });
+    },
+  });
+  return changed;
+}
+
 const ROOT_SESSION = Symbol.for("hw.pi.root-session");
 
 // ── the exploration budget ──────────────────────────────────────────────────
@@ -1613,10 +1861,32 @@ const ROOT_SESSION = Symbol.for("hw.pi.root-session");
 // never nudged: hw sets HW_PI_EXPLORE_AGENT only when pi-subagents and the explorer are both there.
 const DISCOVERY_TOOLS = new Set(["read", "grep", "find", "ls"]);
 const EXPLORATION_LOOKUPS = 3, EXPLORATION_BYTES = 40_000;
+const EXPLORER_FALLBACK = "For a failed, empty or unavailable explorer, keep reading inline yourself. An explorer failure is never a reason to stop or report blocked.";
 function explorationNotice(agent: string, lookups: number, bytes: number): string {
   return `[hw] Exploration budget: ${lookups} lookups and ${bytes.toLocaleString("en-US")} bytes read inline this turn. ` +
-    `Past this point, delegate the reading: call the \`subagent\` tool with agent "${agent}" and work from its answer — it runs on the cheap tier and returns facts, not files. ` +
-    `Read only what you need to make your own edit.`;
+    `For a wide sweep you may delegate to "${agent}" with the \`subagent\` tool (agentScope: "user"); it returns file:line, not files. ` + EXPLORER_FALLBACK;
+}
+
+function explorationForbidden(prompt: string): boolean | undefined {
+  // Both initial and NEXT TASK envelopes carry the same hw preamble.
+  const start = prompt.search(/^HW TASK /m);
+  if (start === -1) return undefined;
+  return prompt.slice(start).split(/^---$/m, 1)[0].split("\n").includes("No specialist subagents in this lane.");
+}
+
+async function explorerAvailable(pi: any, ctx: any, agent: string, guard: unknown): Promise<boolean> {
+  if (!guard || !pi.getAllTools?.().some((tool: any) => tool.name === "subagent")) return false;
+  try {
+    const sub = process.env.HW_PI_SUBAGENTS_DIR || join(process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent"), "npm", "node_modules", "pi-subagents");
+    const { discoverAgents } = await import(pathToFileURL(join(sub, "src", "agents", "agents.js")).href);
+    const explorer = discoverAgents(ctx.cwd, "user", ctx.model?.provider).agents.find((candidate: any) => candidate.name === agent);
+    if (!explorer) return false;
+    const model = piSubagentTiers().get(agent)?.model || explorer.model;
+    if (!model) return true; // inherits this running model
+    const [provider, id] = model.split(":", 1)[0].split("/");
+    const registered = ctx.modelRegistry.find(provider, id);
+    return registered?.provider === provider && registered?.id === id && ctx.modelRegistry.hasConfiguredAuth(registered) === true;
+  } catch { return false; } // advisory only: never name an explorer we cannot verify
 }
 
 // ── personal Pi: role-scoped context on top of Pi discovery ──────────────────
@@ -1802,20 +2072,37 @@ export function registerGuards(pi: any, before?: (event: any, ctx: any) => any):
 // An explicit model without a suffix uses its profile tier, not the other model's role effort.
 function defaultPersonalModelThinking(input: any): void {
   if (!input || input.action) return;
-  const model = typeof input.model === "string" ? /^(?:openai\/)?(gpt-6-luna|gpt-6\.1-terra|gpt-6\.2-sol)$/.exec(input.model) : null;
-  if (model) input.model += model[1] === "gpt-6-luna" ? ":low" : ":medium";
+  const model = typeof input.model === "string" ? /^(?:openai\/)?(gpt-6-luna|gpt-6\.1-terra|gpt-6\.2-sol|gpt-6\.3-astra)$/.exec(input.model) : null;
+  if (model) input.model += model[1] === "gpt-6-luna" || model[1] === "gpt-6.3-astra" ? ":low" : ":medium";
   for (const group of [input.tasks, input.chain, input.parallel]) {
     if (Array.isArray(group)) for (const child of group) defaultPersonalModelThinking(child);
   }
 }
 
+export const verboseTranscript = () => process.env.HW_PI_VERBOSE_TRANSCRIPT === "1";
+
+export function registerTranscript(pi: any) {
+  if (verboseTranscript()) return;
+  let installed = false;
+  pi.on("session_start", async (_event: any, ctx: any) => {
+    // Pi binds the terminal UI before rendering history. RPC, headless children and SDK harnesses
+    // without a terminal do not need the TUI dependency.
+    if (installed || !ctx.hasUI || typeof ctx.ui.onTerminalInput !== "function") return;
+    const { default: quietTranscript } = await import("./quiet-transcript.ts");
+    quietTranscript(pi);
+    installed = true;
+  });
+}
+
 export default function (pi: any) {
+  registerTranscript(pi);
+  let jobsChanged: () => void = () => {};
   // THE BACKGROUND SHELL IS A PLAIN TOOL, not executor state: every pi session that loads this file gets it, so a
   // probe with no HW_* environment can use it too (its log then lives under the temp dir). A pi-subagents child
   // is skipped: it is not the executor, its turn is its parent's foreground call, and hw runs specialists
   // foreground-only. Registering twice is harmless (pi keys tools by name), which keeps a reload simple.
   if (process.env.PI_SUBAGENT_CHILD !== "1" && typeof pi.registerTool === "function") {
-    registerBackgroundTools(pi, runDir());
+    registerBackgroundTools(pi, runDir(), () => jobsChanged());
     // the async subagents in flight, for the sleep rule (see activeWork): pi-subagents announces each launch and each completion
     try {
       pi.events?.on?.("subagent:async-started", (d: any) => { if (d?.id) ASYNC_SUBAGENTS.add(String(d.id)); });
@@ -1861,12 +2148,12 @@ export default function (pi: any) {
 
   // A root replacement gets a fresh extension instance. Keep its process-wide slot reserved
   // across shutdown; only the corresponding lifecycle event may take over, not a child startup.
-  let isRoot = false;
+  let isRoot = false, foregroundChild = false, noExploration = false;
   const sessionOf = (ctx: any): string | null => {
     try { return ctx?.sessionManager?.getSessionFile?.() || ctx?.sessionManager?.getSessionId?.() || null; } catch { return null; }
   };
   const ensureRoot = (ctx: any): boolean => {
-    if (subagentChild) return false; // pi-subagents' own word for "not the executor": never root
+    if (subagentChild || foregroundChild) return false;
     const s = sessionOf(ctx);
     if (!s) return isRoot;
     if (G[ROOT_SESSION] === undefined || isRoot) { G[ROOT_SESSION] = s; isRoot = true; }
@@ -1874,12 +2161,28 @@ export default function (pi: any) {
     return isRoot;
   };
 
+  // A personal executor shares the brainer's /jobs view and footer status, owned by its own root session.
+  let jobsOwner: string | undefined, jobsUi: any;
+  if (!subagentChild) {
+    jobsChanged = registerJobsUi(pi, BG_JOBS,
+      (ctx) => jobsOwner !== undefined && ctx.sessionManager?.getSessionId?.() === jobsOwner,
+      () => jobsUi, "/jobs requires this executor's interactive Pi session.");
+  }
+
   const dir = runDir() as string;
   let turns = 0, inputs = 0, switchedTo: string | null = null;
   let lastError: { message: string; model: string } | null = null;
   let inputSinceSettle = false;
+  // WHICH INPUT THE REPORT ANSWERS. `lastInput` is the newest prompt, on disk (`pi-last-input`) the moment it arrives. It becomes
+  // `reportTurn`, which done-invoker inherits and writes in its marker, only when the model has it and nothing else waits; it stays
+  // through continuations and wakes, which are the same request. `hw done` compares the two: equal, nobody spoke after the report.
+  let lastInput: string | undefined;
+  let unread = 0; // prompts that arrived and have not entered the conversation yet
   let reportTurn: string | undefined;
-  let closeProbe: Server | undefined;
+  let closeProbe: ReturnType<typeof privateSocket> | undefined;
+  let rulingDoor: ReturnType<typeof privateSocket> | undefined;
+  let reportDoor: ReturnType<typeof executorReportDoor>;
+  let recoverRuling: (() => void) | undefined;
   let unrecordedLaterInput: string | undefined;
   const currentTask = (): string | undefined => {
     try {
@@ -1949,9 +2252,13 @@ export default function (pi: any) {
   // instructions" is systemPromptOptions.contextFiles, which an extension may add to in before_agent_start: the file is
   // read, not copied, and nothing is written under ~/.pi. The executor only (a child is not this session).
   pi.on("before_agent_start", (event: any, ctx: any) => {
+    // Foreground children share the process without the detached-child marker. Admission belongs to the root only.
+    if (subagentChild || foregroundChild) return;
     // Extension-triggered turns need not pass through input. Pi records this abort before starting the agent.
     if (!modelAdmitted) { ctx.abort(); return; }
     if (!ensureRoot(ctx)) return;
+    const sections = event.systemPromptOptions?.sections;
+    if (sections) sections.hw_exploration = `For the optional read-only explorer, this hw rule overrides the pi-subagents skill's stop/retry rule: ${EXPLORER_FALLBACK}`;
     if (scopedContext) {
       if (!verifyContext(ctx, event.systemPromptOptions, true)) ctx.abort();
       return;
@@ -1972,14 +2279,28 @@ export default function (pi: any) {
       : pending.previousFile === (event.previousSessionFile ?? null) &&
         pending.targetSessionFile === (ctx.sessionManager.getSessionFile() ?? null));
     if (handoff) isRoot = true;
-    if (!ensureRoot(ctx)) return;
+    if (!ensureRoot(ctx)) { foregroundChild = true; return; }
+    if (!subagentChild) {
+      jobsOwner = ctx.sessionManager.getSessionId();
+      jobsUi = ctx.hasUI ? ctx.ui : undefined;
+      jobsChanged();
+    }
+    // Restore the current hw brief restriction on /reload and resume, not just after fresh input.
+    for (const entry of (ctx.sessionManager.getBranch?.() ?? []).slice().reverse()) {
+      if (entry.type !== "message" || entry.message.role !== "user") continue;
+      const content = entry.message.content;
+      const forbidden = explorationForbidden(typeof content === "string" ? content : content.filter((part: any) => part.type === "text").map((part: any) => part.text).join("\n"));
+      if (forbidden !== undefined) { noExploration = forbidden; break; }
+    }
     if (personalRoot) {
       // Pi's interactive model picker can select an authenticated model outside this profile.
       // Keep the outgoing selection only within the same exact model list as launch/revive.
       const reloading = handoff && event.reason === "reload";
       const pinned = reloading ? pending.model : process.env.HW_PI_ASKED_MODEL;
       const current = modelOf(ctx);
-      const outsideProfile = reloading && current && !["openai/gpt-6-luna", "openai/gpt-6.1-terra", "openai/gpt-6.2-sol"].includes(current);
+      const flash = "opencode-go/deepseek-v4.1-flash";
+      const flashOptIn = current === flash && process.env.HW_PI_ASKED_MODEL === flash;
+      const outsideProfile = reloading && current && !flashOptIn && !["openai/gpt-6-luna", "openai/gpt-6.1-terra", "openai/gpt-6.2-sol", "openai/gpt-6.3-astra"].includes(current);
       // Pi can synthesize the requested ID from another model of this provider. The resolved ID
       // and provider-level auth alone do not prove that the requested model is in the registry.
       modelAdmitted = false;
@@ -1988,13 +2309,13 @@ export default function (pi: any) {
           const { provider, id } = ctx.model;
           const registered = ctx.modelRegistry.find(provider, id);
           modelAdmitted = registered?.provider === provider && registered?.id === id && ctx.modelRegistry.hasConfiguredAuth(registered) === true &&
-            (pinned === "openai/gpt-6-luna" || (ctx.modelRegistry.isUsingOAuth(registered) === true &&
+            (flashOptIn || pinned === "openai/gpt-6-luna" || (ctx.modelRegistry.isUsingOAuth(registered) === true &&
               ctx.modelRegistry.getProvider(provider)?.auth?.oauth?.isSubscription === true));
         }
       } catch { /* a registry or auth check failure leaves admission closed */ }
       if (!modelAdmitted) {
         const reason = outsideProfile ? `REFUSED — selected model ${current} is outside the personal profile; no fallback` :
-          `REFUSED — recorded model ${pinned} is unavailable or lacks its configured OpenAI login; no fallback (Pi resolved ${current || "none"})`;
+          `REFUSED — recorded model ${pinned} is unavailable or lacks its configured ${pinned === flash ? "OpenCode Go" : "OpenAI"} login; no fallback (Pi resolved ${current || "none"})`;
         receiptRow("pi_profile_running", reason, "hw-executor.ts session_start");
         ctx.ui?.notify?.(reason, "error");
         ctx.shutdown();
@@ -2016,8 +2337,7 @@ export default function (pi: any) {
     // Only answer a fresh connection; never export or persist the editor text.
     const tmp = process.env.TMPDIR;
     if (ctx.hasUI === true && tmp && isAbsolute(tmp) && basename(tmp) === process.env.HW_RUN && basename(dirname(tmp)) === "hw-run-tmp") {
-      closeProbe = createServer(socket => {
-        socket.on("error", () => {});
+      closeProbe = privateSocket(join(tmp, `pi-close-${process.pid}.sock`), socket => {
         let state = "unknown";
         const seq = currentTask();
         try {
@@ -2028,10 +2348,85 @@ export default function (pi: any) {
         } catch { /* absence of an editor answer is not an empty editor */ }
         socket.end(`${seq ?? "?"} ${state}\n`);
       });
-      closeProbe.on("error", () => { /* a missing probe is a close veto */ });
-      // Revive can reuse the run directory after an unclean exit left a socket behind.
-      closeProbe.listen(join(tmp, `pi-close-${process.pid}.sock`)).unref();
+      closeProbe.ensure();
     }
+    // Only an isolated provisioner writes this contract. Normal launches do
+    // not publish a capability or let the sender fall through into this path.
+    try {
+      const owner = JSON.parse(readFileSync(join(dir, "lifecycle-owner.json"), "utf8"));
+      if (owner.version === 1 && owner.run === dir && owner.terminal === process.env.HC_TERMINAL_ID &&
+          ctx.hasUI === true && isAbsolute(owner.socket) && isAbsolute(owner.core)) {
+        const capability = spawnSync(owner.core, ["ruling-receive", dir, "capability"], { timeout: 3000, encoding: "utf8" });
+        if (capability.status !== 0) {
+          receiptRow("pi_ruling_capability", `refused (${capability.status ?? capability.error?.name}): ${capability.stderr.trim()}`, "ruling-receive");
+          throw new Error("ruling capability refused");
+        }
+        let pending: string | undefined;
+        const shown = (id: string) => ctx.sessionManager.getEntries().some((e: any) =>
+          e.type === "custom_message" && e.customType === "hw-ruling" && e.details?.id === id);
+        const admit = (id: string, reply?: (id: string) => void) => {
+          if (!ctx.isIdle() || ctx.hasPendingMessages() || ctx.ui.getEditorText() !== "") return reply?.("");
+          // Do not let a different prompt run between the durable commit
+          // and handing the ruling to Pi. The local helper has a hard bound.
+          const result = spawnSync(owner.core, ["ruling-receive", dir, id], { timeout: 5000, encoding: "utf8" });
+          if (result.status !== 0) {
+            if (id !== "recover") queueMicrotask(() => recoverRuling?.());
+            return reply?.("");
+          }
+          try {
+            const { id: accepted, message } = JSON.parse(result.stdout);
+            if (!/^[0-9a-f]{32}$/.test(accepted) || typeof message !== "string") return reply?.("");
+            if (pending !== accepted && !shown(accepted)) {
+              pending = accepted;
+              clearReportTurn();
+              const seq = currentTask();
+              if (seq) {
+                lastInput = `${seq}:${randomUUID()}`;
+                try { writeAtomic(join(seq === "1" ? dir : join(dir, `t${seq}`), "pi-last-input"), `${lastInput}\n`); }
+                catch { unrecordedLaterInput = seq; }
+                unread++;
+              }
+              void Promise.resolve(pi.sendMessage({ customType: "hw-ruling", content: message, display: true, details: { id: accepted } },
+                { triggerTurn: true, deliverAs: "steer" })).catch(() => { pending = undefined; });
+            }
+            reply?.(accepted);
+          } catch { pending = undefined; reply?.(""); }
+        };
+        rulingDoor = privateSocket(owner.socket, socket => {
+          socket.setEncoding("utf8");
+          socket.setTimeout(8000, () => socket.destroy());
+          socket.write(JSON.stringify({ version: 1, terminal: owner.terminal, pid: process.pid, run: dir }) + "\n");
+          let data = "";
+          const take = (chunk: string) => {
+            data += chunk;
+            if (data.length > 128) return socket.destroy();
+            if (!data.includes("\n")) return;
+            socket.removeListener("data", take);
+            try {
+              const { id } = JSON.parse(data);
+              if (!/^[0-9a-f]{32}$/.test(id)) return socket.destroy();
+              admit(id, accepted => socket.end(JSON.stringify({ id: accepted }) + "\n"));
+            } catch { socket.destroy(); }
+          };
+          socket.on("data", take);
+        });
+        rulingDoor.ensure();
+        recoverRuling = () => {
+          pending = undefined;
+          try {
+            const seq = currentTask();
+            const path = join(seq === "1" ? dir : join(dir, `t${seq}`), "lifecycle-ruling.json");
+            // A prepared record cannot be recovered as admission, and must
+            // not contend with a receiver working on an explicit offer.
+            const ruling = JSON.parse(readFileSync(path, "utf8"));
+            if (ruling.phase === "admitted" && !shown(ruling.id)) admit("recover");
+          } catch { /* no committed ruling to recover */ }
+        };
+        recoverRuling();
+      }
+    } catch { /* no established owner means no ruling capability */ }
+    reportDoor?.close();
+    reportDoor = executorReportDoor(pi, ctx);
     publishRuntime(ctx);
     // The guard travels with the subagents (see the header). Only where pi-subagents is loaded.
     try {
@@ -2082,11 +2477,21 @@ export default function (pi: any) {
     }
     isRoot = false;
     closeProbe?.close();
+    rulingDoor?.close();
+    reportDoor?.close();
+    reportDoor = undefined;
+    recoverRuling = undefined;
     closeProbe = undefined;
     clearReportTurn();
+    lastInput = undefined;
+    unread = 0;
     inputSinceSettle = false;
     modelAdmitted = !personalRoot;
     try { stopBackgroundJobs(); } catch { /* nothing left to stop */ }
+    jobsOwner = undefined;
+    BG_JOBS.clear();
+    jobsChanged();
+    jobsUi = undefined;
     try { G[Symbol.for("hw.pi.required-child")]?.dispose?.(); } catch { /* idempotent */ }
     G[Symbol.for("hw.pi.required-child")] = undefined;
     for (const d of G[SPECIALISTS_FLAG] ?? []) { try { d(); } catch { /* idempotent */ } }
@@ -2096,27 +2501,29 @@ export default function (pi: any) {
 
   // THE `processed` PROOF. The first thing a prompt does inside pi is arrive here, so what lands in the
   // session is hashed as it lands; hw compares it with the brief's own hash (receipt `brief_sha256`).
-  pi.on("input", (event: any, ctx: any) => {
+  function recordInput(event: any, ctx: any) {
     // HC submits the positional brief even if graceful shutdown is still pending. `handled`
-    // vetoes this and later prompts before auth, compaction or any other provider work.
+    // vetoes this and later root prompts before auth, compaction or any other provider work.
+    if (subagentChild || foregroundChild) return;
     if (!modelAdmitted) return { action: "handled" };
     if (!ensureRoot(ctx)) return;
-    clearReportTurn();
+    clearReportTurn(); // a report running right now does not answer this prompt
     const seq = currentTask();
+    lastInput = seq && `${seq}:${randomUUID()}`;
+    unread++;
     if (seq) {
       // A submitted prompt owns this task even if Esc or a provider error prevents settle.
       const taskDir = seq === "1" ? dir : join(dir, `t${seq}`);
-      if (existsSync(join(taskDir, "done"))) {
-        try { writeFileSync(join(taskDir, "pi-input-after-report"), ""); }
-        catch { unrecordedLaterInput = seq; }
-      }
-      // A second input could be a real conversation queued inside this same Pi run. Do not
-      // exempt that boundary, even if the report tool ran after that input was enqueued.
-      if (!inputSinceSettle) process.env.HW_PI_REPORT_TURN = reportTurn = `${seq}:${randomUUID()}`;
+      try {
+        mkdirSync(taskDir, { recursive: true });
+        writeAtomic(join(taskDir, "pi-last-input"), `${lastInput}\n`);
+        unrecordedLaterInput = undefined;
+      } catch { unrecordedLaterInput = seq; }
     }
     inputSinceSettle = true;
     quotaReported = false; // a new prompt (a re-task, a resume) is a new chance to be told
     const text = typeof event?.text === "string" ? event.text : "";
+    noExploration = explorationForbidden(text) ?? noExploration;
     try {
       mkdirSync(dir, { recursive: true });
       appendFileSync(join(dir, "pi-inputs.jsonl"), JSON.stringify({
@@ -2125,14 +2532,15 @@ export default function (pi: any) {
         session_file: sessionOf(ctx),
       }) + "\n");
     } catch { /* evidence */ }
-  });
+  }
+  pi.on("input", recordInput);
 
   pi.on("agent_start", (_e: any, ctx: any) => { lastError = null; exploration = { lookups: 0, bytes: 0, notified: false }; publishRuntime(ctx); });
   // The budget is counted per request (agent_start resets it) and steered once. It is the root executor's: a child's
   // reads are what the explorer is for, and a nested call is one lookup, not the tool it wrapped.
   pi.on("tool_result", async (event: any, ctx: any) => {
     const agent = process.env.HW_PI_EXPLORE_AGENT;
-    if (!agent || event?.parentToolCallId || event?.isError || !DISCOVERY_TOOLS.has(String(event?.toolName ?? ""))) return;
+    if (!agent || noExploration || event?.parentToolCallId || event?.isError || !DISCOVERY_TOOLS.has(String(event?.toolName ?? ""))) return;
     if (!ensureRoot(ctx)) return;
     exploration.lookups++;
     for (const c of Array.isArray(event?.content) ? event.content : []) {
@@ -2140,6 +2548,7 @@ export default function (pi: any) {
     }
     if (exploration.notified || (exploration.lookups <= EXPLORATION_LOOKUPS && exploration.bytes <= EXPLORATION_BYTES)) return;
     exploration.notified = true;
+    if (!await explorerAvailable(pi, ctx, agent, G[Symbol.for("hw.pi.required-child")])) return;
     let outcome = "HELD (the run was idle)";
     try {
       if (typeof ctx?.isIdle !== "function" || !ctx.isIdle()) {
@@ -2165,17 +2574,30 @@ export default function (pi: any) {
   pi.on("thinking_level_select", (_e: any, ctx: any) => publishRuntime(ctx));
   pi.on("message_end", (event: any, ctx: any) => {
     const m = event?.message;
+    const receivedReport = m?.role === "custom" && m.customType === REPORT_MESSAGE && ensureRoot(ctx) &&
+      reportDoor?.entered(m.details, m.content);
+    if (receivedReport) {
+      // The socket only offers work. A dropped/aborted offer is not input and must not invalidate an earlier report.
+      recordInput({ text: m.content, source: "extension" }, ctx);
+      setImmediate(() => reportDoor?.flush()); // the SDK persists after message_end
+    }
+    if ((m?.role === "user" || (m?.role === "custom" && m.customType === "hw-ruling") || receivedReport) && unread > 0 &&
+        ensureRoot(ctx) && --unread === 0 && lastInput && ctx.hasPendingMessages?.() === false) {
+      process.env.HW_PI_REPORT_TURN = reportTurn = lastInput;
+    }
     if (m?.role === "assistant" && m.stopReason === "error") {
       lastError = { message: String(m.errorMessage ?? ""), model: m.provider && m.model ? `${m.provider}/${m.model}` : modelOf(ctx) };
     }
     publishRuntime(ctx);
   });
-  pi.on("turn_end", (_e: any, ctx: any) => { if (ensureRoot(ctx)) turns++; publishRuntime(ctx); });
+  pi.on("turn_end", (_e: any, ctx: any) => { if (ensureRoot(ctx)) { turns++; reportDoor?.flush(); } publishRuntime(ctx); });
+  pi.on("agent_settled", (_e: any, ctx: any) => { if (ensureRoot(ctx)) { reportDoor?.flush(); recoverRuling?.(); } });
 
   pi.on("agent_before_settle", async (event: any, ctx: any) => {
     if (!ensureRoot(ctx)) return; // a child's boundary is not the executor's
     const turn = reportTurn;
-    clearReportTurn();
+    closeProbe?.ensure(); // `hw done` asks it as soon as this turn ends
+    if (ctx.hasPendingMessages?.() !== true) unread = 0; // what is still unread here was handed back to the editor or handled elsewhere: its id stays the last, unanswered
     // A MODEL ERROR IS THE ROSTER'S WAY OUT; A SPENT QUOTA IS NOT (see modelErrorFallback): the cap is
     // shared dollars, so there is no other Go model to go to. The executor is told, in the receipt, and
     // the run ends: reporting it blocked is the brainer's/executor's call, not a silent switch.
@@ -2237,7 +2659,7 @@ export default function (pi: any) {
       session_id: sessionOf(ctx), model: modelOf(ctx) || null, thinking: thinkingOf(ctx) || null,
       ...(turn && ctx.hasUI === true && pending === false && draft === "" ? { pi_report_turn: turn } : {}),
       ...(usage ? { ctx: usage } : {}),
-      ...(live.length ? { background_tasks: live } : {}),
+      ...(live.length ? { background_tasks: live, pi_pid: process.pid } : {}),
     });
     if (!reason) return;
     return {

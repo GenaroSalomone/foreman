@@ -32,6 +32,8 @@ type brState struct {
 	brAssets     []string
 	brLaneTried  bool
 	brLaneRoot   *jval
+
+	nextTask, nextOrder string
 }
 
 // ── small helpers ────────────────────────────────────────────────────────────
@@ -466,7 +468,9 @@ func (d *dsp) briefAsked() string { return briefFmValue("asked", d.brief) }
 
 // briefIsConsultant is the one reader of «the consultant is kind design + asked investigate»: the model default and the
 // prompt's delivery format both ask it, so they cannot disagree.
-func (d *dsp) briefIsConsultant() bool { return d.vdBriefKind() == "design" && d.briefAsked() == "investigate" }
+func (d *dsp) briefIsConsultant() bool {
+	return d.vdBriefKind() == "design" && d.briefAsked() == "investigate"
+}
 
 // briefRequires says whether the brief's `requires:` names the capability (the spelling checkCapabilities reads).
 func (d *dsp) briefRequires(want string) bool {
@@ -521,8 +525,8 @@ func (d *dsp) checkTaskKind(kind, how string) {
 var brKnownDecl = map[string]bool{"agent": true, "model": true, "effort": true, "sdd": true, "placement": true, "worktree": true, "database": true,
 	"invoker": true, "requires": true, "requires-agents": true, "kind": true, "base": true, "decision": true, "delivery": true,
 	"boundary": true, "deployed_check": true, "sandbox": true, "review": true, "review-skip": true, "review_of": true, "round_of": true, "plugins": true, "requested_by": true, "asked": true, "authorizes": true, "secrets": true, "skills": true,
-	"top_tier_why": true, "after": true, "epic": true, "simplest": true,
-	"release": true, "env-from": true, "env-to": true, "env-diff": true, "screens": true, "qa": true, "rehearsal-of": true}
+	"top_tier_why": true, "after": true, "epic": true, "simplest": true, "kills": true,
+	"release": true, "env-from": true, "env-to": true, "env-diff": true, "screens": true, "qa": true, "rehearsal-of": true, "next": true}
 
 // brNearestKnown is the `dist`/`near`/`listed` of _brief_declares' python: the known key nearest to <key> (edit
 // distance <= 2, "" when none is that close; the first of the sorted keys on a tie) and every known key, sorted,
@@ -1045,6 +1049,47 @@ var brEditVerbRe = regexp.MustCompile(`(?i)\b(edit|edits|editing|write|writes|wr
 // absolute path and exists.
 var brRelativeBrainLanePathRe = regexp.MustCompile(`(?:^|[^/A-Za-z0-9_.~-])brain/setup/CLAUDE\.md`)
 
+var reservationRef = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.:/#-]*$`)
+
+func validReservationRef(s string) bool { return reservationRef.MatchString(s) }
+
+func (d *dsp) checkBriefNext() {
+	if d.brief == "" || d.c.t.get(d.proj, "turn_close") != "enforce" || d.independentReviewer() != "" {
+		return
+	}
+	d.parseBriefNext()
+}
+
+// parseBriefNext is shared by the dispatch/lint gate and hw next intake.
+func (d *dsp) parseBriefNext() {
+	declared := 0
+	for _, line := range strings.Split(d.loadBriefDecls(), "\n") {
+		if strings.HasPrefix(line, "next\t") {
+			declared++
+		}
+	}
+	if declared > 1 {
+		d.die("turn_close: the brief must declare next: only once")
+	}
+	value := d.briefDecl("next")
+	if value == "none" {
+		return
+	}
+	fields := strings.Fields(value)
+	if len(fields) == 2 && fields[0] != d.task && fields[0] != "none" {
+		if order, ok := strings.CutPrefix(fields[1], "order:"); ok && validReservationRef(order) {
+			kind := orDefaultStr(d.briefDecl("kind"), brTaskKindFromName(d.task))
+			if kind != "" && kind != "build" {
+				d.die("turn_close: declare a named next: reservation in the build brief, not the " + kind + " brief")
+			}
+			d.checkTask(fields[0])
+			d.nextTask, d.nextOrder = fields[0], order
+			return
+		}
+	}
+	d.die("turn_close: add `next: <task> order:<ref>` or `next: none` to the brief's frontmatter (the reservation is not authorization)")
+}
+
 // checkBriefContract is _check_brief_contract.
 func (d *dsp) checkBriefContract() {
 	bad, requiredAgentBad := false, false
@@ -1139,7 +1184,7 @@ func (d *dsp) checkBriefContract() {
 			d.brAppendDeclared("sandbox") // # MUTATION-ANCHOR: 844-A48
 			continue
 		}
-		if key == "requested_by" || key == "asked" || key == "simplest" || key == "review-skip" || key == "review_of" || key == "round_of" || key == "authorizes" || key == "secrets" || key == "release" || key == "env-from" || key == "env-to" || key == "env-diff" || key == "screens" || key == "qa" || key == "rehearsal-of" { // the release standard: t5_release.go // # MUTATION-ANCHOR: 844-A49
+		if key == "requested_by" || key == "asked" || key == "simplest" || key == "kills" || key == "review-skip" || key == "review_of" || key == "round_of" || key == "next" || key == "authorizes" || key == "secrets" || key == "release" || key == "env-from" || key == "env-to" || key == "env-diff" || key == "screens" || key == "qa" || key == "rehearsal-of" { // the release standard: t5_release.go // # MUTATION-ANCHOR: 844-A49
 			continue
 		}
 		if key == "delivery" { // was the gentle gate's; with gentle gone it fixes nothing and is ignored
@@ -1228,12 +1273,14 @@ var simplestBacktick = regexp.MustCompile("`[^`]*`")
 func (d *dsp) checkRequested() {
 	mode := d.brLaneGet(d.proj, "requested_by")
 	decls := d.loadBriefDecls()
-	kindDeclared, simplest := "", ""
+	kindDeclared, simplest, kills := "", "", ""
 	for _, line := range strings.Split(decls, "\n") {
 		key, val := brReadKV(line)
 		switch key {
 		case "simplest":
 			simplest = val
+		case "kills":
+			kills = val
 		case "requested_by":
 			if d.requestedBy == "" { // # MUTATION-ANCHOR: 844-A58
 				d.requestedBy, d.requestedBySrc = val, "brief"
@@ -1262,6 +1309,12 @@ func (d *dsp) checkRequested() {
 			d.die("a `kind: build` brief says what simpler option it rejected, and this one does not (simplest: " + orDefaultStr(simplest, "absent") + "). NOTHING was built. Write one of: `simplest: as ordered` (the request itself names the solution), or `simplest: <the change> — rejected: <a simpler alternative> (<why>)`, a further `, <alternative> (<why>)` for each more. A request that names a problem is decided on this line, not on the first idea (brain/CLAUDE.md, \"Decide, then act\"). A fix round (round_of:, or base: task/<parent>) carries its parent's.")
 		case simplestPlaceholder.MatchString(simplestBacktick.ReplaceAllString(simplest, "")):
 			d.die("the brief's simplest: still holds a <…> placeholder (simplest: " + simplest + "), as if copied from docs/BRIEF-TEMPLATE.md. NOTHING was built. Fill it in: the change, the simpler option it rejected and why, or `as ordered` when the request names the solution.")
+		}
+	}
+	// A fix round carries its parent's, as with simplest:.
+	if k := d.briefKindForClose(); d.proj == d.c.t.selfLane() && d.brief != "" && (k == "" || k == "build") && d.brAsked != "investigate" && d.roundOf() == "" {
+		if msg := killsRefusal(kills); msg != "" {
+			d.setupRefuse(msg)
 		}
 	}
 	// A BUILD COMMITS, AND --worktree none IS A PLAIN DIRECTORY (no .git): setup/commit-tree refuses there, and three executors asked for a ruling

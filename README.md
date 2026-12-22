@@ -30,6 +30,7 @@ It writes the brief an executor works from, `~/brain/myapp/briefs/fix-login.md`:
 ---
 kind: build
 simplest: as ordered
+next: none
 model: sonnet
 effort: high
 ---

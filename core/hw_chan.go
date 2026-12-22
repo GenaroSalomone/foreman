@@ -404,7 +404,7 @@ func (w *hsWorld) wake(proj, task string, entry hsChanEntry) int {
 		spent()
 		fmt.Fprintln(w.out, "executor told")
 	case 5:
-		w.note("delivery UNKNOWN (channel-send exit 5): the executor may already have it; not retried")
+		w.note("delivery not confirmed yet (channel-send exit 5): " + csSettleNote)
 		spent()
 	default: // the hold stays in the index, so a second give delivers again
 		w.note(fmt.Sprintf("stored, but the executor was NOT told (channel-send exit %d): give %s again to retry", rc, entry.Name))

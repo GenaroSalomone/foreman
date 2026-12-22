@@ -25,6 +25,7 @@ import (
 	"strings"
 	"time"
 
+	"hwcore/internal/lifecycle"
 	"hwcore/internal/mux"
 	"unicode/utf8"
 )
@@ -184,7 +185,7 @@ func (t *t3) paneAddress() string {
 
 // pendingReply is the first valid `pending-reply-N` hold of the task dir whose
 // intent is answer or ruling: "<intent>\t<file>", or "".
-func (t *t3) pendingReply(dir string) string {
+func pendingReply(dir string, valid func(string) bool) string {
 	ents, _ := os.ReadDir(dir)
 	var names []string
 	for _, e := range ents {
@@ -198,7 +199,7 @@ func (t *t3) pendingReply(dir string) string {
 		if !isFile(file) {
 			continue
 		}
-		if !t.replyFactsValid(file) { // # MUTATION-ANCHOR: 841-T07
+		if !valid(file) { // # MUTATION-ANCHOR: 841-T07
 			continue
 		}
 		body, _ := os.ReadFile(file)
@@ -382,6 +383,41 @@ func t3JSONObj(kv [][2]string) string {
 
 // publish reports whether it SENT the label to the pane (false: read-only, no pane, or a ctx it could not read); the hc and herdr calls return no error, so not that the pane took it.
 func (t *t3) publish(state string, turns int64, extraName, extraValue string) bool {
+	if dir, ok := t.executorStateDir(); ok && t.piHoldBoundary() {
+		unlock, err := lifecycle.LockReply(dir)
+		if err != nil {
+			return false
+		}
+		defer unlock()
+	}
+	return t.publishTurn(state, turns, extraName, extraValue)
+}
+
+func (t *t3) piHoldBoundary() bool {
+	return !t.fs.readonly && t.getenv("HW_EXECUTOR_VENDOR") == "pi" && mux.Backend(t.getenv) == mux.HC
+}
+
+// publishHolding observes the hold and publishes its claim in one step; the
+// reply cannot disappear between those operations.
+func (t *t3) publishHolding(taskDir, stateDir string, turns int64) string {
+	if t.piHoldBoundary() {
+		unlock, err := lifecycle.LockReply(stateDir)
+		if err != nil {
+			return ""
+		}
+		defer unlock()
+	}
+	hold := pendingReply(taskDir, t.replyFactsValid)
+	if hold == "" {
+		return ""
+	}
+	t.fs.remove(stateDir + "/handback-refused") // # MUTATION-ANCHOR: 841-B03
+	kind := hold[:strings.IndexByte(hold, '\t')]
+	t.publishTurn("ended_holding", turns, "hold_kind", kind)
+	return kind
+}
+
+func (t *t3) publishTurn(state string, turns int64, extraName, extraValue string) bool {
 	backend := mux.Backend(t.getenv)
 	if t.fs.readonly || (backend == mux.Herdr && (t.getenv("HERDR_ENV") != "1" || t.getenv("HERDR_PANE_ID") == "")) {
 		return false
@@ -552,9 +588,9 @@ func (t *t3) piTurnEndForeign(stateDir string) bool {
 	return true // # MUTATION-ANCHOR: 986-G12
 }
 
-// A Pi tool subprocess can inherit the boundary ID, but only done-invoker's
-// delivered report writes it to the current task's done marker. An old, queued,
-// uncertain or unrelated report supplies no proof for this boundary.
+// A Pi tool subprocess can inherit the boundary ID, but only done-invoker writes it to the
+// current task's done marker. It says whose turn reported, not that the report landed: an
+// uncertain marker carries it too, and inUseGuard refuses that run until it is settled.
 func (t *t3) piOwnReportTurn(taskDir, seq string) bool {
 	if t.getenv("HW_EXECUTOR_VENDOR") != "pi" {
 		return false
@@ -569,8 +605,7 @@ func (t *t3) piOwnReportTurn(taskDir, seq string) bool {
 	if !ok || task != seq || len(nonce) != 36 || strings.ContainsAny(nonce, "\r\n") {
 		return false
 	}
-	body, err := os.ReadFile(taskDir + "/done")
-	return err == nil && string(body) == "pi_report_turn="+payload.ReportTurn+"\n"
+	return doneFirstKey(taskDir+"/done", "pi_report_turn") == payload.ReportTurn
 }
 
 func (t *t3) executorTurnEnd() int {
@@ -647,6 +682,7 @@ func (t *t3) executorTurnEnd() int {
 		stamp := []byte("report_turn_ended=" + strconv.FormatInt(time.Now().Unix(), 10) + "\n")
 		switch {
 		case t.getenv("HW_TURN_HAD_INPUT") == "0": // # MUTATION-ANCHOR: 841-T12
+		case lastPromptIsNotice(jqRawOr(t.getenv("HW_TURN_END_PAYLOAD"), "", "transcript_path")): // the delivery settler's own line
 		case isFile(queued) && !isFile(blocked) && !t3HasLinePrefix(queued, "report_turn_ended="):
 			t.fs.appendTo(queued, stamp, 0o666) // the turn that queued the report is the report's own, as for a delivered blocked
 		case isFile(blocked) && !t3HasLinePrefix(blocked, "report_turn_ended="):
@@ -679,11 +715,8 @@ func (t *t3) executorTurnEnd() int {
 	}
 
 	// ask-invoker writes its hold into the CURRENT task's dir.
-	if hold := t.pendingReply(taskDir); hold != "" {
-		t.fs.remove(stateDir + "/handback-refused") // # MUTATION-ANCHOR: 841-B03
-		kind := hold[:strings.IndexByte(hold, '\t')]
-		t.publish("ended_holding", turns, "hold_kind", kind)
-		t.stallWatchStart(stateDir, turns, "the brainer's "+kind+" to its ask/challenge")
+	if kind := t.publishHolding(taskDir, stateDir, turns); kind != "" {
+		t.stallWatchStart(stateDir, turns, "the brainer's "+kind+" to its ask/challenge", false)
 		return 0
 	}
 
@@ -692,14 +725,14 @@ func (t *t3) executorTurnEnd() int {
 		t.fs.remove(stateDir + "/human-boundary")   // # MUTATION-ANCHOR: 841-B01
 		t.fs.remove(stateDir + "/handback-refused") // # MUTATION-ANCHOR: 841-B02
 		t.publish("ended_human_boundary", turns, "human_boundary", t.substr(boundary, 80))
-		t.stallWatchStart(stateDir, turns, "a human decision (human-boundary: "+strings.TrimSpace(t.substr(boundary, 80))+")")
+		t.stallWatchStart(stateDir, turns, "a human decision (human-boundary: "+strings.TrimSpace(t.substr(boundary, 80))+")", false)
 		return 0
 	}
 
 	if children := t3LiveChildren(t.getenv("HW_TURN_END_PAYLOAD")); children != "" {
 		t.fs.remove(stateDir + "/handback-refused") // # MUTATION-ANCHOR: 841-B04
 		t.publish("ended_awaiting_child", turns, "children_running", children)
-		t.stallWatchStart(stateDir, turns, "a background child ("+t3RunningWhat(t.getenv("HW_TURN_END_PAYLOAD"))+")")
+		t.stallWatchStart(stateDir, turns, "a background child ("+t3RunningWhat(t.getenv("HW_TURN_END_PAYLOAD"))+")", true)
 		// children_running is written here and nowhere else, so a shell that dies without a notification (no new turn, no new
 		// Stop) held the pane at awaiting_child for good: a child watch of its own lowers the claim when the shells are gone, for as long
 		// as the pane awaits them (stall-watch --children; not the alert, so HW_STALL_MIN does not reach it). Only when every child is a
@@ -759,13 +792,42 @@ func (t *t3) handbackCeilingAlert(n int64) {
 		return
 	}
 	msg := "handback ceiling: " + t.getenv("HW_PROJECT") + ":" + t.getenv("HW_TASK") + " (run " + t.getenv("HW_RUN") + ", pane " + t.getenv("HERDR_PANE_ID") +
-		") had " + strconv.FormatInt(n, 10) + " consecutive turn ends refused for want of a legal handoff fact, and its turn was let end. Its exits are probably refused too (a guard that cannot load?): look at the pane, then rule it or `hw done` it."
+		") had " + strconv.FormatInt(n, 10) + " consecutive turn ends refused for want of a legal handoff fact, and its turn was let end. " + t.guardDenyFact() + " Rule it or `hw done` it."
 	cmd := exec.Command(cs, "--report", "herdr", invoker, "-", msg)
 	cmd.Env = os.Environ()
 	t3Detach(cmd)
 	if cmd.Start() == nil {
 		cmd.Process.Release()
 	}
+}
+
+// guardDenyFact is what ~/.cache/hw/guard-deny.log records of this run's refused tool calls.
+func (t *t3) guardDenyFact() string {
+	path := t.getenv("HW_GUARD_DENY_LOG")
+	if path == "" {
+		path = t.getenv("HOME") + "/.cache/hw/guard-deny.log"
+	}
+	b, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return "No guard refusal is on record (" + path + " does not exist)."
+	}
+	if err != nil {
+		return "The guard refusal log could not be read: " + err.Error() + "."
+	}
+	n, last := 0, ""
+	for _, line := range strings.Split(string(b), "\n") {
+		var row struct {
+			Ts, Guard, Task, Run string
+			Tool                 string `json:"tool_name"`
+		}
+		if json.Unmarshal([]byte(line), &row) == nil && row.Run != "" && row.Run == t.getenv("HW_RUN") && row.Task == t.getenv("HW_TASK") {
+			n, last = n+1, row.Guard+" on "+row.Tool+" at "+row.Ts
+		}
+	}
+	if n == 0 {
+		return path + " records no refused tool call of this run (only deny-executor-sleep-poll writes it)."
+	}
+	return path + " records " + strconv.Itoa(n) + " refused tool call(s) of this run, the last by " + last + "."
 }
 
 // t3HasLinePrefix is `grep -q '^<prefix>' file`.

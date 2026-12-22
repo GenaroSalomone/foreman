@@ -88,7 +88,7 @@ func (d *dsp) effortDeclaredDefault() (level, src string, ok bool) {
 	}
 	if d.piPersonal() {
 		level := "medium"
-		if d.model == piPersonalLuna {
+		if d.model == piPersonalLuna || d.model == piPersonalAstra {
 			level = "low"
 		}
 		return level, "pi profile personal", true

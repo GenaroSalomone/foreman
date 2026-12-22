@@ -343,6 +343,25 @@ func (d *dsp) checkReusableExecutor(proj string) {
 		d.reuseLine = "fresh session chosen by " + orDefaultStr(d.freshSource, "--fresh") + "; reuse deliberately skipped" // # MUTATION-ANCHOR: 844-R25
 		return
 	}
+	if d.c.t.get(proj, "turn_close") == "enforce" && d.independentReviewer() == "" {
+		next := d.briefDecl("next")
+		fresh := next != "" && next != "none"
+		if !fresh {
+			err := assignmentTxn(d.c.brain, proj, false, func(b assignmentBook) (bool, error) {
+				for _, a := range b {
+					for _, i := range a.Items {
+						fresh = fresh || !a.Closed && i.Reservation != nil && i.Reference == d.task
+					}
+				}
+				return false, nil
+			})
+			fresh = fresh || err != nil // do not reuse a run whose reservation link cannot be checked
+		}
+		if fresh {
+			d.reuseLine = "fresh session: a next reservation must be bound by a dispatch with its own run"
+			return
+		}
+	}
 	agents, ok := herdrOut(0, "agent", "list")
 	if !ok {
 		return
@@ -645,6 +664,7 @@ func (d *dsp) reuseRoute() {
 	} else {
 		d.ok("reused pane " + d.reusePane + " as task " + strconv.FormatInt(n, 10) + "; no new executor was built, and this session keeps its prior " + d.proj + " lane context (" + d.reuseWhy + ")")
 	}
+	(&lch{dsp: d}).closeReplaced() // `hw next` admitted it: rtCmdNext ends the run otherwise
 }
 
 // rtBashLine is the line of <HW_CORE_BIN_DIR>/hw that bash names in a "hw: line N:" complaint, found by the text

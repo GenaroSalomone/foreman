@@ -21,6 +21,7 @@ import (
 // ── the dry run ─────────────────────────────────────────────────────────────
 
 func (a *app) nextDryRun(s *nextState, nextSeq string, waitMS int64) int {
+	a.nextAssignmentPlan(s)
 	seconds, _ := a.nextRunEnv(s.rundir, "HW_CHAINING_LEASE_SECONDS", true)
 	seconds = bashSub(seconds)
 	if seconds != "" && !s.reopened {
@@ -67,7 +68,33 @@ func (a *app) nextDryRun(s *nextState, nextSeq string, waitMS int64) int {
 
 // ── the delivery ────────────────────────────────────────────────────────────
 
+func (a *app) nextAssignmentPlan(s *nextState) (d *dsp, physical string, reviewer bool) {
+	if s.brief == "" {
+		return nil, "", false
+	}
+	lane := a.nextEnvVal(s.rundir, "HW_PROJECT")
+	if a.c.t.get(lane, "turn_close") != "enforce" && !obligationEnabled(a.c.brain, lane) {
+		return nil, "", false
+	}
+	physical = a.nextEnvVal(s.rundir, "HW_TASK")
+	d = &dsp{app: a}
+	d.brief, d.proj, d.task = s.brief, lane, strings.TrimSuffix(filepath.Base(s.brief), ".md")
+	reviewer = d.independentReviewer() != ""
+	if !reviewer && (d.briefDecl("next") != "" || briefIsBuild(s.brief)) {
+		d.parseBriefNext()
+	}
+	return d, physical, reviewer
+}
+
+func (a *app) nextAssignmentBeforeBrief(s *nextState, seq string, d *dsp, physical string, reviewer bool) (func() error, error) {
+	if d == nil || a.getenv("HW_CORE_READONLY") == "1" || d.nextTask == "" && d.task == physical && !reviewer || obligationEnabled(a.c.brain, d.proj) {
+		return nil, nil
+	}
+	return assignmentStage(a.c.brain, d.proj, filepath.Base(s.rundir), seq, s.rundir, s.pane, a.nextEnvVal(s.rundir, "HW_INVOKER_PANE"), d.task, physical, a.getenv, d.nextTask, d.nextOrder, reviewer)
+}
+
 func (a *app) nextDeliver(s *nextState, nextSeq string) int {
+	dispatch, physical, reviewer := a.nextAssignmentPlan(s)
 	tdir := s.rundir + "/t" + nextSeq
 	msg := bashSub(a.nextMessage(s, nextSeq))
 	a.nextRestartDevServers(s) // the brief lands on a server that serves this head
@@ -83,7 +110,13 @@ func (a *app) nextDeliver(s *nextState, nextSeq string) int {
 	if !ok {
 		a.die("could not acquire the run/task lock before delivering the next task")
 	}
-	release := func() { nextLockRelease(lock) }
+	release := func() {
+		if lock != "" {
+			nextLockRelease(lock)
+			lock = ""
+		}
+	}
+	defer release()
 	if cur := mkTaskSeq(s.rundir); cur != s.seq {
 		release()
 		a.die("task " + cur + " was claimed on this run while this call waited (the counter was " + s.seq + "). NOTHING was sent; read the pane and re-run if it still needs this task.")
@@ -99,21 +132,117 @@ func (a *app) nextDeliver(s *nextState, nextSeq string) int {
 		release()
 		a.die("cannot create " + tdir)
 	}
+	lane := a.nextEnvVal(s.rundir, "HW_PROJECT")
+	identity := workIdentity{filepath.Base(s.rundir), nextSeq, s.rundir, s.pane, a.nextEnvVal(s.rundir, "HW_INVOKER_PANE"), a.nextEnvVal(s.rundir, "HW_TASK")}
+	slug := strings.TrimSuffix(filepath.Base(s.brief), ".md")
+	opts := workLaunchOptions{}
+	if dispatch != nil && obligationEnabled(a.c.brain, lane) {
+		opts.Base, opts.RoundOf, opts.Checkout = dispatch.taskBase(), dispatch.briefDecl("round_of"), a.c.checkout(lane)
+		opts.ReviewOf, opts.Reviewer = dispatch.independentReviewer(), reviewer
+		if dispatch.nextTask != "" {
+			opts.Next = &workPlan{dispatch.nextTask, dispatch.nextOrder}
+		}
+	}
+	ticket, err := prepareWorkDispatch(a.c.brain, lane, slug, identity, s.brief != "", opts, obligationNow(), a.getenv)
+	if err != nil {
+		os.Remove(tdir)
+		release()
+		a.die("work reservation: " + err.Error() + "; NOTHING was sent")
+	}
+	rollback, err := a.nextAssignmentBeforeBrief(s, nextSeq, dispatch, physical, reviewer)
+	if err != nil {
+		os.Remove(tdir)
+		release()
+		a.die("assignment gate: " + err.Error() + "; NOTHING was sent")
+	}
 	a.dockerResumeTask(s.wtdir) // the database of the task it reported is up before the brief lands
+	fs := newFsx(a.getenv)
+	counter := filepath.Join(s.rundir, "task")
+	digest := assignmentDigest(msg)
+	var oldCounter []byte
+	var oldCounterErr error
+	if ticket != nil {
+		refuseBeforeSend := func(reason string) {
+			if err := ticket.save("not-sent", reason); err != nil {
+				a.warn("work receipt not committed: " + err.Error())
+			}
+			if rollback != nil {
+				if err := rollback(); err != nil {
+					a.warn("assignment gate: " + err.Error())
+				}
+			}
+			a.die(reason + "; NOTHING was sent")
+		}
+		// Expose the reserved generation and its report contract before the
+		// receiver can process the prompt. A crash is not proof of non-send.
+		oldCounter, oldCounterErr = os.ReadFile(counter)
+		if oldCounterErr != nil && !os.IsNotExist(oldCounterErr) {
+			refuseBeforeSend("cannot read prior task counter: " + oldCounterErr.Error())
+		}
+		a.nextRecordContract(s, nextSeq)
+		if err := fs.writeAtomic(filepath.Join(tdir, "next-prompt-sha256"), []byte(digest+"\n"), 0600); err != nil {
+			refuseBeforeSend("cannot record reserved prompt: " + err.Error())
+		}
+		if err := fs.writeAtomic(counter, []byte(nextSeq+"\n"), 0o666); err != nil {
+			refuseBeforeSend("cannot publish reserved task counter: " + err.Error())
+		}
+		os.Remove(filepath.Join(s.rundir, "clock-due"))
+	}
 	bin := a.nextBinDir()
 	cmd := exec.Command(bin+"/channel-send", "--wait", s.route, s.target, s.endpoint, msg)
+	if ticket != nil {
+		cmd.Env = append(os.Environ(), deliveryOfferEnv+"="+filepath.Join(tdir, "next-prompt.offer"))
+	}
 	cmd.Stderr = a.err
 	sendRC := exitStatus(cmd.Run()) // stdout to /dev/null, as bash sends it
 	delivered, uncertain := mux.DeliveredRC(s.route, sendRC)
+	if ticket != nil {
+		kind, evidence := "not-sent", "hw next transport refused submission (exit "+itoa(sendRC)+")"
+		switch {
+		case uncertain:
+			// The receiver may already have task N+1. Publish its generation
+			// below so its authenticated report can reach the reserved attempt.
+			kind, evidence = "uncertain", "hw next did not confirm admission (exit "+itoa(sendRC)+")"
+		case delivered:
+			kind, evidence = "admitted", "hw next admitted to "+s.pane+"; prompt_sha256="+digest
+		}
+		if err := ticket.save(kind, evidence); err != nil {
+			a.warn("work receipt not committed: " + err.Error() + "; reconcile the attempt; do not resend")
+			if kind == "not-sent" {
+				// An authenticated t2 report may have won the race. Never
+				// rewind its public generation on conflicting evidence.
+				uncertain = true
+			}
+		}
+	}
 	switch {
 	case uncertain:
-		a.warn("delivery to " + s.pane + " is UNCERTAIN (channel-send exit 5): the task may already be in its session, so it is counted as dispatched. Do NOT send it again — read the pane first: herdr agent read " + s.pane + " --source recent-unwrapped")
+		a.warn("delivery to " + s.pane + " is not confirmed yet (channel-send exit 5), so the task is counted as dispatched: " + csSettleNote + ".")
 	case delivered && sendRC != 0:
 		a.warn("delivery to " + s.pane + " reached its session but its turn failed (channel-send exit " + itoa(sendRC) + "): the executor HAS the task, so it is counted as dispatched. Do not send it again.")
 	}
 	if !delivered && !uncertain {
+		if rollback != nil {
+			if err := rollback(); err != nil {
+				a.warn("assignment gate: " + err.Error())
+			}
+		}
+		if ticket != nil {
+			var err error
+			if os.IsNotExist(oldCounterErr) {
+				err = os.Remove(counter)
+			} else {
+				err = fs.writeAtomic(counter, oldCounter, 0o666)
+			}
+			if err != nil {
+				a.die("delivery did not land, but restoring the prior task counter failed: " + err.Error())
+			}
+		}
 		os.Remove(tdir) // rmdir: only an empty directory goes
 		release()
+		if ticket != nil {
+			a.die("delivery did not land (exit " + itoa(sendRC) + "); the task counter was not advanced. Use a fresh run for any re-dispatch after checking the work book.")
+		}
 		a.die("delivery to " + s.pane + " failed via " + s.route + " (exit " + itoa(sendRC) + "). The task counter was NOT advanced, so the executor is still on task " + s.seq + " and its next done-invoker still refers to the task it actually ran. The pane is untouched and still usable — a failed delivery is not a reason to close an executor; fix the transport and retry.")
 	}
 
@@ -134,40 +263,51 @@ func (a *app) nextDeliver(s *nextState, nextSeq string) int {
 			a.info("ended the chaining lease timer of task " + s.seq + " (pid " + itoa(pid) + "): its lease is consumed")
 		}
 	}
-	if s.brief != "" && nextDesignGate(s.brief) {
-		a.receiptInto(s.rundir, "design_boundary_t"+nextSeq, nextFmValue("boundary", s.brief),
-			"brief frontmatter boundary: in "+s.brief+" at hw next — done-invoker requires an APPROVED design judgment")
-	}
-	if s.brief != "" && nextChecksGate(s.brief) {
-		a.receiptInto(s.rundir, "checks_required_t"+nextSeq, "required",
-			"kind build (declared or undeclared) at hw next — done-invoker requires $HW_ARTIFACTS/checks.md")
-	}
-	if s.brief != "" {
-		a.nextPluginReviewReceipt(s.rundir, "plugin_review_t"+nextSeq, s.brief, s.vendor)
-		a.nextJdAgentsReceipt(s.rundir, "jd_agents_t"+nextSeq, s.brief, s.vendor, s.wtdir)
-	}
-	// THE REVIEW THE NEW BRIEF CHOSE, keyed by task like the boundary above.
-	if s.brief != "" {
-		a.nextReviewReceipt(s.rundir, "review_t"+nextSeq, s.brief)
-		a.nextReviewerReceipts(s.rundir, nextSeq, s.brief)
-	}
-	if err := os.WriteFile(s.rundir+"/task", []byte(nextSeq+"\n"), 0o666); err != nil { // # MUTATION-ANCHOR: 862-G24
-		release()
-		a.die("delivered, but could not write " + s.rundir + "/task — the executor is on task " + nextSeq + " and its invokers still think " + s.seq + ". Write that file by hand before it reports.")
+	if ticket == nil {
+		a.nextRecordContract(s, nextSeq)
+		if err := os.WriteFile(s.rundir+"/task", []byte(nextSeq+"\n"), 0o666); err != nil { // # MUTATION-ANCHOR: 862-G24
+			release()
+			a.die("delivered, but could not write " + s.rundir + "/task — the executor is on task " + nextSeq + " and its invokers still think " + s.seq + ". Write that file by hand before it reports.")
+		}
 	}
 	os.Remove(s.rundir + "/clock-due") // the done of the last task parked it far out; the new task's clock starts due
 	if s.reopened {
 		os.Remove(s.reopenedMarker) // # MUTATION-ANCHOR: 862-G25
 	}
 	release()
-	a.nextLedger(s.pane, s.rundir, nextSeq, s.brief)
+	a.nextLedger(s.pane, s.rundir, nextSeq, s.brief, ticket == nil || delivered)
 	v := s.vendor
 	if v == "" {
 		v = "unknown"
 	}
-	a.ok("task " + nextSeq + " dispatched to " + s.pane + " via " + s.route + " (" + v + " executor, " + nextWc(msg) + " bytes)")
+	if ticket != nil && uncertain {
+		a.info("task " + nextSeq + " reserved for " + s.pane + "; reconcile admission without resending")
+	} else {
+		a.ok("task " + nextSeq + " dispatched to " + s.pane + " via " + s.route + " (" + v + " executor, " + nextWc(msg) + " bytes)")
+	}
 	a.info("state for it: " + tdir + " — fresh ask budget, no done marker")
 	return 0
+}
+
+func (a *app) nextRecordContract(s *nextState, nextSeq string) {
+	if s.brief == "" {
+		return
+	}
+	if nextDesignGate(s.brief) {
+		a.receiptInto(s.rundir, "design_boundary_t"+nextSeq, nextFmValue("boundary", s.brief),
+			"brief frontmatter boundary: in "+s.brief+" at hw next — done-invoker requires an APPROVED design judgment")
+	}
+	if nextChecksGate(s.brief) {
+		a.receiptInto(s.rundir, "checks_required_t"+nextSeq, "required",
+			"kind build (declared or undeclared) at hw next — done-invoker requires $HW_ARTIFACTS/checks.md")
+	}
+	a.nextPluginReviewReceipt(s.rundir, "plugin_review_t"+nextSeq, s.brief, s.vendor)
+	a.nextJdAgentsReceipt(s.rundir, "jd_agents_t"+nextSeq, s.brief, s.vendor, s.wtdir)
+	a.nextReviewReceipt(s.rundir, "review_t"+nextSeq, s.brief)
+	a.nextReviewerReceipts(s.rundir, nextSeq, s.brief)
+	if parent := nextFmValue("round_of", s.brief); parent != "" && a.c.t.get(a.nextEnvVal(s.rundir, "HW_PROJECT"), "turn_close") == "enforce" {
+		a.receiptInto(s.rundir, "round_of_t"+nextSeq, parent, "brief frontmatter at hw next")
+	}
 }
 
 // ── readings on the way ─────────────────────────────────────────────────────
@@ -523,7 +663,7 @@ func (a *app) nextDeliveredBriefSha(s *nextState) string {
 
 // nextLedger is _ledger_next: one JSONL line for this re-task, the lane and task from the run, the brief from
 // the call (and committed to the brain's main first, when it is one of its briefs and is not).
-func (a *app) nextLedger(pane, rundir, seq, brief string) {
+func (a *app) nextLedger(pane, rundir, seq, brief string, delivered bool) {
 	run := nextBasename(rundir)
 	proj := a.nextEnvVal(rundir, "HW_PROJECT")
 	task := a.nextEnvVal(rundir, "HW_TASK")
@@ -565,7 +705,7 @@ func (a *app) nextLedger(pane, rundir, seq, brief string) {
 		{"account", jstr(a.getenv("ACCOUNT"))}, {"model", jstr(model)}, {"effort", jstr(effort)}, {"vendor", jstr(vendor)},
 		{"base", jstr(base)}, {"subagent_model", jstr(nextSubagentModelReceipt(vendor, subagent))},
 		{"pane", jstr(pane)}, {"rundir", jstr(rundir)},
-		{"delivered", &jval{kind: vBool, b: true}},
+		{"delivered", &jval{kind: vBool, b: delivered}},
 	}}
 	fh, err := os.OpenFile(f, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o666)
 	if err != nil {

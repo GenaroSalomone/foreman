@@ -37,9 +37,7 @@ func (t *t3) leaseVerdict() int {
 // leaseByVerdict applies the verdict of the review run in rundir to the lease of the build it judged; "" is nothing to say,
 // otherwise the warning.
 func (t *t3) leaseByVerdict(rundir string) string {
-	seq := mkTaskSeq(rundir)
-	of := lastLine(receiptValues(rundir, "review_of_t"+seq)) // <lane>:<task>@<sha>; only a review run has one
-	lane, task, ok := strings.Cut(strings.SplitN(of, "@", 2)[0], ":")
+	lane, task, ok := reviewedBuild(rundir)
 	if !ok {
 		return ""
 	}
@@ -60,6 +58,13 @@ func (t *t3) leaseByVerdict(rundir string) string {
 		escalated = t.reviewEscalate(lane, task, artifacts+"/review.md")
 	}
 	return strings.TrimSpace(escalated + "\n" + t.leaseOf(lane, task, verdict))
+}
+
+// reviewedBuild is the build a review run judges, from its receipt's review_of_t<seq> (<lane>:<task>@<sha>); only a review
+// run has one.
+func reviewedBuild(rundir string) (lane, task string, ok bool) {
+	of := lastLine(receiptValues(rundir, "review_of_t"+mkTaskSeq(rundir)))
+	return strings.Cut(strings.SplitN(of, "@", 2)[0], ":")
 }
 
 // leaseOf ends (approve) or shortens (changes-needed) the default lease of lane:task; "" is nothing to say, otherwise the warning.

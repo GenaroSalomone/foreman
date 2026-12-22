@@ -164,12 +164,16 @@ const (
 	piPersonalLuna    = "openai/gpt-6-luna"
 	piPersonalTerra   = "openai/gpt-6.1-terra"
 	piPersonalSol     = "openai/gpt-6.2-sol"
+	piPersonalAstra   = "openai/gpt-6.3-astra" // design/audit executors only; never a lane row (lanes.go)
 )
 
-var piPersonalModels = []string{piPersonalLuna, piPersonalTerra, piPersonalSol}
+// The native subagent scope stays OpenAI-only; Flash is an executor opt-in.
+var piPersonalModels = []string{piPersonalLuna, piPersonalTerra, piPersonalSol, piPersonalAstra}
+
+const piPersonalFlash = piModelBuild
 
 var piPersonalRoster = piRoster{
-	name: piPersonalProfile, design: piPersonalSol, build: piPersonalTerra, review: piPersonalSol, cheap: piPersonalLuna,
+	name: piPersonalProfile, design: piPersonalAstra, build: piPersonalTerra, review: piPersonalSol, cheap: piPersonalLuna,
 	explorer: piPersonalLuna, haiku: piPersonalLuna, sonnet: piPersonalTerra, opus: piPersonalSol, laneRows: true,
 	agents: map[string]piTier{
 		explorerName: {piPersonalLuna, "low"}, "luna": {piPersonalLuna, "low"}, "brain-explorer": {piPersonalLuna, "low"},
@@ -852,8 +856,9 @@ func (d *dsp) piBuildArgs(perm string) {
 		d.die("--permissions ask cannot be honoured on pi: pi has no permission prompts, only the tool_call veto hw's guard already uses. Drop --permissions ask, or use --agent claude.")
 	}
 	d.piTestingOnlyWarn()
-	if d.piPersonal() && d.reusePane == "" && !has(piPersonalModels, d.model) {
-		d.die("pi_profile personal cannot run " + d.model + "; use one of " + strings.Join(piPersonalModels, ", ") + ". Nothing was built.")
+	if d.piPersonal() && d.reusePane == "" && !has(piPersonalModels, d.model) &&
+		!(d.model == piPersonalFlash && briefFmValue("model", d.brief) == piPersonalFlash) {
+		d.die("pi_profile personal cannot run " + d.model + "; use one of " + strings.Join(piPersonalModels, ", ") + " or name " + piPersonalFlash + " in the brief. Nothing was built.")
 	}
 	if d.piPersonal() && d.briefKindForClose() == "review" {
 		d.piReviewCapabilities()
@@ -1173,7 +1178,7 @@ func (d *dsp) piManifestLines(dir string) string {
 		roster = "\n  pi roster    " + d.c.t.piRosterName + "  (projects.json pi_roster: go = the paid opencode-go roster, free = NVIDIA's free nemotron, OpenRouter's :free as backup; --model still overrides the primary)"
 	}
 	if d.piPersonal() {
-		roster = "\n  pi profile   personal (projects.json lane pi_profile; OpenAI only)"
+		roster = "\n  pi profile   personal (projects.json lane pi_profile; OpenAI defaults, DeepSeek Flash by brief opt-in)"
 		agentDir = "PRIVATE (under .hw/<run>/pi-agent): personal model/effort overrides and model scope for native and translated subagents; ambient settings are not written"
 		fbLine = "none (personal profile; no automatic provider fallback)"
 	}

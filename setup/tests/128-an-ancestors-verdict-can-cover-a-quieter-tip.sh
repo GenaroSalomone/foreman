@@ -147,7 +147,7 @@ case "$r" in
   *) fail "C04: a push was accepted despite the trigger commit itself never having a cached verdict: $r" ;;
 esac
 
-# ── C05/C06 (verdict-cache-replay fix 1): the commit that carries the verdict is a MERGE (setup/merge-task makes one), and a green full gate's
+# ── C05/C06 (verdict-cache-replay fix 1): the commit that carries the verdict is a MERGE (setup/merge-task makes one), and the nightly
 # subject-deps-refresh then commits setup/suite-data/subject-deps.txt on top. That path matches no part of SUITE_TRIGGER_PATTERN, so the tip is as covered as a
 # brief on top (C01); the walk used to bail on the merge before asking whether the merge itself held the verdict, and the push owed a full run again. ──────
 merge_verified() { # <dir> → verifies a --no-ff merge of a bin/ change; leaves HEAD on the verified merge

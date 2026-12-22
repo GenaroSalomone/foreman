@@ -28,7 +28,7 @@
 # Testing/Verification heading — so the fixtures are real briefs, not strings.
 mkdir -p "$TMP/briefs"
 brief() {  # <name> <verification command>
-  printf '# probe\n\nDo the thing.\n\n## Verification\n\n```\n%s\n```\n' "$2" \
+  printf -- '---\nnext: none\n---\n# probe\n\nDo the thing.\n\n## Verification\n\n```\n%s\n```\n' "$2" \
     > "$TMP/briefs/$1.md"
   printf '%s' "$TMP/briefs/$1.md"
 }
@@ -87,7 +87,7 @@ esac
 # A full-suite line sitting second is exactly as expensive at close and exactly
 # as invisible on the manifest, so it has to be found by the check rather than
 # by the line.
-printf '# probe\n\n## Verification\n\n```\nbash setup/tests/22-hw-unstick.sh\nbash setup/test-hw\n```\n' \
+printf -- '---\nnext: none\n---\n# probe\n\n## Verification\n\n```\nbash setup/tests/22-hw-unstick.sh\nbash setup/test-hw\n```\n' \
   > "$TMP/briefs/second.md"
 out="$(hw_dry setup probe-second --brief "$TMP/briefs/second.md" || true)"
 case "$out" in

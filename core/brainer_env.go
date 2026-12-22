@@ -70,6 +70,9 @@ func (b *brainRun) planBrainer(proj string) (brainerLaunch, bool) {
 	// what brain read is what the pi brainer runs with (the core's own environment is not ours): the agent directory of pi's
 	// sessions and extensions, and the brain whose ledger, stop hook and lane settings its adapter asks
 	if b.kind == "pi" {
+		if b.getenv("HW_PI_VERBOSE_TRANSCRIPT") == "1" {
+			p.pairs = append(p.pairs, "HW_PI_VERBOSE_TRANSCRIPT=1")
+		}
 		// Always overwrite a stale grant, even if this lane keeps the pane's CLAUDE_CONFIG_DIR.
 		jobs, profile, context := "0", "", "0"
 		if b.tab.get(proj, "account") == "personal" {

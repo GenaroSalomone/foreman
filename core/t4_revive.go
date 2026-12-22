@@ -11,6 +11,8 @@ package main
 // Every top-level name of the verb starts with `revive` (the packages of the four writers of train T4 merge).
 
 import (
+	"hwcore/internal/lifecycle"
+
 	"encoding/json"
 	"fmt"
 	"os"
@@ -150,7 +152,7 @@ func revivePersonalPi(rundir, cwd, sid, args string, env []KV) (string, []KV, er
 	}
 	settingsBytes, readErr := os.ReadFile(settings)
 	scope := &snapshot.Subagents.ModelScope
-	if readErr != nil || json.Unmarshal(settingsBytes, &snapshot) != nil || !scope.Enforce || !scope.Strict || !slices.Equal(scope.Allow, piPersonalModels) {
+	if readErr != nil || json.Unmarshal(settingsBytes, &snapshot) != nil || !scope.Enforce || !scope.Strict || !(slices.Equal(scope.Allow, piPersonalModels) || slices.Equal(scope.Allow, piPersonalModels[:3])) { // the 3-model list is what runs launched before Astra stored
 		return "", nil, fmt.Errorf("the recorded personal Pi settings have no usable strict model scope at %s", settings)
 	}
 	var runtime struct {
@@ -158,8 +160,13 @@ func revivePersonalPi(rundir, cwd, sid, args string, env []KV) (string, []KV, er
 		Model     string `json:"model_ref"`
 	}
 	raw, err := os.ReadFile(filepath.Join(rundir, "pi-runtime.json"))
-	if err != nil || json.Unmarshal(raw, &runtime) != nil || sid == "" || runtime.SessionID != sid || !has(piPersonalModels, runtime.Model) {
+	if err != nil || json.Unmarshal(raw, &runtime) != nil || sid == "" || runtime.SessionID != sid {
 		return "", nil, fmt.Errorf("no valid recorded personal Pi model for session %s; refusing provider fallback", sid)
+	}
+	// A Flash dispatch could only have been built with an explicit brief opt-in.
+	// The dispatch record is independent of subsequent Pi model selections.
+	if !has(piPersonalModels, runtime.Model) && !(runtime.Model == piPersonalFlash && nextDispatchModel(rundir) == piPersonalFlash) {
+		return "", nil, fmt.Errorf("recorded model %q was not authorized for this personal Pi run; refusing provider fallback", runtime.Model)
 	}
 	if sid[0] == '-' || len(strings.Fields(sid)) != 1 || args != "--session "+sid {
 		return "", nil, fmt.Errorf("personal Pi resume is not the recorded --session command; refusing to replay model arguments from it")
@@ -172,7 +179,8 @@ func revivePersonalPi(rundir, cwd, sid, args string, env []KV) (string, []KV, er
 			out = append(out, kv)
 		}
 	}
-	return args + " --provider openai --model " + runtime.Model, append(out,
+	provider, _, _ := strings.Cut(runtime.Model, "/") // exact model allow-list checked above
+	return args + " --provider " + provider + " --model " + runtime.Model, append(out,
 		KV{"HW_PI_ASKED_MODEL", runtime.Model}, KV{"HW_PI_FALLBACK_MODEL", ""}, KV{"HW_PI_FALLBACK_THINKING", ""}), nil
 }
 
@@ -383,6 +391,17 @@ func (a *app) reviveCmd(proj, task string, dry bool, wantRun string) {
 		return
 	}
 
+	owner, err := lifecycle.Open(rundir, false)
+	if err != nil {
+		a.reviveDie("cannot establish revive writer: " + err.Error())
+	}
+	if owner != nil {
+		unlock, err := owner.Lock()
+		if err != nil {
+			a.reviveDie("cannot fence revive against close: " + err.Error())
+		}
+		defer unlock() // spans replacement launch and incarnation publication
+	}
 	if isFile(rundir + "/hc") { // a run of the herdr app: its terminal is an `hc run`, not a tab
 		if mux.Backend(a.getenv) != mux.HC { // outside an app the caller names no core: `hc` would answer from the default one
 			a.reviveDie("this run lives in the herdr app, but this process is not running as a terminal of an app (HC_TERMINAL_ID is unset, or a herdr TUI is its ancestor), so it names no app and hw will not guess which core to ask. Run hw revive from a terminal of that app. Nothing was started.")
@@ -412,6 +431,7 @@ func (a *app) reviveCmd(proj, task string, dry bool, wantRun string) {
 	if !ok {
 		a.reviveDie("could not find or create the workspace for " + proj)
 	}
+	a.rotateReviveIncarnation(rundir) // before a replacement can exist
 	targs := append([]string{"tab", "create", "--workspace", pw, "--cwd", cwd, "--label", proj + ":" + task, "--no-focus"}, envArgs...)
 	raw, trc := herdrClient{getenv: a.getenv}.capture(targs...)
 	raw = bashSub(raw)

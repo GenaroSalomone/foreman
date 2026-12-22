@@ -15,7 +15,7 @@ const brain = join(root, "brain"), lane = join(brain, "setup"), protectedRepo = 
 const home = join(root, "home"), personal = join(home, ".claude-personal");
 const brainer = join(here, "hw-brainer.ts"), executor = join(here, "hw-executor.ts");
 const procs = [];
-const tracked = ["owned", "other", "reload", "new", "quit"].map((name) => join(lane, `${name}.pid`));
+const tracked = ["owned", "other", "stop-26", "stop-100", "reload", "new", "quit"].map((name) => join(lane, `${name}.pid`));
 const scripts = new Map();
 const quote = (s) => "'" + s.replaceAll("'", "'\\''") + "'";
 const file = (name, contents, mode) => writeFileSync(name, contents, { mode });
@@ -52,12 +52,12 @@ while True:
 `;
 const strip = (s) => s.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]|\x1b[@-_]/g, "");
 
-function launch(width, adapter, config = personal, extra = {}) {
+function launch(width, adapter, config = personal, extra = {}, extensions = []) {
   const trace = join(root, `trace-${procs.length}`);
   file(trace, "");
   const child = spawn("python3", ["-u", "-c", pty, String(width), process.env.PI_BIN || "pi",
     "--offline", "--no-session", "-ne", "-na", "-ns", "-nc", "-e", adapter, "-e", join(root, "observe.ts"),
-    "--model", "stub/stub", "--thinking", "off"], {
+    ...extensions.flatMap(ext => ["-e", ext]), "--model", "stub/stub", "--thinking", "off"], {
     cwd: lane, stdio: ["pipe", "pipe", "pipe"], env: {
       PATH: process.env.PATH, HOME: home, TMPDIR: root, TERM: "xterm-256color", SHELL: "/bin/bash",
       PI_CODING_AGENT_DIR: stub.agentDir, CLAUDE_CONFIG_DIR: config, HW_BRAIN_ROOT: brain, PI_JOBS_TRACE: trace,
@@ -66,8 +66,8 @@ function launch(width, adapter, config = personal, extra = {}) {
   });
   const proc = { child, trace, text: "", stderr: "", send: (s) => child.stdin.write(s) };
   procs.push(proc);
-  child.stdout.on("data", (data) => { proc.text += data; });
-  child.stderr.on("data", (data) => { proc.stderr += data; });
+  child.stdout.setEncoding("utf8").on("data", (data) => { proc.text += data; });
+  child.stderr.setEncoding("utf8").on("data", (data) => { proc.stderr += data; });
   child.stdin.on("error", () => {});
   return proc;
 }
@@ -82,6 +82,9 @@ async function until(check, why) {
   throw new Error(`Timed out: ${why}`);
 }
 const screen = (p, from, pattern) => until(() => pattern.test(strip(p.text.slice(from))), `screen ${pattern}`);
+const capture = (p, name) => {
+  if (process.env.PI_UI_CAPTURE) writeFileSync(`${process.env.PI_UI_CAPTURE}-jobs-${name}.ansi`, p.text);
+};
 const ready = (p) => screen(p, 0, /\[Extensions\]/);
 const key = (p, key) => { const from = p.text.length; p.send(key); return from; };
 // Pi's key decoder must see a lone Escape, not Escape + the next input (an Alt chord).
@@ -136,9 +139,45 @@ export default (pi) => {
     { type: "command", command: '"$CLAUDE_PROJECT_DIR/.claude/hooks/deny-repo-writes.py"' },
   ] }] } }));
   file(join(personal, "settings.json"), JSON.stringify({ permissions: { deny: ["Bash(touch veto-marker)"] } }));
-  for (const script of ["ledger", "hw-stop-hook.sh"]) file(join(brain, "bin", script), "#!/bin/sh\nexit 0\n", 0o700);
+  file(join(brain, "bin", "ledger"), "#!/bin/sh\nexit 0\n", 0o700);
+  file(join(brain, "bin", "hw-stop-hook.sh"), '#!/bin/sh\nif [ -n "$PI_TURN_ANSWER" ]; then cat "$PI_TURN_ANSWER"; fi\nexit 0\n', 0o700);
   for (const fifo of ["ok.fifo", "fail.fifo", "exec.fifo"]) execFileSync("mkfifo", [join(lane, fifo)]);
-  const p = launch(54, brainer);
+
+  // The installed adapters receive a Foreman decision via the normal Stop reply and draw Pi's own editor/notifications.
+  const turnAnswer = join(root, "turn-answer.json");
+  const ids = ["run-fixture/" + "long-id-".repeat(14) + "END-ID", "run-second/another-obligation"];
+  file(turnAnswer, JSON.stringify({ turn_close: "unresolved", unresolved: ids }));
+  const turns = await Promise.all([100, 26].map(async width => {
+    const proc = launch(width, brainer, personal, { HW_PI_PROFILE: "personal", HW_PI_TURN_CLOSE: "1", HW_PI_BRAINER_JOBS: "0", PI_TURN_ANSWER: turnAnswer }, [join(here, "readable-footer.ts")]);
+    await ready(proc);
+    assert.doesNotMatch(strip(proc.text), /2 open · \/turn-status/, "no initial issue is advertised");
+    const from = await ask(proc, `TURN-STATUS-${width}`);
+    await screen(proc, from, /2 open · \/turn-status/);
+    if (process.env.PI_UI_CAPTURE) writeFileSync(`${process.env.PI_UI_CAPTURE}-foreman-footer-${width}.ansi`, proc.text);
+    return { width, proc };
+  }));
+  for (const { width, proc } of turns) {
+    const auto = strip(proc.text);
+    assert.doesNotMatch(auto.replace(/\s/g, ""), /run-fixture\/|run-second\//, `${width}: no raw IDs in automatic warning or status`);
+    assert.doesNotMatch(auto, /Warning: Turn close:/, `${width}: no duplicate yellow warning`);
+    assert(proc.text.split(/\x1b\[\d+;1H/).map(strip).some(line => line.trim() === "2 open · /turn-status"), `${width}: one short actionable status line with a count`);
+    const count = stub.requests.length;
+    const from = prompt(proc, "/turn-status");
+    await screen(proc, from, /Turn close: unresolved:/);
+    await until(() => ids.every(id => strip(proc.text.slice(from)).replace(/\s/g, "").includes(id)), `${width}: full IDs on demand`);
+    assert.equal(stub.requests.length, count, "diagnostics do not start a model turn");
+  }
+  file(turnAnswer, JSON.stringify({ turn_close: "settled" }));
+  for (const { width, proc } of turns) {
+    await ask(proc, `TURN-SETTLED-${width}`);
+    const from = prompt(proc, "/turn-status");
+    await until(() => strip(proc.text.slice(from)).replace(/\s/g, "").includes("NoForemanturn-checkissue"), `${width}: settled diagnostic`);
+    await quit(proc);
+  }
+  ok("100/26 columns: only one short Foreman line; full IDs only on request; settled clears the issue");
+  stub.requests.length = 0;
+
+  const p = launch(100, brainer);
   await ready(p);
   await ask(p, "CAPS");
   assert(stub.requests[0]?.tools?.some((t) => t.function.name === "bash_background"), "personal Pi advertises bash_background");
@@ -204,7 +243,8 @@ export default (pi) => {
     return id;
   }
   const success = await completes(p, "SUCCESS", "ok.fifo", "DONE-OK", 0);
-  const failed = await completes(p, "FAILURE", "fail.fifo", "DONE-FAIL", 7);
+  const longError = `DONE-FAIL ${"long-error-".repeat(13)} END-LOG`;
+  const failed = await completes(p, "FAILURE", "fail.fifo", longError, 7);
   ok("success and exit 7 each wake idle Pi once; completion tails match on-disk logs");
 
   async function startLong(proc, name, label = name) {
@@ -212,7 +252,8 @@ export default (pi) => {
     return pidAt(join(lane, `${name}.pid`));
   }
   const footerAt = p.text.length;
-  const owned = await startLong(p, "owned", "界🙂 narrow display");
+  const originalLabel = `/private/Research Notes ${"界🙂 ".repeat(15)}END-LABEL`;
+  const owned = await startLong(p, "owned", originalLabel);
   await screen(p, footerAt, /jobs: 1 running, 2 finished/);
   const beforeClose = stub.requests.length;
   for (const filtered of unprivileged) await quit(filtered);
@@ -222,20 +263,47 @@ export default (pi) => {
   const other = launch(26, brainer);
   await ready(other);
   await screen(other, prompt(other, "/jobs"), /No jobs in this session/);
+  capture(other, "26-empty");
   await esc(other);
-  const foreign = await startLong(other, "other");
+  const foreign = await startLong(other, "other", "Run tests");
   assert(alive(owned) && alive(foreign));
-  await screen(other, prompt(other, "/jobs"), /running/);
-  await screen(other, key(other, "\r"), /command:/);
-  await esc(other); await esc(other);
-  ok("second real Pi sees only its own jobs; details render at 26 columns");
+  const narrowAt = prompt(other, "/jobs");
+  await screen(other, narrowAt, /Esc close/);
+  capture(other, "26-active");
 
   const shown = prompt(p, "/jobs");
-  await screen(p, shown, new RegExp(`${failed} failed \\(exit 7\\).*`));
-  const list = strip(p.text.slice(shown));
-  assert.match(list, new RegExp(`> bg-\\d+ running \\d+s.*${failed} failed.*${success} success`, "s"));
+  await screen(p, shown, /failed \(exit 7\)/);
+  capture(p, "100-mixed");
+  const panel = (proc, from) => strip(proc.text.slice(from)).split("Session jobs").at(-1);
+  const list = panel(p, shown);
+  assert.match(list, /❯ Job bg-\d+ +running +\d+s.*Job bg-\d+ +failed \(exit 7\).*Job bg-\d+ +success/s);
+  assert.doesNotMatch(list, /Research Notes|END-LABEL|DONE-FAIL|sleep 90/);
+  assert.match(list, /Enter details.*s stop.*Esc close/s);
+  const narrow = panel(other, narrowAt);
+  assert.match(narrow, /Run tests.*running · \d+s/s);
+  assert.match(narrow, /Enter details.*s stop.*Esc close/s);
+  await screen(other, key(other, "\r"), /command:/);
+  await esc(other); await esc(other);
+  ok("second real Pi sees only its own jobs; title, state, time and controls fit at 26 columns");
+
+  const down = "\x1b[B";
+  const scrollTo = async (proc, pattern, from = proc.text.length) => {
+    for (let i = 0; i < 32 && !pattern.test(strip(proc.text.slice(from))); i++) {
+      proc.send(down); await delay(35);
+    }
+    await screen(proc, from, pattern);
+  };
   await screen(p, key(p, "\r"), /command:/);
+  await scrollTo(p, /END-LABEL/);
   await esc(p);
+  await screen(p, key(p, down), /❯ Job bg-\d+ +failed/);
+  const failedDetails = key(p, "\r");
+  await screen(p, failedDetails, /started: \d\d:\d\d:\d\d · ended:/);
+  await screen(p, failedDetails, /log: /);
+  await scrollTo(p, /bg-\d+\.log/, failedDetails);
+  await scrollTo(p, /END-LOG/, failedDetails);
+  await esc(p);
+  await screen(p, key(p, "\x1b[A"), /❯ Job bg-\d+ +running/);
   await screen(p, key(p, "s"), /Stop bg-\d+\? y\/n/);
   await screen(p, key(p, "n"), /running/);
   assert(alive(owned), "cancel did not stop the selected job");
@@ -246,7 +314,29 @@ export default (pi) => {
   await esc(p);
   ok("running-first, elapsed, success/failure and details; stop is confirmed, local and kills the job child");
 
-  const toReload = await startLong(p, "reload");
+  const lastJobId = proc => events(proc).findLast(e => e.type === "tool_execution_end").result.details.id;
+  async function stopSameTitle(proc, width, survivor, survivorId) {
+    const target = await startLong(proc, `stop-${width}`, "Run tests");
+    const targetId = lastJobId(proc);
+    const from = prompt(proc, "/jobs");
+    await screen(proc, from, /Esc close/);
+    capture(proc, `${width}-same-title`);
+    const row = id => new RegExp(`${id} · Run tests${width === 26 ? "\\s+running · " : " +running +"}\\d+s`);
+    const list = panel(proc, from);
+    assert.match(list, row(targetId), `${width}: target row shows its stable ID beside the shared title`);
+    assert.match(list, row(survivorId), `${width}: sibling row shows a different ID beside the shared title`);
+    await screen(proc, key(proc, down), new RegExp(`❯ ${survivorId} · Run tests`));
+    await screen(proc, key(proc, "\x1b[A"), new RegExp(`❯ ${targetId} · Run tests`));
+    await screen(proc, key(proc, "s"), new RegExp(`Stop ${targetId}\\? y/n`));
+    key(proc, "y");
+    await until(() => !alive(target), `${width}: confirmation stopped ${targetId}`);
+    assert(alive(survivor), `${width}: same-title sibling ${survivorId} is still running`);
+    await esc(proc);
+    ok(`${width} columns: two Run tests rows; confirmed ${targetId} stopped, ${survivorId} still running`);
+  }
+  await stopSameTitle(other, 26, foreign, lastJobId(other));
+  const toReload = await startLong(p, "reload", "Run tests");
+  await stopSameTitle(p, 100, toReload, lastJobId(p));
   const reloadAt = prompt(p, "/reload");
   await until(() => !alive(toReload), "reload kills its running child");
   await screen(p, reloadAt, /[Rr]eloaded/);
@@ -279,14 +369,68 @@ export default (pi) => {
   }
   ok("default/Teams and pi-subagent children do not receive the tool");
 
-  // The executor adapter still uses the same background shell, with the same single-wake wire message.
-  // Separate process, so bg ids start again at one; remove earlier observations before counting this wake.
+  // The executor adapter uses the same background shell, /jobs view and footer status as the personal brainer.
+  // An hw executor environment, separate process so bg ids start again at one; remove earlier observations before counting wakes.
   stub.requests.length = 0;
-  const e = launch(54, executor);
+  const work = join(root, "work");
+  mkdirSync(work, { recursive: true });
+  const e = launch(100, executor, personal, { HW_TASK: "exec-task", HW_RUN: "exec-run", HW_WORKDIR: work });
   await ready(e);
+  const commandCount = events(e).find((x) => x.type === "session_start")?.jobs;
+  assert.doesNotMatch(strip(e.text), /jobs: \d+ running/, "executor with no jobs shows no jobs status");
+
+  const execFooterAt = e.text.length;
+  await ask(e, "EXEC-LONG", { command: `sleep 90 & echo $! > exec-long.pid; wait`, label: "Run tests" });
+  const longPid = await pidAt(join(lane, "exec-long.pid"));
+  const longId = events(e).findLast((x) => x.type === "tool_execution_end")?.result?.details?.id;
+  assert(longId, "executor started its long background job");
+  const footerSeen = await screen(e, execFooterAt, /jobs: 1 running, 0 finished/).then(() => true, () => false);
+  assert.equal(`${commandCount}/${footerSeen}`, "1/true", "executor registers /jobs once and its footer shows the running count");
+
+  const beforeJobs = stub.requests.length;
+  const shownExec = prompt(e, "/jobs");
+  await screen(e, shownExec, /Session jobs/);
+  await screen(e, shownExec, new RegExp(`${longId} · Run tests`));
+  await screen(e, shownExec, /Enter details.*s stop.*Esc close/s);
+  const detailsExec = key(e, "\r");
+  await screen(e, detailsExec, /command: sleep 90/);
+  await screen(e, detailsExec, /log: /);
+  await esc(e);
+  const stopFrom = e.text.length;
+  await screen(e, key(e, "s"), new RegExp(`Stop ${longId}\\? y/n`));
+  key(e, "y");
+  await until(() => !alive(longPid), "executor /jobs stop kills its child");
+  await esc(e);
+  await screen(e, stopFrom, /jobs: 0 running, 1 finished/);
+  assert.equal(stub.requests.length, beforeJobs, "/jobs list, details and stop never reach the model");
+
+  const exitFrom = e.text.length;
   await completes(e, "EXECUTOR", "exec.fifo", "DONE-EXEC", 0);
+  await screen(e, exitFrom, /jobs: 0 running, 2 finished/);
+
+  const monFrom = e.text.length;
+  await ask(e, "EXEC-MONITOR", { command: "sleep 60", timeout_seconds: 90, label: "Watch logs" }, "monitor");
+  const monitorId = events(e).findLast((x) => x.type === "tool_execution_end")?.result?.details?.id;
+  assert(monitorId, "executor started its monitor job");
+  await screen(e, monFrom, /jobs: 1 running, 2 finished/);
+
+  const jobStopFrom = e.text.length;
+  await ask(e, "EXEC-STOP-MONITOR", { job_id: monitorId }, "job_stop");
+  await screen(e, jobStopFrom, /jobs: 0 running, 3 finished/);
+  const stoppedMonitor = events(e).findLast((x) => x.type === "tool_execution_end");
+  assert(/Stopped /.test(content(stoppedMonitor?.result?.content ?? "")), "job_stop stopped the executor monitor");
+
+  const newFrom = e.text.length;
+  prompt(e, "/new");
+  await until(() => events(e).some((event) => event.type === "session_start" && event.reason === "new"), "executor new session started");
+  const emptyAt = prompt(e, "/jobs");
+  await screen(e, emptyAt, /No jobs in this session/);
+  const emptyPanel = panel(e, emptyAt);
+  assert(!emptyPanel.includes(monitorId) && !emptyPanel.includes(longId), "old executor jobs are absent from /jobs after /new");
+  await esc(e);
+  assert(!/jobs: \d+ running, \d+ finished/.test(strip(e.text.slice(newFrom))), "executor footer clears job status after /new");
   await quit(e);
-  ok("executor adapter still starts a new turn on one completion notice in real Pi");
+  ok("executor monitor and job_stop update footer; /new clears jobs and footer");
 } catch (err) {
   for (const [i, p] of procs.entries()) console.error(`PTY ${i}: ${strip(p.text).slice(-3500)}\n${p.stderr}`);
   throw err;

@@ -13,25 +13,42 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
+
+	"hwcore/internal/lifecycle"
+	"hwcore/internal/mux"
 )
 
 // holdWitnessWindow is how much of the transcript's tail is read: a prompt after the hold is recent, and a row larger than
 // the window is not read at all, which keeps the hold (the side that fails safe).
 const holdWitnessWindow = 2 << 20
 
-// humanPromptAfter reports whether the transcript holds a `human` user row stamped after `after`.
+// humanPromptAfter reports whether the transcript holds a `human` user row stamped after `after`. The delivery settler's
+// notice is no prompt: it answers nothing.
 func humanPromptAfter(transcript string, after time.Time) bool {
+	at, row := newestHumanRow(transcript, false)
+	return row != nil && at.After(after)
+}
+
+// lastPromptIsNotice: the newest human row is the delivery settler's notice, so the turn that just ended is its own.
+func lastPromptIsNotice(transcript string) bool {
+	_, row := newestHumanRow(transcript, true)
+	return bytes.Contains(row, []byte(csSettleMark))
+}
+
+func newestHumanRow(transcript string, notices bool) (time.Time, []byte) {
 	f, err := os.Open(transcript)
 	if err != nil {
-		return false
+		return time.Time{}, nil
 	}
 	defer f.Close()
 	st, err := f.Stat()
 	if err != nil {
-		return false
+		return time.Time{}, nil
 	}
 	start := int64(0)
 	if st.Size() > holdWitnessWindow {
@@ -39,7 +56,7 @@ func humanPromptAfter(transcript string, after time.Time) bool {
 	}
 	buf := make([]byte, st.Size()-start)
 	if _, err := f.ReadAt(buf, start); err != nil && err != io.EOF {
-		return false
+		return time.Time{}, nil
 	}
 	if start > 0 { // the first line of a tail is cut
 		if i := bytes.IndexByte(buf, '\n'); i >= 0 {
@@ -49,7 +66,8 @@ func humanPromptAfter(transcript string, after time.Time) bool {
 	lines := bytes.Split(buf, []byte("\n"))
 	for i := len(lines) - 1; i >= 0; i-- {
 		// the cheap filter before a parse; an older Claude Code recorded a Stop hook's block as a user row
-		if !bytes.Contains(lines[i], []byte(`"type":"user"`)) || bytes.Contains(lines[i], []byte("Stop hook feedback")) {
+		if !bytes.Contains(lines[i], []byte(`"type":"user"`)) || bytes.Contains(lines[i], []byte("Stop hook feedback")) ||
+			!notices && bytes.Contains(lines[i], []byte(csSettleMark)) {
 			continue
 		}
 		var row struct {
@@ -67,14 +85,21 @@ func humanPromptAfter(transcript string, after time.Time) bool {
 		if err != nil {
 			continue
 		}
-		return at.After(after) // rows run forward in time: the newest human row decides
+		return at, lines[i] // rows run forward in time: the newest human row decides
 	}
-	return false
+	return time.Time{}, nil
 }
 
 // retireAnsweredHolds removes a valid `pending-reply-N` hold that a human prompt followed. `payload` is the hook's input,
 // which names the session's transcript. Called at the turn end and at post-tool, the first boundary of the answered turn.
 func (t *t3) retireAnsweredHolds(taskDir, payload string) {
+	if !t.fs.readonly && mux.Backend(t.getenv) == mux.HC {
+		unlock, err := lifecycle.LockReply(taskDir)
+		if err != nil {
+			return
+		}
+		defer unlock()
+	}
 	ents, _ := os.ReadDir(taskDir)
 	transcript := ""
 	for _, e := range ents {
@@ -115,7 +140,79 @@ func (t *t3) retireAnsweredHolds(taskDir, payload string) {
 	}
 }
 
-// consumeHold is the one place a hold ends: removed, recorded in the transcript, and the hc terminal's ask label set to
+// csSettleHold is the specific file that the sender validated. A reused slot can even have the same facts.
+type csSettleHold struct {
+	Path, Facts   string
+	Device, Inode uint64
+	Modified      int64
+}
+
+func readSettleHold(path string) csSettleHold {
+	f, err := os.Open(path)
+	if err != nil {
+		return csSettleHold{}
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil || !st.Mode().IsRegular() {
+		return csSettleHold{}
+	}
+	facts, err := io.ReadAll(f)
+	if err != nil {
+		return csSettleHold{}
+	}
+	id := st.Sys().(*syscall.Stat_t)
+	return csSettleHold{path, string(facts), uint64(id.Dev), uint64(id.Ino), st.ModTime().UnixNano()}
+}
+
+// retirePiReply reconciles the file and HC boundary under the same reply lock
+// used to create or activate a hold and to publish a Pi turn end.
+func (c *chanSend) retirePiReply(hold csSettleHold, target string) {
+	dir := filepath.Dir(hold.Path)
+	unlock, err := lifecycle.LockReply(dir)
+	if err != nil {
+		return
+	}
+	defer unlock()
+	if hold.Facts == "" || readSettleHold(hold.Path) != hold || os.Remove(hold.Path) != nil {
+		return
+	}
+	run, envelope := "", "-"
+	for _, row := range strings.Split(hold.Facts, "\n") {
+		k, v, _ := strings.Cut(row, "=")
+		switch k {
+		case "run":
+			run = v
+		case "logical_id":
+			envelope = v
+		}
+	}
+	csTranscriptAppend(dir, "ANSWER", envelope, c.message)
+	runDir := dir
+	if filepath.Base(dir) != run {
+		runDir = filepath.Dir(dir)
+	}
+	if mkTaskDir(runDir) != dir {
+		return // a retask owns the terminal now
+	}
+	if pendingReply(dir, func(file string) bool {
+		return exec.Command(c.binDir+"/holdfacts", "check", file, "--run", run, "--pane", target).Run() == nil
+	}) != "" {
+		return // the pane still waits for a different reply
+	}
+	info, ok := hcAgentGetJSON(target)
+	if !ok || jqRawOr(info, "", "result", "agent", "tokens", "hw_run") != run {
+		return
+	}
+	args := []string{"label", target, "hw_ask_state=answered"}
+	if jqRawOr(info, "", "result", "agent", "tokens", "turn_state") == "ended_holding" {
+		// Withdraw only the stale claim. This is not a new turn end.
+		args = append(args, "hw_turn_state=", "hw_hold_kind=")
+	}
+	t3HCLabel(args, 10*time.Second)
+}
+
+// consumeHold is called with the reply lock held on HC. A legacy hold ends: removed, recorded in the transcript, and the hc terminal's ask label set to
 // answered. The reply route (clearReplyHold) and the retirement above both end here; when the retirement lost the race to
 // the reply it records nothing, and the reply records its own text. True when this call removed the file.
 func consumeHold(file, kind, envelope, text, hcTarget string) bool {

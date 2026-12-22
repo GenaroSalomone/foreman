@@ -23,6 +23,8 @@
 //      payload says whether the turn declared what is left with the turn_close tool, and the same answer may ask for one more
 //      turn, at most twice per real input. An idle timer wakes the session when a declared wait expires or a run ends
 //      unreported. core/turn_close.go decides; this file reads the session and shows the answer.
+//      THE DELIVERY RECEIPT: a report is handed over a private socket instead of typed, and a session entry only this adapter can
+//      write proves it arrived (3c below; core/channel_send_pi.go is the sender's side).
 //   4. ENGRAM THROUGH THE LABEL PROXY: hw-executor.ts's `hw_engram` server (bin/engram-label-proxy, ENGRAM_PROJECT); the raw
 //      `engram` server is refused, as the Claude brainer gets only the proxy.
 //   5. PERSONAL MCP: `brain` supplies only the lane's named sources. This adapter resolves them in the selected account
@@ -31,11 +33,12 @@
 //
 // A child (PI_SUBAGENT_CHILD=1, or a second session of this process) does not inherit the brainer's personal MCP registrations.
 import { execFile, spawnSync } from "node:child_process";
-import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, watch } from "node:fs";
+import { type Socket } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { type BgJob, absolutePath, brainerContextLane, classifyTool, engramProxyServer, firstLine, laneSkillPaths, registerBackgroundShell, registerClaudeSpecialists, scanInput, secretVerdict, stopBackgroundJob, stopBackgroundJobs } from "./hw-executor.ts";
+import { type BgJob, absolutePath, brainerContextLane, classifyTool, engramProxyServer, laneSkillPaths, plainText, privateSocket, registerBackgroundShell, registerClaudeSpecialists, registerJobsUi, registerTranscript, scanInput, secretVerdict, stopBackgroundJobs, verboseTranscript } from "./hw-executor.ts";
 
 const HERE = dirname(realpathSync(fileURLToPath(import.meta.url)));
 const SELF = join(HERE, "hw-brainer.ts");
@@ -249,26 +252,15 @@ function publishModel(ctx: any) {
   spawnSync("hc", ["label", terminal, `hw_brainer_model=${model}`], { stdio: "ignore", timeout: 1000 });
 }
 
-const jobState = (job: BgJob) => job.status === "exited"
-  ? job.exit === 0 ? "success" : `failed (exit ${job.exit ?? "?"})`
-  : job.status;
-const elapsed = (job: BgJob) => `${Math.floor(Math.max(0, (job.ended ?? Date.now()) - job.started) / 1000)}s`;
-const plain = (line: string) => line.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ");
-
 function registerPersonalJobs(pi: any, ensureRoot: (ctx: any) => boolean) {
   const jobs = new Map<string, BgJob>();
   let owner: string | undefined, dir: string | undefined, ui: any;
   const owns = (ctx: any) => owner !== undefined && ctx.sessionManager.getSessionId() === owner
     && realpathSync(ctx.cwd) === realpathSync(LANE_DIR);
-  const status = () => {
-    const live = [...jobs.values()].filter((job) => job.status === "running").length;
-    // A footer that is being replaced must not prevent cleanup or a completion wake.
-    try { ui?.setStatus("hw-jobs", jobs.size ? `jobs: ${live} running, ${jobs.size - live} finished` : undefined); }
-    catch { /* presentation only */ }
-  };
+  const changed = registerJobsUi(pi, jobs, owns, () => ui, "/jobs requires the personal lane's interactive Pi session.");
   // Pi's tool_call guard maps the tool's `command` to Bash via scanInput. Never accept a
   // caller-supplied cwd or PID. The shell gets exactly the cwd judged by the guard.
-  registerBackgroundShell(pi, () => dir ??= mkdtempSync(join(tmpdir(), "hw-pi-jobs-")), jobs, status,
+  registerBackgroundShell(pi, () => dir ??= mkdtempSync(join(tmpdir(), "hw-pi-jobs-")), jobs, changed,
     (ctx) => owns(ctx) ? null : "Blocked: background jobs belong to the personal brainer's lane session.");
   pi.on("session_start", (_event: any, ctx: any) => {
     if (!ensureRoot(ctx)) return;
@@ -279,82 +271,16 @@ function registerPersonalJobs(pi: any, ensureRoot: (ctx: any) => boolean) {
     owner = undefined;
     stopBackgroundJobs(jobs);
     jobs.clear();
-    status();
+    changed();
     ui = undefined;
     dir = undefined; // keep private logs in the system temp dir, never reload their records as live jobs
-  });
-  pi.registerCommand("jobs", {
-    description: "Inspect and stop this Pi session's background jobs",
-    handler: async (_args: string, ctx: any) => {
-      if (ctx.mode !== "tui" || !owns(ctx)) {
-        ctx.ui.notify("/jobs requires the personal lane's interactive Pi session.", "warning");
-        return;
-      }
-      const { matchesKey, truncateToWidth, wrapTextWithAnsi } = await import("@earendil-works/pi-tui");
-      await ctx.ui.custom((tui: any, _theme: any, _keys: any, done: () => void) => {
-        let selected = "", details = false, offset = 0, confirm: BgJob | undefined;
-        const rows = () => [...jobs.values()].sort((a, b) =>
-          Number(b.status === "running") - Number(a.status === "running") || b.started - a.started);
-        const current = (list: BgJob[]) => list.find((job) => job.id === selected) ?? list[0];
-        const tick = setInterval(() => tui.requestRender(), 1000); // elapsed display only; never calls the model
-        tick.unref();
-        const page = 6;
-        return {
-          render(width: number) {
-            if (width < 1) return [];
-            const list = rows(), job = current(list);
-            if (job) selected = job.id;
-            let lines = ["Session jobs"];
-            if (confirm) lines.push(`Stop ${confirm.id}? y/n`);
-            else if (!job) lines.push("No jobs in this session.", "Esc close");
-            else if (details) {
-              const body = [`${job.id} ${jobState(job)} ${elapsed(job)}`, `command: ${job.command}`,
-                `cwd: ${job.cwd}`, `log: ${job.log}`, ...(job.error ? [`error: ${job.error}`] : []), "Last output:", ...job.tail]
-                .flatMap((line) => line.split("\n").flatMap((part) => wrapTextWithAnsi(plain(part), width)));
-              offset = Math.min(offset, Math.max(0, body.length - page));
-              lines.push(...body.slice(offset, offset + page), "↑↓ scroll · Esc back");
-            } else {
-              const index = list.indexOf(job);
-              const start = Math.floor(index / page) * page;
-              lines.push(...list.slice(start, start + page).map((entry) =>
-                `${entry === job ? ">" : " "} ${entry.id} ${jobState(entry)} ${elapsed(entry)} ${plain(firstLine(entry.label))}`),
-              `${start + 1}–${Math.min(start + page, list.length)} of ${list.length}`,
-              "↑↓ select · Enter details", job.status === "running" ? "s stop · Esc close" : "Esc close");
-            }
-            return lines.map((line) => truncateToWidth(line, width));
-          },
-          handleInput(data: string) {
-            const list = rows(), job = current(list);
-            const esc = matchesKey(data, "escape");
-            const up = matchesKey(data, "up"), down = matchesKey(data, "down");
-            if (confirm) {
-              if (matchesKey(data, "y")) {
-                if (owns(ctx) && jobs.get(confirm.id) === confirm && stopBackgroundJob(confirm)) status();
-                confirm = undefined;
-              } else if (esc || matchesKey(data, "n")) confirm = undefined;
-            } else if (details) {
-              if (esc) details = false;
-              else if (up || down) offset = Math.max(0, offset + (up ? -1 : 1));
-            } else if (esc) done();
-            else if (job) {
-              if (up || down) selected = list[(list.indexOf(job) + (up ? -1 : 1) + list.length) % list.length].id;
-              else if (matchesKey(data, "enter")) { details = true; offset = 0; }
-              else if (matchesKey(data, "s") && job.status === "running") confirm = job;
-            }
-            tui.requestRender();
-          },
-          invalidate() {},
-          dispose() { clearInterval(tick); },
-        };
-      });
-    },
   });
 }
 
 // ── 3b. the turn close ──────────────────────────────────────────────────────
-const TURN_CLOSE = !!process.env.HW_PI_TURN_CLOSE && process.env.HW_PI_PROFILE === "personal";
-const TURN_TOOL = "turn_close", TURN_ASK = "hw-turn-close", TURN_WAKE = "hw-turn-wake";
-const TURN_MAX_WAKES = 2;           // per real input: a wait declared again and again cannot keep the session running
+const workBook = () => existsSync(join(LANE_DIR, "obligations.json"));
+const TURN_CLOSE = process.env.HW_PI_PROFILE === "personal" && (!!process.env.HW_PI_TURN_CLOSE || workBook());
+const TURN_TOOL = "turn_close", TURN_ASK = "hw-turn-close", TURN_WAKE = "hw-turn-wake", TURN_NOTICE = "hw-turn-notice";
 const TURN_TICK_MS = 60_000;        // local state only; never calls the model
 
 // Everything is read from the session branch, which keeps its entries across compaction, reload and reopen. A REAL INPUT is a
@@ -387,13 +313,14 @@ export function turnState(branch: any[]): { declared: string; extra: number; wak
   let declared = "missing", extra = 0, wakes = 0, call = "";
   const reports = new Set<string>();
   for (const e of branch) {
-    if (e?.type === "custom_message") {
+    const handed = e?.type === "custom_message" && e.customType === DELIVERY; // a report through the receipt below: an input like a typed one
+    if (e?.type === "custom_message" && !handed) {
       declared = "missing";
       if (e.customType === TURN_ASK) extra++;
       if (e.customType === TURN_WAKE) wakes++;
     }
-    if (e?.type !== "message") continue;
-    const m = e.message;
+    if (e?.type !== "message" && !handed) continue;
+    const m = handed ? { role: "user", content: e.content } : e.message;
     if (m?.role === "user") {
       declared = "missing";
       const received = reportsOf(textOf(m));
@@ -416,23 +343,107 @@ const askLedger = (args: string[]): Promise<any> => new Promise((done, fail) => 
   });
 });
 
+const TURN_RESUME = "hw-turn-resume", TURN_MAX_ATTEMPTS = 3;
+
+function turnAttentionEvidence(ctx: any) {
+  const attempts = new Map<string, number>(), seen = new Set<string>();
+  let active: string[] = [];
+  for (const e of ctx.sessionManager.getBranch()) {
+    if (e?.type === "custom_message" && (e.customType === TURN_ASK || e.customType === TURN_RESUME)) {
+      if (e.customType === TURN_RESUME && !e.details?.attention) continue; // legacy unkeyed resume
+      active = e.details?.attention ?? [];
+      // Reserve the slot at append, before the model can run. A crash with
+      // no final answer must not renew the budget on reopen.
+      for (const key of active) attempts.set(key, (attempts.get(key) ?? 0) + 1);
+    } else if (e?.type === "custom_message" && e.customType === TURN_NOTICE) {
+      for (const key of e.details?.attention ?? []) seen.add(key);
+    } else if (e?.message?.role === "user" || (e?.type === "custom_message" && [DELIVERY, TURN_WAKE, "hw-turn-end"].includes(e.customType))) {
+      active = [];
+    } else if (e?.message?.role === "assistant" && e.message.stopReason === "stop" && !e.message.content?.some((c: any) => c?.type === "toolCall")) {
+      // A completed final answer settles the attempt. Neither HTTP headers
+      // nor a tool-use response followed by a tool result can settle it.
+      for (const key of active) seen.add(key);
+      active = [];
+    }
+  }
+  return { attempts, seen };
+}
+
+function turnAttentionProof(ctx: any) {
+  const { attempts, seen } = turnAttentionEvidence(ctx);
+  return [...seen, ...[...attempts].filter(([key, n]) => n >= TURN_MAX_ATTEMPTS && !seen.has(key)).map(([key]) => "x:" + key.slice(2))];
+}
+
+function escalationTurn(ctx: any, j: any, reason = "") {
+  const follow: Record<string, string> = j.follow_up ?? {};
+  const { attempts, seen } = turnAttentionEvidence(ctx);
+  const pending = Object.keys(follow).filter(key => !seen.has("m:" + key) && (attempts.get("m:" + key) ?? 0) < TURN_MAX_ATTEMPTS).sort();
+  if (!pending.length) return;
+  const keys = pending.filter(key => !attempts.has("m:" + key));
+  // Resume with any new Stop reason without repeating the original escalation.
+  if (!keys.length) return { type: "custom_message", customType: TURN_RESUME, display: !!reason,
+    content: [reason, "Continue the pending turn-close request above, using any tool results already recorded."].filter(Boolean).join("\n"),
+    details: { attention: pending.map(key => "m:" + key) } };
+  return { type: "custom_message", customType: TURN_ASK, display: true,
+    content: [reason, ...keys.map(key => follow[key])].filter(Boolean).join("\n"),
+    details: { attention: keys.map(key => "m:" + key) } };
+}
+
+function escalationNotices(ctx: any, j: any) {
+  const laneDir = brainerContextLane(BRAIN, LANE_DIR, ctx.cwd);
+  if (!laneDir) return { entries: [], relay: async () => {} };
+  const lane = basename(laneDir);
+  const notice = (id: string) => `Turn close (${lane}:${id}) — aviso: el paso sigue abierto y la lane sigue trabajando; no requiere respuesta.`;
+  const { seen } = turnAttentionEvidence(ctx);
+  const entries = Object.entries<string>(j.notices ?? {}).filter(([key]) => !seen.has("h:" + key))
+    .map(([key, id]) => ({ type: "custom_message", customType: TURN_NOTICE, display: true,
+      content: notice(id), details: { attention: ["h:" + key] } }));
+  // Channel-send owns the attempt and its receipt, independent of Pi's lifecycle.
+  const relay = async () => {
+    for (const [key, id] of Object.entries<string>(j.reports ?? {})) {
+      const report = `Para brain-setup: ${notice(id)} No autoriza ejecutar el paso.`;
+      await new Promise<void>(resolve => {
+        execFile(join(BRAIN, "bin", "channel-send"), ["--report", "brain-setup", report],
+          { cwd: laneDir, timeout: 45_000, env: { ...process.env, HW_TURN_NOTICE: key } }, () => resolve());
+      });
+    }
+  };
+  return { entries, relay };
+}
+
 function registerTurnClose(pi: any, ensureRoot: (ctx: any) => boolean) {
-  let shown = "", timer: ReturnType<typeof setInterval> | undefined, asking = false;
-  const show = (ctx: any, problem: string) => {
+  let shown = "", timer: ReturnType<typeof setInterval> | undefined, watcher: ReturnType<typeof watch> | undefined, asking = false, recheck = false;
+  const show = (ctx: any, problem: string, unresolved?: number) => {
     if (problem === shown) return;
     shown = problem;
-    try {
-      ctx.ui?.setStatus?.(TURN_ASK, problem ? `turn close: ${problem}` : undefined);
-      if (problem) ctx.ui?.notify?.(`Turn close: ${problem}`, "warning");
-    } catch { /* presentation only */ }
+    const summary = !problem ? undefined : problem.startsWith("unresolved:") ? (verboseTranscript() ? "Open work" : `${unresolved ?? 0} open`)
+      : problem.startsWith("escalated:") ? "Escalated to attention"
+      : problem.startsWith("unavailable") ? "Check error" : "Unchecked";
+    try { ctx.ui?.setStatus?.(TURN_ASK, summary ? `${summary} · /turn-status` : undefined); }
+    catch { /* presentation only */ }
   };
-  const stop = () => { if (timer) clearInterval(timer); timer = undefined; };
+  pi.registerCommand("turn-status", {
+    description: "Show the last Foreman turn-check diagnostic without rerunning the check",
+    handler: async (_args: string, ctx: any) => {
+      if (!ensureRoot(ctx)) return;
+      const detail = shown.split("\n").map(plainText).join("\n");
+      ctx.ui.notify(detail ? `Turn close: ${detail}` : "No Foreman turn-check issue is currently reported.", "info");
+    },
+  });
+  const stop = () => {
+    if (timer) clearInterval(timer);
+    timer = undefined;
+    watcher?.close();
+    watcher = undefined;
+    recheck = false;
+  };
   pi.registerTool({
     name: TURN_TOOL,
     label: "Turn close",
-    description: "Declare what is left when you end a turn, as its LAST tool call: a later tool call makes it stale. `none` means this turn leaves nothing undone that you said you would do, as when you only answered a question; it erases no item registered before. Otherwise list each item: `open` (yours to do; you get one more turn), `human` (a person must decide), `wait` (its run is live; `until` is at most one hour ahead; for another lane's run also give `lane`, `terminal` and `run`), `done` or `dropped`. For a reported-open executor identified by the wake, use the shown ID with `wait`, an observed evidence key followed by `: ` and what to recheck, and a deadline within one hour. `none` and `done` cannot settle a reported-open executor. Declaring something authorizes nothing: no dispatch, spending, merge or close.",
-    promptSnippet: "Declare what is left before ending a turn",
-    promptGuidelines: ["Call turn_close as the last tool call of every turn. Do authorized work before declaring it open, and never declare `none` for work you only announced."],
+    description: "Declare what is left when you end a turn, as its LAST tool call: a later tool call makes it stale. `none` means this turn leaves nothing undone that you said you would do, as when you only answered a question; it erases no item registered before. Otherwise list each item: `open` (yours to do), `human` (a person must decide), `wait` (its run is live; `until` is at most one hour ahead; for another lane's run also give `lane`, `terminal` and `run`), `done` or `dropped`. Clear a due step by linked dispatch or recorded revocation. To leave it `open` or `human`, cite `order:<n>` in `reason`: that live Orders in force entry must contain `hold:<assignment/item>`. Otherwise the due step is escalated. For a reported-open executor identified by the wake, use the shown ID with `wait`, an observed evidence key followed by `: ` and what to recheck, and a deadline within one hour. `none` and `done` cannot settle a reported-open executor. Declaring something authorizes nothing: no dispatch, spending, merge or close.",
+    promptSnippet: workBook() ? "Inspect registered work without changing it" : "Declare what is left before ending a turn",
+    promptGuidelines: workBook() ? ["Use ledger work to record goals, criteria and evidenced decisions. Closing prose and turn_close cannot resolve registered work."]
+      : ["Call turn_close as the last tool call of every turn. Do authorized work before declaring it open, and never declare `none` for work you only announced."],
     parameters: {
       type: "object", required: ["remaining"], additionalProperties: false,
       properties: { remaining: { anyOf: [
@@ -442,7 +453,7 @@ function registerTurnClose(pi: any, ensureRoot: (ctx: any) => boolean) {
           properties: {
             id: { type: "string", description: "Short stable id such as close-old-panes, or assignment/item for one already registered." },
             state: { type: "string", enum: ["open", "human", "wait", "done", "dropped"] },
-            reason: { type: "string", description: "Required for human and dropped (not stored), and for a reported-open executor hold (retained for its recheck)." },
+            reason: { type: "string", description: "Required for human and dropped, and for a reported-open executor hold. For a due open or human item, cite the live hold as order:<n>." },
             until: { type: "string", description: "wait only: RFC3339." },
             lane: { type: "string" }, terminal: { type: "string" }, run: { type: "string" },
           },
@@ -454,54 +465,193 @@ function registerTurnClose(pi: any, ensureRoot: (ctx: any) => boolean) {
       const answer = await askLedger(["turn-close", JSON.stringify({ remaining: params?.remaining })]);
       const left = [["waiting on others", answer.covered], ["not accounted for", answer.unresolved]]
         .map(([why, ids]) => ids?.length ? ` Still registered, ${why}: ${ids.join(", ")}.` : "").join("");
-      return { content: [{ type: "text", text: `Declared: ${answer.turn_close}.${left}` }], details: { declared: answer.turn_close } };
+      return { content: [{ type: "text", text: `Declared: ${answer.turn_close}.${left}${answer.reason ? ` ${answer.reason}` : ""}` }], details: { declared: answer.turn_close } };
     },
   });
+  const showNotice = async (ctx: any, answer: any) => {
+    if (!answer?.notice || !ctx.hasUI || !ctx.ui?.notify) return;
+    await ctx.ui.notify(answer.notice, "warning");
+    if (answer.notice_ack) await askLedger(["wake", "ack", answer.notice_ack]);
+  };
   const tick = async (ctx: any) => {
-    if (asking) return;
+    if (asking) { recheck = true; return; }
     asking = true;
     const mine = timer;
     try {
       if (!ctx.isIdle() || ctx.hasPendingMessages()) return;
-      const branch = ctx.sessionManager.getBranch();
-      const { wakes } = turnState(branch);
-      const answer = await askLedger(["wake", wakes < TURN_MAX_WAKES ? "claim" : "peek"]);
+      const legacy = !workBook();
+      const answer = await askLedger(["wake", "claim", ...(legacy ? [JSON.stringify(turnAttentionProof(ctx)), String(turnState(ctx.sessionManager.getBranch()).wakes)] : [])]);
       if (mine !== timer || !ctx.isIdle() || ctx.hasPendingMessages()) return; // leave an undelivered claim for the next idle tick
-      if (answer.unresolved?.length) show(ctx, `unresolved: ${answer.unresolved.join(", ")}`);
-      else if (shown.startsWith("unresolved:")) show(ctx, "");
+      if (answer.awaiting_authority?.length) {
+        await showNotice(ctx, answer);
+        show(ctx, "waiting: operator authorization required for " + answer.awaiting_authority.map((step: any) => step.ID).join(", "));
+        return;
+      }
+      const notices = escalationNotices(ctx, answer);
+      for (const entry of notices.entries) {
+        if (mine !== timer || !ctx.isIdle() || ctx.hasPendingMessages()) return;
+        await pi.sendMessage(entry, { triggerTurn: false });
+      }
+      await notices.relay();
+      if (mine !== timer || !ctx.isIdle() || ctx.hasPendingMessages()) return;
+      if (!shown.startsWith("escalated:")) {
+        if (answer.unresolved?.length) show(ctx, `unresolved: ${answer.unresolved.join(", ")}`, answer.unresolved.length);
+        else if (/^(unresolved|waiting):/.test(shown)) show(ctx, "");
+      }
       // followUp: an input that arrived meanwhile keeps its turn, and the wake waits for it.
       // The claim stays in the ledger until its entry is in this session: a crash on either side delivers it once.
       const ids = Object.keys(answer.wakes ?? {});
       const current = ctx.sessionManager.getBranch();
       const here = new Set(current.filter((e: any) => e?.type === "custom_message" && (e.customType === TURN_WAKE || e.customType === TURN_ASK)).flatMap((e: any) => e.details?.ids ?? []));
       const landed = ids.filter((id) => here.has(id)), owed = ids.filter((id) => !here.has(id));
-      if (landed.length) await askLedger(["wake", "ack", ...landed]);
-      // At the cap, and in observe, the answer is a peek: it only lets an entry already here be acknowledged.
-      if (answer.turn_close === "ask" && owed.length && mine === timer && ctx.isIdle() && !ctx.hasPendingMessages() &&
-          turnState(ctx.sessionManager.getBranch()).wakes < TURN_MAX_WAKES) await pi.sendMessage({ customType: TURN_WAKE, display: true, details: { ids: owed },
-        content: `${answer.reason}\n${owed.map((id) => answer.wakes[id]).join("\n")}` }, { triggerTurn: true, deliverAs: "followUp" });
+      if (legacy && landed.length) await askLedger(["wake", "ack", ...landed]);
+      const follow = escalationTurn(ctx, answer);
+      if (follow && mine === timer && ctx.isIdle() && !ctx.hasPendingMessages()) {
+        await pi.sendMessage(follow, { triggerTurn: true, deliverAs: "followUp" });
+        return;
+      }
+      if (answer.turn_close === "ask" && owed.length && mine === timer && ctx.isIdle() && !ctx.hasPendingMessages()) {
+        const content = answer.work ? answer.reason : `${answer.reason}\n${owed.map((id) => answer.wakes[id]).join("\n")}`;
+        await pi.sendMessage({ customType: TURN_WAKE, display: true, details: { ids: owed }, content }, { triggerTurn: true, deliverAs: "followUp" });
+      }
     } catch (e: any) {
-      if (mine === timer) show(ctx, `unavailable (${String(e?.message ?? e).slice(0, 120)})`);
-    } finally { asking = false; }
+      if (mine === timer && !/^(escalated|waiting):/.test(shown)) show(ctx, `unavailable (${String(e?.message ?? e).slice(0, 120)})`);
+    } finally {
+      asking = false;
+      if (recheck && mine === timer) { recheck = false; void tick(ctx); }
+    }
   };
   pi.on("session_start", (_event: any, ctx: any) => {
     if (!ensureRoot(ctx)) return;
     stop();
     timer = setInterval(() => void tick(ctx), TURN_TICK_MS);
     timer.unref?.();
+    if (workBook()) {
+      try {
+        watcher = watch(LANE_DIR, { persistent: false }, (_event, name) => {
+          if (!name || name === "obligations.json" || name === "ledger.md" || name === ".assignment-reports") void tick(ctx);
+        });
+        watcher.on("error", () => { watcher?.close(); watcher = undefined; }); // tick stays armed
+      } catch { /* periodic tick is the fallback */ }
+      void tick(ctx); // subscribe first, then read; start/resume use the same query
+    }
   });
   pi.on("session_shutdown", stop);
   pi.on("agent_settled", (event: any, ctx: any) => { if (event?.aborted && ensureRoot(ctx)) show(ctx, "not checked: the turn was aborted"); });
   return {
     failed: (ctx: any) => show(ctx, "not checked: the turn ended in an error"),
-    payload: (ctx: any) => { const { declared, extra } = turnState(ctx.sessionManager.getBranch()); return { declared, extra }; },
-    answered: (ctx: any, j: any) => {
+    payload: (ctx: any) => {
+      if (workBook()) return {}; // registered work, not branch counters, decides settlement
+      const { declared, extra } = turnState(ctx.sessionManager.getBranch());
+      return { declared, extra, attention: turnAttentionProof(ctx) };
+    },
+    answered: async (ctx: any, j: any) => {
+      try { await showNotice(ctx, j); } catch { /* leave it pending for the next idle tick */ }
+      if (j?.awaiting_authority?.length) {
+        show(ctx, "waiting: operator authorization required for " + j.awaiting_authority.map((step: any) => step.ID).join(", "));
+        return;
+      }
       if (j?.turn_close === "ask" || (j?.decision === "block" && !j.turn_close)) return; // one more turn comes; its own end is judged
       if (j?.turn_close === "settled") show(ctx, "");
-      else if (j?.turn_close === "unresolved") show(ctx, `unresolved: ${(j.unresolved ?? []).join(", ")}`);
-      else show(ctx, "unavailable: this stop was not checked");
+      else if (j?.turn_close === "escalated") show(ctx, `escalated: ${(j.escalated ?? []).join(", ")}` +
+        ` · open: ${(j.unresolved ?? []).join(", ") || "none"}` + (j.reason ? ` · ${j.reason}` : ""));
+      else if (j?.turn_close === "unresolved") show(ctx, `unresolved: ${(j.unresolved ?? []).join(", ")}`, j.unresolved?.length ?? 0);
+      else show(ctx, `unavailable: ${j?.unresolved?.join(", ") || "this stop was not checked"}`);
     },
   };
+}
+
+// ── 3c. the delivery receipt ────────────────────────────────────────────────
+// What is typed into a pi leaves no source in the session, so no text there proves a delivery. channel-send (core/channel_send_pi.go)
+// hands the message over this socket instead: `<dir>/<pid>.sock`, in a directory only this user can enter. The adapter writes a
+// `custom` entry {id, text} (only an extension can), shows it to the model as a custom message with the same id, and answers once the
+// entry is on disk. The entry is the receipt and the queue: one whose message is not in the session yet (a crash, an Esc that
+// emptied pi's queue, a failed start) is shown again, and an id already here is only answered.
+const DELIVERY = "hw-delivery";
+const DOOR_TICK_MS = 30_000;
+const DELIVERY_DIR = `/tmp/hw-pi-${process.getuid?.() ?? "x"}`;
+
+export function registerDeliveries(pi: any, ensureRoot: (ctx: any) => boolean, deliveryDir = DELIVERY_DIR, tickMs = DOOR_TICK_MS) {
+  const G = globalThis as any, TAKEN = Symbol.for("hw.pi.deliveries");
+  const taken: Map<string, string> = (G[TAKEN] ??= new Map()); // id -> the session file that took it, across /new and /resume
+  const queued = new Set<string>(); // handed to pi and not settled yet
+  let door: ReturnType<typeof privateSocket> | undefined, tick: ReturnType<typeof setInterval> | undefined, ctx: any, waiting: Array<{ id: string; socket: Socket }> = [];
+  const path = join(deliveryDir, `${process.pid}.sock`);
+  const of = (type: string) => ctx.sessionManager.getEntries().filter((e: any) => e?.type === type && e.customType === DELIVERY);
+  const show = () => {
+    const shown = new Set(of("custom_message").map((e: any) => e.details?.id));
+    for (const { data } of of("custom")) {
+      if (shown.has(data.id) || queued.has(data.id)) continue;
+      queued.add(data.id);
+      pi.sendMessage({ customType: DELIVERY, content: data.text, display: true, details: { id: data.id } }, { triggerTurn: true, deliverAs: "steer" });
+    }
+  };
+  // pi keeps a conversation that has not started only in memory: no answer until the file has the entry. In the file a person's
+  // text is an escaped JSON string, so it can never hold this unescaped key.
+  const answer = () => {
+    waiting = waiting.filter(({ id, socket }) => {
+      try { if (!readFileSync(taken.get(id)!, "utf8").includes(`"data":{"id":"${id}"`)) return true; } catch { return true; }
+      socket.end(JSON.stringify({ id, accepted: true }) + "\n");
+      return false;
+    });
+  };
+  const take = (line: string, socket: Socket) => {
+    let id = "";
+    try {
+      const offer = JSON.parse(line);
+      if (!/^[0-9a-f-]{36}$/.test(offer.id) || typeof offer.text !== "string" || !offer.text) throw new Error("not an offer");
+      id = offer.id;
+      if (!taken.has(id)) {
+        if (!of("custom").some((e: any) => e.data?.id === id)) pi.appendEntry(DELIVERY, { id, text: offer.text });
+        taken.set(id, ctx.sessionManager.getSessionFile());
+      }
+    } catch (e: any) {
+      socket.end(JSON.stringify({ id, refused: String(e?.message ?? e).slice(0, 200) }) + "\n");
+      return;
+    }
+    waiting.push({ id, socket });
+    socket.on("close", () => { waiting = waiting.filter((w) => w.socket !== socket); });
+    try { show(); } catch { /* the entry is kept: the next settle shows it */ }
+    answer();
+  };
+  const stop = () => { clearInterval(tick); door?.close(); door = undefined; for (const { socket } of waiting) socket.destroy(); waiting = []; queued.clear(); };
+  const refresh = () => {
+    try {
+      mkdirSync(deliveryDir, { mode: 0o700, recursive: true });
+      const st = lstatSync(deliveryDir);
+      if (st.isDirectory() && st.uid === process.getuid?.() && (st.mode & 0o777) === 0o700) door?.ensure();
+    } catch { /* no usable private directory; retry on the next tick */ }
+  };
+  pi.on("session_start", (_event: any, c: any) => {
+    if (!ensureRoot(c)) return;
+    stop();
+    ctx = c;
+    const terminal = process.env.HC_TERMINAL_ID, session = c.sessionManager.getSessionFile?.();
+    if (!terminal || !session) return; // nobody can address it, or it keeps no file to prove anything with
+    show();
+    door = privateSocket(path, (socket) => {
+      let text = "", done = false;
+      socket.setEncoding("utf8");
+      socket.on("data", (d) => {
+        if (done) return;
+        text += d;
+        const end = text.indexOf("\n");
+        if (end >= 0) { done = true; take(text.slice(0, end), socket); }
+      });
+      socket.write(JSON.stringify({ pid: process.pid, terminal, session: ctx.sessionManager.getSessionFile() }) + "\n");
+    });
+    refresh();
+    tick = setInterval(refresh, tickMs); // a brainer sits idle for days, and macOS sweeps /tmp after three
+    tick.unref?.();
+  });
+  pi.on("turn_end", (_event: any, c: any) => { if (waiting.length && ensureRoot(c)) answer(); });
+  pi.on("agent_settled", (_event: any, c: any) => {
+    if (!door || !ensureRoot(c)) return;
+    queued.clear();
+    show();
+    answer();
+  });
+  pi.on("session_shutdown", (_event: any, c: any) => { if (ensureRoot(c)) stop(); });
 }
 
 export default function (pi: any) {
@@ -520,6 +670,7 @@ export default function (pi: any) {
   const G = globalThis as any;
   const ROOT = Symbol.for("hw.pi.brainer-root");
   if (process.env.PI_SUBAGENT_CHILD === "1") return;
+  registerTranscript(pi);
   let isRoot = false;
   const ensureRoot = (ctx: any): boolean => {
     let s: string | null = null;
@@ -535,6 +686,7 @@ export default function (pi: any) {
   }
 
   const turnClose = TURN_CLOSE ? registerTurnClose(pi, ensureRoot) : undefined;
+  registerDeliveries(pi, ensureRoot);
 
   const server = engramProxyServer();
   const MCP = Symbol.for("hw.pi.brainer-mcp");
@@ -545,6 +697,7 @@ export default function (pi: any) {
   let disposeSpecialists: Array<() => void> = [];
   let pendingLedger = "";
   let lastAssistant = "";
+  let stopHookActive = false;
   const ledgerFor = (why: string) => {
     const text = ledgerText();
     if (text) pendingLedger = `[ledger, ${why}]\n${text}`;  // # MUTATION-ANCHOR: 1425-M03
@@ -552,6 +705,7 @@ export default function (pi: any) {
 
   pi.on("session_start", async (event: any, ctx: any) => {
     if (!ensureRoot(ctx)) return;
+    stopHookActive = false;
     registerPersonalMcp(pi, ctx);
     publishModel(ctx);
     ledgerFor(`session ${event?.reason ?? "start"}`);
@@ -646,19 +800,36 @@ export default function (pi: any) {
     const m = event?.message;
     if (m?.role === "assistant") { const t = textOf(m).trim(); if (t) lastAssistant = t; }
   });
-  pi.on("agent_before_settle", (event: any, ctx: any) => {
+  pi.on("agent_settled", (_event: any, ctx: any) => {
+    if (ensureRoot(ctx)) { stopHookActive = false; lastAssistant = ""; }
+  });
+  pi.on("agent_before_settle", async (event: any, ctx: any) => {
     if (!ensureRoot(ctx)) return;
     if (event?.outcome && event.outcome !== "completed") { turnClose?.failed(ctx); return; }
     let transcript = "";
     try { transcript = ctx?.sessionManager?.getSessionFile?.() || ""; } catch { /* none */ }
     const payload = { hook_event_name: "Stop", cwd: ctx?.cwd || process.cwd(), last_assistant_message: lastAssistant, transcript_path: transcript,
-      ...(turnClose ? { turn_close: turnClose.payload(ctx) } : {}) };
+      stop_hook_active: stopHookActive, ...(turnClose ? { turn_close: turnClose.payload(ctx) } : {}) };
     const line = run(join(BRAIN, "bin", "hw-stop-hook.sh"), ["stop"], JSON.stringify(payload)).trim().split("\n").filter(Boolean).pop() || "";
     let reason = "", answer: any;
     try { answer = JSON.parse(line); if (answer?.decision === "block" && typeof answer.reason === "string") reason = answer.reason; } catch { /* no decision: the turn ends */ }
-    turnClose?.answered(ctx, answer);
+    await turnClose?.answered(ctx, answer);
+    // Only a model continuation carrying the Stop reason spends this run's latch.
+    const continueWith = (entry: any, notices: any[] = []) => {
+      if (reason && answer.ok_refusal === true) stopHookActive = true;
+      return { entries: [...event.entries, entry, ...notices], continue: true };
+    };
+    if (answer?.turn_close === "escalated") {
+      const follow = escalationTurn(ctx, answer, reason);
+      const notices = escalationNotices(ctx, answer);
+      await notices.relay();
+      if (follow) return continueWith(follow, notices.entries);
+      if (notices.entries.length) return { entries: [...event.entries, ...notices.entries], continue: event.continue };
+      return;
+    }
+    if (answer?.turn_close === "unavailable") return;
     if (!reason) return;  // # MUTATION-ANCHOR: 1425-M04
-    return { entries: [{ type: "custom_message", customType: answer.turn_close ? TURN_ASK : "hw-turn-end", content: reason, display: true,
-      ...(answer.wakes ? { details: { ids: Object.keys(answer.wakes) } } : {}) }], continue: true };
+    return continueWith({ type: "custom_message", customType: answer.turn_close ? TURN_ASK : "hw-turn-end", content: reason, display: true,
+      ...(answer.wakes ? { details: { ids: Object.keys(answer.wakes) } } : {}) });
   });
 }

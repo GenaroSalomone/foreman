@@ -7,6 +7,8 @@
                         Each proved done-invoker report creates one next-task authority.
                         A successful `hw next` consumes that authority; the next proved
                         report re-arms a fresh task-bound lease. Expiry closes the pane.
+                        A dispatched fix round (round_of:, or base: task/<parent>)
+                        closes it early, with the parent family's reported panes.
     --dry-run          print the dispatch, create nothing.
     --allow-stale-hooks launch even though the worktree's versioned hook settings
                        (.claude/settings*.json)
@@ -25,6 +27,11 @@ BRIEF KEYS (front-matter; docs/BRIEF-TEMPLATE.md lists the ones in use, this is 
     requested_by: "<who, date: the request, quoted>"  and  asked: investigate|build
                        what was asked for. hw refuses a dispatch without it where the lane
                        requires one and warns elsewhere; `investigate` does not implement.
+    kills: product|feature|red: <what>
+                       setup builds only, refused without it: the product-lane request, the
+                       operator-asked feature or the landing-blocking red this build ends.
+                       A fix round carries its parent's. Under --dry-run a missing or invalid
+                       kills: field is a warning, not a refusal.
     base: <branch>     the branch the worktree is built on when --base is not typed (shown
                        as "(brief)"); a --base that differs is refused before anything is
                        built. Declare it on any task whose result is measured.

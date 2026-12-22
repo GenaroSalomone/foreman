@@ -44,6 +44,7 @@ type statusData struct {
 	agentByPane  map[string]jmap
 	taskByName   map[string]string
 	engramByLane map[string]string
+	hcLive       []string // every live hc terminal address, including a lane's brainer pane
 }
 
 type statusRun struct {
@@ -54,6 +55,15 @@ type statusRun struct {
 	all     bool
 	colour  struct{ ok, warn, err, dim, b, z string }
 	shapes  map[string]string // shapeOf of each work directory, walked once however many lines name it
+}
+
+// deliveryFact is what is on record for a task closed with no done marker: merged means delivered (the done guard's proof), else
+// whether engram holds its findings.
+func (s *statusRun) deliveryFact(project, task string) string {
+	if s.branchActedOn(project, task) {
+		return "its branch is merged into the lane's base: delivered, although no done marker was written"
+	}
+	return "no done marker, its branch is not merged into the lane's base, and " + engramTopicFact(s.getenv, project+"/"+task+"/findings")
 }
 
 // shape is shapeOf, once per directory for this status: a task's row and its orphan line name the same tree.
@@ -137,12 +147,13 @@ func (a *app) statusTable(project string, all bool) (int, []orphanLine) {
 	// the app's terminals and the machine's browsers read nothing of herdr's lists either: they too are asked beside them
 	type hcReply struct {
 		agents, panes []any
+		live          []string
 		answered      bool
 	}
 	hcCh := make(chan hcReply, 1)
 	go func() {
 		var r hcReply
-		r.agents, r.panes, r.answered = hcRunEntries()
+		r.agents, r.panes, r.live, r.answered = hcScan()
 		hcCh <- r
 	}()
 	type browserRuns struct {
@@ -186,6 +197,7 @@ func (a *app) statusTable(project string, all bool) (int, []orphanLine) {
 	}
 	hcr := <-hcCh
 	hcAgents, hcPanes, hcAnswered := hcr.agents, hcr.panes, hcr.answered
+	d.hcLive = append(d.hcLive, hcr.live...)
 	// A herdr with no server is not an unreachable herdr when the app's core answers: it holds no space and no pane, and the
 	// terminals are in the core. A herdr that failed any other way keeps its warning, and so does a core that did not answer.
 	herdrAbsent := !d.herdrOK && hcAnswered && herdrNoServer(herdrFirst)
@@ -221,16 +233,26 @@ func (a *app) statusTable(project string, all bool) (int, []orphanLine) {
 }
 
 // orphanLines is the (key, why) of each orphan, in the order writeOrphansJSON writes them.
-func (s *statusRun) orphanLines(orphans []*orphanRec) []orphanLine {
-	if !s.d.herdrOK { // no herdr: every pane reads as gone, so none of these is evidence (the table's caveat says so)
-		return nil
-	}
+// livePanes is the set of pane addresses that answer now: herdr's panes (hers and the hc executors hw status adds) and
+// every live hc terminal, brainer or not.
+func (s *statusRun) livePanes() map[string]bool {
 	live := map[string]bool{}
 	for _, p := range s.d.panes {
 		if pyTruthy(p["pane_id"]) {
 			live[pyStr(p["pane_id"])] = true
 		}
 	}
+	for _, id := range s.d.hcLive {
+		live[id] = true
+	}
+	return live
+}
+
+func (s *statusRun) orphanLines(orphans []*orphanRec) []orphanLine {
+	if !s.d.herdrOK { // no herdr: every pane reads as gone, so none of these is evidence (the table's caveat says so)
+		return nil
+	}
+	live := s.livePanes()
 	var out []orphanLine
 	for _, o := range orphans {
 		out = append(out, orphanLine{o.key, orphanWhy(o, live)})
@@ -1141,7 +1163,7 @@ func (s *statusRun) reportTasks(out *bufio.Writer) (map[string]bool, []*orphanRe
 				if q := staleOf(newest, t.workdir, statusNow(s.getenv), mins); q != nil {
 					mark, state, tint = "!", "STALE", c.warn
 					notes = append(notes, "working by herdr's word, but no turn end, file change or new process for "+itoa(int(math.Floor(q.quiet/60)))+" min (last sign: "+q.what+" at "+pyStrftimeDHM(q.at)+"); threshold "+pyG(mins)+" min, HW_STALE_MINUTES changes it")
-					notes = append(notes, "look at: `"+paneReadCmd(aPane())+"` (what it is doing), `hw log "+keyArg+"` (what was said), its engram findings; it may be waiting on something, hung, or in one long step")
+					notes = append(notes, lastToolCall(newest.dir, s.getenv("HOME"), s.getenv("CLAUDE_CONFIG_DIR"))+" — `"+paneReadCmd(aPane())+"` shows its screen, `hw log "+keyArg+"` what was said")
 					limits["stale"] = true
 				}
 			}
@@ -1212,7 +1234,7 @@ func (s *statusRun) reportTasks(out *bufio.Writer) (map[string]bool, []*orphanRe
 				}
 				notes = append(notes, "started in this herdr session, and its "+what+" is gone with no done marker — closed without reporting")
 				if ownTab != "" {
-					notes = append(notes, "a done marker only appears once the brainer is TOLD; if this executor reported while you were mid-turn, the delivery failed and the work may be complete — check its engram findings before calling it abandoned")
+					notes = append(notes, s.deliveryFact(t.project, t.task))
 				}
 			}
 		}
@@ -1285,12 +1307,7 @@ func (s *statusRun) reportOrphans(out *bufio.Writer, orphans []*orphanRec) {
 	}
 	c := s.colour
 	pl := func(l string) { out.WriteString(l + "\n") }
-	live := map[string]bool{}
-	for _, p := range s.d.panes {
-		if pyTruthy(p["pane_id"]) {
-			live[pyStr(p["pane_id"])] = true
-		}
-	}
+	live := s.livePanes()
 	pl("\n" + c.b + "finished, never reported" + c.z + "  " + c.dim + "— the turn ended, the agent is gone, no brainer was told" + c.z)
 	sorted := append([]*orphanRec(nil), orphans...)
 	sort.SliceStable(sorted, func(i, j int) bool { return atKey(sorted[i]) > atKey(sorted[j]) })
@@ -1342,12 +1359,7 @@ func (s *statusRun) writeOrphansJSON(path string, orphans []*orphanRec) {
 	if !s.d.herdrOK { // same reason as orphanLines
 		orphans = nil
 	}
-	live := map[string]bool{}
-	for _, p := range s.d.panes {
-		if pyTruthy(p["pane_id"]) {
-			live[pyStr(p["pane_id"])] = true
-		}
-	}
+	live := s.livePanes()
 	var list []jmapOrdered
 	for _, o := range orphans {
 		var at any

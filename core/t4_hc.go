@@ -133,7 +133,7 @@ func (d *doneRun) closeHC(proj, task string, pi *piCloseCheck) bool {
 		}
 		if !known || (pi.pane == "" && len(agents) != 0) ||
 			(pi.pane != "" && (len(agents) != 1 || agents[0] != pi.pane)) {
-			d.die("nothing was closed: the Pi close destination changed or could not be established")
+			d.refuseClose("nothing was closed: the Pi close destination changed or could not be established")
 		}
 		for i, addr := range addrs {
 			if addr == pi.pane {

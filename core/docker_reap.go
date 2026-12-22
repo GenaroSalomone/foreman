@@ -21,12 +21,15 @@ package main
 // dry run says so. What the containers use is read from the containers (`docker inspect`), never selected by a compose project
 // NAME: compose names a project after its directory, so a human's `app` project downed without -v shares the name of a task's
 // `.artifacts/app`, and its kept volume must stay. A volume or network something else still uses fails to go and stays.
+// AN ORPHAN (nothing closed its task) is removed only on the proof of a closed run's `hw.run` label. One known only by a gone
+// working_dir is stopped, never removed: that ownership is inferred. Docker Desktop itself is never stopped: it is shared by every lane.
 // WHAT IT NEVER REMOVES: a container hw cannot tie to a task. A missing compose working_dir is not a tie (an unmounted disk, a
 // deleted directory and a remote docker context all show one): only a dir under a root hw owns (the work root, a lane's worktree
 // root, the per-run TMPDIR root, the Claude scratchpad of one of those) or the `hw.run` label of a closed run makes an orphan.
 // Docker absent, or its daemon down: one line, and the close goes on.
 
 import (
+	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -37,12 +40,11 @@ const (
 	dockerWorkdirLabel = "com.docker.compose.project.working_dir"
 	dockerRunLabel     = "hw.run"
 	dockerRmTimeout    = 90 * time.Second
-	dockerNamesShown   = 6
+	// dockerListTimeout: `hw status` waits for it, so a daemon that hangs must not hold the screen. HW_DOCKER_LIST_TIMEOUT (a Go
+	// duration, 0 = none) overrides it only so that a test's stub docker, which never hangs, is not cut by it on a loaded machine.
+	dockerListTimeout = 5 * time.Second
+	dockerNamesShown  = 6
 )
-
-// dockerListTimeout: `hw status` waits for it, so a daemon that hangs must not hold the screen. A var only so that a test's stub
-// docker, which never hangs, is not cut by it on a loaded machine (putDocker).
-var dockerListTimeout = 5 * time.Second
 
 // dockerCtr is one container, as `docker ps -a` lists it.
 type dockerCtr struct{ id, name, project, workDir, run, state string }
@@ -58,7 +60,11 @@ func dockerList() (list []dockerCtr, ok bool, why string) {
 	if _, err := lookPath("docker"); err != nil {
 		return nil, false, "docker is not installed"
 	}
-	out, rc := dockerCall(dockerListTimeout, "ps", "-a", "--format",
+	bound := dockerListTimeout
+	if d, err := time.ParseDuration(os.Getenv("HW_DOCKER_LIST_TIMEOUT")); err == nil {
+		bound = d
+	}
+	out, rc := dockerCall(bound, "ps", "-a", "--format",
 		`{{.ID}}\t{{.Names}}\t{{.Label "`+dockerProjectLabel+`"}}\t{{.Label "`+dockerWorkdirLabel+`"}}\t{{.Label "`+dockerRunLabel+`"}}\t{{.State}}`)
 	if rc != 0 {
 		return nil, false, "the docker daemon does not answer"
@@ -258,25 +264,37 @@ func (a *app) dockerRoots() []string {
 	return roots
 }
 
-// orphanWhy is why nothing will ever collect c, or "": the label of a run that closed (its per-run TMPDIR, made at dispatch and
-// removed with the task, is gone), or a compose working_dir that is gone from under a root hw owns. A container with neither tie is
-// not hw's, whatever else is true of it.
-func (a *app) orphanWhy(c dockerCtr, roots []string, scratch *regexp.Regexp) string {
-	if c.run != "" && !isDir(runTmpDir(a.getenv, c.run)) {
-		return "its run " + c.run + " is closed"
-	}
-	if c.workDir == "" || isDir(c.workDir) {
-		return ""
-	}
+// dockerHwDir: the compose working_dir lies under a root hw owns, or under the Claude scratchpad of one.
+func dockerHwDir(dir string, roots []string, scratch *regexp.Regexp) bool {
 	for _, r := range roots {
-		if underDir(r, c.workDir) {
-			return "its compose working_dir " + c.workDir + " is gone"
+		if dir != "" && underDir(r, dir) {
+			return true
 		}
 	}
-	if scratch.MatchString(c.workDir) {
-		return "its compose working_dir " + c.workDir + " (a scratchpad of hw's) is gone"
+	return scratch.MatchString(dir)
+}
+
+// dockerRunClosed: c carries the hw.run label of a run that closed (its per-run TMPDIR, made at dispatch and removed with the task,
+// is gone). The proof that c is foreman's, and the only one that lets a reap remove it.
+func (a *app) dockerRunClosed(c dockerCtr) bool {
+	return c.run != "" && !isDir(runTmpDir(a.getenv, c.run))
+}
+
+// orphanWhy is why nothing will ever collect c, or "": the label of a closed run, or a compose working_dir that is gone from under
+// a root hw owns while c is up (a stopped one is never removed, so a reap would name it forever). A container with neither tie is not hw's, whatever else is true of it.
+func (a *app) orphanWhy(c dockerCtr, roots []string, scratch *regexp.Regexp) string {
+	if a.dockerRunClosed(c) {
+		return "its run " + c.run + " is closed"
+	}
+	if c.workDir != "" && dockerUp(c) && !isDir(c.workDir) && dockerHwDir(c.workDir, roots, scratch) {
+		return "its compose working_dir " + c.workDir + " is gone"
 	}
 	return ""
+}
+
+// dockerUp: the container still holds the VM's memory (running, paused, restarting).
+func dockerUp(c dockerCtr) bool {
+	return c.state != "exited" && c.state != "created" && c.state != "dead"
 }
 
 // dockerOrphans is the containers of list hw can tie to a task that is gone, and why the first is.
@@ -303,7 +321,7 @@ func (a *app) dockerOrphansQuiet() int {
 	if len(orphans) > 0 {
 		a.printf("\n")
 		a.warn(itoa(len(orphans)) + " Docker container(s) outlived their task: " + dockerNames(orphans) + " (e.g. " + orphans[0].name + ": " + why + ")")
-		a.info("`hw reap --apply` removes them, with the volumes and networks the task created")
+		a.info("`hw reap --apply` removes those of a closed run, with the volumes and networks the task created, and only stops those known by a gone directory")
 	}
 	if kept, why := a.dockerKeptUp(list); len(kept) > 0 {
 		a.printf("\n")
@@ -313,16 +331,37 @@ func (a *app) dockerOrphansQuiet() int {
 	return 0
 }
 
-// dockerReapOrphans is the pass `hw reap` makes once, over every lane: the plan names them, --apply removes them.
+// dockerReapOrphans is the pass `hw reap` makes once, over every lane: the plan says it, --apply does it. What it does is what the
+// proof allows: a closed run's label removes; a gone working_dir only infers the owner, so it stops (`docker start` undoes it).
 func (a *app) dockerReapOrphans(apply bool) {
 	list, ok, _ := dockerList()
 	if !ok {
 		return
 	}
+	roots := a.dockerRoots()
+	scratch := dockerScratch(roots, true)
 	orphans, _ := a.dockerOrphans(list)
-	if len(orphans) == 0 {
-		return
+	closed := dockerWhere(orphans, a.dockerRunClosed)
+	gone := dockerWhere(orphans, func(c dockerCtr) bool { return !a.dockerRunClosed(c) })
+	theirs := dockerWhere(list, func(c dockerCtr) bool { return dockerUp(c) && c.run == "" && !dockerHwDir(c.workDir, roots, scratch) })
+	if len(closed)+len(gone)+len(theirs) > 0 {
+		a.printf("\n  %sdocker%s\n", a.cB, a.c0)
 	}
-	a.printf("\n  %sdocker%s\n", a.cB, a.c0)
-	a.dockerRemove(orphans, nil, apply)
+	if len(closed) > 0 {
+		a.dockerRemove(closed, nil, apply)
+	}
+	if len(gone) > 0 {
+		verb, ids := "would stop", dockerIDs(gone)
+		if apply {
+			verb = "stopped"
+			if out, rc := dockerCall(dockerHoldTimeout, append([]string{"stop"}, ids...)...); rc != 0 {
+				verb = "could not stop every one of"
+				a.warn("docker: " + t4FirstLine(out) + " — docker stop " + strings.Join(ids, " "))
+			}
+		}
+		a.info(verb + " " + itoa(len(gone)) + " Docker container(s) whose compose working_dir is gone, never removed: " + dockerNames(gone))
+	}
+	if len(theirs) > 0 {
+		a.info("not foreman's: left running: " + dockerNames(theirs))
+	}
 }

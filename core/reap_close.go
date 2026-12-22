@@ -74,6 +74,11 @@ func expiredCacheTree(getenv func(string) string, wt string, now time.Time) bool
 	if err != nil || !hwCacheTree(getenv, real) {
 		return false
 	}
+	return treeOlderThanTTL(wt, now)
+}
+
+// treeOlderThanTTL: wt's `.git` link (written once, at `git worktree add`) is more than detachedTreeTTL old.
+func treeOlderThanTTL(wt string, now time.Time) bool {
 	st, err := os.Stat(wt + "/.git")
 	return err == nil && now.Sub(st.ModTime()) > detachedTreeTTL
 }
@@ -91,14 +96,14 @@ func closedTaskAt(dir string, now time.Time) bool {
 	return err == nil && now.Sub(st.ModTime()) > closedTaskGrace
 }
 
-// cacheTreeInUse is the plan line of an expired cache tree that is kept: a live process has its cwd in it (or lsof could not say, and
-// an unread answer is not an empty one).
-func cacheTreeInUse(unread bool) string {
+// keptInUse is the plan line of a removable detached tree (what) that is kept: a live process has its cwd in it (or lsof could not say,
+// and an unread answer is not an empty one).
+func keptInUse(what string, unread bool) string {
 	why := "a live process has its cwd in it"
 	if unread {
 		why = "lsof could not say whether a process works in it"
 	}
-	return "detached tree under the cache, made over " + itoa(int(detachedTreeTTL/time.Hour)) + "h ago — kept: " + why
+	return what + " — kept: " + why
 }
 
 // closedWhy is the reason a dirty or unmerged verdict of a closed task becomes `closed`.

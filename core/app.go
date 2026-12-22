@@ -70,6 +70,15 @@ func run(args []string, stdout, stderr *os.File) (rc int) {
 	}
 	if len(args) >= 3 && args[0] == "assignment-ledger" {
 		cwd, _ := os.Getwd()
+		if args[2] == "work" {
+			out, err := obligationCommand(brainRoot(realGetenv), args[1], cwd, args[3:], obligationNow(), realGetenv)
+			if err != nil {
+				fmt.Fprintln(stderr, "ledger:", err)
+				return 1
+			}
+			fmt.Fprintln(stdout, string(out))
+			return 0
+		}
 		if args[2] == "turn-close" || args[2] == "wake" {
 			out, err := turnCloseCommand(brainRoot(realGetenv), args[1], cwd, args[2:], realGetenv)
 			if err != nil {
@@ -135,7 +144,7 @@ func runWith(args []string, stdout, stderr io.Writer, color bool, getenv func(st
 		return brainEntry(args[1:], stdout, stderr, getenv, stdin)
 	}
 	switch verb {
-	case "receipt", "log", "handle", "help", "status", "worktrees", "executor-gate", "picker", "retro-done": // picker: `hw` with no arguments on a terminal (picker.go)
+	case "receipt", "log", "handle", "help", "status", "worktrees", "executor-gate", "picker": // picker: `hw` with no arguments on a terminal (picker.go)
 	case "review-range", "review-delta", "preflight", "outbox", "reports", "sweep", "reap", "wait", "wait-one", "wait-monitor", "status-full": // T2; status-full is all of `hw status`
 		for _, tool := range []string{"herdr", "git"} { // bin/hw's `need herdr; need git`, before any verb
 			if _, err := exec.LookPath(tool); err != nil {
@@ -221,8 +230,6 @@ func runWith(args []string, stdout, stderr io.Writer, color bool, getenv func(st
 		return a.cmdStatusArgs()
 	case "status-full":
 		return a.cmdStatusFull()
-	case "retro-done":
-		return a.cmdRetroDone()
 	case "worktrees":
 		return a.cmdWorktrees()
 	case "review-range":

@@ -171,37 +171,49 @@ func (t *t3) leaseExpire() int {
 	}
 	t.fs.appendTo(lease, []byte("state=expired-cleanup\n"), 0o666)     // # MUTATION-ANCHOR: 841-E01
 	t.fs.appendTo(lease, []byte("expired_at="+t3IsoNow()+"\n"), 0o666) // # MUTATION-ANCHOR: 841-E02
+	switch t.closeRunPane(rundir) {
+	case paneNotOwned:
+		t.fs.appendTo(lease, []byte("cleanup=no-owned-container\n"), 0o666) // # MUTATION-ANCHOR: 841-E05
+	case paneClosed:
+		t.fs.appendTo(lease, []byte("cleanup=closed\n"), 0o666) // # MUTATION-ANCHOR: 841-E03
+		endBlockedWait(mkTaskDir(rundir))
+	default:
+		t.fs.appendTo(lease, []byte("cleanup=failed\n"), 0o666) // # MUTATION-ANCHOR: 841-E04
+		release()
+		return 1
+	}
+	release()
+	return 0
+}
+
+// What closeRunPane did, as the lease records it (cleanup=<value>).
+const (
+	paneClosed      = "closed"
+	paneNotOwned    = "no-owned-container"
+	paneCloseFailed = "failed"
+)
+
+// closeRunPane closes the pane the run owns: its hc terminals, or the herdr tab or workspace it recorded.
+func (t *t3) closeRunPane(rundir string) string {
 	kind, id := "", ""
 	if proj, task, own, isHC := hcRunRecord(rundir); isHC { // an app run owns no tab or workspace: its terminals carry the task's labels
 		// OLD: this fell to "cleanup=no-owned-container" and an expired --keep-pane terminal stayed open for ever.
 		if t.closeHCRun(proj, task, own) { // MUTATION-ANCHOR: lease-hc-close
-			t.fs.appendTo(lease, []byte("cleanup=closed\n"), 0o666)
-			endBlockedWait(mkTaskDir(rundir))
-			release()
-			return 0
+			return paneClosed
 		}
-		t.fs.appendTo(lease, []byte("cleanup=failed\n"), 0o666)
-		release()
-		return 1
+		return paneCloseFailed
 	}
 	if b, err := os.ReadFile(rundir + "/tab"); err == nil {
 		kind, id = "tab", strings.Join(strings.Fields(string(b)), "")
 	} else if b, err := os.ReadFile(rundir + "/workspace"); err == nil {
 		kind, id = "workspace", strings.Join(strings.Fields(string(b)), "")
 	} else {
-		t.fs.appendTo(lease, []byte("cleanup=no-owned-container\n"), 0o666) // # MUTATION-ANCHOR: 841-E05
-		release()
-		return 0
+		return paneNotOwned
 	}
 	if t.closeHerdrObject(kind, id, "closed expired chaining "+kind+" "+id, kind+" "+id+" already gone") { // # MUTATION-ANCHOR: 841-L05
-		t.fs.appendTo(lease, []byte("cleanup=closed\n"), 0o666) // # MUTATION-ANCHOR: 841-E03
-		endBlockedWait(mkTaskDir(rundir))
-		release()
-		return 0
+		return paneClosed
 	}
-	t.fs.appendTo(lease, []byte("cleanup=failed\n"), 0o666) // # MUTATION-ANCHOR: 841-E04
-	release()
-	return 1
+	return paneCloseFailed
 }
 
 // closeHerdrObject is _close_herdr_object: close it, or prove it is already gone. A

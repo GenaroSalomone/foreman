@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -51,10 +53,53 @@ var memGuard = func(binDir string) string {
 	return strings.TrimSpace(string(out))
 }
 
+const (
+	retroBatchMaxLive = 10 // live executors at or over which nothing is launched (brain/CLAUDE.md, One heavy run at a time)
+	retroBatchMaxLoad = 40.0
+)
+
+// retroLoad1 is the machine's 1-minute load average; ok false when it cannot be read (a machine that cannot say is not held).
+// A var: the unit tests answer it. HW_LOAD1=<n> pins the reading (every test subject exports 0, setup/tests/_common.sh, so a loaded
+// machine does not refuse the dispatches a subject rehearses); a value that is no number pins "cannot say".
+var retroLoad1 = func() (float64, bool) {
+	if pin := os.Getenv("HW_LOAD1"); pin != "" {
+		v, err := strconv.ParseFloat(pin, 64)
+		return v, err == nil
+	}
+	out, err := exec.Command("sysctl", "-n", "vm.loadavg").Output() // `{ 3.49 3.12 2.80 }`
+	f := strings.Fields(strings.Trim(string(out), "{} \n"))
+	if err != nil || len(f) == 0 {
+		b, err := os.ReadFile("/proc/loadavg")
+		if err != nil {
+			return 0, false
+		}
+		f = strings.Fields(string(b))
+	}
+	if len(f) == 0 {
+		return 0, false
+	}
+	v, err := strconv.ParseFloat(strings.ReplaceAll(f[0], ",", "."), 64)
+	return v, err == nil
+}
+
+var retroLiveLine = regexp.MustCompile(`(?m)^- \S+ running in \S+ \(auto since \d{4}-\d{2}-\d{2}\)$`)
+
+// retroLiveExecutors counts every lane's ledger line still `running` (not marked done, blocked or closed).
+func (a *app) retroLiveExecutors() int {
+	files, _ := filepath.Glob(a.c.brain + "/*/ledger.md")
+	n := 0
+	for _, f := range files {
+		if body, ok := readText(f); ok {
+			n += len(retroLiveLine.FindAllString(body, -1))
+		}
+	}
+	return n
+}
+
 // loadGate is the preflight of a FRESH launch (brain/CLAUDE.md, One heavy run at a time): nothing is launched at >= retroBatchMaxLive
 // live executors, load1 > retroBatchMaxLoad or a FULL machine (memGuard: swap 80%+ with memory pressure; 2026-12-04 13:15 swap was 56.7 of
 // 58.4 GB at load1 264 and a dispatch checked the load only). MEASURED 2026-11-29: load1 peaked at 153 after five dispatches, a merge and the full
-// gate inside ten minutes. It reads what the retro batch reads (retroLiveExecutors, retroLoad1), so a machine that cannot report
+// gate inside ten minutes. It reads retroLiveExecutors and retroLoad1, so a machine that cannot report
 // its load is not held. The re-task route (`hw next`, a reused pane) starts no session and is not gated; `hw review` dispatches
 // through this route, so a refused review stays owed (review_owed=1) and `hw review` prints its retry line (`hw review --wait` needs none). A dry
 // run does not refuse and does not wait: it prints the row the launch would die on or wait on. --wait re-reads the SAME gate every 30 s, one waiter at a time (loadWait). A clear machine prints nothing, so the manifest does not vary with the load.

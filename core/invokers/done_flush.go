@@ -8,7 +8,7 @@ import (
 
 // flushScript is what delivers a report queued for a brainer stuck on a dialog: after the invoker exits, `hw outbox flush` is
 // retried every $every seconds until the outbox entry is gone (delivered, or the brainer's reopen delivered it), held as
-// uncertain (a retry could duplicate it), or $max tries pass. A flush into a pane still on its dialog sends nothing (channel-send
+// uncertain (a retry could duplicate it; one offered to a pi adapter cannot, its id is known there), or $max tries pass. A flush into a pane still on its dialog sends nothing (channel-send
 // exit 7) and leaves the entry, so the pane being free again is exactly what lets the next try land.
 const flushScript = `
 pid="$1"; meta="$2"; hw="$3"; lane="$4"; pane="$5"; every="$6"; max="$7"
@@ -18,7 +18,7 @@ n=0
 while [ -f "$meta" ] && [ "$n" -lt "$max" ]; do
   "$hw" outbox flush "$lane" --to "$pane" || :
   [ -f "$meta" ] || break
-  ! grep -q '^state=uncertain' "$meta" || break
+  ! grep -q '^state=uncertain' "$meta" || grep -q '^session=/' "${meta%.meta}.offer" 2>/dev/null || break
   sleep "$every"; n=$((n + 1))
 done
 `
@@ -46,7 +46,14 @@ func (c *Ctx) flushWhenUnblocked(state, envelope, project string) {
 	cmd.Dir = c.Cwd
 	// `outbox` is a brainer verb: bin/hw refuses it where HW_TASK/HW_RUN are set (an executor's shell), and this process is the
 	// invoker's own, as done_review.go's. Caught by the real probe: the flush the executor's env started was refused.
-	cmd.Env = append(c.environWithout("HW_TASK=", "HW_RUN="), "HW_BRAIN_ROOT="+filepath.Dir(filepath.Clean(c.BinDir)))
+	exclude := []string{"HW_TASK=", "HW_RUN="}
+	if c.ownedCore != "" {
+		exclude = append(exclude, "HW_CORE=")
+	}
+	cmd.Env = append(c.environWithout(exclude...), "HW_BRAIN_ROOT="+filepath.Dir(filepath.Clean(c.BinDir)))
+	if c.ownedCore != "" {
+		cmd.Env = append(cmd.Env, "HW_CORE="+c.ownedCore)
+	}
 	cmd.Stdout, cmd.Stderr = logf, logf
 	cmd.SysProcAttr = detachedAttr()
 	if cmd.Start() != nil {

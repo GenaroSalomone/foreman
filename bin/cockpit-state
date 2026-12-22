@@ -325,7 +325,7 @@ def hc_panes():
             if k.startswith("hw_"):
                 tokens.setdefault(k[3:], v)
         state = (got.get("status") or {}).get("state") if isinstance(got.get("status"), dict) else None
-        panes.append({"pane_id": addr, "agent": "hc", "cwd": got.get("cwd"), "tokens": tokens,
+        panes.append({"pane_id": addr, "agent": "hc", "cwd": got.get("cwd"), "tokens": tokens, "pid": got.get("pid"),
                       "agent_status": "working" if state == "working" else ("idle" if state in ("idle", "done") else "unknown")})
     return True, panes
 
@@ -997,15 +997,22 @@ def transcript_of(rundir, env):
     `$CLAUDE_CONFIG_DIR` from the run env (the account travels there, default ~/.claude) +
     `projects/<launch cwd, non-alphanumerics as "-">/<session>.jsonl`; when that name does not
     exist, the session id is a uuid and the one match under projects/ is it."""
-    sid = receipt_value(rundir, "session_id")
+    launch = os.path.dirname(os.path.dirname(rundir.rstrip("/")))  # <cwd>/.hw/<run>
+    return session_transcript(claude_config(env), receipt_value(rundir, "session_id"), launch)
+
+
+def claude_config(env):
+    return os.path.expanduser(env.get("CLAUDE_CONFIG_DIR") or "~/.claude")
+
+
+def session_transcript(cfg, sid, launch):
+    """The transcript of session `sid`, launched in `launch`, under the account directory `cfg`."""
     if not isinstance(sid, str) or not re.fullmatch(r"[0-9A-Za-z-]{8,64}", sid):
         return None
-    cfg = os.path.expanduser(env.get("CLAUDE_CONFIG_DIR") or "~/.claude")
     key = (cfg, sid)
     hit = _TRANSCRIPTS.get(key)
     if hit and os.path.isfile(hit):
         return hit
-    launch = os.path.dirname(os.path.dirname(rundir.rstrip("/")))  # <cwd>/.hw/<run>
     found = None
     for cwd in dict.fromkeys((launch, os.path.realpath(launch))):
         cand = os.path.join(cfg, "projects", re.sub(r"[^A-Za-z0-9]", "-", cwd), sid + ".jsonl")
@@ -1023,8 +1030,17 @@ def live_ctx(rundir, env):
     """(ctx, transcript mtime in ms) of the run's session, (None, None) when it does not resolve or
     holds no usage yet."""
     path = transcript_of(rundir, env)
-    if not path:
-        return None, None
+    last, at = last_turn(path) if path else (None, None)
+    return ctx_only(last), at
+
+
+def ctx_only(turn):
+    """The card's ctx of a ctx_from_transcript result, None without one."""
+    return {"pct": turn["pct"], "tokens": turn["tokens"]} if turn else None
+
+
+def last_turn(path):
+    """(ctx_from_transcript(path), mtime in ms), read again only when the file moved."""
     try:
         st = os.stat(path)
     except OSError:
@@ -1036,6 +1052,24 @@ def live_ctx(rundir, env):
             _LIVE.clear()
         hit = _LIVE[path] = (sig, ctx_from_transcript(path))
     return hit[1], int(st.st_mtime_ns // 1_000_000)
+
+
+def session_model(pane, rundir, env):
+    """The model of the session Claude runs NOW on this terminal, None (or a raise) when it cannot be measured: the terminal's
+    pid -> Claude's own `sessions/<pid>.json` in the run's account directory -> the transcript's last assistant
+    model (as core's claudeSessionOf: the record must be of this directory). Only an hc terminal names its pid."""
+    pid, cwd = pane.get("pid"), pane.get("cwd")
+    if not isinstance(pid, int) or not cwd:
+        return None
+    cfg = claude_config(env)
+    with open(os.path.join(cfg, "sessions", "%d.json" % pid), encoding="utf-8") as fh:
+        rec = json.load(fh)
+    if os.path.realpath(rec["cwd"]) != os.path.realpath(cwd):
+        return None
+    path = session_transcript(cfg, rec["sessionId"], rec["cwd"])
+    last = last_turn(path)[0] if path else None
+    model = last and last["model"]
+    return model if isinstance(model, str) and re.fullmatch(r"[\w.@:/\[\]-]{1,64}", model) else None
 
 
 # pi publishes its measured model and context atomically in <rundir>/pi-runtime.json.
@@ -1254,7 +1288,14 @@ def build_row(pane, invoker, mods, sl=None, suites=None):
     except Exception:  # a repository of a shape nobody foresaw is no count, not a failed row
         commits = None
 
-    model = runtime["model_ref"] if "model_ref" in runtime else running_model(rundir)
+    if "model_ref" in runtime:
+        model = runtime["model_ref"]
+    else:
+        try:  # the session says what runs now (`/model` included); the receipt is what ran at dispatch
+            model = session_model(pane, rundir, env) if harness == "claude" else None
+        except Exception:  # no record, or one of a shape nobody foresaw: the receipt's answer stands
+            model = None
+        model = model or running_model(rundir)
     return {
         "id": "%s:%s" % (project, task), "project": project, "task": task, "pane": pane_id, "run": run,
         "task_n": task_seq(rundir), "title": title_of(rundir), "commits": commits, "gate": gate, "vendor": harness or "unknown", "model": model if isinstance(model, str) else None,
@@ -1308,6 +1349,38 @@ def totals_of(rows, omitted):
             "rulings_pending": sum(r["rulings_pending"]["count"] for r in rows)}
 
 
+def assignment_escalations(lane):
+    if not lane or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}", lane):
+        return None
+    root = os.environ.get("HW_BRAIN_ROOT") or os.path.dirname(BIN)
+    try:
+        with open(os.path.join(root, lane, "assignments.json"), encoding="utf-8") as fh:
+            book = json.load(fh)
+        try:
+            with open(os.path.join(root, lane, "obligations.json"), encoding="utf-8") as fh:
+                steps = json.load(fh)["Steps"]
+        except FileNotFoundError:
+            steps = {}  # a lane whose book was never migrated
+        items = []
+        for aid, assignment in book.items():
+            for key, mark in (assignment.get("Escalated") or {}).items():
+                # A migrated lane closes its work in obligations.json; the mark stays behind in the retained old book.
+                if (steps.get(f"{aid}/{key}") or {}).get("State") == "resolved":
+                    continue
+                # Go writes RFC3339Nano; system Python 3.9 only accepts 3 or 6 fractional digits.
+                at = re.sub(r"\.(\d{1,9})(?=Z|[+-])", lambda m: "." + m[1][:6].ljust(6, "0"), mark["At"])
+                when = datetime.datetime.fromisoformat(at.replace("Z", "+00:00"))
+                ref = mark.get("Head") or ("order:" + mark["Order"] if mark.get("Order") else mark["Reference"])
+                if not isinstance(ref, str) or when.tzinfo is None or when.timestamp() < 0:
+                    raise ValueError("invalid escalation")
+                items.append({"id": f"{aid}/{key}", "ref": ref, "at": int(when.timestamp() * 1000)})
+        return {"items": sorted(items, key=lambda e: (e["at"], e["id"])), "error": None} if items else None
+    except FileNotFoundError:
+        return None  # a lane that has never had assignments
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError):
+        return {"items": [], "error": "assignment escalations unavailable"}
+
+
 LANE = None  # the lane the brainer was opened for (--lane): the mod names an empty brainer by it
 
 
@@ -1350,6 +1423,9 @@ def build_state(invoker, seq, interval_s, rev, now=None, lane=None):
              "lane": lane,
              "herdr": {"ok": ok, "server_started_ms": None, "error": err},
              "totals": totals_of(rows, omitted), "rules": {"cut": cut_state(work_root()), "no_progress_after_ms": no_progress_ms()}, "rows": rows}
+    escalations = assignment_escalations(lane)
+    if escalations is not None:
+        state["escalations"] = escalations
     return fit(state)
 
 
@@ -1383,6 +1459,10 @@ def fit(state):
     while len(serialize(state).encode()) > CAP_BYTES and state["rows"]:
         state["rows"].pop()  # MUTATION-ANCHOR: 797-M04
         state["totals"] = totals_of(state["rows"], state["totals"]["omitted"] + 1)
+    escalations = state.get("escalations")
+    while escalations and escalations["items"] and len(serialize(state).encode()) > CAP_BYTES:
+        escalations["items"].pop()
+        escalations["error"] = "assignment escalations truncated"
     return state
 
 
@@ -1850,7 +1930,8 @@ def ctx_from_transcript(path):
         if toks <= 0:
             continue
         window = WINDOW_1M if "[1m]" in str(msg.get("model", "")) else None  # MUTATION-ANCHOR: 797-M15  # MUTATION-ANCHOR: 922-M02
-        return {"pct": None if window is None else round(min(100.0, toks * 100.0 / window), 1), "tokens": toks}
+        return {"pct": None if window is None else round(min(100.0, toks * 100.0 / window), 1), "tokens": toks,
+                "model": msg.get("model")}
     return None
 
 
@@ -1890,6 +1971,7 @@ def note_skipped_kick(a):
 def main(argv):
     if len(argv) >= 2 and argv[0] == "ctx":
         c = ctx_from_transcript(argv[1])
+        c = ctx_only(c)
         if c is None:
             return 1
         print(json.dumps(c))

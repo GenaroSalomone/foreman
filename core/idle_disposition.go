@@ -150,10 +150,13 @@ func dispositionObservation(lane, pane, cwd, status string, tokens jmap, app boo
 	evidence := []string{marker}
 	// blocked-closed is not proof: legacy hw done ends blocked waiting
 	// before it knows whether the terminal close succeeded.
-	for _, m := range []string{"blocked-waiting", "blocked-closed", "pi-input-after-report", "close-failed"} {
+	for _, m := range []string{"blocked-waiting", "blocked-closed", "close-failed"} {
 		if isFile(state + "/" + m) {
 			evidence = append(evidence, m)
 		}
+	}
+	if piInputAfterReport(state, marker) {
+		evidence = append(evidence, "pi-input-after-report")
 	}
 	if isFile(state+"/delivery-uncertain") || doneFirstKey(state+"/done", "state") == "uncertain" {
 		evidence = append(evidence, "delivery-uncertain")

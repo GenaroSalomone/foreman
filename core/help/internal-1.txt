@@ -7,9 +7,6 @@ INTERNAL: CALLED BY HOOKS AND TOOLS, NOT BY YOU
     hw output tree <path>...        executor declaration of repository-tree output
     hw output none | outside <ref>  executor declaration of no-tree / external output
     hw stage                        brainer check: which executor declared each staged path
-    hw retro-done <task>            clear a setup run's retro reminder in `hw status`
-                                    (it also clears itself once engram holds
-                                    topic_key setup/retro/<task>)
     hw wait <pane> [pane ...] [--timeout-ms <ms>] [--dry-run]
                                     launch concurrent witness-backed waits in a separate
                                     unfocused monitor tab, then return immediately so the

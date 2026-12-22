@@ -424,14 +424,14 @@ func TestHwSecretCheck(t *testing.T) {
 
 func TestHwSecretHelpAndVerbs(t *testing.T) {
 	h := newHsT(t)
-	usage := "usage: hw secret run <item>[.<field>] --as VAR [--item … --as …] -- <cmd…>\n       <cmd that prints a value> | hw secret put <item>[.<field>] [--replace]\n       hw secret check <item>[.<field>]…\n       hw secret status | ensure\n       secret-unlock [--hours N | --lock]   (a person, in a terminal, once a day)\n"
+	usage := "usage: hw secret run <item>[.<field>] --as VAR [--item … --as …] -- <cmd…>\n       <cmd that prints a value> | hw secret put <item>[.<field>] [--replace]\n       hw secret check <item>[.<field>]…\n       hw secret trash <item>\n       hw secret status | ensure\n       secret-unlock [--hours N | --lock]   (a person, in a terminal, once a day)\n"
 	for _, a := range [][]string{{}, {"--help"}, {"-h"}, {"help"}} {
 		h.mustRC(0, a...)
 		if h.out.String() != usage {
 			t.Fatalf("%v: %q", a, h.out)
 		}
 	}
-	if rc := h.run("frobnicate"); rc != 1 || h.err.String() != "hw secret: unknown verb: frobnicate (run, put, check, status, ensure)\n" {
+	if rc := h.run("frobnicate"); rc != 1 || h.err.String() != "hw secret: unknown verb: frobnicate (run, put, trash, check, status, ensure)\n" {
 		t.Fatalf("an unknown verb: rc=%d %q", rc, h.err)
 	}
 	h.w.env = append(h.w.env, "HW_BW_BIN="+filepath.Join(h.home, "no-such-bw"))

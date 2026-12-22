@@ -50,8 +50,9 @@
 # invoker's key set, so no publish deletes another's keys.
 #
 # GUARDS. Every wired Claude Code session on this machine runs this file.
-# It has two narrow jobs: publish an unreported executor turn, and refuse an
-# explicit handback from a brainer. Everything else is inert.
+# It publishes an unreported executor turn and applies the brainer's handback
+# guard. For migrated work books, Go also answers the shared readiness query
+# used by Pi. The wrapper neither selects nor resolves obligations.
 #
 # IT MUST NEVER BREAK A SESSION: `set -e` is deliberately NOT set and an EXIT
 # trap forces status 0 on every exit of this file (herdr absent, hw-core not

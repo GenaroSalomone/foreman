@@ -97,6 +97,11 @@
 set -u
 
 D="${HW_HEAVY_DIR:-$HOME/.cache/hw}"
+# A TEST RUN IS REFUSED THE MACHINE'S QUEUE (setup/tests/_common.sh names it): a copy under test that heads it can wedge every lane.
+_r="${HW_TEST_ACCOUNT_HOME:+$HW_TEST_ACCOUNT_HOME/.cache/hw}"
+if [ -n "$_r" ] && { [ "$D" = "$_r" ] || [ "$D" -ef "$_r" ]; }; then
+  echo "setup/heavy: refused (exit 2): HW_HEAVY_DIR is the machine's real queue $_r, which a test run never touches: set HW_HEAVY_DIR=\$(mktemp -d)" >&2; exit 2
+fi
 Q="$D/heavy.queue"
 LOG="$D/heavy.log"
 SLOTS="${HW_HEAVY_SLOTS:-3}"   # three is the default: one run at a time lost a whole slot whenever a waiter was launched without the variable; the third is skipped under MINFREE3

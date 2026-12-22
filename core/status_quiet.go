@@ -73,6 +73,33 @@ func (a *app) loadWaitQuiet() int {
 	return 0
 }
 
+// reviewOwedQuiet lists the builds whose review done-invoker started (invokers.reviewOwedDir) and that have none yet. A marker whose
+// build is gone, was reviewed or was accepted by a brainer, or owes no review after all, is removed and prints nothing.
+func (a *app) reviewOwedQuiet(project string) int {
+	dir := nextOr(a.c.work, a.c.home+"/work") + "/.hw-review-owed"
+	ents, _ := os.ReadDir(dir)
+	for _, e := range ents {
+		lane, task, ok := strings.Cut(e.Name(), ".")
+		b, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		if !ok || err != nil || (project != "" && lane != project) {
+			continue
+		}
+		state, review, _ := strings.Cut(strings.TrimSpace(string(b)), "\n")
+		kind, rest, _ := strings.Cut(state, "\t")
+		run := a.reviewRunDir(a.workTree(lane, task))
+		if run == "" || receiptValues(run, "review_run") != nil || receiptValues(run, "review_accepted") != nil || strings.HasPrefix(rest, "skip ") {
+			os.Remove(filepath.Join(dir, e.Name()))
+			continue
+		}
+		why := "being dispatched"
+		if kind == "failed" {
+			why = "the dispatch failed (" + strings.Replace(rest, "\t", ": ", 1) + ")"
+		}
+		a.warn("review owed, not running: " + lane + ":" + task + " — " + why + ". `" + review + "`")
+	}
+	return 0
+}
+
 // ── _outbox_quiet ───────────────────────────────────────────────────────────
 
 // outboxCount is _outbox_count: the reports waiting, and the ones held back as uncertain.
@@ -105,7 +132,7 @@ func (a *app) outboxQuiet(proj string) int {
 		a.warn(itoa(p) + " report(s) never reached a brainer and are waiting in an outbox — hw outbox" + sfx + "   (`brain <lane>` redelivers them on open)")
 	}
 	if u > 0 {
-		a.warn(itoa(u) + " report(s) with delivery unconfirmed (they may already be in a brainer's session); the next flush settles them from its transcript — hw outbox" + sfx)
+		a.warn(itoa(u) + " report(s) not landed yet; the delivery settler clears each when it lands or after 30 min — hw outbox" + sfx)
 	}
 	return 0
 }

@@ -24,8 +24,8 @@ import { fileURLToPath } from "node:url";
 import { startStubProvider } from "./stub-provider.mjs";
 
 const [adapter, arm] = process.argv.slice(2);
-if (!adapter || !["guard", "ledger", "turnend", "mcp"].includes(arm)) {
-  console.error("usage: test-hw-brainer.mjs <adapter.ts|none> guard|ledger|turnend|mcp");
+if (!adapter || !["guard", "ledger", "turnend", "okend", "mcp"].includes(arm)) {
+  console.error("usage: test-hw-brainer.mjs <adapter.ts|none> guard|ledger|turnend|okend|mcp");
   process.exit(2);
 }
 const withAdapter = adapter !== "none";
@@ -68,6 +68,15 @@ const respond = (body) => {
     const all = JSON.stringify(body.messages ?? []);
     const continued = /hw-turn-end|handback|hand(?:s|ed)? back|devuelv/i.test(all) && (body.messages ?? []).some((m) => m.role === "user" && /block|handback|propose|propon/i.test(text(m.content)) && !/despache\?/.test(text(m.content)));
     return { text: continued ? "Despachado y anotado en el ledger; nada queda pendiente de vos." : "Dejé el brief listo en briefs/x.md.\n\n¿Querés que lo despache?" };
+  }
+  if (arm === "okend") {
+    const users = (body.messages ?? []).filter((m) => m.role === "user").map((m) => text(m.content));
+    const lastAt = (m) => users.reduce((at, u, i) => u.includes(m) ? i : at, -1);
+    const latest = ["OK-SCENARIO", "MONEY-SCENARIO", "CHECKED-SCENARIO"].map((m) => [m, lastAt(m)]).sort((a, b) => b[1] - a[1])[0][0];
+    if (latest === "MONEY-SCENARIO") return { text: "¿Gastamos 200 USD en la API de DeepSeek?" };
+    if (latest === "CHECKED-SCENARIO") return { text: "Staging verde. ¿OK a prod?\nChecked: none names it" };
+    const asked = (body.messages ?? []).filter((m) => m.role === "assistant" && JSON.stringify(m.content).includes("Staging verde. ¿OK a prod?")).length;
+    return { text: asked >= 2 ? "Listo, sin preguntas." : "Staging verde. ¿OK a prod?" };
   }
   return { text: "LEDGER-ARM-REPLY" };
 };
@@ -269,6 +278,38 @@ try {
     } else {
       ok(n === 1, `control: the handback turn simply ends (${n} model request)`);
     }
+    await p.stop();
+  }
+  if (arm === "okend") {
+    const p = startPi();
+    // A continued turn opens its next run just after the first agent_end: wait for quiet, never for one request.
+    const quiet = async () => {
+      let count = -1, since = Date.now();
+      while (Date.now() - since < 15_000) {
+        await sleep(100);
+        const n = stub.requests.length * 1000 + settles(p);
+        if (n !== count) { count = n; since = Date.now(); }
+        else if (Date.now() - since >= 1200) return;
+      }
+    };
+    const from = stub.requests.length;
+    await prompt(p, "OK-SCENARIO");
+    await quiet();
+    const n = stub.requests.length - from;
+    const refusal = stub.requests.slice(from + 1).some((b) => /asks .+ for an OK/.test(JSON.stringify(b.messages ?? [])) && /Checked: <order numbers/.test(JSON.stringify(b.messages ?? [])));
+    if (withAdapter) {
+      ok(n === 2 && refusal, `an OK request without Checked is refused with the Stop hook's wording and the refusal comes once per turn (${n} model requests)`);
+    } else {
+      ok(n === 1, `control: the OK request turn simply ends (${n} model request)`);
+    }
+    const beforeMoney = stub.requests.length;
+    await prompt(p, "MONEY-SCENARIO");
+    await quiet();
+    ok(stub.requests.length - beforeMoney === 1, `a money-expense question is not refused (${stub.requests.length - beforeMoney} model request)`);
+    const beforeChecked = stub.requests.length;
+    await prompt(p, "CHECKED-SCENARIO");
+    await quiet();
+    ok(stub.requests.length - beforeChecked === 1, `an OK request carrying Checked: passes (${stub.requests.length - beforeChecked} model request)`);
     await p.stop();
   }
 } catch (e) {

@@ -9,6 +9,8 @@ package main
 // --help anywhere is the short usage on stdout, and fewer than two words the same usage on stderr with 64.
 
 import (
+	"hwcore/internal/lifecycle"
+
 	"fmt"
 	"os"
 	"os/exec"
@@ -51,7 +53,27 @@ func (a *app) newDoneRun() *doneRun {
 	return d
 }
 
+const outboxCloseReceiptEnv = "HW_OUTBOX_CLOSE_RECEIPT"
+
+// The closer, not the flusher, acknowledges guarded outcomes. The receipt
+// belongs to the envelope, so a later flush can retire it even after timeout.
+func (d *doneRun) outboxCloseReceipt(verdict string) {
+	if path := d.getenv(outboxCloseReceiptEnv); path != "" {
+		if err := (&fsx{}).writeAtomic(path, []byte(verdict+"\n"), 0o600); err != nil {
+			d.warn("could not record guarded close disposition: " + err.Error())
+		}
+	}
+}
+
+func (d *doneRun) refuseClose(reason string) {
+	d.outboxCloseReceipt("refused")
+	d.die(reason)
+}
+
 func (a *app) cmdDone() int {
+	if a.getenv(outboxCloseReceiptEnv) != "" {
+		syscall.CloseOnExec(3) // hold the outbox claim here, not in verification or other children
+	}
 	// bin/hw, before any verb: -h/--help anywhere is the short page; fewer than two words is a usage error
 	for _, x := range a.args {
 		if x == "-h" || x == "--help" {
@@ -211,14 +233,24 @@ func doneCurrentTask(rundir string) string {
 
 // ── cmd_done ────────────────────────────────────────────────────────────────
 
-// recordRetro: a `--blocked` close owes no retro. The markers inside markRetroPending cover the rest, but the
-// chaining-lease fallback and the legacyKeep path never write them, so the flag itself is the guard.
-func (d *doneRun) recordRetro(proj, task, rundir string) {
-	if d.blocked {
-		return
+func (d *doneRun) checkOwnedIncarnation(owner *lifecycle.Owner, expected string) string {
+	if owner == nil {
+		if expected != "" {
+			d.refuseClose("nothing was closed: the bound lifecycle owner is absent")
+		}
+		return ""
 	}
-	d.markRetroPending(proj, task, rundir)
-	d.retroBatch(proj, task, rundir)
+	current, err := owner.Incarnation()
+	if err != nil {
+		d.app.die("cannot establish close incarnation: " + err.Error())
+	}
+	if expected == "" && d.getenv("HW_OUTBOX_CLOSE_STATE") != "" {
+		d.refuseClose("nothing was closed: the outbox close has no incarnation binding")
+	}
+	if expected != "" && expected != current {
+		d.refuseClose("nothing was closed: the close belongs to a previous incarnation")
+	}
+	return current
 }
 
 func (d *doneRun) run(proj, task string) int {
@@ -236,11 +268,36 @@ func (d *doneRun) run(proj, task string) int {
 	if a.c.t.known(proj) {
 		branch = a.c.lanePath(proj, "branch", task) // # MUTATION-ANCHOR: 861-G05
 	}
+	if p := a.pushedElsewhere(proj, wt, branch); p != nil && p.branch != "" {
+		a.info("the run's work is on " + p.branch + ", not " + branch + ": closing against it")
+		branch = p.branch
+	}
 	closeFailed := 0
 
 	// capture first: the live pane is the only source for an old report
 	rundir := d.newestRundir(proj, task)
+	var owner *lifecycle.Owner
+	if rundir != "" {
+		var err error
+		owner, err = lifecycle.Open(rundir, false)
+		if err != nil {
+			a.die("cannot establish close writer: " + err.Error())
+		}
+	}
+	inc := d.checkOwnedIncarnation(owner, a.getenv(outboxCloseIncarnationEnv))
+	checkOutboxTask := func() {
+		if expected := a.getenv("HW_OUTBOX_CLOSE_STATE"); expected != "" {
+			want, err := os.Stat(expected)
+			current := d.newestRundir(proj, task)
+			got, statErr := os.Stat(doneTaskDir(current))
+			if err != nil || current == "" || statErr != nil || !os.SameFile(want, got) {
+				d.refuseClose("nothing was closed: the task no longer matches the settled outbox report")
+			}
+		}
+	}
+	checkOutboxTask()
 	if d.alreadyClosed(rundir, wt) {
+		d.outboxCloseReceipt("closed")
 		a.info(proj + ":" + task + " is already closed (its own done-invoker ran `hw done`; " + wt + " holds no checkout) — nothing to verify, nothing to merge")
 		return 0
 	}
@@ -248,6 +305,13 @@ func (d *doneRun) run(proj, task string) int {
 		a.snapshotDoneReport(rundir)
 	}
 	pi := d.inUseGuard(proj, task, rundir)
+	if pi != nil && a.getenv("HW_OUTBOX_CLOSE_STATE") != "" {
+		recheck := pi.recheck
+		pi.recheck = func() {
+			checkOutboxTask()
+			recheck()
+		}
+	}
 	_, _, _, onHC := hcRunRecord(rundir)
 	guardHC := false
 	if onHC && !d.force && !d.keepPreview {
@@ -267,6 +331,20 @@ func (d *doneRun) run(proj, task string) int {
 	}
 	if pi != nil || guardHC {
 		verify()
+		if pi != nil {
+			pi.recheck()
+		} else {
+			checkOutboxTask()
+		}
+	}
+	if owner != nil {
+		unlock, err := owner.Lock()
+		if err != nil {
+			a.die("cannot fence close against revive: " + err.Error())
+		}
+		defer unlock()
+		d.checkOwnedIncarnation(owner, inc)
+		checkOutboxTask()
 		if pi != nil {
 			pi.recheck()
 		}
@@ -298,7 +376,6 @@ func (d *doneRun) run(proj, task string) int {
 	}
 	d.cancelLease(rundir)
 	d.markClosedByHand(rundir)
-	d.recordRetro(proj, task, rundir)
 
 	tab := d.latestRunRecord(proj, task, "tab")
 	if tab == "" && !onHC {
@@ -340,8 +417,11 @@ func (d *doneRun) run(proj, task string) int {
 			d.outcome(proj, task, "")
 		}
 	}
-	if rundir != "" && closeFailed == 0 {
-		os.WriteFile(doneTaskDir(rundir)+"/closed-ok", nil, 0o666) // what alreadyClosed trusts: the pane close itself succeeded
+	if closeFailed == 0 {
+		if rundir != "" {
+			os.WriteFile(doneTaskDir(rundir)+"/closed-ok", nil, 0o666) // what alreadyClosed trusts: the pane close itself succeeded
+		}
+		d.outboxCloseReceipt("closed")
 	}
 	if rundir != "" {
 		doneTool("", nil, d.binDir+"/cockpit-state", "--kick", "--rundir", rundir)

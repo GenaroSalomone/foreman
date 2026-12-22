@@ -66,3 +66,28 @@ How the guards are meant to hold, and where they stop, is in [`THREAT-MODEL.md`]
 - **Limit:** `hw` refuses to launch into a worktree whose versioned `.claude/settings.json` hooks name a missing binary.
 - **Why:** a hook that cannot run would fail inside an executor that runs unattended.
 - **Workaround:** install the binary, or pass `--allow-stale-hooks`; the override is recorded in the run's receipt.
+
+### L9. The autonomous loop runs only in a migrated lane
+- **Limit:** a lane is on the loop only after `ledger work migrate`, run in its personal Pi brainer with an existing `assignments.json` and `ledger.md`. After that, `ledger work` answers the lane's brainer, in Claude Code on the account the lane declares or in Pi on the personal one, and never an executor. In Claude Code a subagent acts as its brainer: the code cannot tell them apart.
+- **Why:** it is a pilot, and it does not change lanes that did not ask for it.
+- **Workaround:** other lanes keep the usual reports and ledger.
+
+### L10. A Claude Code brainer has no idle check
+- **Limit:** a Claude Code brainer asks the book when a turn ends. An expired deadline, a finished backoff or a changed order starts nothing while the session is idle. A Pi brainer checks once a minute. No check restarts a brainer whose process is gone.
+- **Why:** the check runs from the Stop hook; only the Pi extension has a timer.
+- **Workaround:** send the brainer any message, or run `ledger work ready` in it.
+
+### L11. The loop knows only what was recorded
+- **Limit:** work that was never registered as a goal or step is not tracked. Whether a report meets the criterion, and whether an action needs your authority, is the brainer's call: the code checks neither. A step's authority requirement grants no permission.
+- **Why:** nothing is inferred from conversation text.
+- **Workaround:** record the goal and its criterion when you give the order, and read what was finished.
+
+### L12. A goal cannot be dropped
+- **Limit:** `ledger work revoke` drops one pending step; a goal with nothing else pending then asks for a new decision. Only a `FinishGoal` decision that follows a `done` report closes a goal.
+- **Why:** there is no command that cancels a goal.
+- **Workaround:** park the decision with `WaitUntil`, for at most 24 hours at a time.
+
+### L13. Outside the herdr app, a long attempt looks overdue
+- **Limit:** after one hour without a report, an attempt is offered for verification. Only in the herdr app does the loop see that the executor is still working and extend the deadline.
+- **Why:** the liveness probe reads the app's terminal state.
+- **Workaround:** record what you see with `ledger work verify`; do not send the brief again.

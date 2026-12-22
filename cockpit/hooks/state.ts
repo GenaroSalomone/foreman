@@ -19,6 +19,8 @@ export type Row = {
   project: string
   task: string
   pane: string
+  run: string
+  task_n: number
   title: string | null
   commits: { count: number; last_at: number | null } | null
   gate: { since: number | null; what: string } | null

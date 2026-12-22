@@ -517,12 +517,45 @@ func (r *trainRun) cmdAdd(rest []string) {
 	if r.has(sha, r.tref) {
 		r.say("%s (%s) is already in %s — nothing to do", br, r.short(sha), r.t)
 	} else {
+		r.ejectedCheck(task, br, sha)
 		r.reviewCheck(task, br, wt, sha)
 		r.mergeIn(sha, br)
 		r.event("add", task, sha)
 	}
 	r.unlock()
 	r.cmdStatus()
+}
+
+// carries is the newest commit of the ejected task (tip `ejected`) that head holds, else "". The task's own commits are those over
+// `excl`, the first parent of its merge on the train it was ejected from (what the train held before it came in), and over the
+// base: a commit it was built on is not its own, so neither the green task it rests on nor, for a carrier, the culprit it carries
+// counts, and neither does one already on the base (merged by hand outside the train). Every own commit counts, the tip or an
+// earlier one alike. add and takeOff both call it with the one excl recorded in the eject event; the base is read live.
+func (r *trainRun) carries(ejected, head, excl string) string {
+	held := map[string]bool{}
+	for _, c := range strings.Fields(r.gvQuiet("rev-list", head, "^"+excl)) {
+		held[c] = true
+	}
+	for _, c := range strings.Fields(r.gvQuiet("rev-list", ejected, "^"+excl, "^refs/heads/"+r.base)) {
+		if held[c] {
+			return c
+		}
+	}
+	return ""
+}
+
+// ejectedCheck refuses a branch that carries, over the base, the commit of a task still ejected: the push would land it through
+// this branch. The ejected task itself is not refused — its add is how it stops being ejected.
+func (r *trainRun) ejectedCheck(task, br, head string) {
+	for _, e := range r.ejectedRows() {
+		if e[1] == task {
+			continue
+		}
+		if c := r.carries(e[2], head, e[4]); c != "" {
+			r.refuse("%s carries %s of the ejected task %s (ejected at %s) — nothing was added. Fix the ejected task first, or rebase this branch without it.",
+				br, r.short(c), e[1], e[0])
+		}
+	}
 }
 
 // reviewCheck refuses a build whose review did not approve its head: the doneRun.reviewGate `hw done` offers a merge by, with no
@@ -604,7 +637,7 @@ func (r *trainRun) cmdStatus() {
 	}
 	for _, e := range r.ejectedRows() {
 		todo := fmt.Sprintf("fix it, then hw train add %s %s", r.proj, e[1])
-		if e[4] != "" {
+		if e[5] != "" {
 			todo = "its executor was told"
 		}
 		r.say("EJECTED %s at %s (%s): its diff reaches the red job(s) %s — %s", e[1], e[0], r.short(e[2]), e[3], todo)
@@ -853,6 +886,7 @@ func (r *trainRun) pushOnce() {
 	// A brief committed at dispatch moves main during a 45-minute suite almost every time: the train takes the moved main in
 	// and verifies once more (the retake is incremental, under --cold too: see runSuite); a second move ends as before, and nothing lands unverified.
 	// retried is the push's one extra suite run: the commit whose moved main, or whose red with every task green alone, spent it.
+	var firstRed []string // the reached jobs of the red that spent it
 	for retried := ""; ; {
 		if _, err := os.Stat(w + "/.git"); err == nil {
 			res := extRun(extCall{Name: "git", Args: []string{"-C", w, "checkout", "-q", "--detach", "-f", c}, KeepErr: true})
@@ -872,18 +906,29 @@ func (r *trainRun) pushOnce() {
 		}
 		r.say("suite on %s at %s in %s", r.t, r.short(c), w)
 		r.event("push-start", "", c)
-		if rc, off := r.runSuite(w, c, base); rc != 0 {
+		rc, off := r.runSuite(w, c, base)
+		var red []string // the jobs that block: the suite's red ones less those green alone (quarantine, t6_train_alone.go)
+		if rc != 0 && off == nil {
+			all := r.redJobs(c)
+			if red = r.quarantine(c, all); len(all) > 0 && len(red) == 0 {
+				r.recordQuarantined(w, c, all)
+				rc = 0
+			}
+		}
+		if rc != 0 {
 			r.event("push-end", "", c, "red")
 			r.event("red", "", c)
 			if off == nil {
 				var allGreen bool
-				off, allGreen = r.blame(w, c)
+				off, allGreen = r.blame(w, c, red)
 				switch {
 				case !allGreen:
 				case retried == "":
-					retried = c
+					retried, firstRed = c, trainJobs(off)
 					r.say("every reaching task is green alone (a flake or an interaction): nobody is ejected yet, running the red job(s) on %s once more", r.short(c))
 					continue
+				case retried == c && !slices.ContainsFunc(trainJobs(off), func(j string) bool { return slices.Contains(firstRed, j) }):
+					r.say("red twice on the tip on different jobs (first %s, then %s), green alone: a second, different red — every reaching task is ejected", strings.Join(firstRed, " "), strings.Join(trainJobs(off), " "))
 				case retried == c:
 					r.say("red twice on the tip, green alone: interaction — every reaching task is ejected")
 				default:
@@ -973,15 +1018,19 @@ func (r *trainRun) docsOnlyMove(w, verified, tip string) (string, bool) {
 	return bashSub(res.Out), res.RC == 0
 }
 
-// blame is who a red push takes off the train before it holds it: from the red jobs verify-for-push left beside the tree (<tree>.red), the jobs
+// redJobs are the red jobs verify-for-push left beside the tree of c (<tree>.red); none when it left no list.
+func (r *trainRun) redJobs(c string) []string {
+	raw, _ := os.ReadFile(r.common + "/hw-push-verified/" + r.gv("rev-parse", c+"^{tree}") + ".red")
+	return strings.Fields(string(raw))
+}
+
+// blame is who a red push takes off the train before it holds it: from the red jobs that block (redJobs less the quarantined), the jobs
 // each task's merge reaches (setup/verdict-incremental reach, the incremental plan's own rule), and of the tasks
 // that reach one, those that turn it red alone (culprits, t6_train_alone.go). None when the red cannot be pinned on a task.
 // takeOff then rebuilds the train without them, or without one that carries one, in one guarded update-ref: each is an `eject`
 // event, a `hw train status` row until it is added again.
-func (r *trainRun) blame(w, c string) (eject []trainHit, allGreen bool) {
-	raw, err := os.ReadFile(r.common + "/hw-push-verified/" + r.gv("rev-parse", c+"^{tree}") + ".red")
-	redJobs := strings.Fields(string(raw))
-	if err != nil || len(redJobs) == 0 || slices.Contains(redJobs, "runner") {
+func (r *trainRun) blame(w, c string, redJobs []string) (eject []trainHit, allGreen bool) {
+	if len(redJobs) == 0 || slices.Contains(redJobs, "runner") {
 		return nil, false
 	}
 	hits, ok := r.hits(w, c, redJobs)
@@ -1076,8 +1125,9 @@ func (r *trainRun) hits(w, c string, redJobs []string) ([]trainHit, bool) {
 // takeOff rebuilds the train without the ejected tasks (and those that carry one); false, with nothing moved, when it cannot.
 func (r *trainRun) takeOff(c string, ejected []trainHit) (moved bool) {
 	off := map[string]bool{} // merge commits taken off
-	for _, h := range ejected {
+	for i, h := range ejected {
 		off[h.merge] = true
+		ejected[i].excl = r.gv("rev-parse", h.merge+"^1")
 	}
 	if len(ejected) == 0 {
 		r.say("the red jobs that tasks on %s reach are the base's own red: nothing is taken off", r.t)
@@ -1106,13 +1156,13 @@ func (r *trainRun) takeOff(c string, ejected []trainHit) (moved bool) {
 		theirs := r.gv("rev-parse", m[0]+"^2")
 		carries := ""
 		for _, e := range ejected {
-			if r.has(e.sha, theirs) {
+			if r.carries(e.sha, theirs, e.excl) != "" {
 				carries = e.task
 				break
 			}
 		}
 		if carries != "" {
-			ejected = append(ejected, trainHit{task: task, sha: theirs, jobs: []string{"carries:" + carries}})
+			ejected = append(ejected, trainHit{merge: m[0], task: task, sha: theirs, excl: r.gv("rev-parse", m[0]+"^1"), jobs: []string{"carries:" + carries}})
 			continue
 		}
 		next, files, _ := r.mergeCommit(nw, theirs, m[1])
@@ -1124,35 +1174,40 @@ func (r *trainRun) takeOff(c string, ejected []trainHit) (moved bool) {
 	}
 	r.gx("update-ref", "-m", "hw train: eject", r.tref, nw, old)
 	for _, e := range ejected {
-		r.event("eject", e.task, e.sha, strings.Join(e.jobs, ","))
+		r.event("eject", e.task, e.sha, strings.Join(e.jobs, ","), e.excl)
 	}
 	return true
 }
 
-// ejectedRows are the tasks ejected and not added since, read from the events file: `<time> <task> <sha> <jobs> <told>`, oldest
-// first; told is set when a `told` event says its executor was given the red.
-func (r *trainRun) ejectedRows() [][5]string {
+// ejectedRows are the tasks ejected and not added since, read from the events file: `<time> <task> <sha> <jobs> <excl> <told>`,
+// oldest first; excl is carries' exclusion (a row written before it was recorded falls back to the train); told is set when a
+// `told` event says its executor was given the red.
+func (r *trainRun) ejectedRows() [][6]string {
 	b, _ := os.ReadFile(r.events)
 	var order []string
-	rows := map[string][5]string{}
+	rows := map[string][6]string{}
 	for _, l := range strings.Split(string(b), "\n") {
 		f := strings.Fields(l)
 		switch {
-		case len(f) == 5 && f[1] == "eject":
+		case (len(f) == 5 || len(f) == 6) && f[1] == "eject":
 			if _, seen := rows[f[2]]; !seen {
 				order = append(order, f[2])
 			}
-			rows[f[2]] = [5]string{f[0], f[2], f[3], f[4]}
+			excl := r.tref
+			if len(f) == 6 {
+				excl = f[5]
+			}
+			rows[f[2]] = [6]string{f[0], f[2], f[3], f[4], excl}
 		case len(f) == 4 && f[1] == "told":
 			if row, ok := rows[f[2]]; ok {
-				row[4] = "told"
+				row[5] = "told"
 				rows[f[2]] = row
 			}
 		case len(f) >= 3 && f[1] == "add":
 			delete(rows, f[2])
 		}
 	}
-	var out [][5]string
+	var out [][6]string
 	for _, t := range order {
 		if row, ok := rows[t]; ok {
 			out = append(out, row)
@@ -1216,6 +1271,10 @@ func (r *trainRun) closeMerged(merged [][2]string) {
 		for _, rv := range r.reviewsOf(task) {
 			r.closeOpen(d, rv)
 		}
+	}
+	// after the closes, so what one of them owes about a landed task goes with it: bin/ledger `landed` drops the `task:<name>` lines
+	if isDir(r.c.brain+"/"+r.proj) && isExecutable(d.binDir+"/ledger") {
+		d.ledgerCall(r.proj, append([]string{"landed"}, tasks...)...)
 	}
 }
 

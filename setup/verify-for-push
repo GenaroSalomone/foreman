@@ -96,8 +96,8 @@ write_verdict() {
 # once its candidate gate has proved the checkout IS that tree and its full suite
 # ended green with a TRACKED only count, and by setup/linux/run-suite.sh after a green full run.
 if [ "${1:-}" = "--write-verdict" ]; then
-  { [ $# -eq 5 ] || { [ $# -eq 6 ] && [ "$6" = linux ]; } || { [ $# -eq 8 ] && [ "$6" = linux ]; }; } \
-    || { echo "verify-for-push: --write-verdict takes <commit> <tree> <elapsed> <headline> [linux [<base_tree> <jobs_rerun>]]" >&2; exit 2; }
+  { [ $# -eq 5 ] || { [ $# -eq 6 ] && { [ "$6" = linux ] || [ "$6" = quarantined ]; }; } || { [ $# -eq 8 ] && [ "$6" = linux ]; }; } \
+    || { echo "verify-for-push: --write-verdict takes <commit> <tree> <elapsed> <headline> [linux [<base_tree> <jobs_rerun>] | quarantined]" >&2; exit 2; }
   # An incremental one (the Linux suite's, setup/linux/run-suite.sh incremental): one hop off a real full run of <base_tree>.
   if [ $# -eq 8 ]; then
     case "$7" in [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]) ;;
@@ -118,7 +118,9 @@ if [ "${1:-}" = "--write-verdict" ]; then
     echo "verify-for-push: recorded an incremental Linux verdict for tree $3, one hop off $7 (no suite run here)." >&2
     exit 0
   fi
-  write_verdict "$2" "$3" "$4" "$5" "" "" 1 "${6:-}"
+  # `quarantined`: hw train push's record of a run whose red jobs were all green alone (core/t6_train_alone.go recordQuarantined). The run read the cache, so it says
+  # `cold=0` and the release cut refuses it (a verdict with no `cold=` line reads as cold there); pre-push only reads the tree and the gate, and lets it through.
+  if [ "${6:-}" = quarantined ]; then write_verdict "$2" "$3" "$4" "$5" "" "" 1 "" 0; else write_verdict "$2" "$3" "$4" "$5" "" "" 1 "${6:-}"; fi
   echo "verify-for-push: recorded a full verdict for tree $3 (no suite run here)." >&2
   exit 0
 fi
@@ -249,8 +251,7 @@ if [ "$has_verdict" = 1 ]; then  # MUTATION-ANCHOR: 850-M02
   exit 0
 fi
 # NOR IS A TREE THAT DIFFERS FROM A VERDICT'S ONLY IN LANE DOCUMENTATION the suite does not read: the cover pre-push and merge-task already
-# accept (docs_only_find_verdict). A train push whose build's suite ran while it was reviewed (the speculative suite, review-lean) pays nothing
-# for the brief committed to main in between. Warm runs only: --full and a cold run measure the tree itself.
+# accept (docs_only_find_verdict). A train push whose tree differs from a verified one only in a brief committed to main pays nothing. Warm runs only: --full and a cold run measure the tree itself.
 if [ -z "$full_flag" ] && [ "$_cold" = 0 ] && [ -f "$ROOT/setup/hooks/suite-trigger-pattern.sh" ]; then
   . "$ROOT/setup/hooks/suite-trigger-pattern.sh"
   if declare -F docs_only_find_verdict >/dev/null; then

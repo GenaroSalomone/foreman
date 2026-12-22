@@ -25,6 +25,7 @@ import (
 	"sync"
 	"syscall"
 
+	"hwcore/internal/lifecycle"
 	"hwcore/internal/mux"
 )
 
@@ -89,6 +90,7 @@ type chanSend struct {
 	required, deliveryKey, replyHold, reportState                  string
 	assignmentStatus, assignmentSeq, assignmentDir, assignmentHash string
 	assignmentDirect                                               bool
+	assignmentNoAnswer                                             bool // hc never said who sent this direct report
 	allowTurnEnded, isReport, isRuling, queue                      bool
 	wait                                                           bool // --wait: no detaching, the caller needs the proof inline
 	holdProven, reportProven                                       bool
@@ -96,6 +98,11 @@ type chanSend struct {
 	witnessDetail, pane                                            string
 	paneRead                                                       bool
 	probeMS                                                        int64
+	settleSid, settleMark                                          string // the Claude transcript watch, for the settler
+	settlePi                                                       *csSettlePi
+	settleHold                                                     *csSettleHold
+	turnNotice                                                     *turnNoticeRef
+	settleNoticeOffer                                              piOffer
 }
 
 // runChannelSend is `channel-send <args>`: the exit status.
@@ -146,11 +153,24 @@ func (c *chanSend) runGuarded(args []string) (rc int) {
 			}
 			rc = e.code
 		}
-		c.recordAssignmentOutcome(rc)
+		if err := c.recordAssignmentOutcome(rc); err != nil {
+			c.printf("channel-send: work report needs local projection: %v\n", err)
+			if rc == 0 || rc == 4 {
+				rc = mux.ReportProjectionPending
+			}
+		}
+		c.finishTurnNotice(rc)
 		c.releaseLock() // # MUTATION-ANCHOR: 66-G02
 		c.exitGuard(rc) // # MUTATION-ANCHOR: 66-G01
+		if rc == 5 {
+			c.startSettler()
+		}
 		c.outcomeLine(rc)
 	}()
+	if job := c.getenv(csSettleEnv); job != "" {
+		c.settle(job)
+		return 0
+	}
 	c.body(args)
 	return 0
 }
@@ -174,11 +194,13 @@ func csExitMeaning(rc int) string {
 	case 4: // # MUTATION-ANCHOR: 73-G01
 		return "DELIVERED and provably in the receiver, but its TURN failed — do NOT resend"
 	case 5: // # MUTATION-ANCHOR: 73-G02
-		return "ADMITTED, persistence UNCONFIRMED — it may already be in the receiver; do not blind-retry"
+		return "ADMITTED, NOT CONFIRMED YET — the delivery settler reports landed or not landed; do NOT resend"
 	case 6: // # MUTATION-ANCHOR: 73-G03
 		return "RECEIVER UNUSABLE — nothing was sent, and retrying cannot succeed"
 	case 7:
 		return "BLOCKED on a person's dialog — nothing was sent; it clears when they answer"
+	case mux.ReportProjectionPending:
+		return "DELIVERED — local report projection needs retry; do NOT resend"
 	}
 	return "a failure, not a delivery"
 }
@@ -198,8 +220,11 @@ func (c *chanSend) exitGuard(rc int) {
 	if c.stdoutTTY { // # MUTATION-ANCHOR: 66-G04
 		return
 	}
-	n := strconv.Itoa(rc)
-	fmt.Fprintf(c.err, "channel-send: ══ MY EXIT CODE IS %s: %s ══\n", n, csExitMeaning(rc))
+	n, meaning := strconv.Itoa(rc), csExitMeaning(rc)
+	if c.assignmentDirect && rc == mux.ReportProjectionPending {
+		meaning = "DELIVERED, NOT RECORDED — the work book has no report from this run; it can be sent again" // no outbox retries this route
+	}
+	fmt.Fprintf(c.err, "channel-send: ══ MY EXIT CODE IS %s: %s ══\n", n, meaning)
 	fmt.Fprintf(c.err, "channel-send: my stdout is NOT a terminal, so this number can be swallowed. If you piped me — `channel-send … | tail` — then `$?` is TAIL's status (0 whenever it reads a byte), NOT mine: run me unpiped — `channel-send … ; echo rc=$?` reads the real status in bash and zsh (`${PIPESTATUS[0]}` is bash-only: zsh spells it `${pipestatus[1]}` and prints nothing for the bash spelling). If you captured me with `$(…)` or `|| rc=$?` you already have it, and it is %s. Either way the delivery fact is %s, not whatever the shell shows.\n", n, n) // # MUTATION-ANCHOR: 66-G05
 }
 
@@ -225,14 +250,16 @@ func (c *chanSend) onSignal(sig string) {
 	if c.afterKill != nil {
 		c.afterKill()
 	}
-	c.releaseLock()
+	if c.turnNotice == nil {
+		c.releaseLock()
+	}
 	rc := 1
 	switch sent {
 	case csSent:
 		c.printf("channel-send: SIG%s after %ds, but %s ALREADY HAS THIS MESSAGE — it was sent before the signal arrived. Do NOT resend and do not fall back to another route; that is how one ruling gets delivered twice. Exiting 0 because the delivery happened.\n", sig, elapsed, target)
 		rc = 0
 	case csInflight:
-		c.printf("channel-send: SIG%s after %ds WHILE THE SEND WAS IN FLIGHT to %s. This CANNOT say whether it landed: the delivery had been issued and its result had not come back. Do not blind-retry — read that pane first, and resend only if the message is not there.\n", sig, elapsed, target)
+		c.printf("channel-send: SIG%s after %ds WHILE THE SEND WAS IN FLIGHT to %s. The delivery had been issued and its result had not come back: not confirmed yet, and %s.\n", sig, elapsed, target, csSettleNote)
 		rc = 5
 	default:
 		c.printf("channel-send: SIG%s after %ds — THIS IS YOUR CALLER KILLING IT (a Bash/harness timeout), not a channel-send failure. NOTHING WAS SENT to %s and nothing was lost: retry the identical command.\n", sig, elapsed, target)
@@ -244,7 +271,14 @@ func (c *chanSend) onSignal(sig string) {
 	c.mu.Lock()
 	c.sigRC = rc
 	c.mu.Unlock()
+	if c.turnNotice != nil {
+		c.finishTurnNotice(rc)
+		c.releaseLock()
+	}
 	c.exitGuard(rc) // # MUTATION-ANCHOR: 66-G03
+	if rc == 5 {
+		c.startSettler()
+	}
 	c.exitProc(rc)
 }
 
@@ -269,8 +303,14 @@ func (c *chanSend) installSignals() func() {
 
 func (c *chanSend) setSent(v int) {
 	c.mu.Lock()
+	defer c.mu.Unlock()
+	if v == csInflight && c.turnNotice != nil {
+		if c.signalled {
+			c.exit(1)
+		}
+		c.checkTurnNoticePending()
+	}
 	c.sent = v
-	c.mu.Unlock()
 }
 
 func (c *chanSend) setTarget(t string) {
@@ -416,6 +456,14 @@ parse:
 	c.checkHold()
 	c.checkReportState()
 	c.prepareAssignmentOutcome()
+	var noticeErr error
+	c.turnNotice, noticeErr = c.turnNoticeRef()
+	if noticeErr != nil {
+		c.die(noticeErr.Error())
+	}
+	if c.turnNotice != nil {
+		c.message += "\n" + c.turnNotice.marker()
+	}
 	c.setTarget(c.tgt)
 	c.t0 = nextEpoch() // _CS_T0
 	stop := c.installSignals()
@@ -458,18 +506,25 @@ func (c *chanSend) checkHold() {
 		hargs = append(hargs, "--logical-id", c.deliveryKey)
 	}
 	probe := func() (string, int) {
+		// Pin the generation that holdfacts validated, not a later occupant of the slot.
+		var hold csSettleHold
+		if c.isReport && c.vendor == "hc" {
+			if unlock, err := lifecycle.LockReply(filepath.Dir(c.replyHold)); err == nil {
+				defer unlock()
+				hold = readSettleHold(c.replyHold)
+			}
+		}
 		r := extRun(extCall{Name: c.binDir + "/holdfacts", Args: hargs, Env: childEnv(), Merge: true})
+		if r.RC == 0 && hold.Facts != "" {
+			c.settleHold = &hold
+		}
 		return bashSub(r.Out), r.RC
 	}
 	herr, rc := probe()
 	// The brainer can answer while ask-invoker's own delivery proof is still running (the hold turns delivered only
 	// after it): wait out that bound, as the ask itself would, before calling the hold unproven.
 	if c.vendor == "hc" && rc == 1 && strings.Contains(herr, "state=undelivered") { // herdr keeps its immediate refusal
-		bound := int64(15000)
-		if n, ok := csMS(c.env("HW_HC_PROOF_MS", "15000")); ok {
-			bound = n
-		}
-		for deadline := nextEpoch()*1000 + bound; nextEpoch()*1000 < deadline && rc == 1 && strings.Contains(herr, "state=undelivered"); {
+		for deadline := nextEpoch()*1000 + c.hcProofMS(); nextEpoch()*1000 < deadline && rc == 1 && strings.Contains(herr, "state=undelivered"); {
 			c.sleep(0.5)
 			herr, rc = probe()
 		}
@@ -511,6 +566,19 @@ func holdRetiredAsAnswered(file, id string) bool {
 func (c *chanSend) clearReplyHold() {
 	if !c.holdProven {
 		return
+	}
+	if c.settlePi != nil && c.isReport && c.vendor == "hc" {
+		if c.settleHold != nil {
+			c.retirePiReply(*c.settleHold, c.tgt)
+		}
+		return
+	}
+	if c.vendor == "hc" {
+		unlock, err := lifecycle.LockReply(filepath.Dir(c.replyHold))
+		if err != nil {
+			return
+		}
+		defer unlock()
 	}
 	envelope := c.deliveryKey
 	if envelope == "" {

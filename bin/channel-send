@@ -6,13 +6,9 @@
 #   1  NOT delivered — nothing landed, nothing was lost, retry is free
 #   4  delivered and provably in the receiver's session; its TURN failed.
 #      Do not resend and do not re-task: the receiver has the message.
-#   5  ADMITTED or terminal-submitted, receiver ingestion/persistence
-#      UNCONFIRMED. A held answer/ruling sent through the raw blocked-pane
-#      fallback may still be in a modal the receiver has not consumed. This is
-#      NOT the same fact as 1: the receiver may yet have the message. Do NOT
-#      blind-retry. A held reply keeps its hold so reconciliation/escalation
-#      can recover it; retrying can duplicate a response if the receiver
-#      consumes the already-submitted input.
+#   5  ADMITTED or terminal-submitted, NOT CONFIRMED YET. A detached settler
+#      tells the sender's terminal once whether it landed (channel_send_settle.go).
+#      Do NOT resend.
 #   7  BLOCKED on a person's dialog (hc route: `hc send` refused with kind
 #      "blocked", exit 9). Nothing was sent, so nothing was lost; it clears when
 #      the person answers. done-invoker queues its report on this instead of
@@ -21,8 +17,7 @@
 # BEING KILLED: SIGTERM and SIGINT are reported, not swallowed, in three
 # states — nothing sent yet is exit 1 with a diagnosis naming the caller's own
 # timeout; already delivered is exit 0 saying so; killed with the send in flight
-# is exit 5, whose existing meaning ("may be in the receiver, do not
-# blind-retry") is exactly the fact that is true there.
+# is exit 5: not confirmed yet, do not resend; the delivery settler reports it.
 #
 # THE MESSAGE MAY BE '-' INSTEAD OF ARGV WORDS, read whole from stdin. This is
 # the SAME sentinel the endpoint slot already documents (`<endpoint|->`), not a

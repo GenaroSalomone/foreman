@@ -344,12 +344,21 @@ func briefRoundOf(brief string) string {
 	if k := nextFmValue("kind", brief); k != "" && k != "build" {
 		return ""
 	}
-	parent, ok := strings.CutPrefix(nextFmValue("base", brief), "task/")
-	if !ok || parent == "" {
+	parent := reviewTaskBase(nextFmValue("base", brief))
+	if parent == "" {
 		return ""
 	}
 	if fam := roundSuffixRe.ReplaceAllString(parent, ""); fam != "" && fam != parent && isFile(filepath.Join(filepath.Dir(brief), fam+".md")) {
 		return fam
+	}
+	return parent
+}
+
+// reviewTaskBase extracts a task slug only from the canonical task branch spelling.
+func reviewTaskBase(base string) string {
+	parent, ok := strings.CutPrefix(base, "task/")
+	if !ok {
+		return ""
 	}
 	return parent
 }
@@ -561,6 +570,13 @@ func (l *lch) priorReviewReceipt(dir string) {
 }
 
 // reviewerOf is the `review_of:` of a kind: review brief — `<lane>:<task>@<sha>` — and "" for every other brief.
+func (d *dsp) independentReviewer() string {
+	if d.briefDecl("kind") != "review" {
+		return ""
+	}
+	return d.briefDecl("review_of")
+}
+
 func (l *lch) reviewerOf() string {
 	if l.briefKindForClose() != "review" {
 		return ""

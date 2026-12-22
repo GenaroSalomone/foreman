@@ -14,6 +14,9 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"hwcore/internal/lifecycle"
+	"hwcore/internal/mux"
 )
 
 // RunTmpDir is the name of a per-run scratch directory directly under $HW_ARTIFACTS that the done count skips. hw no longer
@@ -52,7 +55,7 @@ EXIT CODES, because callers branch on them:
   0   reported (done, or blocked with the pane kept); with --check, every gate accepts
   1   NOT reported: a gate refused. Nothing was sent and no marker written; the message says what clears it.
   4   reported and SAFE, but the task's tab could not be closed. Do NOT re-run; close it with hw done.
-  5   delivery UNCERTAIN: the report MAY already be with the brainer. Do NOT re-run; read its pane first.
+  5   delivery PENDING: admitted, not confirmed yet. Do NOT re-run; the delivery settler says landed or not.
   6   HELD FOR A RULING: the brainer queued one with hw ruling. Nothing was reported; act on it, then run again.
   64  no argument at all: the usage is printed
   130 killed by SIGINT, 143 by SIGTERM
@@ -65,7 +68,7 @@ func reportMarkerNote(stateDir string) string {
 	const stamp = "2006-01-02T15:04:05Z"
 	note := "marker " + stateDir + "/done, a DONE report"
 	if b, err := os.ReadFile(stateDir + "/done"); err == nil && strings.HasPrefix(string(b), "state=uncertain") {
-		note += " whose delivery was UNCERTAIN"
+		note += " whose delivery was not confirmed"
 	}
 	if st, err := os.Stat(stateDir + "/done"); err == nil {
 		note += " written " + st.ModTime().UTC().Format(stamp)
@@ -340,8 +343,17 @@ loop:
 	}
 
 	// -- an independent review closes on a review.md bound to the SHA it judged, and on its function table
+	approval := ""
+	turnClose := c.laneEntry(project)["turn_close"] == "enforce"
 	if status == "done" && reviewOf != "" {
-		note, err := c.ReviewerGate(reviewOf, artifacts, workdir)
+		note, verdict, err := c.reviewerOutcome(reviewOf, artifacts, workdir)
+		if err == nil && turnClose && !strings.ContainsAny(reviewOf, "\r\n") {
+			if verdict == "approve" {
+				approval = reviewOf
+			} else if verdict == "changes-needed" {
+				approval = "changes-needed:" + reviewOf
+			}
+		}
 		refuse(err)
 		if err == nil {
 			checksNote += "\n" + note
@@ -427,6 +439,34 @@ loop:
 
 	// -- the refusals that write nothing run before the rehearsal returns: --check must not accept a call the real one refuses
 	stateDir := c.stateDir()
+	owner, ownershipErr := lifecycle.Open(c.runDir(), true)
+	if ownershipErr != nil {
+		return die("cannot establish report writer: %v", ownershipErr)
+	}
+	var ownedEnvelope string
+	if owner != nil {
+		if retask || c.get("HC_TERMINAL_ID") != owner.Terminal {
+			return die("provisioned report needs the owning terminal and task; use hw next to advance")
+		}
+		// Pi's JSON encoder replaces invalid UTF-8, so those bytes could not
+		// match the receiver's receipt. Refuse before publishing anything.
+		if !utf8.ValidString(summary) {
+			return die("owned report summary is not valid UTF-8; supply UTF-8 text. Nothing was sent or marked.")
+		}
+		unlock, err := owner.Lock()
+		if err != nil {
+			return die("could not lock report ownership: %v", err)
+		}
+		c.ownedCore = owner.Core
+		c.incarnation, err = owner.Incarnation()
+		if err == nil {
+			ownedEnvelope, err = lifecycle.Generation(stateDir, owner.Run, c.incarnation)
+		}
+		unlock()
+		if err != nil {
+			return die("could not identify report generation: %v", err)
+		}
+	}
 	next, seq := "", c.taskSeq()
 	if retask {
 		if !isRegular(stateDir + "/done") {
@@ -511,6 +551,9 @@ loop:
 	if err := os.WriteFile(reportingMarker, []byte(body), 0o666); err != nil {
 		return die("could not write %s, so a ruling queued now could not be told this task is closing. Nothing was reported; retry.", reportingMarker)
 	}
+	if isRegular(stateDir+"/done") && !isRegular(stateDir+"/reopened") {
+		return die("the task's report gate changed while preparing this report (for example, a blocked ruling rolled back). Nothing was reported; check the current task state before retrying.")
+	}
 	rulingRun := c.runDir()
 	if text, held := c.ClaimRulings(rulingRun, "done-invoker"); held { // 203-M01
 		msg := "NOT REPORTED — RULING FROM YOUR BRAINER, queued with `hw ruling` while you were working. It changes the premise of your work, so your report was held and NOTHING was sent. Read it, act on it — and if it contradicts what you have already done, say so rather than quietly redoing it — then run done-invoker again.\n\n" + text
@@ -575,12 +618,16 @@ loop:
 			envelope += ":r" + itoa(n)
 		}
 	}
+	if ownedEnvelope != "" {
+		envelope = ownedEnvelope
+	}
+	reservationReport := turnClose && status == "done" && (approval != "" || reviewOf == "" && NoReviewReceipt(receipt, seq))
+	if c.outboxConfirmed(envelope) || turnClose && HasAssignmentReport(c.brainRoot(), project, envelope) {
+		return die("this report was already delivered. Do not send it again; ask the brainer to run hw outbox flush to finish local bookkeeping.")
+	}
 	msg := head + "\nEnvelope: " + envelope + ". Process this envelope even if your inbox coalesced it\nwith other messages.\n\n" +
 		retaskNote + summary + "\n\n" + tail
 	c.reviewAutoProbe(hwBin, receipt, status, project, task)
-	if note := c.reviewOwedNote(receipt, status, workdir, task); note != "" {
-		msg += "\n" + note
-	}
 
 	publishDone := func(state string) (int, error) {
 		tokens, err := tokensJSON(append([]pair{
@@ -607,12 +654,45 @@ loop:
 		c.errf("done-invoker: warning: completion metadata is unverified (herdr-rpc exit %d); continuing to the brainer without a verified record.\n", pubRC)
 	}
 	pubNote := publicationNote(pubRC)
+	if owner == nil {
+		// Legacy reports carry the review outcome and can close the pane on delivery.
+		if note := c.reviewDispatch(hwBin, receipt, status, workdir, project, task); note != "" {
+			msg += "\n" + note
+		}
+	}
 
 	route := c.route()
 	if status == "blocked" && isRegular(stateDir+"/queued") && c.outboxHoldsDone(envelope) { // only a done QUEUED for a closed brainer
 		return die("your done report is QUEUED in %s for the brainer's reopen (same envelope %s). A --blocked now would replace it and the brainer would read finished work as blocked. Nothing was sent.", c.outboxDir(), envelope)
 	}
-	if err := c.outboxPut(envelope, msg, status); err != nil {
+	// Pi's root adapter exports the id of the input this turn answers. It says whose turn reported, never that the report landed, so
+	// every record of the report carries it; only for the task that input opened.
+	if turn := c.get("HW_PI_REPORT_TURN"); !retask {
+		if task, nonce, ok := strings.Cut(turn, ":"); ok && task == seq && len(nonce) == 36 && !strings.ContainsAny(nonce, "\r\n") {
+			c.piReportTurn = "pi_report_turn=" + turn + "\n"
+		}
+	}
+	if owner != nil {
+		// One settlement writer. The invoker publishes the durable offer but
+		// never sends or restamps report state after transport on an owned run.
+		if err := c.publishOwnedReport(owner, stateDir, envelope, msg, status, approval); err != nil {
+			return die("owned report was not published: %v", err)
+		}
+		// A refused publication must not launch a review; the owned payload is now fixed.
+		c.reviewDispatch(hwBin, receipt, status, workdir, project, task)
+		retaskKept = true
+		c.run(runOpts{stdout: c.Stdout, stderr: c.Stderr}, c.BinDir+"/hw", "docker-hold")
+		c.landAfterDelivery(hwBin, reviewOf, artifacts, status)
+		if !brainerGone {
+			c.flushWhenUnblocked(stateDir, envelope, project)
+		}
+		c.printf(c.Stdout, "QUEUED, not delivered: %s is in the owned outbox; settlement and guarded close follow its receipt.\n", envelope)
+		return nil
+	}
+	if err := c.outboxPut(envelope, msg, status, approval); err != nil {
+		if reservationReport {
+			return die("could not preserve the reservation report before delivery: %v. Nothing was sent.", err)
+		}
 		c.errf("done-invoker: warning: could not write the outbox copy under %s; the report is only in the message and the tokens.\n", c.outboxDir())
 	}
 	// The run reported (or will, once `brain` delivers it): its containers stop, and `hw next` or a ruling starts them again.
@@ -623,13 +703,12 @@ loop:
 	// queueReport holds the report in the outbox for a brainer that cannot take it NOW (closed, or stuck on a dialog): it stays what it
 	// is (done or blocked), pending, and the caller says who delivers it. The pane is kept (the outbox lives in this run's worktree).
 	queueReport := func(why, deliveredBy string) error {
-		if err := os.WriteFile(stateDir+"/queued", []byte("envelope="+envelope+"\nstatus="+status+"\nat="+c.stamp()+"\n"), 0o666); err != nil {
+		if err := os.WriteFile(stateDir+"/queued", []byte("envelope="+envelope+"\nstatus="+status+"\nat="+c.stamp()+"\n"+c.piReportTurn), 0o666); err != nil {
 			return die("%s and the report could not be marked queued (%v). Nothing was reported; retry.", why, err)
 		}
 		retaskKept = true
 		holdContainers(c.Stdout, c.Stderr)
-		c.reviewAfterDelivery(hwBin, receipt, status, project, task) // nor does the review the report promised: a queued report is not a reason to leave it unstarted
-		c.landAfterDelivery(hwBin, reviewOf, artifacts, status)      // a landing needs no brainer: the page it may owe goes to the ledger
+		c.landAfterDelivery(hwBin, reviewOf, artifacts, status) // a landing needs no brainer: the page it may owe goes to the ledger
 		if status == "blocked" {
 			c.printf(c.Stdout, "QUEUED, not delivered: %s. Your blocked report is held in %s and %s; then `hw ruling` resumes this task. Do NOT re-run done-invoker. END YOUR TURN and wait in this pane.\n", why, c.outboxDir(), deliveredBy)
 			return nil
@@ -644,7 +723,8 @@ loop:
 		return "since=" + itoa(int(c.Now().Unix())) + "\n" +
 			"pane=" + herdrPane + "\nproject=" + project + "\ntask=" + task + "\nenvelope=" + envelope + "\n"
 	}
-	rc := c.deliverOutcome(msg, stateDir, status, fmt.Sprintf("%x", sha256.Sum256([]byte(summary))))
+	offer := c.outboxDir() + "/" + outboxKey(envelope) + ".offer"
+	rc := c.deliverOutcome(msg, stateDir, status, fmt.Sprintf("%x", sha256.Sum256([]byte(summary))), offer)
 	if rc == 7 { // channel-send: the brainer's pane sits on a permission/auth dialog and nothing was sent; retrying by hand idled executors 35-50 min
 		if err := queueReport("the brainer at "+pane+" is blocked on a dialog (channel-send exit 7)", "a detached `hw outbox flush` delivers it within "+itoa(c.flushEvery())+"s of the dialog being answered"); err != nil {
 			return err
@@ -656,12 +736,26 @@ loop:
 		retaskKept = true // it may be in the brainer's session: the counter it claimed stays
 		c.deliveryUncertain(envelope, route)
 		// the report may have landed, so the run HAS reported: `hw done` and status read this marker, and a second report is refused
-		os.WriteFile(stateDir+"/done", []byte("state=uncertain\nenvelope="+envelope+"\nroute="+route+"\nat="+c.stamp()+"\n"), 0o666)
+		os.WriteFile(stateDir+"/done", []byte("state=uncertain\nenvelope="+envelope+"\nroute="+route+"\nat="+c.stamp()+"\n"+c.piReportTurn), 0o666)
+		if b, err := os.ReadFile(offer); err == nil && strings.Contains(string(b), "\nsession=/") { // its adapter can still say: ask again, then close
+			c.flushWhenUnblocked(stateDir, envelope, project)
+		}
 		if status == "blocked" { // `hw ruling` resumes only from blocked-waiting; without it the report is "already reported" and stuck
 			os.WriteFile(stateDir+"/blocked-waiting", []byte(blockedWaiting()), 0o666)
 		}
-		c.reviewAfterDelivery(hwBin, receipt, status, project, task) // the review the report promised starts whether or not the report landed (a duplicate is refused by hw review's per-task lock)
-		return &Die{Code: exitDeliveryUncertain, Msg: "delivery UNCERTAIN via " + route + " (channel-send exit 5): envelope " + envelope + " was admitted but its landing is unconfirmed, so it MAY already be in the brainer's session. Do NOT re-run done-invoker — a retry may be a second report for one task. Read the brainer's pane " + pane + " first; if the envelope is there, run `hw done " + project + " " + task + "`. The done marker is written with state=uncertain and the outbox copy is held back from automatic redelivery (recorded in " + stateDir + "/delivery-uncertain). " + pubNote}
+		c.leaseByVerdict(hwBin, reviewOf, status) // the verdict is on disk and does not depend on the delivery proof
+		return &Die{Code: exitDeliveryUncertain, Msg: "delivery PENDING via " + route + " (channel-send exit 5): envelope " + envelope + " was admitted and is not confirmed yet. Do NOT re-run done-invoker: the delivery settler tells this terminal when it landed in " + pane + " (HH:MM), or that it did not after 30 min, and then the outbox redelivers it. The done marker is written with state=uncertain (recorded in " + stateDir + "/delivery-uncertain). " + pubNote}
+	}
+	if rc == mux.ReportProjectionPending {
+		retaskKept = true
+		if err := c.outboxWriteMeta(envelope, "confirmed", status, approval); err != nil {
+			return die("the brainer received %s but projection and the local confirmed marker failed: %v; do not resend", envelope, err)
+		}
+		if err := os.WriteFile(stateDir+"/queued", []byte("envelope="+envelope+"\nstatus="+status+"\nstate=confirmed\n"+c.piReportTurn), 0o666); err != nil {
+			c.errf("done-invoker: the outbox is confirmed, but its local queue marker failed: %v\n", err)
+		}
+		c.flushWhenUnblocked(stateDir, envelope, project)
+		return &Die{Code: exitDeliveryUncertain, Msg: "receiver proved delivery of " + envelope + "; local work projection is pending. The outbox retries projection only. Do not resend."}
 	}
 	if rc != 0 && route != "herdr" {
 		return die("%s delivery proof failed (exit %d). %s The done marker was not written.", route, rc, pubNote)
@@ -688,15 +782,15 @@ loop:
 
 	// -- account only after the receiver admitted it
 	retaskKept = true // the report landed: whatever fails from here on, the counter it claimed stays
-	var doneBody []byte
-	// Pi's root adapter passes a nonce inherited by the tool process. Record it only
-	// for a directly delivered normal report, and only for the task that opened it.
-	if turn := c.get("HW_PI_REPORT_TURN"); status == "done" && !retask {
-		if task, nonce, ok := strings.Cut(turn, ":"); ok && task == seq && len(nonce) == 36 && !strings.ContainsAny(nonce, "\r\n") {
-			doneBody = []byte("pi_report_turn=" + turn + "\n")
+	if reservationReport {
+		if err := ConfirmAssignmentReport(c.brainRoot(), project, c.runDir(), seq, envelope, approval); err != nil {
+			if metaErr := c.outboxWriteMeta(envelope, "confirmed", status, approval); metaErr != nil {
+				c.errf("done-invoker: could not record local confirmation either: %v\n", metaErr)
+			}
+			return die("the brainer was told, but reservation evidence could not be written: %v. Do NOT re-run done-invoker; ask the brainer to finalize via hw outbox flush.", err)
 		}
 	}
-	if err := os.WriteFile(stateDir+"/done", doneBody, 0o666); err != nil {
+	if err := os.WriteFile(stateDir+"/done", []byte(c.piReportTurn), 0o666); err != nil {
 		return die("the brainer was told, but %s/done could not be written, so a second report would not be refused. Do NOT re-run done-invoker; tell %s in this pane.", stateDir, c.operator())
 	}
 	c.outboxSettle(envelope)
@@ -722,9 +816,7 @@ loop:
 		holdContainers(c.Stdout, c.Stderr)
 		c.ledgerReported(project, task, status)
 	}
-	c.reviewAfterDelivery(hwBin, receipt, status, project, task) // the build's independent review is dispatched once its report is safe
-	c.specAfterDelivery(receipt, status, project, task, workdir) // and its suite runs beside it, on a train lane
-	c.landAfterDelivery(hwBin, reviewOf, artifacts, status)      // an approve lands the build it judged, before its lease ends
+	c.landAfterDelivery(hwBin, reviewOf, artifacts, status) // an approve lands the build it judged, before its lease ends
 	c.leaseByVerdict(hwBin, reviewOf, status)
 
 	// -- close only after receiver-owned delivery proof

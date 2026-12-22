@@ -1414,6 +1414,46 @@ func (w *hsWorld) cmdMove(args []string) int {
 	return 0
 }
 
+// ── hw secret trash <item> ──────────────────────────────────────────────────
+
+const hsTrashUsage = "usage: hw secret trash <item>   (sends an item of `agents` or `agents/<lane>` to the Bitwarden trash: restorable for 30 days)"
+
+// cmdTrash sends one item to the Bitwarden trash with `bw delete item <id>` (never --permanent). The item is found by exact
+// name in `agents` and its `agents/<lane>` subfolders only, like move. One line on stdout, never a value: trashed, absent or AMBIGUOUS.
+func (w *hsWorld) cmdTrash(args []string) int {
+	if len(args) != 1 {
+		w.die(hsTrashUsage)
+	}
+	spec := args[0]
+	if !hsValidSpec(spec) {
+		w.die("not an item name: " + spec)
+	}
+	bw := w.needBw()
+	if !w.sessionOrAuto(bw) {
+		w.die(w.stillLocked() + "; report this blocked")
+	}
+	listing, _ := w.bw(bw, w.env, "list", "folders", "--search", hsAgentsFolder)
+	root := hsFirstID(listing, hsAgentsFolder)
+	if root == "" {
+		w.die("there is no Bitwarden folder " + hsAgentsFolder + ": a person creates it once in the vault")
+	}
+	fs := append([]hsFolder{{hsAgentsFolder, root}}, hsSubfolders(listing)...)
+	id, rc, in, _ := w.itemIn(bw, spec, fs)
+	switch rc {
+	case 3:
+		fmt.Fprintf(w.out, "AMBIGUOUS: %s\n", hsAmbiguous(in, spec, false))
+		return 1
+	case 1:
+		fmt.Fprintf(w.out, "absent: %s is not in the Bitwarden folder %s\n", spec, hsAgentsFolder)
+		return 1
+	}
+	if _, c := w.bw(bw, w.env, "delete", "item", id); c != 0 {
+		w.die("bw refused the delete, so nothing was trashed (is the vault still unlocked? hw secret status)")
+	}
+	fmt.Fprintf(w.out, "trashed %s\n", spec)
+	return 0
+}
+
 // ── the program ─────────────────────────────────────────────────────────────
 
 func runHwSecret(args []string, w *hsWorld) (rc int) {
@@ -1436,6 +1476,8 @@ func runHwSecret(args []string, w *hsWorld) (rc int) {
 		return w.cmdPut(args)
 	case "move":
 		return w.cmdMove(args)
+	case "trash":
+		return w.cmdTrash(args)
 	case "save":
 		return w.cmdSave(args)
 	case "run":
@@ -1457,10 +1499,10 @@ func runHwSecret(args []string, w *hsWorld) (rc int) {
 	case "unlock":
 		return w.cmdUnlock(args)
 	case "", "-h", "--help", "help":
-		fmt.Fprint(w.out, "usage: hw secret run <item>[.<field>] --as VAR [--item … --as …] -- <cmd…>\n       <cmd that prints a value> | hw secret put <item>[.<field>] [--replace]\n       hw secret check <item>[.<field>]…\n       hw secret status | ensure\n       secret-unlock [--hours N | --lock]   (a person, in a terminal, once a day)\n")
+		fmt.Fprint(w.out, "usage: hw secret run <item>[.<field>] --as VAR [--item … --as …] -- <cmd…>\n       <cmd that prints a value> | hw secret put <item>[.<field>] [--replace]\n       hw secret check <item>[.<field>]…\n       hw secret trash <item>\n       hw secret status | ensure\n       secret-unlock [--hours N | --lock]   (a person, in a terminal, once a day)\n")
 		return 0
 	}
-	w.die("unknown verb: " + verb + " (run, put, check, status, ensure)")
+	w.die("unknown verb: " + verb + " (run, put, trash, check, status, ensure)")
 	return 1
 }
 

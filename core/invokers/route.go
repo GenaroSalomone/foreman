@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"hwcore/internal/lifecycle"
 	"hwcore/internal/mux"
 )
 
@@ -22,15 +23,16 @@ func (c *Ctx) channelSend() string { return c.BinDir + "/channel-send" }
 // state dir done-invoker names for the held-for-reply fact. A send the receiver took whose turn then failed (exit 4 off herdr)
 // is delivered, and comes back as 0.
 func (c *Ctx) deliver(message, reportState string) int {
-	return c.deliverOutcome(message, reportState, "", "")
+	return c.deliverOutcome(message, reportState, "", "", "")
 }
 
-func (c *Ctx) deliverOutcome(message, reportState, status, digest string) int {
+// deliverOutcome is deliver for a task report: offer is where channel-send records that the send began (core/channel_send_pi.go).
+func (c *Ctx) deliverOutcome(message, reportState, status, digest, offer string) int {
 	route := c.route()
 	o := runOpts{stdin: c.Stdin, stdout: c.Stdout, stderr: c.Stderr}
 	args := []string{"--report"}
 	if status != "" {
-		o.env = append(c.environ(), "HW_ASSIGNMENT_REPORT_STATUS="+status, "HW_ASSIGNMENT_REPORT_DIGEST="+digest)
+		o.env = append(c.environ(), "HW_ASSIGNMENT_REPORT_STATUS="+status, "HW_ASSIGNMENT_REPORT_DIGEST="+digest, "HW_DELIVERY_OFFER="+offer)
 	}
 	if reportState != "" {
 		args = append(args, "--report-state", reportState)
@@ -103,6 +105,13 @@ func (c *Ctx) replyCommand(logicalID, intent, holdFile string) (string, error) {
 	if holdFile != "" {
 		if !strings.HasPrefix(holdFile, "/") {
 			return "", die("internal: pending reply file must be absolute")
+		}
+		if route == "hc" {
+			unlock, err := lifecycle.LockReply(filepath.Dir(holdFile))
+			if err != nil {
+				return "", die("could not lock pending reply fact at %s: %v", holdFile, err)
+			}
+			defer unlock()
 		}
 		body := "version=1\nstate=undelivered\nintent=" + intent + "\n" +
 			"route=" + route + "\ntarget=" + target + "\nlogical_id=" + logicalID + "\n" +

@@ -30,7 +30,9 @@ shared ones can, and the failure is silent. So an unusable module DENIES, in
 the only shape Claude Code honours: the deny JSON, on stdout, exit 0.
 """
 import json
+import os
 import pathlib
+import subprocess
 import sys
 
 LANE = "brain"
@@ -60,6 +62,18 @@ except Exception as exc:  # noqa: BLE001 — ANY failure here must deny, not cra
         raise SystemExit(0)
     if payload.get("tool_name") != "Bash":
         raise SystemExit(0)
+    # A broken LOCAL copy (an executor mid-edit) must not lock out its own repair: the main checkout's copy judges the
+    # same payload. Missing, itself, or failing too: deny, as below.
+    _main = pathlib.Path(os.environ.get("HW_BRAIN_ROOT", "")) / ".claude" / "hooks" / "deny-repo-writes.py"
+    if os.environ.get("HW_BRAIN_ROOT") and _main.is_file() and _main.resolve() != pathlib.Path(__file__).resolve():
+        try:
+            _r = subprocess.run(["python3", "-I", str(_main)], input=json.dumps(payload), capture_output=True,
+                                text=True, timeout=20)
+            if _r.returncode == 0:
+                sys.stdout.write(_r.stdout)
+                raise SystemExit(0)
+        except (OSError, subprocess.SubprocessError):
+            pass
     _deny(
         "Blocked: the brain-root read-only guard could not load its shared module "
         "(setup/guards/deny_repo_writes.py): %s: %s. Every Bash command is "

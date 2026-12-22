@@ -389,11 +389,28 @@ func (h *stopHook) brainerHandback(completed bool) {
 		return
 	}
 
-	// A continuity check supplements rather than replaces an existing refusal.
-	var guardBlocked bool
-	if lane := strings.SplitN(strings.TrimPrefix(cwd, brain+"/"), "/", 2)[0]; completed && assignmentMode(g) != "" {
+	// The handback guard decides independently. Turn close can carry that refusal in its
+	// single answer, including at the cap where no further continuation is allowed.
+	var guardReason string
+	var guardOK bool
+	defer func() {
+		if guardReason != "" {
+			ok := ""
+			if guardOK {
+				ok = `,"ok_refusal":true`
+			}
+			h.out.Write([]byte(`{"decision":"block","reason":` + stopPyJSON(guardReason) + ok + "}\n"))
+		}
+	}()
+	if lane := strings.SplitN(strings.TrimPrefix(cwd, brain+"/"), "/", 2)[0]; completed {
 		defer func() {
-			if guardBlocked {
+			if obligationEnabled(brain, lane) {
+				if obligationBrainer(brain, lane, cwd, g) {
+					answer := obligationStop(brain, lane, obligationNow(), guardReason, g)
+					answer.OKRefusal = guardOK
+					guardReason = ""
+					h.out.Write(append(answer.bytes(), '\n'))
+				}
 				return
 			}
 			if !assignmentBrainer(brain, lane, cwd, g) {
@@ -402,7 +419,13 @@ func (h *stopHook) brainerHandback(completed bool) {
 			now := time.Now()
 			mode := assignmentLaneMode(brain, lane, g)
 			if turn, ok := event["turn_close"].(map[string]any); ok && turnCloseLane(brain, lane, g) {
-				h.out.Write(append(settleTurn(brain, lane, now, mode, turn, g), '\n'))
+				if answer := settleTurn(brain, lane, now, mode, turn, guardReason, guardOK, operator, g); answer != nil {
+					guardReason = ""
+					h.out.Write(append(answer, '\n'))
+				}
+				return
+			}
+			if guardReason != "" {
 				return
 			}
 			use := assignmentPeek
@@ -463,12 +486,11 @@ func (h *stopHook) brainerHandback(completed bool) {
 		// the ask counts anywhere in the closing message, not only its last paragraph: a status line after it does not answer it
 		okText := reOKNegated.ReplaceAllString(reGuillemet.ReplaceAllString(pyNorm(withoutExamples(message)), " "), " ") // his words quoted in a report are not a request
 		if hasWord(reOKRequest, okText) {                                                                                // # MUTATION-ANCHOR: 855-B08
-			reason, hit = okRequestReason(operator), true
+			reason, hit, guardOK = okRequestReason(operator), true, true
 		}
 	}
 	if hit {
-		guardBlocked = true
-		h.out.Write([]byte(`{"decision":"block","reason":` + stopPyJSON(reason) + "}\n"))
+		guardReason = reason
 	}
 }
 

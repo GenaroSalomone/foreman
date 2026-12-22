@@ -10,6 +10,9 @@ requested_by: "<who, date: «the request, quoted»>"
 # simplest: a kind: build is refused without it. `as ordered` (the request names the solution), or
 # `<the change> — rejected: <a simpler option> (<why>)[, <another> (<why>)]`
 simplest: <the change> — rejected: <a simpler option> (<why>)
+# kills: a setup build is refused without it (other lanes: leave it out). One of
+# `product: <lane and its request>`, `feature: <who asked, when, their words>`, `red: <the red, the landing it blocks>`
+# kills: <product|feature|red>: <what>
 # base: any task whose result is measured
 base: main
 # model: the model hw launches when --model is not typed (a lane floor or --model still decides)
@@ -38,7 +41,8 @@ history, prior attempts, the engram #ids to read first.>
 
 ## Findings
 <A fix round only (`round_of:`): one row per prior review row, `id | disposition | what was done, or why not`. `disposition` is
-exactly accepted, declined or deferred; the re-check reviewer is told to copy it into its report (REVIEW-DELTA-BRIEF.md), no gate reads it.>
+exactly accepted, declined or deferred; the re-check reviewer is told to copy it into its report (REVIEW-DELTA-BRIEF.md), no gate reads it.
+Direct the executor to record round notes and responses in commits or `review.md`, never in the PR description. If the fix changes what ships, ask it to update the description of the change, not to append review history.>
 
 ## Limits
 - <What THIS task must not touch or do, and why: who owns it, what breaks.>

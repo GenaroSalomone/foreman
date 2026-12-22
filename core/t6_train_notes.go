@@ -70,7 +70,7 @@ func (r *trainRun) reviveDeadPush() {
 		at, reported := repushMark(r.state, r.proj)
 		if !reported && time.Since(at) >= repushGrace {
 			msg := fmt.Sprintf("the train-%s push %s died and its one automatic re-push died too: run `hw train push %s` by hand", r.proj, r.short(sha), r.proj)
-			extRun(extCall{Name: r.c.brain + "/bin/ledger", Args: []string{"--lane", r.proj, "add", "owed", msg}})
+			extRun(extCall{Name: r.c.brain + "/bin/ledger", Args: []string{"--lane", r.proj, "add", "owed", msg, "--expires", owedInAWeek()}})
 			os.WriteFile(r.repush, []byte(at.UTC().Format(time.RFC3339)+" "+sha+" reported\n"), 0o666)
 		}
 		return

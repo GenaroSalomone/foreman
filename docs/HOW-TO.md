@@ -143,7 +143,7 @@ hw outbox flush myapp --to <pane> # redeliver them to that brainer pane
 
 An executor reported, its context is useful, and you have a follow-up for it.
 
-Launch it with `--keep-pane [time] --why "<who will re-task it>"`, which keeps the pane under a lease (4 hours by default, 24 at most). Then:
+Launch it with `--keep-pane [time] --why "<who will re-task it>"`, which keeps the pane under a lease (4 hours by default, 24 at most). Dispatching a fix round of the task (`round_of:`) closes the pane early, with the other reported panes of its family; `hw revive` reopens it. Then:
 
 ```sh
 hw next <pane> "Now add the retry test"
@@ -297,13 +297,14 @@ Run `ledger` from `<brain>/<lane>`, or pass `--lane <lane>`.
 
 ```sh
 ledger add order "Never merge on Fridays" --expires 2026-12-31
-ledger add owed "reply to the vendor"
+ledger add owed "merge the parser task:parser"      # removed when `hw train push` lands parser
+ledger add owed "reply to the vendor" --expires 2026-12-31
 ledger add fact "the staging key rotates monthly"
 ledger show                  # numbered across the three sections
 ledger done 2                # remove entry 2
 ```
 
-The [brainer's ledger](CONCEPTS.md#brainers-ledger) is `<brain>/<lane>/ledger.md`. A SessionStart hook puts it back into the brainer's context at start, resume and compaction. An order is standing unless `--expires` is given. A write that would pass 4096 bytes is refused: finish an item with `done` first.
+The [brainer's ledger](CONCEPTS.md#brainers-ledger) is `<brain>/<lane>/ledger.md`. A SessionStart hook puts it back into the brainer's context at start, resume and compaction. An order is standing unless `--expires` is given. An owed item needs a `task:<name>` token or `--expires`: `hw train push` removes the items of the tasks it lands, and `show` marks an expired one `EXPIRED`. A write that would pass 4096 bytes is refused: finish an item with `done` first.
 
 ## Keep the memory honest
 
@@ -370,6 +371,61 @@ In `projects.json`, set the existing lane's `account` and `pi_profile` to `perso
 Ask the brainer to use `turn_close` as its last tool call, with `{"remaining":"none"}` if the turn leaves nothing new, or with 1–32 items in `open`, `human`, `wait`, `done` or `dropped`. A `wait` needs a live, unreported run and a deadline no more than one hour away. For another lane's run supply its `lane`, herdr app `terminal` and exact `run` ID. See [lane settings](REFERENCE.md#customizing-a-lane-projectsjson) for the two modes.
 
 The tool grants no permissions. `none` does not clear existing items and cannot be checked against unregistered promises. A live idle session can be prompted again under `enforce`; a missing Pi process cannot. Check `hw status` and the run's receipt; resume a known Pi transcript explicitly with `brain myapp --agent pi --resume <session-id>`, rather than relying on automatic restore.
+
+## Run a goal to the end with `ledger work`
+
+The [autonomous loop](CONCEPTS.md#the-autonomous-loop) holds the steps a brainer still owes. Turn it on from a [personal Pi brainer](#use-continuity-in-a-personal-pi-brainer); once migrated, the lane keeps its loop on Pi or Claude Code, whatever its `account`. You run these commands in that lane's brainer ([L9](KNOWN-LIMITATIONS.md#l9-the-autonomous-loop-runs-only-in-a-migrated-lane)). The lane here is `myapp`.
+
+**1. Turn it on, once per lane.** Open the brainer with observation on, so that the first goal can be registered. `work migrate` then imports it into the new book. It needs the lane's `ledger.md` too, so record an order first.
+
+```sh
+HW_CONTINUITY=observe brain myapp --agent pi
+ledger add order "Ship the CSV export"
+ledger assign add csv-export goal "Ship the CSV export"
+ledger work migrate
+```
+
+After this, the older `assign`, `item` and `turn-close` declarations are refused. `ledger work rollback-migration` undoes it, only before anything new is written to the book. A later goal starts with `ledger work goal <id> <evidence>`.
+
+**2. See what is ready.** Each step has an ID and a version. Every command that changes a step takes both, so a stale command is refused.
+
+```sh
+ledger work ready
+```
+
+The answer is JSON: `ready`, and `steps` with `ID`, `Action` and `Version`. The first step of a new goal is `csv-export/define-criterion-1`. The loop also offers steps by itself when a turn ends; its message names the step, the version, a claim token and the command. While that claim is live, add the token to the command: as the last argument, or as `Token` in the JSON.
+
+**3. Write the done criterion.**
+
+```sh
+ledger work criterion csv-export/define-criterion-1 1 "The export command writes a CSV file and its test passes"
+```
+
+**4. Decide the next step.** The decision is JSON with `Evidence` and one outcome: a `Successor` to dispatch, `FinishGoal`, or `WaitUntil` (RFC3339, at most 24 hours ahead).
+
+```sh
+ledger work decide csv-export/decide-2 1 '{"Evidence":"one build is enough","Successor":{"ID":"build","Task":"csv-build"}}'
+```
+
+**5. Dispatch it.** Write the brief `csv-build`, then launch it as usual. The loop binds the launch to the pending step by its brief name. With `--work-claim`, taken from the loop's message, you name the step exactly.
+
+```sh
+hw myapp csv-build
+```
+
+If the delivery is uncertain, leave the reservation in place and do not send again. After the deadline the step asks for a check, which you record with `ledger work verify <step> <version> "<evidence>"`.
+
+**6. Evaluate and finish.** When the executor runs `done-invoker`, `ledger work ready` lists an `evaluate` step named `attempt/<run id>-t1`. Read the report, check it against the criterion, and finish the goal with the version that `ready` shows.
+
+```sh
+ledger work decide attempt/<run id>-t1 <version> '{"Evidence":"the report and the test output meet the criterion","FinishGoal":true}'
+```
+
+If it falls short, give a `Successor` instead.
+
+**Steps that need your authority.** A successor can carry `"Requirement":{"Category":"expense","Action":"buy the license","Scope":"csv-export"}`. Once no other step is pending, the loop's message quotes the order to record with `ledger add order`.
+
+**Drop a step.** Record an order that contains `revoke:<step>`, read its number with `ledger show`, then run `ledger work revoke <step> <version> order:<n> "<who>: <why>"`.
 
 ## Use the herdr app
 

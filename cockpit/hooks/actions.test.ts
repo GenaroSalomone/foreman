@@ -181,7 +181,7 @@ test('ruling takes its text on stdin, never in argv', async ($, on) => {
   await ui.unmount()
   ui = await drawPane($)
   await ui.input({ key: 'ruling:demo:task-03', text })
-  expect(w.runs).toEqual([{ argv: ['hw', 'ruling', 'w1:p13', '-'], stdin: text }])
+  expect(w.runs).toEqual([{ argv: ['hw', 'ruling', 'w1:p13', '--expect-task', 'run-03/1', '-'], stdin: text }])
 })
 
 test('an empty ruling runs nothing', async ($, on) => {

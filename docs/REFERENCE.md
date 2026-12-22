@@ -120,6 +120,8 @@ FLAGS
                         Each proved done-invoker report creates one next-task authority.
                         A successful `hw next` consumes that authority; the next proved
                         report re-arms a fresh task-bound lease. Expiry closes the pane.
+                        A dispatched fix round (round_of:, or base: task/<parent>)
+                        closes it early, with the parent family's reported panes.
     --dry-run          print the dispatch, create nothing.
     --allow-stale-hooks launch even though the worktree's versioned hook settings
                        (.claude/settings*.json)
@@ -138,6 +140,11 @@ BRIEF KEYS (front-matter; docs/BRIEF-TEMPLATE.md lists the ones in use, this is 
     requested_by: "<who, date: the request, quoted>"  and  asked: investigate|build
                        what was asked for. hw refuses a dispatch without it where the lane
                        requires one and warns elsewhere; `investigate` does not implement.
+    kills: product|feature|red: <what>
+                       setup builds only, refused without it: the product-lane request, the
+                       operator-asked feature or the landing-blocking red this build ends.
+                       A fix round carries its parent's. Under --dry-run a missing or invalid
+                       kills: field is a warning, not a refusal.
     base: <branch>     the branch the worktree is built on when --base is not typed (shown
                        as "(brief)"); a --base that differs is refused before anything is
                        built. Declare it on any task whose result is measured.
@@ -606,7 +613,7 @@ EXIT CODES, because callers branch on them:
   0   reported (done, or blocked with the pane kept); with --check, every gate accepts
   1   NOT reported: a gate refused. Nothing was sent and no marker written; the message says what clears it.
   4   reported and SAFE, but the task's tab could not be closed. Do NOT re-run; close it with hw done.
-  5   delivery UNCERTAIN: the report MAY already be with the brainer. Do NOT re-run; read its pane first.
+  5   delivery PENDING: admitted, not confirmed yet. Do NOT re-run; the delivery settler says landed or not.
   6   HELD FOR A RULING: the brainer queued one with hw ruling. Nothing was reported; act on it, then run again.
   64  no argument at all: the usage is printed
   130 killed by SIGINT, 143 by SIGTERM
@@ -643,7 +650,7 @@ BUDGETS
 EXIT CODES, because callers branch on them:
   0   delivered (a message that reached the brainer's session counts, even if its turn then failed)
   1   NOT delivered: refused, or the brainer could not be reached. No ask was spent; the message says what clears it.
-  5   delivery UNCERTAIN: the question MAY already be with the brainer. Do NOT re-ask; end your turn.
+  5   delivery PENDING: admitted, not confirmed yet. Do NOT re-ask; end your turn.
   64  no argument at all: the usage is printed
   130 killed by SIGINT, 143 by SIGTERM
 ```
@@ -654,8 +661,17 @@ EXIT CODES, because callers branch on them:
 <!-- BEGIN GENERATED: ledger --help -->
 ```text
     ledger [--lane L] add order|owed|fact "<text>" [--expires YYYY-MM-DD]
+    ledger [--lane L] landed <task>...                   (written by `hw train push`, not by hand)
     ledger [--lane L] done <n>
     ledger [--lane L] show
+    ledger [--lane L] work migrate                      (retain assignments.json and ledger.md)
+    ledger [--lane L] work rollback-migration           (only before new work)
+    ledger [--lane L] work ready                        (authorized, ready, unowned obligations)
+    ledger [--lane L] work goal <id> <evidence>
+    ledger [--lane L] work criterion <step> <version> <text> <expected-report-sha256> [claim]
+    ledger [--lane L] work decide <step> <version> '<JSON decision>'
+    ledger [--lane L] work verify <step> <version> <concrete-diagnostic-evidence> [claim]
+    ledger [--lane L] work revoke <step> <version> order:<n> "<who>: <why>"
     ledger [--lane L] assign add <id> complete|unknown|goal "<quoted order>"
     ledger [--lane L] assign scope <id> complete|goal "<quoted order>"
     ledger [--lane L] assign human <goal-id> "<whole-goal blocker>"
@@ -664,6 +680,7 @@ EXIT CODES, because callers branch on them:
     ledger [--lane L] item human|dropped <assignment-id> <item-id> "<reason>"
     ledger [--lane L] item open|done <assignment-id> <item-id>
     ledger [--lane L] item wait <assignment-id> <item-id> <until RFC3339>
+    ledger [--lane L] item revoke <assignment-id> <item-id> order:<n> "<who revoked it>: <why>"  (live Orders in force entry must contain revoke:<assignment/item>)
     ledger [--lane L] turn-close <json>               (written by the Pi brainer's turn_close tool, not by hand)
     ledger [--lane L] wake claim|peek|ack <id>...    (asked by the Pi brainer's idle timer, not by hand)
     ledger [--lane L] running <task> <pane>           (written by `hw <lane> <task>`, not by hand)
@@ -692,9 +709,6 @@ INTERNAL: CALLED BY HOOKS AND TOOLS, NOT BY YOU
     hw output tree <path>...        executor declaration of repository-tree output
     hw output none | outside <ref>  executor declaration of no-tree / external output
     hw stage                        brainer check: which executor declared each staged path
-    hw retro-done <task>            clear a setup run's retro reminder in `hw status`
-                                    (it also clears itself once engram holds
-                                    topic_key setup/retro/<task>)
     hw wait <pane> [pane ...] [--timeout-ms <ms>] [--dry-run]
                                     launch concurrent witness-backed waits in a separate
                                     unfocused monitor tab, then return immediately so the
@@ -759,12 +773,9 @@ EXIT CODES, because callers branch on them (inline, or in the outcome file for a
   1  NOT delivered — nothing landed, nothing was lost, retry is free
   4  delivered and provably in the receiver's session; its TURN failed.
      Do not resend and do not re-task: the receiver has the message.
-  5  ADMITTED or terminal-submitted, receiver ingestion/persistence
-     UNCONFIRMED. A held answer/ruling sent through the raw blocked-pane
-     fallback may still be in a modal the receiver has not consumed. This is
-     NOT the same fact as 1: the receiver may yet have the message. Do NOT blind-retry. A held reply
-     keeps its hold so reconciliation/escalation can recover it; retrying can
-     duplicate a response if the receiver consumes the already-submitted input.
+  5  ADMITTED or terminal-submitted, NOT CONFIRMED YET. A detached delivery settler watches the
+     receiver's transcript and tells the sender's terminal once: landed at HH:MM, or not landed
+     after 30 min. Do NOT resend. A held reply keeps its hold.
 
 NOT AN EXIT CODE: 6. channel-send never exits 6 (no step of it waits on a person);
 a caller that maps 6 maps a status of its own. Do not read the numberings across.
@@ -772,8 +783,7 @@ a caller that maps 6 maps a status of its own. Do not read the numberings across
 BEING KILLED: SIGTERM and SIGINT are reported, not swallowed, in three
 states — nothing sent yet is exit 1 with a diagnosis naming the caller's own
 timeout; already delivered is exit 0 saying so; killed with the send in flight
-is exit 5, whose existing meaning ("may be in the receiver, do not
-blind-retry") is exactly the fact that is true there.
+is exit 5: not confirmed yet, do not resend; the delivery settler reports it.
 
 THE MESSAGE MAY BE '-' INSTEAD OF ARGV WORDS, read whole from stdin. This is
 the SAME sentinel the endpoint slot already documents (`<endpoint|->`), not a

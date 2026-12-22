@@ -64,13 +64,12 @@
 #      failed, and the pane is preserved.
 #      Do NOT re-run done-invoker on a 4 — it would be a second report for one
 #      task. Close the tab by hand, or diagnose it.
-#   5  DELIVERY UNCERTAIN — channel-send's own 5: the message was ADMITTED but
-#      its landing is UNCONFIRMED, so it MAY already be in the brainer's
-#      session. The done marker is written with `state=uncertain` (so `hw done` and
+#   5  DELIVERY PENDING — channel-send's own 5: the message was ADMITTED and is
+#      not confirmed yet. The done marker is written with `state=uncertain` (so `hw done` and
 #      status see the report) and the pane is kept, but a blind retry may be a
-#      second report for one task: do NOT re-run done-invoker; read the
-#      brainer's pane first. `<state dir>/delivery-uncertain` records it and the
-#      outbox entry is held back from any automatic redelivery.
+#      second report for one task: do NOT re-run done-invoker. The delivery
+#      settler says landed or not landed; `<state dir>/delivery-uncertain`
+#      records it and the outbox entry is held back until that verdict.
 #   6  HELD FOR A RULING — a correction queued with `hw ruling` was waiting.
 #      It is printed on stdout and stderr and consumed; NOTHING was reported.
 #      Act on it, then run done-invoker again. Not 1, because 1 says "retry

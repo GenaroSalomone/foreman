@@ -12,18 +12,21 @@ package main
 //	                             way), pretty-printed like jq, or on one line with -c.
 //	usage-tee ACCOUNT            statusline-usage-tee's two answers in one call, one line each: the record of the account's
 //	                             rate limits (empty when the status-line JSON on stdin has no rate_limits), and its
-//	                             transcript_path (empty when it has none).
+//	                             transcript_path (empty when it has none). In an identified Claude brainer,
+//	                             also refresh its terminal's display-only model label.
 //	ctx                          statusline-seg's `pct<TAB>tokens<TAB>size` of the context window, or nothing.
 //	lane-env BRAIN               the lane table as shell assignments for project-spaces.sh's lane_config_load to eval.
 //
 // A document that does not parse is exit 2 with the reason on stderr (jq's own).
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"math"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -84,6 +87,9 @@ func runJSON(args []string, stdout, stderr io.Writer, getenv func(string) string
 		if len(rest) != 1 {
 			fmt.Fprintln(stderr, "usage: hw-core json usage-tee ACCOUNT")
 			return 64
+		}
+		if file == "" {
+			labelClaudeBrainerModel(doc, getenv)
 		}
 		return jsonUsageTee(doc, rest[0], stdout, time.Now())
 	case "ctx":
@@ -246,6 +252,56 @@ func jsonUsageTee(doc *jval, acct string, out io.Writer, now time.Time) int {
 	}
 	fmt.Fprintf(out, "%s\n%s\n", rec, tp)
 	return 0
+}
+
+var statuslineTerminalID = regexp.MustCompile(`^t[0-9a-z]+$`)
+var statuslineModelID = regexp.MustCompile(`^[\w.@:\[\]-]+(/[\w.@:\[\]-]+)*$`)
+
+// Claude's statusline supplies the selected model even when rate limits are absent. Never use the account-wide
+// cache: it might be written by another terminal. Join this event to the live terminal's own PID/session record,
+// using only the emitting account. A stale callback or a nested Claude in a different session cannot publish.
+func labelClaudeBrainerModel(doc *jval, getenv func(string) string) {
+	addr := getenv("HC_TERMINAL_ID")
+	sid := walk(doc, ".session_id")
+	if !statuslineTerminalID.MatchString(addr) || sid == nil || sid.kind != vStr || !reUUID.MatchString(sid.s) ||
+		getenv("HW_TASK") != "" || getenv("HW_RUN") != "" {
+		return
+	}
+	cfg := getenv("CLAUDE_CONFIG_DIR")
+	if cfg == "" {
+		if home := getenv("HOME"); home != "" {
+			cfg = filepath.Join(home, ".claude")
+		}
+	}
+	if !filepath.IsAbs(cfg) {
+		return
+	}
+	const timeout = time.Second
+	raw, ok := hcOut(timeout, "get", addr, "--json")
+	v, parsed := bjParse(raw)
+	m, _ := v.(jmap)
+	labels, _ := m["labels"].(jmap)
+	pid := bjRaw(m["pid"])
+	if !ok || !parsed || hcStr(m, "address") != addr || hcStr(m, "state") != "live" ||
+		hcStr(labels, "label") != "brain" || hcStr(labels, "hw_task") != "" ||
+		claudeSessionOf(pid, hcStr(m, "cwd"), cfg) != sid.s {
+		return
+	}
+	id := ""
+	if model := walk(doc, ".model.id"); model != nil && model.kind == vStr && len(model.s) <= 64 && statuslineModelID.MatchString(model.s) {
+		id = model.s
+	}
+	// Publish the record to verify alongside the model, in one label update. A mismatched
+	// callback is not evidence of a transition; the reader watches Claude's own record.
+	binding := ""
+	if id != "" {
+		raw, _ := json.Marshal([2]string{sid.s, filepath.Join(cfg, "sessions", pid+".json")})
+		binding = string(raw)
+	}
+	const modelKey, sessionKey = "hw_claude_brainer_model", "hw_claude_brainer_session"
+	if hcStr(labels, modelKey) != id || hcStr(labels, sessionKey) != binding {
+		hcOut(timeout, "label", addr, modelKey+"="+id, sessionKey+"="+binding)
+	}
 }
 
 // jsonCtx is statusline-seg ctx's jq program: the context window as a percentage, the tokens in it and its size.

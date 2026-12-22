@@ -14,7 +14,7 @@ launch() {  # <task> <extra args...>
 }
 brief() {  # <kind> -> path of a brief declaring it
   local f="$TMP/pi-$1.md"
-  printf -- '---\nkind: %s\nbase: main\nrequested_by: test\nsimplest: as ordered\nasked: build\n---\n\n# pi %s\n\nbody\n' "$1" "$1" > "$f"
+  printf -- '---\nnext: none\nkind: %s\nbase: main\nrequested_by: test\nsimplest: as ordered\nasked: build\n---\n\n# pi %s\n\nbody\n' "$1" "$1" > "$f"
   printf '%s' "$f"
 }
 

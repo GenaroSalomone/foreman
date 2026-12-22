@@ -254,8 +254,8 @@ done
 for _v in ${!HC_@}; do  # MUTATION-ANCHOR: 145-M04
   unset "$_v" 2>/dev/null || true
 done
-# a lane's remote-route tool's stub seam: a subject that drives the tool sets it on its own command line.
-unset FAT_HOST_SSH
+# The same for a lane's remote-route tool: its stub seam. A subject that drives the tool sets it on its own command line.
+for _v in ${!FAT_@}; do unset "$_v" 2>/dev/null || true; done
 unset _v _HERDR_TEST_INPUTS 2>/dev/null || true
 
 # One directory deeper than the old single file, so two levels up, not one.
@@ -500,6 +500,9 @@ export HW_HOUSEKEEPING=0
 # NO SUBJECT'S DISPATCH IS REFUSED BY THE MACHINE'S LOAD (core/t5_loadgate.go): the gate runs at load1 40+ and a
 # fresh launch reads the real load otherwise. The subject that tests the gate pins its own HW_LOAD1.
 export HW_LOAD1=0
+# A STUB DOCKER NEVER HANGS, so no subject bounds `docker ps` by the production 5 s: on a loaded machine starting the stub
+# outlasted it and golden 492 printed "the docker daemon does not answer" (1.7.0, a train ejected).
+export HW_DOCKER_LIST_TIMEOUT=10m
 # NOR BY THE MACHINE'S MEMORY (bin/memguard, read by setup/heavy and the same gate): swap 80%+ with pressure refuses a
 # launch and holds a heavy slot. The subjects that test it pin their own HW_SWAP_PCT/HW_VM_PRESSURE.
 export HW_SWAP_PCT=0
@@ -856,6 +859,8 @@ export HW_TEST_PYLIB="$ROOT/setup/tests"
 # — for a subject that expands a policy path the way the guard does. Never
 # $HOME, which is the fixture's.
 HW_TEST_ACCOUNT_HOME="$(python3 -c 'import os, pwd; print(pwd.getpwuid(os.getuid()).pw_dir)')"
+# NO SUBJECT REACHES THIS MACHINE'S HEAVY QUEUE: HOME above is private, and setup/heavy refuses the queue under this account home whatever
+# HOME or HW_HEAVY_DIR says. The queue path is not spelled here: gate-select reads this file into every subject, and it names bin/hw.
 export HW_TEST_ACCOUNT_HOME
 
 # HW_TEST_SLOW scales the wall-clock bounds tuned on macOS and Linux.

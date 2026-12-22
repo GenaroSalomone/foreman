@@ -79,7 +79,10 @@ then one row per finding: `id | blocker|should|follow-up | file:line | failure s
 
 - A `blocker` is exactly one of: (a) a line of the build brief's `## Done when` that the head does not meet, with the evidence
   (a command and its output, or the file:line that shows it); (b) a defect this diff introduces, with a concrete input that
-  gives a wrong output or a crash, and its file:line. Everything else is a `should` (worth fixing now) or a `follow-up` (already
+  gives a wrong output or a crash (a missing or toothless test, a broken gate and an unsafe change are defects too), and its
+  file:line. Paperwork (a missing changelog fragment, unpasted OLD/NEW output, prose or wording) is never (a) or (b),
+  even when `## Done when` asks for it: rate it `should` and open its failure scenario with `[paperwork]`. Everything else is a
+  `should` (worth fixing now) or a `follow-up` (already
   there, or beyond this build), and neither changes the verdict. `approve` with a `blocker` row, or `changes-needed` with none,
   is wrong.
 - A build gets at most 2 fix rounds: a `changes-needed` after the 2nd escalates to the brainer instead of a 3rd, so name every blocker now.

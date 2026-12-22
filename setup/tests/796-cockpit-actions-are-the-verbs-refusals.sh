@@ -193,6 +193,12 @@ PY
 # ── OLD/NEW on the real bytes ───────────────────────────────────────────────
 old_out="$(run_all "$OLDBIN" "$OLDPROJ")"
 new_out="$(run_all "$NEWBIN" "$NEWPROJ")"
+# ONE deliberate text change since $OLD_REV (task delivery-late-landing, core/t4_done_guard.go): exit 5 is no longer "the report may
+# already be there" but "the delivery settler is on it". The old side is bash at a fixed revision, so its one phrase is rewritten
+# to the new one; every other byte of every case still has to match.
+old5='if its exit was 5 \u2014 the report may already be there)'
+new5='if its exit was 5: the delivery settler is on it)'
+old_out=${old_out//"$old5"/"$new5"}
 [ -n "$old_out" ] || fail "796: the old verbs produced nothing — the stubs are not reaching them"
 if [ "$old_out" = "$new_out" ]; then
   pass "796: OLD ($OLD_REV) and NEW verbs print the same refusal and exit with the same code in all ${#CASES[@]} cases"

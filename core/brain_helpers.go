@@ -33,20 +33,7 @@ func (b *brainRun) sessionTranscript(sid, laneDir string) (string, bool) {
 	if !reUUID.MatchString(sid) {
 		return "not-a-uuid", true
 	}
-	for _, d := range append([]string{laneDir}, claudeAccountDirs(b.home, b.getenv("CLAUDE_CONFIG_DIR"))...) {
-		if d == "" {
-			continue
-		}
-		// the leaf is a literal, so it is a stat (case-insensitive on APFS, as bash's `[ -f ]` is), not a listing
-		projs, _ := filepath.Glob(brEscapeGlob(d) + "/projects/*")
-		sort.Strings(projs)
-		for _, p := range projs {
-			if f := p + "/" + sid + ".jsonl"; brFileExists(f) {
-				return f, true
-			}
-		}
-	}
-	return "", false
+	return claudeTranscript(append([]string{laneDir}, claudeAccountDirs(b.home, b.getenv("CLAUDE_CONFIG_DIR"))...), sid)
 }
 
 // laneOfCwd is brain_lane_of_cwd: the canonical lane whose directory under the brain root is cwd's, by what the
@@ -526,9 +513,9 @@ func (b *brainRun) engramRegister() {
 
 // ── the cockpit writer, the outbox ──────────────────────────────────────────────────────────────────────────────
 
-// cockpitWriter is _brain_cockpit_writer: the heartbeat of a claude brainer's cockpit, bound to the pane.
+// cockpitWriter is the brainer's cockpit heartbeat, bound to its pane, including Pi on the app.
 func (b *brainRun) cockpitWriter(kind, pane string) {
-	if kind != "claude" || pane == "" || !isExecutable(b.binDir+"/cockpit-state") {
+	if (kind != "claude" && kind != "pi") || pane == "" || !isExecutable(b.binDir+"/cockpit-state") {
 		return
 	}
 	if b.noCockpit || b.getenv("FOREMAN_COCKPIT") == "0" { // # MUTATION-ANCHOR: go-804-M02

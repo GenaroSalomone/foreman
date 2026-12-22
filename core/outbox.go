@@ -46,7 +46,7 @@ func (a *app) cmdOutbox() int {
 		}
 		st, p, task := outboxField(m, "state"), outboxField(m, "project"), outboxField(m, "task")
 		if st == "uncertain" { // # MUTATION-ANCHOR: 871-G50
-			a.printf("  %s:%s  %s  delivery unconfirmed — NOT redelivered: it may already be in the brainer's session (channel-send exit 5); the next flush (`brain %s`) settles it from that session's transcript\n",
+			a.printf("  %s:%s  %s  not landed yet — NOT redelivered: the delivery settler is watching the brainer's transcript (channel-send exit 5); `brain %s` settles it too\n",
 				p, task, outboxField(m, "status"), p)
 			continue
 		}

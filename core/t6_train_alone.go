@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 )
 
 const trainGoJob = "go-test-core.sh:"
@@ -16,6 +18,7 @@ const trainGoJob = "go-test-core.sh:"
 // trainHit is a train task whose diff reaches a red job.
 type trainHit struct {
 	merge, label, task, sha string
+	excl                    string // the first parent of merge: what the train held before the task came in (carries' exclusion)
 	jobs                    []string
 	log                     string // the rerun's log, set only when the task was measured red on base + this task alone
 }
@@ -26,19 +29,76 @@ type trainAlone struct {
 	jobs, red             []string
 }
 
+// trainJobs is the red jobs the hits reach, each once.
+func trainJobs(hits []trainHit) (jobs []string) {
+	for _, h := range hits {
+		for _, j := range h.jobs {
+			if !slices.Contains(jobs, j) {
+				jobs = append(jobs, j)
+			}
+		}
+	}
+	return jobs
+}
+
+// quarantine re-runs the jobs red in the train's pool alone on the same tree c and returns the ones still red, which block as before.
+// One green alone is the load's, not a defect: it is written to the runner's flaky ledger (flakyLedger) and blocks nothing.
+// Never under --cold: the release's suite blocks on every red, so a real defect a quarantine let land is caught before it ships.
+func (r *trainRun) quarantine(c string, red []string) []string {
+	if r.cold || len(red) == 0 || slices.Contains(red, "runner") {
+		return red
+	}
+	run := &trainAlone{commit: c, jobs: red}
+	r.say("running the red job(s) %s alone on %s, the tree the pool turned them red on", strings.Join(red, " "), r.short(c))
+	r.runAlone([]*trainAlone{run}, false)
+	if run.why != "" {
+		r.say("could not run them alone (%s): they block", run.why)
+		return red
+	}
+	var still, green []string
+	for _, j := range red {
+		if slices.Contains(run.jobs, j) && !slices.Contains(run.red, j) {
+			green = append(green, j)
+		} else {
+			still = append(still, j)
+		}
+	}
+	if len(green) == 0 {
+		return red
+	}
+	ledger := r.flakyLedger()
+	var rows strings.Builder
+	if st, err := os.Stat(ledger); err != nil || st.Size() == 0 {
+		rows.WriteString("date\tcommit\tsubject\tfirst_failing_line\n") // setup/test-hw's header (_judge_retry)
+	}
+	for _, j := range green {
+		fmt.Fprintf(&rows, "%s\t%s\t%s\ttrain: red in the pool at %s, green alone on the same tree — quarantined, the push went on\n", time.Now().UTC().Format(time.RFC3339), c[:min(12, len(c))], j, c)
+	}
+	os.MkdirAll(filepath.Dir(ledger), 0o777)
+	if !reapApplyAppend(ledger, rows.String()) {
+		r.say("WARNING: could not write the flaky ledger %s", ledger)
+	}
+	r.event("quarantine", "", c, green...)
+	r.say("QUARANTINED %s: red in the pool, green alone — not a defect of the train, it blocks nothing (ledger %s; the cold release suite still runs it)", strings.Join(green, " "), ledger)
+	return still
+}
+
+// flakyLedger is setup/test-hw's own flaky ledger (_flaky_ledger): its record of a red that passes alone, kept outside every
+// checkout so a row never dirties the tree a gate verifies or the release cuts.
+func (r *trainRun) flakyLedger() string {
+	if p := r.getenv("HW_TEST_FLAKY_LEDGER"); p != "" {
+		return p
+	}
+	cache := orDefaultStr(r.getenv("XDG_CACHE_HOME"), r.getenv("HOME")+"/.cache")
+	return filepath.Join(cache, fmt.Sprintf("hw-test-%d", os.Getuid()), "flaky-ledger.v1")
+}
+
 // culprits is the subset of hits to eject: the tasks red alone (or that could not be run alone). When every one is green
 // alone (an interaction or a flake) it is all of them and allGreen is true: the push reruns the tip once before it believes
 // that (pushOnce). A job red on the base alone is nobody's.
 func (r *trainRun) culprits(hits []trainHit, beside bool) (eject []trainHit, allGreen bool) {
 	base, _ := r.tip("refs/heads/" + r.base)
-	var union []string
-	for _, h := range hits {
-		for _, j := range h.jobs {
-			if !slices.Contains(union, j) {
-				union = append(union, j)
-			}
-		}
-	}
+	union := trainJobs(hits)
 	runs := []*trainAlone{{commit: base, jobs: union}}
 	for _, h := range hits {
 		commit, files, _ := r.mergeCommit(base, h.sha, h.label)
@@ -198,4 +258,16 @@ func trainRunJobs(cmd *exec.Cmd, run *trainAlone) (red []string, why string) {
 		}
 	}
 	return red, ""
+}
+
+// recordQuarantined leaves the tree of c the verdict setup/hooks/pre-push reads, which the red suite did not: verify-for-push caches only a green
+// one, so a push landed on a quarantine alone would move main and then have every remote's hook refuse it. The headline says the jobs were
+// quarantined, not that the suite was green, and `quarantined` records cold=0, so the release cut (the cold suite) never takes it for a clean one. A verdict that cannot be written holds the train with main where it was.
+func (r *trainRun) recordQuarantined(w, c string, jobs []string) {
+	headline := fmt.Sprintf("0 tests passed  (TRACKED only — QUARANTINED %s: red in the pool, green alone on the same tree)", strings.Join(jobs, " "))
+	res := extRun(extCall{Name: "bash", Dir: w, KeepErr: true, Args: []string{"setup/verify-for-push", "--write-verdict", c, r.gv("rev-parse", c+"^{tree}"), "0", headline, "quarantined"}})
+	r.writeErr(res)
+	if res.RC != 0 {
+		r.refuseHeld(c, "could not record the verdict of the quarantined %s — %s did not move", r.short(c), r.base)
+	}
 }

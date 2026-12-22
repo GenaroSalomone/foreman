@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="foreman-source" content="docs/BRIEF-TEMPLATE.md sha256:28c2e3d3b9f3acc75ae7830684e38eb5f2821be0de4a1f14bdefb6d9d27ab331">
+<meta name="foreman-source" content="docs/BRIEF-TEMPLATE.md sha256:81a27927ec294349ee45f9d8d6a35125bc23e55c59007841279ebac1ecf5fdac">
 <title>BRIEF-TEMPLATE — foreman</title>
 <link rel="canonical" href="https://foremanhq.genarosalomone.workers.dev/docs/brief-template.html">
 <link rel="icon" href="../favicon.svg" type="image/svg+xml">
@@ -35,6 +35,9 @@ requested_by: "&lt;who, date: «the request, quoted»&gt;"
 # simplest: a kind: build is refused without it. `as ordered` (the request names the solution), or
 # `&lt;the change&gt; — rejected: &lt;a simpler option&gt; (&lt;why&gt;)[, &lt;another&gt; (&lt;why&gt;)]`
 simplest: &lt;the change&gt; — rejected: &lt;a simpler option&gt; (&lt;why&gt;)
+# kills: a setup build is refused without it (other lanes: leave it out). One of
+# `product: &lt;lane and its request&gt;`, `feature: &lt;who asked, when, their words&gt;`, `red: &lt;the red, the landing it blocks&gt;`
+# kills: &lt;product|feature|red&gt;: &lt;what&gt;
 # base: any task whose result is measured
 base: main
 # model: the model hw launches when --model is not typed (a lane floor or --model still decides)
@@ -63,7 +66,8 @@ history, prior attempts, the engram #ids to read first.&gt;
 
 ## Findings
 &lt;A fix round only (`round_of:`): one row per prior review row, `id | disposition | what was done, or why not`. `disposition` is
-exactly accepted, declined or deferred; the re-check reviewer is told to copy it into its report (REVIEW-DELTA-BRIEF.md), no gate reads it.&gt;
+exactly accepted, declined or deferred; the re-check reviewer is told to copy it into its report (REVIEW-DELTA-BRIEF.md), no gate reads it.
+Direct the executor to record round notes and responses in commits or `review.md`, never in the PR description. If the fix changes what ships, ask it to update the description of the change, not to append review history.&gt;
 
 ## Limits
 - &lt;What THIS task must not touch or do, and why: who owns it, what breaks.&gt;

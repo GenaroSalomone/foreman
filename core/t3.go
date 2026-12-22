@@ -27,7 +27,7 @@ func t3NowUTC() time.Time { return time.Now().UTC() }
 // run it (bin/hw's _executor_refuse gate, in Go since executor_gate.go: runWith refuses the others, with bash's words,
 // when HW_TASK or HW_RUN is set).
 var t3Verbs = map[string]bool{
-	"ruling": false, "human-boundary": true, "executor-turn-end": true,
+	"ruling": false, "ruling-receive": true, "human-boundary": true, "executor-turn-end": true,
 	"chaining-lease-start": true, "chaining-lease-expire": true, "chaining-lease-verdict": true,
 	"outbox-flush": false, "output": true, "stage": true, "docker-hold": true,
 }
@@ -93,8 +93,8 @@ func (f *fsx) write(p string, data []byte, mode os.FileMode) error {
 	return os.WriteFile(p, data, mode)
 }
 
-// writeAtomic is write through a temp file and a rename: like write, an existing file keeps its mode; a new one gets exactly `mode`
-// (chmod, no umask). A plan records the fixed name `.hw-tmp`.
+// writeAtomic is write through a temp file and a rename: like write, an existing file keeps its mode; a new one gets `mode`
+// (chmod, no umask) without the group and other write bits: `>` left 0644 here, and a run's markers are nobody else's to write. A plan records the fixed name `.hw-tmp`.
 func (f *fsx) writeAtomic(p string, data []byte, mode os.FileMode) error {
 	if f.readonly {
 		tmp := p + ".hw-tmp"
@@ -113,6 +113,8 @@ func (f *fsx) writeAtomic(p string, data []byte, mode os.FileMode) error {
 	}
 	if old, serr := os.Stat(p); serr == nil {
 		mode = old.Mode().Perm()
+	} else {
+		mode &^= 0o022
 	}
 	if err == nil {
 		err = os.Chmod(t.Name(), mode)
@@ -142,12 +144,12 @@ func (f *fsx) appendTo(p string, data []byte, mode os.FileMode) error {
 }
 
 // remove is `rm -f`.
-func (f *fsx) remove(p string) {
+func (f *fsx) remove(p string) error {
 	if f.readonly {
 		f.rec(fsOp{Op: "remove", Path: p})
-		return
+		return nil
 	}
-	os.Remove(p)
+	return os.Remove(p)
 }
 
 // symlink is `ln -s target link`.
@@ -207,6 +209,8 @@ func (a *app) cmdT3(verb string) int {
 		return t.stage()
 	case "ruling":
 		return t.ruling()
+	case "ruling-receive": // private Pi adapter protocol; not a bin/hw verb
+		return t.admitOwnedRuling()
 	case "executor-turn-end":
 		return t.executorTurnEnd()
 	case "chaining-lease-start":

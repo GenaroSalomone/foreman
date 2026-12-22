@@ -26,6 +26,7 @@ import ast
 import json
 import os
 import re
+import subprocess
 import sys
 
 try:
@@ -205,6 +206,19 @@ def main(stream=None):
         sys.exit(0)
     if LOAD_ERROR is not None:
         if isinstance(payload, dict) and payload.get("tool_name") in ("Bash", *WRITE_TOOLS):
+            # A broken LOCAL copy of the shared module must not lock out its own repair: the main checkout's copy of
+            # this guard judges the same payload. Missing, itself, or failing too: deny, as below.
+            main_copy = os.path.join(os.environ.get("HW_BRAIN_ROOT", ""), "setup", "guards", "deny_setup_brain_writes.py")
+            if os.environ.get("HW_BRAIN_ROOT") and os.path.isfile(main_copy) \
+                    and os.path.realpath(main_copy) != os.path.realpath(__file__):
+                try:
+                    r = subprocess.run(["python3", "-I", main_copy], input=json.dumps(payload), capture_output=True,
+                                       text=True, timeout=20)
+                    if r.returncode == 0:
+                        sys.stdout.write(r.stdout)
+                        sys.exit(0)
+                except (OSError, subprocess.SubprocessError):
+                    pass
             deny("Blocked: the setup brain-write guard could not load its policy (%s: %s). It reached no verdict, "
                  "and a guard that reached no verdict has not established that this is safe."
                  % (type(LOAD_ERROR).__name__, LOAD_ERROR))

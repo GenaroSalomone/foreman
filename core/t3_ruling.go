@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"hwcore/internal/lifecycle"
 	"hwcore/internal/mux"
 )
 
@@ -28,7 +29,7 @@ const t3RulingQueueCap = 5
 
 type execState struct {
 	verdict, status, rundir, seq, cwd string
-	vendor                            string // herdr's `agent` for the pane: claude, pi
+	run, vendor                       string // live hw_run and herdr's `agent` for the pane
 	children, endedAt                 string // the pane's tokens children_running and turn_ended_at
 }
 
@@ -146,7 +147,7 @@ func (t *t3) executorState(pane string) execState {
 		verdict = "working"
 	}
 	return execState{verdict: verdict, status: status, rundir: rundir, seq: seq, cwd: cwd,
-		vendor:   canonVendor(jqRawOr(info, "", "result", "agent", "agent")),
+		run: run, vendor: canonVendor(jqRawOr(info, "", "result", "agent", "agent")),
 		children: children, endedAt: jqRawOr(info, "", "result", "agent", "tokens", "turn_ended_at")}
 }
 
@@ -461,7 +462,7 @@ func (t *t3) ruling() int {
 	if why := mux.OutsideAppRefusal(t.getenv, pane); why != "" {
 		t.die(why)
 	}
-	text, dry, stdinDash, sawWord := "", false, false, false
+	text, expectTask, dry, stdinDash, sawWord := "", "", false, false, false
 loop:
 	for len(args) > 0 {
 		a := args[0]
@@ -469,6 +470,11 @@ loop:
 		case a == "--dry-run":
 			dry = true
 			args = args[1:]
+		case a == "--expect-task":
+			if expectTask != "" || len(args) < 2 || args[1] == "" || strings.HasPrefix(args[1], "-") {
+				t.die("--expect-task needs one run/task-number")
+			}
+			expectTask, args = args[1], args[2:]
 		case a == "--":
 			args = args[1:]
 			if len(args) > 0 {
@@ -516,6 +522,10 @@ loop:
 	}
 
 	st := t.executorState(pane)
+	// A cockpit row names the run and generation it observed, not whatever now occupies the address.
+	if expectTask != "" && (st.run == "" || st.rundir == "" || expectTask != st.run+"/"+st.seq) {
+		t.die(pane + " no longer holds the expected run/task. Nothing was written or sent.")
+	}
 	if st.verdict == "absent" {
 		t.die(t3RulingRefusal("absent", st.status, st.seq, pane))
 	}
@@ -644,8 +654,8 @@ func (t *t3) steerPi(pane, rundir, seq, num, vendor string) bool {
 // resumeBlocked is _ruling_resume_blocked: RESUME A TASK THAT REPORTED BLOCKED, in the pane done-invoker kept for it.
 // The executor is idle — its turn ended with the report — so there is no turn end to queue for: the ruling is SENT now,
 // through the same route `hw next` uses. The task counter does not move: this is the same task, and its next
-// done-invoker reports it. ORDER: claim `blocked-waiting` and set `done` aside BEFORE the send, so the executor's own
-// done-invoker can never find the old marker; put both back if the send provably did not land.
+// done-invoker reports it. Prepare the successor generation while the old done gate is still
+// closed; stage only the old report's state, then open the gate before sending the ruling.
 func (t *t3) resumeBlocked(pane, rundir, seq, text string, dry bool) int {
 	if t.fs.readonly { // a read-only run (HW_CORE_READONLY): the resume is a send, which nothing here performs
 		t.fs.rec(fsOp{Op: "delegated", Path: "ruling-resume"})
@@ -662,17 +672,60 @@ func (t *t3) resumeBlocked(pane, rundir, seq, text string, dry bool) int {
 			pane, seq, when)
 		return 0
 	}
+	owner, err := lifecycle.Open(rundir, false)
+	if err != nil {
+		t.die("cannot establish the ruling writer: " + err.Error())
+	}
+	if owner != nil {
+		return t.resumeOwnedPi(owner, pane, taskdir, seq, text)
+	}
+	unlock, held, lockErr := tryLockExisting(taskdir)
+	if lockErr != nil || !held {
+		t.die("could not claim the blocked task for ruling; nothing was sent, retry once settlement releases it")
+	}
+	defer unlock()
 	pid := strconv.Itoa(os.Getpid())
 	claim := taskdir + "/.blocked-waiting.resuming." + pid
 	if t.fs.rename(marker, claim) != nil {
 		t.die(pane + "'s blocked task " + seq + " stopped waiting while this ruling was being sent — it was resumed or closed by someone else. Nothing was sent.")
 	}
+	// Reserve the successor before exposing the open report gate: Pi can
+	// file its next report before the transport returns. Flush holds off
+	// under this lock until we keep or roll back the reservation.
+	predecessor := outboxGeneration(taskdir)
+	history := taskdir + "/blocked-resumed"
+	before, readErr := os.ReadFile(history)
+	if readErr != nil && !os.IsNotExist(readErr) {
+		t.fs.rename(claim, marker)
+		t.die("could not read the blocked report generation; nothing was sent: " + readErr.Error())
+	}
+	since := blockedField(claim, "since")
+	if since == "" {
+		since = "?"
+	}
+	row := strconv.FormatInt(time.Now().Unix(), 10) + " " + since + "\n"
+	if err := t.fs.writeAtomic(history, append(before, row...), 0o666); err != nil {
+		t.fs.rename(claim, marker)
+		t.die("could not reserve the successor report generation; nothing was sent: " + err.Error())
+	}
+	rollbackGeneration := func() {
+		var err error
+		if os.IsNotExist(readErr) {
+			err = t.fs.remove(history)
+		} else {
+			err = t.fs.writeAtomic(history, before, 0o666)
+		}
+		if err != nil {
+			t.die("could not restore the blocked report generation after definite non-delivery; ruling claim kept: " + err.Error())
+		}
+	}
+	successor := outboxGeneration(taskdir)
 	doneClaim := taskdir + "/.done.resuming." + pid
 	if t.fs.rename(taskdir+"/done", doneClaim) != nil {
+		rollbackGeneration()
 		t.fs.rename(claim, marker)
 		t.die("could not reopen task " + seq + " of " + t3Base(rundir) + " (its done marker would not move). Nothing was sent; it is still blocked-waiting.")
 	}
-	since := blockedField(claim, "since")
 	t.dockerResumeTask(filepath.Dir(filepath.Dir(rundir))) // the database it was blocked on is up before the ruling lands
 
 	route, target, ep := "herdr", pane, "-"
@@ -685,23 +738,32 @@ func (t *t3) resumeBlocked(pane, rundir, seq, text string, dry bool) int {
 	sendRC := exitStatus(cmd.Run()) // stdout to /dev/null, as bash sends it
 	delivered, uncertain := mux.DeliveredRC(route, sendRC)
 	if uncertain {
-		t.warn("delivery to " + pane + " is UNCERTAIN (channel-send exit 5): the ruling may already be in its session, so the task is treated as resumed. Read the pane before sending anything again: herdr agent read " + pane + " --source recent-unwrapped")
+		t.warn("delivery to " + pane + " is not confirmed yet (channel-send exit 5), so the task is treated as resumed: " + csSettleNote + ".")
+	}
+	clearReportMarkers := func(envelope string) {
+		for _, path := range []string{taskdir + "/queued", taskdir + "/delivery-uncertain"} {
+			if doneFirstKey(path, "envelope") == envelope {
+				t.fs.remove(path)
+			}
+		}
 	}
 	if !delivered && !uncertain {
+		rollbackGeneration()
+		clearReportMarkers(successor)
 		t.fs.rename(doneClaim, taskdir+"/done")
 		t.fs.rename(claim, marker)
 		t.die("delivery to " + pane + " failed via " + route + " (exit " + itoa(sendRC) + "). Nothing changed: task " + seq + " is still blocked-waiting and its pane is untouched. Fix the transport and retry.")
 	}
-	if since == "" {
-		since = "?"
-	}
-	// A --blocked filed while the send waited (the turn end found no `done`, the stop hook nudged) is answered by this ruling:
-	// consume its fresh markers. A lone `done` is a report this ruling did not answer.
-	if isFile(marker) {
+	clearReportMarkers(predecessor)
+	// A blocked report filed while the send waited was nudged by the stop hook, and this ruling answers it. Only pi can
+	// act on the ruling and file its next report before the transport returns: that one, under the successor, stays.
+	// Accepted window: a claude executor that reads the ruling and files a NEW --blocked before a slow send returns loses that marker;
+	// its report still reached the brainer, and a second ruling answers it.
+	vendor, _ := doneReceiptLast(rundir+"/receipt.jsonl", "session_vendor")
+	if isFile(marker) && (vendor != "pi" || blockedField(marker, "envelope") != successor) {
 		t.fs.remove(marker)
 		t.fs.remove(taskdir + "/done")
 	}
-	t.fs.appendTo(taskdir+"/blocked-resumed", []byte(strconv.FormatInt(time.Now().Unix(), 10)+" "+since+"\n"), 0o666)
 	// The task is open again: turns after the NEXT report are counted from zero, not on top of whatever happened while it waited.
 	t.fs.remove(rundir + "/turns-post-report")
 	t.fs.remove(rundir + "/clock-due") // post-tool parked it while the task was reported: the resumed executor wants its clock line

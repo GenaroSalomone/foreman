@@ -30,6 +30,8 @@ export function parseVerbs(text) {
     const argv = template.split(/\s+/);
     const text_ = stdin === "stdin=text";
     if (text_ && argv[argv.length - 1] !== "-") return null; // the lone `-` is where the text goes
+    // An older file can still serve other verbs, but its address-only Rule is unsafe.
+    if (verb === "ruling" && argv[argv.indexOf("--expect-task") + 1] !== "<expected_task>") continue;
     table[verb] = { argv, confirm: confirm === "confirm=yes", text: text_, tty: tty !== undefined };
   }
   return Object.keys(table).length === 0 ? null : table;
@@ -59,7 +61,10 @@ export function offers(row, table) {
   const route = ask?.route === "hc" ? "hc" : "herdr"; // the word channel-send takes first; a writer older than the field says herdr
   if (row.attention === "ask" && ask?.kind === "ask" && hold !== null) add("Reply", "reply", { pane: row.pane, pending_reply: hold, route });
   if (row.attention === "challenge" && ask?.kind === "challenge" && hold !== null) add("Rule", "challenge-reply", { pane: row.pane, pending_reply: hold, route });
-  if (row.attention !== "ask" && row.attention !== "challenge" && row.actions?.ruling === true) add("Rule", "ruling", { pane: row.pane });
+  if (row.attention !== "ask" && row.attention !== "challenge" && row.actions?.ruling === true &&
+      typeof row.run === "string" && row.run && Number.isSafeInteger(row.task_n) && row.task_n > 0) {
+    add("Rule", "ruling", { pane: row.pane, expected_task: `${row.run}/${row.task_n}` });
+  }
   if (row.attention === "report" && row.actions?.done === true) add("Done", "done", { project: row.project, task: row.task });
   // A value is given or looked at in a terminal, by name: the name is all the row carries.
   if (row.attention === "ask" && ask?.kind === "secret" && ask.secret) add("Give", "secret-give", { project: row.project, task: row.task, name: ask.secret.name, why: ask.secret.why ?? "", multiline: ask.secret.read === true });

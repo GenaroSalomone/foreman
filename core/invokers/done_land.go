@@ -41,7 +41,7 @@ func reviewVerdict(artifacts string) string {
 	if m == nil {
 		return ""
 	}
-	return m[1]
+	return EffectiveVerdict(string(b), m[1])
 }
 
 // trainLane is whether the lane has a train: the lane whose checkout is brain itself (`hw train` refuses every other).
@@ -65,7 +65,7 @@ func (c *Ctx) landAfterDelivery(hwBin, reviewOf, artifacts, status string) {
 	if rc := c.run(runOpts{stdout: &out, stderr: &out, env: env}, hwBin, "train", "add", lane, task); rc != 0 {
 		why := strings.TrimSpace(out.String())
 		c.printf(c.Stdout, "THE REPORT IS DELIVERED AND SAFE, but auto-land did NOT add %s:%s to the train (hw train add exit %d): %s\n", lane, task, rc, why)
-		c.owe(lane, sprintf("%s: auto-land did NOT add %s to the train (hw train add exit %d): %s", lane, task, rc, strings.SplitN(why, "\n", 2)[0]), sprintf("run hw train add %s %s, then hw train push %s (exit %d)", lane, task, lane, rc))
+		c.owe(lane, sprintf("%s: auto-land did NOT add %s to the train (hw train add exit %d): %s", lane, task, rc, strings.SplitN(why, "\n", 2)[0]), sprintf("run hw train add %s %s, then hw train push %s (exit %d) task:%s", lane, task, lane, rc, task))
 		return
 	}
 	argv := []string{"-c", landScript, "_", hwBin, c.channelSend(), c.BinDir + "/ledger", lane, c.route(), c.get("HW_INVOKER_PANE"), c.brainRoot(), task}
@@ -76,7 +76,7 @@ func (c *Ctx) landAfterDelivery(hwBin, reviewOf, artifacts, status string) {
 	cmd.Env = append(c.environWithout("HW_TASK=", "HW_RUN=", "TMPDIR="), "HW_BRAIN_ROOT="+filepath.Clean(c.brainRoot()))
 	if !found || reviewSpawn(cmd) != nil {
 		c.printf(c.Stdout, "auto-land: %s:%s is on the train, but its push could not be started: run `hw train push %s`.\n", lane, task, lane)
-		c.owe(lane, sprintf("%s: auto-land added %s but could not start its push: run `hw train push %s`", lane, task, lane), sprintf("run hw train push %s (%s is on the train)", lane, task))
+		c.owe(lane, sprintf("%s: auto-land added %s but could not start its push: run `hw train push %s`", lane, task, lane), sprintf("run hw train push %s (%s is on the train) task:%s", lane, task, task))
 		return
 	}
 	c.printf(c.Stdout, "auto-land: %s:%s is on the %s train; a detached `hw train push %s` lands it (it adds without pushing while the train is held).\n", lane, task, lane, lane)
@@ -95,23 +95,20 @@ state=$(git -C "$brain" rev-parse --path-format=absolute --git-common-dir) || ex
 state="$state/hw-train"; mkdir -p "$state"; held="$state/$lane.held"; log="$state/$lane.auto.log"
 if [ -e "$held" ]; then echo "auto-land: $lane is HELD, not pushing" >>"$log"; exit 0; fi
 tell() { "$cs" --report "$route" "$pane" - "$1"; "$ledger" --lane "$lane" add owed "$2"; }   # the brainer now, and the ledger for a closed one
-# the build's speculative suite (specScript) is still running: its verdict is the push's, so the push waits for it instead of paying a second suite
-spec="$state/$lane.spec.$task"
-while [ -e "$spec" ] && kill -0 "$(cat "$spec" 2>/dev/null)" 2>/dev/null; do sleep "${HW_SPEC_POLL:-2}"; done
 ev="$state/$lane.events"; n0=0; [ -f "$ev" ] && n0=$(wc -l <"$ev")
 # already on main before the push: it has nothing to push. Asked before: a push that advanced main and then failed is a failure
 empty=; git -C "$brain" merge-base --is-ancestor "train-$lane" HEAD 2>/dev/null && empty=1
 "$hw" train push "$lane" >>"$log" 2>&1; rc=$?
 # a task a red push took off the train (an eject event, appended by this push): the rest went on, this one goes back to the brainer
 new=""; [ -f "$ev" ] && new=$(tail -n "+$((n0 + 1))" "$ev")
-printf '%s\n' "$new" | awk '$2 == "eject"' | while read -r _ _ t _ jobs; do
+printf '%s\n' "$new" | awk '$2 == "eject"' | while read -r _ _ t _ jobs _; do
   # a told event: the push itself gave the red to the task's executor, so the brainer only hears that it did
   if printf '%s\n' "$new" | grep -qF " told $t "; then
     "$cs" --report "$route" "$pane" - "$lane: $t was ejected from the train (red $jobs) and its executor was told."
     continue
   fi
   tell "$lane: a red auto-land push took $t off the train: its diff reaches the red job(s) $jobs (log $log); the rest of the train went on. Fix it, then ${bt}hw train add $lane $t${bt}." \
-       "$t EJECTED from the $lane train (red $jobs, log $log): fix it, then hw train add $lane $t"
+       "$t EJECTED from the $lane train (red $jobs, log $log): fix it, then hw train add $lane $t task:$t"
 done
 [ "$rc" = 0 ] && exit 0
 if [ ! -e "$held" ]; then
@@ -122,71 +119,5 @@ if [ ! -e "$held" ]; then
   exit 0
 fi
 tell "$lane: auto-land push went RED, main did not move, and the $lane train is HELD (approvals add without pushing). Read $log, fix it, then run ${bt}hw train push $lane${bt}: a green push clears the hold." \
-     "train $lane HELD after a red auto-land push (log $log): fix it, then hw train push $lane"
-`
-
-// Speculative suite (review-lean): when a build of a train lane reports and owes its review, the full suite runs on its head merged on the
-// train tip AT THE SAME TIME as the reviewer, through setup/heavy like every suite. Its green verdict is keyed by that tree
-// (<git-common-dir>/hw-push-verified), so the auto-land push of an approve finds it (or one that covers it but for lane documentation) and
-// pays no second suite: report->land is max(review, suite) instead of review + suite. A head that does not merge cleanly, a train that moved,
-// or a red run leave nothing, and the push runs today's suite. It never changes the report.
-
-// specAfterDelivery starts the speculative suite of a delivered build that owes its review, on a train lane.
-func (c *Ctx) specAfterDelivery(receipt, status, lane, task, workdir string) {
-	if status != "done" || receiptValue(receipt, "review_owed") == "" || !c.trainLane(lane) || c.autoSkip != "" { // no review: no approve for it to verify beside
-		return
-	}
-	var b bytes.Buffer
-	if c.run(runOpts{stdout: &b}, "git", "-C", workdir, "rev-parse", "HEAD") != 0 {
-		return
-	}
-	e := c.laneEntry(lane)
-	base, _ := e["base"].(string)
-	if base == "" {
-		base = "main"
-	}
-	prefix, _ := e["base_ref_prefix"].(string)
-	bash, found := c.lookPath("bash")
-	if !found {
-		return
-	}
-	cmd := exec.Command(bash, "-c", specScript, "_", c.brainRoot(), lane, task, strings.TrimSpace(b.String()), prefix+base)
-	cmd.Dir = c.brainRoot()
-	cmd.Env = c.environWithout("HW_TASK=", "HW_RUN=", "TMPDIR=") // it outlives this run, whose close removes its TMPDIR
-	if reviewSpawn(cmd) == nil {
-		c.printf(c.Stdout, "speculative suite: the full suite of %s:%s merged on the %s train runs beside its review (log: hw-train/%s.spec.log); an approve whose tree it verified lands with no second suite.\n", lane, task, lane, lane)
-	}
-}
-
-// specScript is the detached speculative suite: the head merged on the train tip (the train with main merged in, when it carries adds
-// not yet landed; main itself otherwise), committed in a detached worktree under hw-train, and verify-for-push run there through setup/heavy.
-// The marker <lane>.spec.<task> holds its pid while it runs; landScript waits on it.
-const specScript = `
-brain="$1"; lane="$2"; task="$3"; head="$4"; base="$5"
-root=/private/tmp; [ -d "$root" ] || root=/tmp
-own=$(mktemp -d "$root/hw-spec.XXXXXX") && export TMPDIR="$own"
-g() { git -C "$brain" "$@"; }
-state=$(g rev-parse --path-format=absolute --git-common-dir) || exit 0
-state="$state/hw-train"; mkdir -p "$state"
-mark="$state/$lane.spec.$task"; log="$state/$lane.spec.log"; w="$state/$lane.spec.$task.$head.wt" # a newer head's run gets its own worktree and the marker
-say() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $lane:$task $*" >>"$log"; }
-echo $$ >"$mark"
-trap 'g worktree remove --force "$w" >/dev/null 2>&1; [ "$(cat "$mark" 2>/dev/null)" = $$ ] && rm -f "$mark"; rm -rf "$own"' EXIT
-g worktree remove --force "$w" >/dev/null 2>&1; g worktree prune
-merge() { # <ours> <theirs> <msg> -> the merge commit, or fails on a conflict
-  local out; out=$(g merge-tree --write-tree "$1" "$2") || return 1
-  g commit-tree "${out%%$'\n'*}" -p "$1" -p "$2" -m "$3"
-}
-b=$(g rev-parse -q --verify "refs/heads/$base^{commit}") || { say "no base $base: no speculative suite"; exit 0; }
-on=$b
-if t=$(g rev-parse -q --verify "refs/heads/train-$lane^{commit}") && ! g merge-base --is-ancestor "$t" "$b"; then
-  on=$t
-  g merge-base --is-ancestor "$b" "$t" || on=$(merge "$t" "$b" "speculative: $base into train-$lane") || { say "train-$lane does not merge $base cleanly: no speculative suite"; exit 0; }
-fi
-c=$(merge "$on" "$head" "speculative: $lane:$task") || { say "$head does not merge cleanly on $on: no speculative suite, the push runs its own"; exit 0; }
-g worktree add -q --detach "$w" "$c" || { say "no worktree at $w: no speculative suite"; exit 0; }
-[ -f "$w/setup/verify-for-push" ] || { say "no setup/verify-for-push: no speculative suite"; exit 0; }
-say "suite on tree $(g rev-parse "$c^{tree}") (head $head on $on)"
-run="bash setup/verify-for-push"; [ -x "$w/setup/heavy" ] && run="setup/heavy --tag $lane-spec -- $run"
-if (cd "$w" && $run) >>"$log" 2>&1; then say "green"; else say "red: the push runs its own suite"; fi
+     "train $lane HELD after a red auto-land push (log $log): fix it, then hw train push $lane task:$task"
 `

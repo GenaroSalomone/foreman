@@ -591,6 +591,9 @@ func (l *lch) writeRunEnv(workdir, invoker string) {
 	l.pluginReviewReceipt(dir)
 	l.reviewOwedReceipt(dir)
 	l.priorReviewReceipt(dir)
+	if parent := l.briefDecl("round_of"); parent != "" && l.c.t.get(l.proj, "turn_close") == "enforce" {
+		l.receiptInto(dir, "round_of_t1", parent, "brief frontmatter at dispatch")
+	}
 	l.reviewerReceipts(dir)
 	l.jdAgentsReceipt(dir)
 	if l.reportToChosen {
@@ -648,6 +651,7 @@ func (l *lch) writeRunEnv(workdir, invoker string) {
 		"HW_PI_SUBAGENTS_DIR":          env("HW_PI_SUBAGENTS_DIR"),
 		"HW_PI_SUBAGENT_MODELS":        env("HW_PI_SUBAGENT_MODELS"),
 		"HW_PI_PROFILE":                env("HW_PI_PROFILE"),
+		"HW_PI_VERBOSE_TRANSCRIPT":     env("HW_PI_VERBOSE_TRANSCRIPT"),
 		"HW_PI_EXPLORE_AGENT":          env("HW_PI_EXPLORE_AGENT"),
 		"HW_PI_CLAUDE_AGENT_DIRS":      env("HW_PI_CLAUDE_AGENT_DIRS"),
 		"HW_PI_PLUGIN_AGENT_DIRS":      env("HW_PI_PLUGIN_AGENT_DIRS"),

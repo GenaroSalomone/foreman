@@ -215,7 +215,7 @@ func TestChannelSendExitGuard(t *testing.T) {
 	ok := w.cs("--help")
 	ok.lacks(t, "MY EXIT CODE")
 	// every code has its own meaning
-	for rc, want := range map[int]string{4: "DELIVERED and provably in the receiver", 5: "ADMITTED, persistence UNCONFIRMED", 9: "a failure, not a delivery"} {
+	for rc, want := range map[int]string{4: "DELIVERED and provably in the receiver", 5: "ADMITTED, NOT CONFIRMED YET", 9: "a failure, not a delivery"} {
 		if !strings.Contains(csExitMeaning(rc), want) {
 			t.Errorf("meaning of %d: %q", rc, csExitMeaning(rc))
 		}
@@ -516,7 +516,7 @@ func TestChannelSendHeldReplyFallsBackToRawInput(t *testing.T) {
 	r.rcIs(t, 5)
 	r.has(t, "--ruling: not waiting for wH:p1 to become idle because its delivered challenge is still outstanding in "+hold,
 		"rejected the proved held ruling with agent_blocked (exit 1)", "falling back ONLY for this receiver-owned reply hold to raw pane input",
-		"held ruling was submitted to wH:p1 through the blocked-pane fallback after agent_blocked, but receiver ingestion is UNCONFIRMED. The reply hold remains")
+		"held ruling was submitted to wH:p1 through the blocked-pane fallback after agent_blocked, and is not confirmed yet. The reply hold remains")
 	if !strings.Contains(w.calls(), "pane send-text wH:p1 the answer\n") || !strings.Contains(w.calls(), "pane send-keys wH:p1 enter\n") {
 		t.Errorf("raw input was not sent:\n%s", w.calls())
 	}
@@ -532,7 +532,7 @@ func TestChannelSendHeldReplyFallsBackToRawInput(t *testing.T) {
 	ans.has(t, "herdr does not expose idempotent caller-supplied delivery ids")
 	ans2 := w.cs("--report", "--reply-hold", hold, "herdr", "wH:p1", "-", "x")
 	ans2.rcIs(t, 5)
-	ans2.has(t, "rejected the proved held ask answer with agent_blocked", "held answer was submitted to wH:p1 through the blocked-pane fallback after agent_blocked, but receiver ingestion is UNCONFIRMED")
+	ans2.has(t, "rejected the proved held ask answer with agent_blocked", "held answer was submitted to wH:p1 through the blocked-pane fallback after agent_blocked, and is not confirmed yet")
 	// the fallback's own failures
 	w.set("STUB_SENDTEXT_RC", "9")
 	f := w.cs("--ruling", "--reply-hold", hold, "herdr", "wH:p1", "-", "x")
@@ -542,7 +542,7 @@ func TestChannelSendHeldReplyFallsBackToRawInput(t *testing.T) {
 	w.set("STUB_SENDKEYS_RC", "8")
 	k := w.cs("--ruling", "--reply-hold", hold, "herdr", "wH:p1", "-", "x")
 	k.rcIs(t, 5)
-	k.has(t, "pane send-text reached wH:p1 after agent_blocked, but pane send-keys enter failed (exit 8: send-keys failed). The ruling is in the input buffer but submission is UNCONFIRMED; do not blind-retry.")
+	k.has(t, "pane send-text reached wH:p1 after agent_blocked, but pane send-keys enter failed (exit 8: send-keys failed). The ruling is in the input buffer, not confirmed yet;")
 	// a hold holdfacts refuses stops before anything is sent
 	w.set("STUB_SENDKEYS_RC", "")
 	w.set("STUB_HOLD_ERR", "hold is for another route")
@@ -675,7 +675,7 @@ func TestChannelSendSignalOutcomes(t *testing.T) {
 		{"nothing sent", csNotSent, "", []string{"channel-send: SIGTERM after ", "s — THIS IS YOUR CALLER KILLING IT (a Bash/harness timeout), not a channel-send failure. NOTHING WAS SENT to wX:p1 and nothing was lost: retry the identical command.\n"}, 1},
 		{"nothing sent, with a budget", csNotSent, "540000", []string{"this call was allowed to wait up to 540s for wX:p1 to reach idle, so a caller timeout below 555000 ms will always kill it here."}, 1},
 		{"already delivered", csSent, "", []string{"but wX:p1 ALREADY HAS THIS MESSAGE", "Exiting 0 because the delivery happened."}, 0},
-		{"in flight", csInflight, "", []string{"WHILE THE SEND WAS IN FLIGHT to wX:p1. This CANNOT say whether it landed"}, 5},
+		{"in flight", csInflight, "", []string{"WHILE THE SEND WAS IN FLIGHT to wX:p1", "not confirmed yet"}, 5},
 	} {
 		w := newCSWorld(t)
 		var o, e bytes.Buffer
@@ -899,7 +899,7 @@ func TestChannelSendExitMeanings(t *testing.T) {
 		want string
 	}{
 		{4, "DELIVERED and provably in the receiver, but its TURN failed — do NOT resend"},
-		{5, "ADMITTED, persistence UNCONFIRMED — it may already be in the receiver; do not blind-retry"},
+		{5, "ADMITTED, NOT CONFIRMED YET — the delivery settler reports landed or not landed; do NOT resend"},
 		{6, "RECEIVER UNUSABLE — nothing was sent, and retrying cannot succeed"},
 	} {
 		got := csExitMeaning(c.rc)
@@ -1003,10 +1003,10 @@ func TestHCDeliveryIsProvenFromTheReceiversTranscriptWhileItsTurnRuns(t *testing
 	}{
 		{"default account", ".claude", true, false, true, false, 0, "delivery PROVEN in receiver session " + sid, false},
 		{"a personal account", ".claude-personal", true, false, true, false, 0, "delivery PROVEN in receiver session " + sid, false},
-		{"an earlier send of the same bytes is not a receipt", ".claude", false, false, true, true, 5, "UNCONFIRMED", false},
-		{"claude never queued it", ".claude", false, false, true, false, 5, "UNCONFIRMED", false},
-		{"not a claude session: the counters decide, as they did", ".claude", true, false, false, false, 5, "UNCONFIRMED", false},
-		{"an unreadable watermark is not an empty one: an earlier send of the same bytes must not count", ".claude", false, false, true, true, 5, "UNCONFIRMED", true},
+		{"an earlier send of the same bytes is not a receipt", ".claude", false, false, true, true, 5, "NOT CONFIRMED YET", false},
+		{"claude never queued it", ".claude", false, false, true, false, 5, "NOT CONFIRMED YET", false},
+		{"not a claude session: the counters decide, as they did", ".claude", true, false, false, false, 5, "NOT CONFIRMED YET", false},
+		{"an unreadable watermark is not an empty one: an earlier send of the same bytes must not count", ".claude", false, false, true, true, 5, "NOT CONFIRMED YET", true},
 		{"an idle receiver records it as a user record, and its counters never moved", ".claude", false, true, true, false, 0, "delivery PROVEN in receiver session " + sid, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

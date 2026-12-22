@@ -365,7 +365,7 @@ func loadTable(file, home string) (*table, []string) {
 		}
 		if rows := field(m.v, "pi_subagent_models"); rows != nil {
 			for _, row := range rows.obj {
-				if v := field(row.v, "model"); v == nil || !has(piPersonalModels, v.s) {
+				if v := field(row.v, "model"); v == nil || !has(piPersonalModels, v.s) || v.s == piPersonalAstra {
 					return bad("pi_profile personal requires a profile model in " + m.k + ".pi_subagent_models." + row.k)
 				}
 			}

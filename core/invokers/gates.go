@@ -391,7 +391,7 @@ func ChecksGate(artifactsRoot string) (note string, err error) {
 				continue
 			}
 			l = strings.TrimPrefix(l, "|")
-			c := splitUnescapedPipes(l)
+			c := SplitUnescapedPipes(l)
 			v := ""
 			if len(c) > 1 {
 				v = trimRightFn(trimLeftFn(awkLower(c[1]), awkSpaceMark), awkSpaceMark)
@@ -446,9 +446,9 @@ func ChecksGate(artifactsRoot string) (note string, err error) {
 	return "\nchecks.md: " + strings.TrimPrefix(parts, ", ") + " (" + file + ")", nil
 }
 
-// splitUnescapedPipes splits a checks.md row on its cell separators only: a `\|` (inside a code span too) is cell text, not a
+// SplitUnescapedPipes splits a checks.md row on its cell separators only: a `\|` (inside a code span too) is cell text, not a
 // column. 2026-11-09: strings.Split on every pipe shifted the verdict column of a row quoting `a \| b`.
-func splitUnescapedPipes(l string) []string {
+func SplitUnescapedPipes(l string) []string {
 	var cells []string
 	start := 0
 	for i := 0; i < len(l); i++ {
@@ -529,12 +529,45 @@ func sameSHA(a, b string) bool {
 	return strings.HasPrefix(a, b) || strings.HasPrefix(b, a)
 }
 
+// PaperworkRow is a finding row whose failure scenario opens `[paperwork]` (a missing changelog fragment, unpasted OLD/NEW output,
+// prose): a note, whatever severity its cell says.
+func PaperworkRow(cells []string) bool {
+	return len(cells) > 3 && strings.HasPrefix(strings.TrimLeft(strings.ToLower(cells[3]), " `*"), "[paperwork]")
+}
+
+// EffectiveVerdict is review.md's verdict with paperwork counted out: a changes-needed whose blocker rows are all paperwork is an
+// approve. Everything that reads a verdict (the reviewer's done, the landing, `hw done`'s merge gate) reads this one.
+func EffectiveVerdict(review, verdict string) string {
+	if verdict != "changes-needed" {
+		return verdict
+	}
+	paperwork := false
+	for _, line := range strings.Split(review, "\n") {
+		c := SplitUnescapedPipes(strings.TrimPrefix(strings.TrimSpace(line), "|"))
+		if len(c) < 3 || strings.Trim(strings.ToLower(strings.TrimSpace(c[1])), "` *") != "blocker" {
+			continue
+		}
+		if !PaperworkRow(c) {
+			return verdict
+		}
+		paperwork = true
+	}
+	if paperwork {
+		return "approve"
+	}
+	return verdict
+}
+
 // ReviewerGate holds a reviewer's done to its review: of is the receipt's `<lane>:<task>@<sha>`, workHead the `git rev-parse HEAD`
 // of the reviewer's own worktree (C3: the bytes it read are the bytes the SHA names). review.md's first line is
 // `verdict: approve|changes-needed  head: <sha>` with that SHA, every row is `id | severity | file:line | …`, `approve` has no
 // blocker row and `changes-needed` at least one (S3), and checks.md's function table has a verdict row for every function in
 // functions.txt (a name hw could not extract is not owed).
 func ReviewerGate(artifactsRoot, of, workHead string) (note string, err error) {
+	return reviewerGate(artifactsRoot, of, workHead, nil)
+}
+
+func reviewerGate(artifactsRoot, of, workHead string, validated *string) (string, error) {
 	review := artifactsRoot + "/review.md"
 	how := "Write " + review + " with the first line  verdict: approve | changes-needed  head: <the SHA you judged>  and one row per finding,  id | blocker|should|follow-up | file:line | failure scenario | fix direction  (approve has no blocker row; changes-needed has at least one; a defect that was already there is a follow-up and never blocks). NOTHING was sent or marked."
 	want := of[strings.LastIndex(of, "@")+1:]
@@ -561,13 +594,14 @@ func ReviewerGate(artifactsRoot, of, workHead string) (note string, err error) {
 	if !sameSHA(head, want) {
 		return "", die("%s", fmt.Sprintf("%s judges head %s, and this review is of %s: a verdict for another SHA does not approve these bytes. Write the SHA you reviewed (%s). NOTHING was sent or marked.", review, head, want, want))
 	}
-	rows, blockers := 0, 0
+	verdict = EffectiveVerdict(string(b), verdict)
+	rows, blockers, paperwork := 0, 0, 0
 	for i, line := range lines[1:] {
 		l := strings.TrimSpace(line)
 		if !strings.Contains(l, "|") || isSeparatorRow(l) {
 			continue
 		}
-		c := splitUnescapedPipes(strings.TrimPrefix(l, "|"))
+		c := SplitUnescapedPipes(strings.TrimPrefix(l, "|"))
 		if !reviewIDRe.MatchString(strings.Trim(strings.TrimSpace(c[0]), "` *")) { // the header row and any prose line
 			// but a skipped line shaped like a blocker row (`x | blocker | file:line`) is a blocker with an odd id, never a skipped one;
 			// a template header, a legend or a `blocker | 0` summary is not shaped like one
@@ -588,7 +622,11 @@ func ReviewerGate(artifactsRoot, of, workHead string) (note string, err error) {
 			return "", die("%s", fmt.Sprintf("row at line %d of %s ('%s') has no file:line in its third cell. Every finding names the place it is about. %s", i+2, review, strings.TrimSpace(c[0]), how))
 		}
 		if sev == "blocker" {
-			blockers++
+			if PaperworkRow(c) {
+				paperwork++
+			} else {
+				blockers++
+			}
 		}
 	}
 	if verdict == "approve" && blockers > 0 {
@@ -600,6 +638,12 @@ func ReviewerGate(artifactsRoot, of, workHead string) (note string, err error) {
 	fnNote, err := reviewerFunctionsCovered(artifactsRoot)
 	if err != nil {
 		return "", err
+	}
+	if paperwork > 0 {
+		fnNote = fmt.Sprintf("%d paperwork note(s), never a blocker; %s", paperwork, fnNote)
+	}
+	if validated != nil {
+		*validated = verdict
 	}
 	return fmt.Sprintf("review.md: %s at %s, %d finding row(s), %d blocker(s); %s", verdict, head, rows, blockers, fnNote), nil
 }
@@ -648,7 +692,7 @@ func reviewerFunctionsCovered(artifactsRoot string) (string, error) {
 			if isSeparatorRow(l) {
 				continue
 			}
-			c := splitUnescapedPipes(strings.TrimPrefix(l, "|"))
+			c := SplitUnescapedPipes(strings.TrimPrefix(l, "|"))
 			if isFunctionHeader(c) {
 				header, inFn = true, true
 				continue
@@ -697,9 +741,15 @@ func reviewerFunctionsCovered(artifactsRoot string) (string, error) {
 
 // ReviewerGate is the Ctx side of ReviewerGate: it reads the reviewer's own worktree HEAD (C3), `git -C $HW_WORKDIR rev-parse HEAD`.
 func (c *Ctx) ReviewerGate(of, artifactsRoot, workdir string) (string, error) {
+	note, _, err := c.reviewerOutcome(of, artifactsRoot, workdir)
+	return note, err
+}
+
+func (c *Ctx) reviewerOutcome(of, artifactsRoot, workdir string) (note, verdict string, err error) {
 	head := ""
 	if workdir != "" {
 		head, _ = c.out("git", "-C", workdir, "rev-parse", "HEAD")
 	}
-	return ReviewerGate(artifactsRoot, of, head)
+	note, err = reviewerGate(artifactsRoot, of, head, &verdict)
+	return note, verdict, err
 }

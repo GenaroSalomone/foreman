@@ -27,7 +27,7 @@ chmod +x "$STUB/herdr"
 help_out="$("$BIN/channel-send" --help)" && help_rc=0 || help_rc=$?
 [ "$help_rc" = 0 ] || fail "channel-send --help exited $help_rc: $help_out"
 case "$help_out" in
-  *"ADMITTED or terminal-submitted"*"receiver may yet have the message"*"Do NOT blind-retry"*"keeps its hold"*) pass "help pins exit 5 raw-reply uncertainty and hold retention" ;;
+  *"ADMITTED or terminal-submitted, NOT CONFIRMED YET"*"Do NOT resend"*"keeps its hold"*) pass "help pins exit 5 raw-reply uncertainty and hold retention" ;;
   *) fail "channel-send --help omitted exit 5 raw-reply semantics: $help_out" ;;
 esac
 
@@ -64,7 +64,7 @@ for intent in ruling answer; do
   [ "$(grep -c '^pane send-text ' "$LOG" || true)" = 1 ] || fail "$intent blocked fallback did not submit terminal text"
   [ "$(grep -c '^pane send-keys ' "$LOG" || true)" = 1 ] || fail "$intent blocked fallback did not submit Enter"
   case "$out" in
-    *"receiver ingestion is UNCONFIRMED"*"reply hold remains"*"do NOT blind-retry"*) pass "$intent blocked fallback exits uncertain and preserves its hold" ;;
+    *"is not confirmed yet"*"reply hold remains"*"Do NOT resend"*) pass "$intent blocked fallback exits uncertain and preserves its hold" ;;
     *) fail "$intent blocked fallback omitted uncertainty/hold diagnosis: $out" ;;
   esac
 done

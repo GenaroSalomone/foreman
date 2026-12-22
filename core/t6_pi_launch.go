@@ -156,6 +156,11 @@ func (l *lch) piExploreAgentName() string {
 // its children (pi-subagents sessions) share it and an extension's flags would not reach them. THE UNSET IS AS
 // LOAD-BEARING AS THE EXPORT: base_env copies this process, so a brainer that carries one must not hand it to another vendor.
 func (l *lch) piExportEnv(cwd string) {
+	if l.agent == "pi" && l.env("HW_PI_VERBOSE_TRANSCRIPT") == "1" {
+		l.setEnv("HW_PI_VERBOSE_TRANSCRIPT", "1")
+	} else {
+		l.unsetEnv("HW_PI_VERBOSE_TRANSCRIPT")
+	}
 	if l.agent != "pi" {
 		// a dispatch from inside a shadowed pi executor inherits the parent's private directory: another vendor's child gets
 		// the real one (resolved BEFORE the variable that carries it goes), never a directory its parent's `hw done` deletes
@@ -242,6 +247,9 @@ func (l *lch) piHwEnvFlags(cwd string) string {
 		return ""
 	}
 	s := ""
+	if l.env("HW_PI_VERBOSE_TRANSCRIPT") == "1" {
+		s += " --env HW_PI_VERBOSE_TRANSCRIPT=1"
+	}
 	if l.brainGuardOn() {
 		s += " --env HW_PI_BRAIN_GUARD=1"
 	}
@@ -337,7 +345,7 @@ func piMatchInputs(data string, base int, exact, norm string) string {
 		if h, ok := v.get("sha256"); ok && h.kind == vStr && h.s == exact {
 			isExact = true
 		}
-		if h, ok := v.get("normalized_sha256"); ok && h.kind == vStr && h.s == norm {
+		if h, ok := v.get("normalized_sha256"); norm != "" && ok && h.kind == vStr && h.s == norm {
 			isNorm = true
 		}
 	}
@@ -352,10 +360,11 @@ func piMatchInputs(data string, base int, exact, norm string) string {
 
 // piProcessed is _pi_processed: "exact", "normalized" (true) or "none <seen>" (false), polling HW_PI_PROCESSED_WAIT_MS.
 func (l *lch) piProcessed(text string, base int) (string, bool) {
+	return l.piProcessedDigest(assignmentDigest(text), piNormalizedSha(text), base)
+}
+
+func (l *lch) piProcessedDigest(exact, norm string, base int) (string, bool) {
 	budget := lrcMillis(l.env("HW_PI_PROCESSED_WAIT_MS"), 20000)
-	sum := sha256.Sum256([]byte(text))
-	exact := hex.EncodeToString(sum[:])
-	norm := piNormalizedSha(text)
 	var waited int64
 	seen := "0"
 	for {

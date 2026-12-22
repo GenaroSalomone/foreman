@@ -157,11 +157,15 @@ func (l *lch) hcRunArgs(cwd string) []string {
 	args := []string{"run", "--bg", "--json", "--no-parent", "--no-notify",
 		"--name", l.task, "--cwd", cwd,
 		"--label", "hw_project=" + l.proj, "--label", "hw_task=" + l.task, "--label", "hw_run=" + l.hwRun,
-		"--label", "herdr.space=" + l.c.t.get(l.proj, "space"),
-		"--", "env",
+		"--label", "herdr.space=" + l.c.t.get(l.proj, "space")}
+	if obligationEnabled(l.c.brain, l.proj) {
+		// Publish ownership in the launch itself; a timeout can lose the address.
+		args = append(args, "--label", "hw_invoker="+l.invokerPane())
+	}
+	args = append(args, "--", "env",
 		"-u", "HERDR_ENV", "-u", "HERDR_PANE_ID", "-u", "HERDR_SOCKET_PATH",
 		"-u", "HERDR_TAB_ID", "-u", "HERDR_WORKSPACE_ID", "-u", "HW_INVOKER_PANE",
-		"-u", "CLAUDE_CODE_CHILD_SESSION"}
+		"-u", "CLAUDE_CODE_CHILD_SESSION")
 	// the core's environment is the app's launcher's: with no account redirect an inherited CLAUDE_CONFIG_DIR must not reach claude
 	// (the TUI route clears it in exportHwEnv). env reads options only before its first NAME=VALUE word.
 	if !(l.accountApplies && l.accountConfigDir != "") {
@@ -209,7 +213,7 @@ func hcBriefWords(vendor, brief string) []string {
 }
 
 // hcAgentStep is agentStep on herdr-core: reuse the task's live terminal, or launch one with the brief, and
-// prove the brief arrived by the terminal's own `status`/`turn`.
+// prove admission from Pi's launch input receipt or the other vendor's receiver turn.
 func (l *lch) hcAgentStep() {
 	if addr, ok := l.hcLive(); !ok {
 		l.die("`hc ls` could not answer, so whether " + l.proj + ":" + l.task + " is already live is UNKNOWN — launching now could start a second executor. NO executor was launched" + hcDevLeft(l.hcDevAddrs, l.proj, l.task) + "; the worktree is intact. Dispatch again when `hc ls` answers.")
@@ -217,6 +221,7 @@ func (l *lch) hcAgentStep() {
 		l.hcRecord(addr)                                                      // this run is the newest, until hcSetAsideReuseRun moves a reuse dispatch's away
 		l.receipt("pane", addr, "hc ls --label hw_project= --label hw_task=") // the in-use guard reads the pane from it
 		l.hcSetAsideReuseRun()                                                // after the receipts: a later write would make the dir again
+		l.notLaunched = true
 		l.ok(l.proj + ":" + l.task + " is already live on herdr-core as " + addr + " — reused, nothing launched")
 		return
 	}
@@ -228,11 +233,16 @@ func (l *lch) hcAgentStep() {
 	}
 	l.engramRegisterSession()
 	l.ledgerCommitBrief()
+	piBase := 0
 	if l.brief != "" {
 		l.buildBriefText()
 		nbytes := strconv.Itoa(len(l.briefText))
 		l.receipt("brief_sha256", l.dlSha256(l.briefText), "shasum -a 256 of the "+nbytes+" bytes passed to `hc run` as the launch task")
 		l.receipt("brief_bytes", nbytes, "wc -c of BRIEF_TEXT at launch")
+		if l.agent == "pi" {
+			piBase = l.piInputsCount()
+			l.receipt("pi_launch_input_base", strconv.Itoa(piBase), "Pi input receipt count before hc run")
+		}
 	}
 	if l.explorerArm && l.explorer().claudeJSON() == "" {
 		l.warn("the cheap explorer could not be armed for " + l.label + " (the role is unreadable): this executor starts without it")
@@ -240,6 +250,14 @@ func (l *lch) hcAgentStep() {
 	space := l.c.t.get(l.proj, "space")
 	app := l.hcApp()
 	spaceNew := hcSpaceIsNew(app, space)
+	ticket, err := l.prepareWorkLaunch("")
+	if err != nil {
+		l.die("work reservation: " + err.Error() + "; NOTHING was sent")
+	}
+	rollback, err := l.assignmentBeforeBrief("")
+	if err != nil {
+		l.die("assignment gate: " + err.Error() + "; NOTHING was sent")
+	}
 	raw, rc := l.sh(cmdSpec{name: "hc", args: l.hcRunArgs(l.workdir()), mut: true, merge: true, synth: `{"address":"shadow:t1"}`})
 	v, _ := bjParse(brTrimNL(raw))
 	addr := ""
@@ -247,6 +265,17 @@ func (l *lch) hcAgentStep() {
 		addr = hcStr(m, "address")
 	}
 	if rc != 0 || addr == "" {
+		if ticket != nil {
+			if err := ticket.save("uncertain", "hc run did not confirm whether it started a terminal"); err != nil {
+				l.warn("work receipt not committed: " + err.Error())
+			}
+			l.die("hc did not confirm the launch; reconcile the reserved attempt, do not start another")
+		}
+		if rollback != nil && rc != 0 && addr == "" {
+			if err := rollback(); err != nil {
+				l.warn("assignment gate: " + err.Error())
+			}
+		}
 		l.receipt("agent_ready", "no — `hc run` did not start the executor", "hc run exit status")
 		l.receiptVerdict()
 		running := "NOTHING is running."
@@ -255,6 +284,8 @@ func (l *lch) hcAgentStep() {
 		}
 		l.die("`hc run` did not start " + l.agent + " for " + l.label + " (exit " + strconv.Itoa(rc) + "): " + head3(raw) + " — " + running + " The worktree is intact; dispatch again.")
 	}
+	l.receipt("pane", addr, "hc run --json address")
+	l.hcRecord(addr)
 	if spaceNew {
 		hcNameSpace(app, lSleep, space)
 	}
@@ -262,24 +293,43 @@ func (l *lch) hcAgentStep() {
 		hcNameTab(app, lSleep, addr, l.task) // the executor's tab, never a dev terminal's (hcDevStart names none)
 	}
 	l.info(l.agent + " started in " + addr + " (herdr-core); vendor runtime readiness is unestablished")
-	l.receipt("pane", addr, "hc run --json address")
-	l.hcRecord(addr)
 	l.receipt("agent_ready", "unknown — hc run answered with "+addr+"; runtime readiness unestablished", "hc run --json")
 	l.dispatchPublishHC(addr)
 	if l.brief != "" {
-		proof := l.hcBriefProved(addr)
+		var proof string
+		proofSource := "hc get " + addr + " --json"
+		missing := "no receiver turn proved admission on " + addr
+		if l.agent == "pi" && !l.readonly {
+			proofSource = l.piInputsFile()
+			missing = "no Pi launch input receipt confirmed this brief on " + addr
+			if match, ok := l.piProcessedDigest(assignmentDigest(l.briefText), "", piBase); ok {
+				proof = "the Pi launch input receipt (" + match + " brief hash)"
+			}
+		} else {
+			proof = l.hcBriefProved(addr)
+		}
 		if proof == "" {
-			l.receipt("brief_admitted", "no — "+addr+" showed neither status=working nor a turn within the wait", "hc get "+addr+" --json")
+			if err := ticket.saveAt("uncertain", "hc created "+addr+" but admission could not be proved", addr); err != nil {
+				l.warn("work receipt not committed: " + err.Error())
+			}
+			admission := "no — " + addr + " showed neither status=working nor a turn within the wait"
+			if ticket != nil || l.agent == "pi" {
+				admission = "unknown — " + missing
+			}
+			l.receipt("brief_admitted", admission, proofSource)
 			l.ledgerDispatch(addr, 1)
 			l.receiptVerdict()
-			l.die("the brief was passed to " + addr + " as its launch task, but `hc get " + addr + "` shows neither status=working nor a turn after the wait: it may be holding a dialog. Read it with `hc read " + addr + "`. Do NOT re-send the brief.")
+			l.die(l.hcUnproved(addr))
 		}
-		l.receipt("agent_ready", "yes", "hc get "+addr+" --json: "+proof+" (the brief's turn)") // the terminal answered a turn: readiness is measured
-		l.receipt("brief_admitted", "yes — "+addr+" showed "+proof, "hc get "+addr+" --json")
+		l.receipt("agent_ready", "yes", proofSource+": "+proof)
+		l.receipt("brief_admitted", "yes — "+addr+" showed "+proof, proofSource)
+		if err := ticket.saveAt("admitted", "hc launch task on "+addr+": "+proof+"; brief_sha256="+assignmentDigest(l.briefText), addr); err != nil {
+			l.die("work receipt not committed: " + err.Error() + "; reconcile the attempt; do not resend")
+		}
 		if l.agent == agyVendor {
 			l.agyBriefReceipt(addr)
 		}
-		l.ok("brief IN THE CONVERSATION on " + addr + " (" + strconv.Itoa(len(l.briefText)) + " bytes, from " + l.brief + ") — the launch task, proved by hc get")
+		l.ok("brief IN THE CONVERSATION on " + addr + " (" + strconv.Itoa(len(l.briefText)) + " bytes, from " + l.brief + ") — the launch task, proved by " + proofSource)
 	}
 	l.hcSession(addr)
 	l.receiptModel(addr, 0) // MUTATION-ANCHOR: hc-model-running — sendBrief writes model_running on the TUI route; this route skipped it
@@ -358,9 +408,11 @@ func hcWorkingTitle(title string) bool {
 	return false
 }
 
-// hcBriefProved polls `hc get` until the terminal is working (status, or its title's spinner) or its turn left 0, and says which
-// of them proved it ("" is "not proved").
+// hcBriefProved waits for a receiver turn; legacy lanes also accept a working status or spinner.
 func (l *lch) hcBriefProved(addr string) string {
+	// A working title is useful launch diagnostics, not enough to discharge
+	// an obligation. Require a receiver turn on this freshly allocated address.
+	strict := obligationEnabled(l.c.brain, l.proj)
 	budget := lrcMillis(l.env("HW_HC_PROOF_MS"), 30000)
 	for waited := int64(0); ; waited += 1000 {
 		out, rc := l.sh(cmdSpec{name: "hc", args: []string{"get", addr, "--json"}, quiet: true, synth: `{"state":"live","turn":1}`})
@@ -368,9 +420,9 @@ func (l *lch) hcBriefProved(addr string) string {
 		if m, isMap := v.(jmap); rc == 0 && ok && isMap && hcStr(m, "state") == "live" {
 			turn := pyStr(m["turn"])
 			switch {
-			case bjRaw(bjGet(m, "status", "state")) == "working":
+			case !strict && bjRaw(bjGet(m, "status", "state")) == "working":
 				return "status=working"
-			case hcWorkingTitle(hcStr(m, "title")):
+			case !strict && hcWorkingTitle(hcStr(m, "title")):
 				return "the terminal title's working spinner, not status"
 			case turn != "" && turn != "None" && turn != "0":
 				return "turn " + turn + " (past 0)"
@@ -381,6 +433,30 @@ func (l *lch) hcBriefProved(addr string) string {
 		}
 		lSleep(time.Second)
 	}
+}
+
+// hcUnproved is the refusal of a dispatch whose launch task the terminal did not show it took.
+func (l *lch) hcUnproved(addr string) string {
+	witness := "`hc get " + addr + "` shows neither status=working nor a turn after the wait"
+	if l.agent == "pi" {
+		witness = "no Pi launch input receipt confirmed admission; reconcile the launch"
+	} else if obligationEnabled(l.c.brain, l.proj) {
+		witness = "no receiver turn confirmed admission; reconcile the reserved attempt"
+	}
+	return "the brief was passed to " + addr + " as its launch task, but " + witness + ". " + l.hcScreen(addr) + " Do NOT re-send the brief."
+}
+
+// hcScreenLines is how many of the screen's last lines a refused dispatch shows.
+const hcScreenLines = 15
+
+// hcScreen is what the terminal shows now (`hc read`), or why it could not be read.
+func (l *lch) hcScreen(addr string) string {
+	out, rc := l.sh(cmdSpec{name: "hc", args: []string{"read", addr}, quiet: true, merge: true})
+	out = strings.TrimRight(out, " \n")
+	if rc != 0 {
+		return "`hc read " + addr + "` failed (exit " + strconv.Itoa(rc) + "): " + strings.SplitN(out, "\n", 2)[0]
+	}
+	return "Its screen now (`hc read " + addr + "`, last " + strconv.Itoa(hcScreenLines) + " lines):\n" + d2TailLines(out, hcScreenLines)
 }
 
 // The app names a space it makes after the folder or the terminal that opened it ("brain", then "qa-d"), so every

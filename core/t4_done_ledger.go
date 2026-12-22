@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // An engram id: `engram #N`, or a bare `#` + 4 or more digits. `#3` alone ("step #3", "issue #12") is not one.
@@ -29,7 +30,7 @@ func (d *doneRun) ledgerOwed(proj, task, rundir string) {
 	if asked == "build" { // the build is closed: the Owed lines of its reviews (and its fix rounds') were acted on
 		d.ledgerCall(proj, append([]string{"acted"}, reviewNamePrefixes(task)...)...) // bin/ledger names the lines it drops
 	}
-	if isFile(marker) || isRetroBatch(task) || asked != "investigate" { // a batch writes its own Owed line (retroBatchClose)
+	if isFile(marker) || asked != "investigate" {
 		return
 	}
 	if st, _ := doneReceiptLast(rc, "report_status"); st != "done" {
@@ -48,6 +49,7 @@ func (d *doneRun) ledgerOwed(proj, task, rundir string) {
 	if len(ids) == 0 {
 		item = "act on " + proj + ":" + task + " — read its report"
 	}
+	item += " task:" + task
 	if !d.ledgerCall(proj, "add", "owed", item) {
 		return
 	}
@@ -89,6 +91,9 @@ func (d *doneRun) ledgerReported(proj, task, rundir string) {
 	d.ledgerCall(proj, "report", task, st)
 }
 
+// owedInAWeek is the --expires of a tool's Owed line that waits on no task.
+func owedInAWeek() string { return time.Now().AddDate(0, 0, 7).Format(time.DateOnly) }
+
 // ledgerCall runs `bin/ledger --lane <proj> <args…>` against this brain; a refusal is a warning naming the command, never a failure.
 func (d *doneRun) ledgerCall(proj string, args ...string) bool {
 	out, code := doneTool("", append(os.Environ(), "HW_BRAIN_ROOT="+d.app.c.brain), d.binDir+"/ledger", append([]string{"--lane", proj}, args...)...)
@@ -96,8 +101,8 @@ func (d *doneRun) ledgerCall(proj string, args ...string) bool {
 		d.app.warn("could not write the " + proj + " ledger (" + strings.TrimSpace(out) + "): `bin/ledger --lane " + proj + " " + strings.Join(args, " ") + "`")
 		return false
 	}
-	for _, l := range strings.Split(out, "\n") { // a write retires old facts for good (or `acted` drops lines): the one who triggered it is told, not only the brainer's own add
-		if strings.HasPrefix(l, "ledger: retired ") || strings.HasPrefix(l, "ledger: acted: ") {
+	for _, l := range strings.Split(out, "\n") { // a write retires old facts for good (or `acted`/`landed` drop lines): the one who triggered it is told, not only the brainer's own add
+		if strings.HasPrefix(l, "ledger: retired ") || strings.HasPrefix(l, "ledger: acted: ") || strings.HasPrefix(l, "ledger: landed: ") {
 			d.app.info(l)
 		}
 	}

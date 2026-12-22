@@ -20,6 +20,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"hwcore/invokers"
 )
 
 // reviewVerdictRe is the first line of review.md. Strict on purpose: the template's own «approve | changes-needed» is no verdict.
@@ -32,7 +34,7 @@ func reviewVerdictOf(text string) (verdict, sha string, ok bool) {
 	if m == nil {
 		return "", "", false
 	}
-	return m[1], m[2], true
+	return invokers.EffectiveVerdict(text, m[1]), m[2], true
 }
 
 // reviewSameSHA is true when the reviewed SHA (full or abbreviated, at least 7) is the head.

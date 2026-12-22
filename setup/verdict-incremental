@@ -133,7 +133,7 @@ VERDICT_NEUTRAL = (
     "bin/suite-gate",                     # the machine turnstile: scheduling only
     "setup/gate-receipt.sh",              # writes the executor's receipt row after the run
     "setup/first-exec-count",             # the fast gate only
-    "setup/measure/subject-deps-refresh",  # runs after a green whole-suite gate
+    "setup/measure/subject-deps-refresh",  # the nightly re-measure of main; no gate runs it
     "setup/hw-test-prune",                # temp-dir pruning
     "setup/sparse-widen",                 # review worktrees
 )

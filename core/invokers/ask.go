@@ -3,11 +3,14 @@ package invokers
 import (
 	"io"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"unicode/utf8"
 
 	"hwcore/internal/chanidx"
+	"hwcore/internal/lifecycle"
+	"hwcore/internal/mux"
 )
 
 const (
@@ -73,7 +76,7 @@ BUDGETS
 EXIT CODES, because callers branch on them:
   0   delivered (a message that reached the brainer's session counts, even if its turn then failed)
   1   NOT delivered: refused, or the brainer could not be reached. No ask was spent; the message says what clears it.
-  5   delivery UNCERTAIN: the question MAY already be with the brainer. Do NOT re-ask; end your turn.
+  5   delivery PENDING: admitted, not confirmed yet. Do NOT re-ask; end your turn.
   64  no argument at all: the usage is printed
   130 killed by SIGINT, 143 by SIGTERM
 `
@@ -310,7 +313,7 @@ func (c *Ctx) ask(args []string) error {
 	rc := c.deliver(msg, "")
 	if rc == 5 { // deliver already counted a received-but-failed-turn send (exit 4) as 0
 		logAsk("uncertain")
-		if activatePendingReply(pending) == nil {
+		if c.activatePendingReply(pending, logicalID) == nil {
 			if err := indexSecret(); err != nil {
 				pubNote += " The channel index could not be written (" + err.Error() + "), so hw secret give cannot find the hold."
 			}
@@ -318,7 +321,7 @@ func (c *Ctx) ask(args []string) error {
 		c.cockpitKick()
 		os.WriteFile(stateDir+"/delivery-uncertain",
 			[]byte("envelope="+envelope+"\nroute="+route+"\nat="+c.stamp()+"\nchannel_send_exit=5\n"), 0o666)
-		return &Die{Code: 5, Msg: "delivery UNCERTAIN via " + route + " (channel-send exit 5): envelope " + envelope + " was admitted but its landing is unconfirmed, so the question MAY already be with the brainer. Do NOT re-ask; end your turn, a reply arrives as your next prompt (the brainer's pane is " + pane + "). No ask was spent. " + pubNote}
+		return &Die{Code: 5, Msg: "delivery PENDING via " + route + " (channel-send exit 5): envelope " + envelope + " was admitted and is not confirmed yet. Do NOT re-ask; end your turn: the delivery settler says here when it landed in " + pane + " (HH:MM), or that it did not after 30 min, and a reply arrives as your next prompt. No ask was spent. " + pubNote}
 	}
 	if rc != 0 && route != "herdr" {
 		logAsk(route + "-failed")
@@ -341,7 +344,7 @@ func (c *Ctx) ask(args []string) error {
 		return die("Herdr delivery failed (exit %d). %s No ask was spent.", rc, pubNote)
 	}
 
-	if err := activatePendingReply(pending); err != nil {
+	if err := c.activatePendingReply(pending, logicalID); err != nil {
 		return die("the brainer received the request, but its pending-reply fact could not be activated at %s", pending)
 	}
 	if err := os.WriteFile(countFile, []byte(itoa(seq)), 0o666); err != nil {
@@ -367,20 +370,31 @@ const askEndTurn = "END YOUR TURN now: a delivered ask is a legal turn end, and 
 
 // activatePendingReply is the python of ask-invoker: the one `state=undelivered`
 // row becomes `state=delivered`, through a temporary file and a rename.
-func activatePendingReply(path string) error {
+func (c *Ctx) activatePendingReply(path, logicalID string) error {
+	if mux.Backend(c.get) == mux.HC {
+		unlock, err := lifecycle.LockReply(filepath.Dir(path))
+		if err != nil {
+			return err
+		}
+		defer unlock()
+	}
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return err
 	}
 	rows := strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
 	idx, n := -1, 0
+	current := false
 	for i, r := range rows {
+		if r == "logical_id="+logicalID {
+			current = true
+		}
 		if r == "state=undelivered" {
 			n++
 			idx = i
 		}
 	}
-	if n != 1 {
+	if n != 1 || !current {
 		return os.ErrInvalid
 	}
 	rows[idx] = "state=delivered"

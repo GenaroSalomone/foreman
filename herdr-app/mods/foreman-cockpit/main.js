@@ -4,7 +4,7 @@ import { exec, focused, hc, home, layout, openOverlay, props, readTextFile, run,
 import * as fs from "fs/promises";
 import {
   attentionParts, brainerLane, classify, cut, dur, metaText, noProgressAfterMs, parseState, progressText,
-  ctxLevel, filterId, FILTERS, READ_SAYS, folderError, keeps, lastOf, leftOf, modelsByPane, onlyLeft, queueFold, queueGroups, queueTier, queueTitleParts, reviewLabel, shortShas, summaryText, scrub, statusText, subagentLine, subagentsSummary, terminalFor, waitingQueue, waitWord,
+  attentionQueue, ctxLevel, filterId, FILTERS, READ_SAYS, folderError, inTab, keeps, lastOf, leftOf, modelsByPane, onlyLeft, queueFold, queueGroups, queueTier, queueTitleParts, reviewLabel, shortShas, summaryText, scrub, statusText, subagentLine, subagentsSummary, tabOrg, terminalFor, waitWord,
 } from "./state.js";
 import { activeChild, LOOK_LAYOUTS, shownLook, SWITCH_ROW2, switchOf } from "./switcher.js";
 import { ageText, lineOf, parseUsage, sortAccounts } from "./usage.js";
@@ -38,6 +38,11 @@ import { closeDialog, DIALOG_HINT, runSheet, savedText } from "./dialog.js";
 const LOUD = new Set(["challenge", "ask", "blocked", "report"]);
 const QUEUE_MAX = 8;
 const VAULT = { id: "vault" }; // Save to vault is on no row: this stands in for one, only for its button state
+const runKey = (r) => JSON.stringify([r?.pane, r?.project, r?.task, r?.run, r?.task_n]);
+const isRule = (o) => o.verb === "ruling" || o.verb === "challenge-reply";
+const liveRun = (r, held) => held.some((x) => x.address === r.pane && x.state === "live" &&
+  r.run && x.labels?.hw_run === r.run && x.labels.hw_project === r.project && x.labels.hw_task === r.task);
+const beatAge = (g) => `last ${dur(g.age)} ago${g.state.unread ? " · read failed" : ""}`;
 const URGENT = ["blocked", "waits", "working", "idle"];
 // No hover: the app's tooltip is a plain label as wide as its text, so a report on hover drew a bar
 // across the window. A row shows what it has instead: its report and what waits wrap under it.
@@ -56,6 +61,7 @@ const liveText = (brainers, executors) => `${plural(brainers, "brainer")} · ${p
 export default class Cockpit extends View {
   init(_props, cx) {
     this.states = [];
+    this.models = Object.create(null);
     this.usage = [];
     this.error = null;
     this.open = new Set();
@@ -120,16 +126,22 @@ export default class Cockpit extends View {
     if (dir === null) return;
     this.reading = true;
     try {
-      const names = await fs.readdir(dir).catch(() => []);
-      const states = [];
-      for (const name of names) {
-        if (!name.endsWith(".json")) continue;
-        const text = await readTextFile(`${dir}/${name}`).catch(() => null);
-        const state = text === null ? null : parseState(text);
-        if (state !== null) states.push(state);
+      try {
+        const names = await fs.readdir(dir);
+        const prev = new Map(this.states.map((s) => [s.file, s]));
+        const states = [];
+        for (const name of names) {
+          if (!name.endsWith(".json")) continue;
+          const state = parseState(await readTextFile(`${dir}/${name}`).catch(() => null));
+          if (state !== null) states.push({ ...state, file: name, unread: false });
+          else if (prev.has(name)) states.push({ ...prev.get(name), unread: true });
+        }
+        this.states = states;
+        this.error = null;
+      } catch (e) {
+        this.states = this.states.map((s) => ({ ...s, unread: true }));
+        this.error = folderError(e, home());
       }
-      this.states = states;
-      this.error = null;
       await this.readVerbs();
       this.settle();
       // The accounts' usage, written by bin/statusline-usage-tee; a missing folder is no line, never an error.
@@ -175,8 +187,9 @@ export default class Cockpit extends View {
     const live = new Map(this.groups(Date.now()).filter((g) => g.cls === "fresh").map((g) => [g.state.invoker_pane, new Map(g.rows.map((r) => [r.id, r]))]));
     for (const [id, a] of Object.entries(this.acts)) {
       const rows = live.get(a.inv);
-      if (rows === undefined || a.mode === "busy") continue; // its brainer's file is not live: no row is "gone" then
-      if (forgettable(a, rows.get(id), this.verbs)) this.forget(id);
+      if (rows === undefined) continue; // its brainer's file is not live: no row is "gone" then
+      const row = rows.get(id);
+      if (a.key !== runKey(row) || (a.mode !== "busy" && forgettable(a, row, this.verbs))) this.forget(id);
     }
   }
 
@@ -188,28 +201,34 @@ export default class Cockpit extends View {
 
   // A report that arrives after the fold reopens the block: compared on every read, written only when it changed.
   syncQueue(groups) {
-    const ids = waitingQueue(groups.filter((g) => g.cls === "fresh").flatMap((g) => g.rows)).map((r) => r.id);
+    const ids = attentionQueue(groups).map((r) => r.id);
     const next = queueFold(this.queue, ids);
     if (!next.changed) return;
     this.queue = next.state;
     setShared("foreman.cockpit.queue", next.state);
   }
 
-  // hw's counts for the switch's live count. Set only when it changed: every setShared redraws every mod.
+  // Set shared values only when changed: every setShared redraws every mod.
   publish() {
-    const groups = this.groups(Date.now());
+    const now = Date.now();
+    const groups = this.groups(now);
     this.syncQueue(groups);
-    const executors = groups.reduce((n, g) => n + (g.state.totals.executors ?? 0), 0);
-    // The agents panel draws each executor's model beside its row from this: pane → model id, the cockpit row's own field.
-    const models = JSON.stringify(modelsByPane(groups.filter((g) => g.cls === "fresh").flatMap((g) => g.rows)));
+    // The sidebar scopes its own terminals by space, then joins by pane AND executor identity.
+    this.models = modelsByPane(this.models, this.states.map((state) => ({ state, ...classify(state, now, state.unread) })));
+    const models = JSON.stringify(this.models);
     if (models !== this.publishedModels) {
       this.publishedModels = models;
-      setShared("foreman.cockpit.models", models);
+      setShared("foreman.cockpit.models", this.models);
     }
-    const text = liveText(groups.length, executors);
+    const tabs = new Set([tabOrg(), ...Object.values(shared("foreman.spaces.lanes") ?? {})]);
+    const counts = Object.fromEntries(Array.from(tabs, (tab) => {
+      const live = this.groups(now, tab).filter((g) => g.cls === "fresh");
+      return [tab, liveText(live.length, live.reduce((n, g) => n + g.state.totals.executors, 0))];
+    }));
+    const text = JSON.stringify(counts);
     if (text === this.published) return;
     this.published = text;
-    setShared("foreman.cockpit", text);
+    setShared("foreman.cockpit", counts);
   }
 
   // One line of a row, clipped at the panel's width; `wrap`: the whole text, wrapped (a report, what waits).
@@ -223,7 +242,6 @@ export default class Cockpit extends View {
     return [[tt.working, "working"], [tt.idle, "idle"], [tt.challenges, "challenge"], [tt.blocked, "blocked"],
       [tt.asks, "ask"], [tt.reports, "reported"]].filter(([n]) => n > 0).map(([n, l]) => `${n} ${l}`)
       .concat(tt.rulings_pending > 0 ? [`${tt.rulings_pending} ruling queued`] : [])
-      .concat(tt.omitted > 0 ? [`${tt.omitted} not listed`] : [])
       .concat(state.rules.cut.running ? [`CUT running${state.rules.cut.holder === null ? "" : ` (${cut(state.rules.cut.holder, 30)})`}`] : [])
       .join(" · ");
   }
@@ -277,7 +295,7 @@ export default class Cockpit extends View {
     }
     const attention = attentionParts(r, now, thresholdMs).join(" · ");
     if (attention !== "") {
-      lines.push(this.line(`⚠ ${cut(attention, 300)}`, dim ? t.dim : loud ? color : t.ansi3 ?? t.working, true, size)
+      lines.push(this.line(`⚠ ${cut(attention, 300)}`, dim ? t.muted : loud ? color : t.ansi3 ?? t.working, true, size)
         .when(loud, (e) => e.font_semibold()));
     }
     return lines;
@@ -289,7 +307,7 @@ export default class Cockpit extends View {
     const kind = dim ? "idle" : kindOf(r.attention);
     const loud = !dim && LOUD.has(r.attention);
     const color = colorOf(kind, t);
-    const status = (size, quiet) => div().flex_none().text_size(size).text_color(loud ? color : quiet).when(loud, (e) => e.font_bold()).child(statusText(r, now));
+    const status = (size, quiet) => div().flex_none().text_size(size).text_color(dim ? t.muted : loud ? color : quiet).when(loud, (e) => e.font_bold()).child(statusText(r, now));
     const name = (size, weight) => div().flex_1().min_w(0).truncate().text_size(size).font_weight(weight)
       .text_color(dim || kind === "idle" ? t.muted : t.foreground).child(r.task);
     const done = this.laneDone(r, t, look, dim);
@@ -337,12 +355,10 @@ export default class Cockpit extends View {
       .child(loud ? div().w_full().border_l(2).border_color(color).child(body.pl(12)) : body);
   }
 
-  // The brainers whose file is live now, by lane name: a group that moves as a
-  // card's status changes is noise, so the order never depends on the rows.
-  groups(now) {
-    return this.states
-      .map((state) => ({ state, ...classify(state, now) }))
-      .filter((g) => g.cls === "fresh" || g.cls === "stale")
+  // Scope before drawing and before offering a verb, including when the tab just changed.
+  groups(now, tab = shared("foreman.spaces.tab")) {
+    return inTab(this.states, shared("foreman.spaces.lanes"), tab)
+      .map((state) => ({ state, ...classify(state, now, state.unread) }))
       .sort((a, b) => brainerLane(a.state).localeCompare(brainerLane(b.state)) || a.state.invoker_pane.localeCompare(b.state.invoker_pane));
   }
 
@@ -354,7 +370,8 @@ export default class Cockpit extends View {
     const kept = g.rows.filter((r) => keeps(this.filter, r));
     const thresholdMs = noProgressAfterMs(g.state);
     const lane = cut(brainerLane(g.state), 40);
-    const counts = this.counts(g.state);
+    const color = dim ? t.muted : t.foreground;
+    const counts = dim ? `stale · ${beatAge(g)}` : this.counts(g.state);
     const kinds = new Set(kept.map((r) => kindOf(r.attention)));
     const urgent = URGENT.find((k) => kinds.has(k)) ?? "idle";
     const key = g.state.invoker_pane;
@@ -364,19 +381,19 @@ export default class Cockpit extends View {
     const head = look.id === "d"
       ? h_flex().h(34).mt(6).px(14).gap(8).bg(t.surface).border_t(1).border_b(1).border_color(t.border).text_size(12.5)
         .child(mark(look, dim ? "idle" : urgent, t, 12))
-        .child(div().flex_none().font_weight(500).text_color(dim ? t.dim : t.foreground).child(lane))
+        .child(div().flex_none().font_weight(500).text_color(color).child(lane))
         .child(div().flex_none().text_color(t.dim).child(String(kept.length)))
-        .child(div().flex_1().min_w(0).truncate().text_right().text_size(12).text_color(t.dim).child(counts))
+        .child(div().flex_1().min_w(0).truncate().text_right().text_size(12).text_color(t.muted).child(counts))
       : look.id === "g"
         ? h_flex().id(`sec-${key}`).h(26).mt(4).pl(4).pr(6).gap(6).cursor_pointer().text_size(12.5).text_color(t.muted)
           .on_click((_e, cx) => { if (this.folded.has(key)) this.folded.delete(key); else this.folded.add(key); cx.notify(); })
           .child(div().flex_none().w(12).text_center().text_size(9).text_color(t.dim).child(shut ? "▸" : "▾"))
-          .child(div().flex_none().font_weight(500).text_color(dim ? t.dim : t.foreground).child(lane))
+          .child(div().flex_none().font_weight(500).text_color(color).child(lane))
           .child(div().flex_none().child(String(kept.length)))
-          .child(div().flex_1().min_w(0).truncate().text_right().pr(6).text_size(12).text_color(t.dim).child(counts))
+          .child(div().flex_1().min_w(0).truncate().text_right().pr(6).text_size(12).text_color(t.muted).child(counts))
         : h_flex().w_full().min_w(0).gap(10).pt(16).px(14).pb(6).border_b(1).border_color(t.border).text_size(TEXT.label)
-          .child(div().flex_none().text_size(13).font_bold().text_color(dim ? t.dim : t.foreground).child(lane))
-          .child(div().flex_1().min_w(0).truncate().text_right().text_color(dim ? t.dim : t.foreground).child(counts));
+          .child(div().flex_none().text_size(13).font_bold().text_color(color).child(lane))
+          .child(div().flex_1().min_w(0).truncate().text_right().text_color(color).child(counts));
     return v_flex().w_full().min_w(0).flex_none()
       .child(head)
       .children(rows);
@@ -485,13 +502,22 @@ export default class Cockpit extends View {
   // lines: the mark, the task (600 when it stopped on the person), `project · waitWord` and the age (its kind's color, bold, when
   // stopped); then what waits, with the row's one button on its right. In C a row that stopped on the person carries a 2 px bar.
   entry(r, now, t, look, nested = false) {
+    if (r.escalation) {
+      return v_flex().id(`qrow-${r.id}`).w_full().min_w(0).gap(3).px(14).py(6)
+        .child(h_flex().w_full().min_w(0).gap(8).items_center()
+          .child(mark(look, "blocked", t, 12))
+          .child(div().flex_1().min_w(0).font_bold().child(`${r.project} · ${r.task}`))
+          .child(div().flex_none().text_size(TEXT.label).text_color(t.blocked).child(age(r, now))))
+        .child(div().w_full().min_w(0).pl(22).text_size(TEXT.label).text_color(t.muted)
+          .child(`${shortShas(r.escalation.ref)} · tope agotado: despacho vinculado o revocación con autoridad`));
+    }
     const c = look.id === "c";
     const stop = queueTier(r) === "stop";
     const kind = kindOf(onlyLeft(r) ? "ask" : r.attention); // something left for the person waits on them whatever the executor does
     const color = colorOf(kind, t);
     const inv = this.invOf.get(r) ?? null; // read at draw time: the click's row object may be replaced by the next state read
-    const offered = queueOffers(r, this.verbs);
-    const idle = (this.acts[r.id]?.mode ?? "idle") === "idle";
+    const offered = this.scopeReady() ? queueOffers(r, this.verbs).filter((o) => !isRule(o) || liveRun(r, this.held)) : [];
+    const idle = (this.actFor(r)?.mode ?? "idle") === "idle";
     const values = offered.filter(named);
     const lines = [];
     if (values.length === 0 || !(onlyLeft(r) || r.ask?.kind === "secret")) {
@@ -528,7 +554,8 @@ export default class Cockpit extends View {
 
   // A label was pressed: a text verb opens its field, one that asks (`done`) asks first. Nothing runs yet.
   begin(r, o, inv, cx) {
-    this.acts[r.id] = { mode: o.text ? "compose" : "confirm", verb: o.id, result: null, inv };
+    if (this.acts[r.id] !== undefined && this.actFor(r) === undefined) this.forget(r.id);
+    this.acts[r.id] = { mode: o.text ? "compose" : "confirm", verb: o.id, result: null, inv, key: runKey(r) };
     if (o.text) this.inputFor(r, cx).focus();
     cx.notify();
   }
@@ -538,7 +565,7 @@ export default class Cockpit extends View {
   // row: cancelled, or the reason in words; a Save says what it saved.
   sheet(r, o, inv, cx) {
     const { argv, refused } = ttyArgv(this.verbs, o.verb, o.params, this.bin);
-    const say = (result, cx2) => { this.acts[r.id] = { mode: "idle", verb: o.id, result, inv }; cx2.notify(); };
+    const say = (result, cx2) => { this.acts[r.id] = { mode: "idle", verb: o.id, result, inv, key: runKey(r) }; cx2.notify(); };
     if (r.id === VAULT.id) this.forget(r.id); // the last Save's outcome is not this one's
     if (refused !== undefined) return say({ state: "failed", text: refused }, cx);
     const height = { "secret-look": 0.5, "vault-put": 0.4 }[o.verb] ?? 0.2;
@@ -548,19 +575,34 @@ export default class Cockpit extends View {
     });
   }
 
+  scopeReady() { return shared("foreman.spaces.scopeReady") !== false; }
+
+  // A click can outlive the frame that drew it (a heartbeat aged out, the tab changed or the address was reused).
+  canAct(r, o) {
+    return r === VAULT || (this.scopeReady() && (!isRule(o) || liveRun(r, terminals())) &&
+      this.groups(Date.now()).some((g) => g.cls === "fresh" && g.rows.includes(r)));
+  }
+
+  actFor(r) {
+    const a = this.acts[r.id];
+    return a?.key === runKey(r) ? a : undefined;
+  }
+
   // Send / Confirm: dispatch() runs the verb and decides what the outcome says; the row stays either way.
   go(r, o, cx) {
-    const a = this.acts[r.id];
-    if (a === undefined || a.mode === "busy" || a.mode === "sent") return;
+    const a = this.actFor(r);
+    if (a === undefined || a.mode === "busy" || a.mode === "sent" || !this.canAct(r, o)) return;
     const text = o.text ? this.inputs.get(r.id)?.value() ?? "" : null;
     const confirmed = a.mode === "confirm"; // only the second press, the Confirm button, sets it
     const before = snapshot(r);
     this.acts[r.id] = { ...a, mode: "busy", result: { state: "busy", text: "Sending…" } };
     cx.notify();
     cx.spawn(async (cx) => {
-      const out = await dispatch(this.verbs, o.verb, o.params, { text, confirmed, bin: this.bin }, exec);
+      const out = this.canAct(r, o)
+        ? await dispatch(this.verbs, o.verb, o.params, { text, confirmed, bin: this.bin }, exec)
+        : { state: "refused", text: "Not sent: the row is no longer actionable." };
       const waits = out.state === "sent" || out.state === "unknown"; // unknown is never blind-retried: the row waits like a sent one
-      this.acts[r.id] = { ...a, mode: waits ? "sent" : o.text ? "compose" : "idle", verb: o.id, result: out, before };
+      if (this.acts[r.id]?.key === a.key) this.acts[r.id] = { ...a, mode: waits ? "sent" : o.text ? "compose" : "idle", verb: o.id, result: out, before };
       if (out.state === "sent") this.refresh(cx);
       cx.notify();
     });
@@ -583,14 +625,14 @@ export default class Cockpit extends View {
         .child(div().flex_none().w(14).text_center().text_size(12).child("🔑"))
         .child(div().flex_1().min_w(0).truncate().text_size(look.id === "c" ? 12.5 : 13).font_weight(stop ? 600 : 400).text_color(t.foreground)
           .child(cut(what || o.params.name, 160)))
-        .child(action(`act-${r.id}-${o.id}-${o.params.name}`, o.label, t, look).on_click((_e, cx) => this.sheet(r, o, inv, cx))))
+        .child(action(`act-${r.id}-${o.id}-${o.params.name}`, o.label, t, look).on_click((_e, cx) => { if (this.canAct(r, o)) this.sheet(r, o, inv, cx); })))
       .child(this.line(`${scrub(o.params.name)} · ${r.project}/${r.task} · ${Number.isFinite(at) ? ago(now - at) : age(r, now)}`, t.dim).pl(22))
       .when(o.params.multiline === true, (e) => e.child(this.line(READ_SAYS, t.done, true).pl(22).font_semibold()));
   }
 
   // What a pressed button opened, for a verb of `offered`: the field, the question, the wait, and the outcome of the last press.
   pending(r, offered, t, look, indent) {
-    const a = this.acts[r.id];
+    const a = this.actFor(r);
     const o = offered.find((x) => x.id === a?.verb);
     if (a === undefined || o === undefined) return [];
     const row = (...kids) => h_flex().w_full().min_w(0).gap(6).items_center().pl(indent).children(kids);
@@ -621,12 +663,12 @@ export default class Cockpit extends View {
   // A lane-list row's own buttons: the quiet Done of a `reported` row, inline; and, for a row out of the queue (a queue entry
   // carries its own), its terminal verbs (Give a value) under the card. Then what a press opened. A dimmed row offers nothing.
   laneDone(r, t, look, dim) {
-    if (dim) return { button: [], lines: [] };
+    if (dim || !this.scopeReady()) return { button: [], lines: [] };
     const done = r.attention === "report" ? offers(r, this.verbs).find((o) => o.verb === "done") : undefined;
     const terminal = cardOffers(r, this.verbs);
     const offered = [...(done === undefined ? [] : [done]), ...terminal];
     const inv = this.invOf.get(r) ?? null;
-    const idle = (this.acts[r.id]?.mode ?? "idle") === "idle";
+    const idle = (this.actFor(r)?.mode ?? "idle") === "idle";
     return {
       button: idle && done !== undefined ? [this.verbButton(r, done, t, look, inv, true)] : [],
       lines: [...(idle && terminal.length > 0 ? [h_flex().gap(6).children(terminal.map((o) => this.verbButton(r, o, t, look, inv)))] : []),
@@ -636,7 +678,11 @@ export default class Cockpit extends View {
 
   // One verb's button: a terminal verb opens its sheet, any other begins (its field or its question). `quiet`: the lane's Done.
   verbButton(r, o, t, look, inv, quiet = false) {
-    return action(`act-${r.id}-${o.id}`, o.label, t, look, quiet).on_click(press((_e, cx) => (o.tty ? this.sheet(r, o, inv, cx) : this.begin(r, o, inv, cx))));
+    return action(`act-${r.id}-${o.id}`, o.label, t, look, quiet).on_click(press((_e, cx) => {
+      if (!this.canAct(r, o)) return;
+      if (o.tty) this.sheet(r, o, inv, cx);
+      else this.begin(r, o, inv, cx);
+    }));
   }
 
   // Save to vault: the cockpit's own button, on no row and no task (`hw secret save` asks the item and the value in the terminal).
@@ -665,7 +711,7 @@ export default class Cockpit extends View {
   tabs(sw, look) {
     const t = theme();
     const shown = this.picked ?? activeChild(layout(), sw.stack) ?? sw.items[0].child;
-    const live = shared("foreman.cockpit") ?? "no state";
+    const live = shared("foreman.cockpit")?.[tabOrg(shared("foreman.spaces.tab"))] ?? "no state";
     const pick = (i) => (_e, cx) => { this.picked = i.child; run("layout.select", { stack: sw.stack, child: i.child }); cx.notify(); };
     const label = (i) => {
       const on = i.child === shown;
@@ -722,32 +768,31 @@ export default class Cockpit extends View {
     this.held = terminals(); // once per frame, not once per row
     const groups = this.groups(now);
     const drawn = groups.filter((g) => g.rows.length > 0);
-    const empty = groups.filter((g) => g.rows.length === 0);
-    const stale = groups.some((g) => g.cls === "stale");
     const fresh = groups.filter((g) => g.cls === "fresh");
+    const empty = fresh.filter((g) => g.rows.length === 0);
+    const unavailable = groups.filter((g) => g.cls !== "fresh" && g.rows.length === 0);
     this.invOf = new Map(fresh.flatMap((g) => g.rows.map((r) => [r, g.state.invoker_pane]))); // which brainer a queue row belongs to
-    const loud = waitingQueue(fresh.flatMap((g) => g.rows));
-    // Nothing live: the freshest file's own class says why, and one line stands for every brainer.
-    const freshest = this.states.reduce((best, s) => (best === null || s.generated_at > best.generated_at ? s : best), null);
-    const silent = groups.length === 0 ? classify(freshest, now) : null;
+    const attentionStates = groups.filter((g) => g.cls === "fresh" || g.cls === "herdr-down").map((g) => g.state);
+    const escalationErrors = new Map(attentionStates.filter((s) => s?.escalations?.error).map((s) => [s.lane, s.escalations.error]));
+    const loud = attentionQueue(groups);
     const clock = new Date(now).toTimeString().slice(0, 5);
     return v_flex().size_full().min_h(0).overflow_hidden().bg(t[look.dock]).text_color(t.foreground).text_size(TEXT.body)
       .when(this.error !== null, (e) => e.child(alarm(this.error, null, t).text_size(TEXT.label)))
-      .when(silent !== null, (e) =>
-        e.child(alarm(silent.cls === "herdr-down"
-          ? `HERDR UNREACHABLE — rows unknown (${silent.why})`
-          : `NO STATE — no writer's file is live (${silent.why})`, null, t).text_size(TEXT.label)))
+      .when(groups.length === 0, (e) => e.child(alarm("NO STATE — no writer visible in this tab", null, t).text_size(TEXT.label)))
       .when(this.verbsProblem !== null, (e) => e.child(alarm(this.verbsProblem, null, t).text_size(TEXT.label)))
+      .children([...escalationErrors].map(([lane, error]) => alarm(`${lane} · ${error}`, null, t).text_size(TEXT.label)))
       .children([this.usageLines(now, t, look), this.vaultBar(t, look)].filter((x) => x !== null))
       .when(drawn.length > 0, (e) => e.child(this.filters(t, look)))
-      .when(stale, (e) => e.child(div().flex_none().px(14).py(4).text_size(TEXT.label).text_color(t.dim).child("stale — a writer has not beaten for 15 s; its rows are dimmed")))
-      .when(silent === null && drawn.length === 0, (e) => e.child(div().px(14).py(SPACE.sm).text_size(TEXT.label).text_color(t.dim).child("no executors")))
+      .when(fresh.length > 0 && drawn.length === 0, (e) => e.child(div().px(14).py(SPACE.sm).text_size(TEXT.label).text_color(t.muted).child("no executors")))
       .child(
         div().flex_1().min_h(0).relative()
           .child(
             v_flex().id("cockpit-rows").absolute().inset_0().overflow_y_scroll()
               // The queue scrolls with the rows: a long queue (eight short rows with actions) in a fixed band left the last actions under overflow_hidden.
-              .children([...[this.callout(loud, now, t, look)].filter((x) => x !== null), ...drawn.filter((g) => g.rows.some((r) => keeps(this.filter, r))).map((g) => this.section(g, now, t, look)), ...(empty.length > 0 ? [this.idle(empty, t, look)] : [])]),
+              .children([this.callout(loud, now, t, look),
+                ...drawn.filter((g) => g.cls === "stale" || g.rows.some((r) => keeps(this.filter, r))).map((g) => this.section(g, now, t, look)),
+                ...unavailable.map((g) => this.line(`${cut(brainerLane(g.state), 40)} · ${g.cls === "herdr-down" ? "Herdr unreachable" : g.cls === "stale" ? "stale" : "no state"} · ${g.why ?? beatAge(g)}`, t.muted).px(14)),
+                empty.length > 0 ? this.idle(empty, t, look) : null].filter((x) => x !== null)),
           )
           .child(Scrollbar.vertical("cockpit-rows").absolute().inset_0()),
       )

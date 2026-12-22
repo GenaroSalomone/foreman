@@ -172,6 +172,7 @@ loop:
 	s.rundir = rundir
 
 	a.nextRoundGate(s.brief, s.rundir)
+	a.nextSetupIntake(s.brief, s.rundir, s.dry)
 	s.reopenedMarker = nextReopenedMarker(s.rundir)
 	s.reopened = isFile(s.reopenedMarker) // hw revive takes the done marker away with the reopen, so the marker alone says it
 

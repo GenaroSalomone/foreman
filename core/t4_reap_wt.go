@@ -19,7 +19,8 @@ type wtEngine struct {
 	a   *app
 	occ occupantsReader
 	// sweep is `hw reap`, which judges every worktree of a lane: a dirty or unmerged tree of a task that reported is
-	// `closed`, and an old detached tree under the cache is `safe`. `hw done` judges one task's tree and does neither.
+	// `closed`, and an old detached tree under the cache or a clean detached hwscratch-* tree is `safe`. `hw done` judges one
+	// task's tree and does none of that.
 	sweep bool
 
 	// WT_VERDICT, WT_WHY, WT_MERGE_EVIDENCE, WT_ARCHIVE (the entries archived before removal)
@@ -84,18 +85,31 @@ func (r *wtEngine) disposition(main, wt, branch, base string) {
 			return
 		}
 	}
+	scratch := false // a detached hwscratch-* tree: no branch, so only what it holds and who is in it can keep it
 	if branch == "" || branch == "detached" {
-		if r.sweep && expiredCacheTree(r.a.getenv, wt, time.Now()) {
-			real, _ := reapApplyPwdP(wt)
-			if held, ok := cwdsHold(real); held || !ok {
-				r.set("detached", cacheTreeInUse(!ok))
+		scratch = r.sweep && strings.HasPrefix(reapApplyBasename(wt), "hwscratch-")
+		cached := "detached tree under the cache, made over " + itoa(int(detachedTreeTTL/time.Hour)) + "h ago"
+		what := cached
+		if scratch {
+			what = "detached scratch tree"
+			if !treeOlderThanTTL(wt, time.Now()) {
+				r.set("detached", "detached scratch tree made under "+itoa(int(detachedTreeTTL/time.Hour))+"h ago — a running task may still drive it with git -C, so it is kept until it is that old")
 				return
 			}
-			r.set("safe", "detached tree under the cache, made over "+itoa(int(detachedTreeTTL/time.Hour))+"h ago — a gate, cut or triage base run's; no branch, nothing to merge")
+		} else if !r.sweep || !expiredCacheTree(r.a.getenv, wt, time.Now()) {
+			r.set("detached", "no branch — a detached worktree is not something this tool decides about")
 			return
 		}
-		r.set("detached", "no branch — a detached worktree is not something this tool decides about")
-		return
+		real, _ := reapApplyPwdP(wt)
+		if held, ok := cwdsHold(real); held || !ok {
+			r.set("detached", keptInUse(what, !ok))
+			return
+		}
+		if !scratch {
+			r.set("safe", cached+" — a gate, cut or triage base run's; no branch, nothing to merge")
+			return
+		}
+		r.evidence = "detached scratch tree, no branch"
 	}
 	statusOut, statusErr, rc := reapApplyGit(wt, "status", "--porcelain")
 	if rc != 0 {
@@ -115,10 +129,15 @@ func (r *wtEngine) disposition(main, wt, branch, base string) {
 		return o
 	})
 	if status := bashSub(statusOut); status != "" { // # MUTATION-ANCHOR: 865-G11
-		r.setClosable("dirty", wt, itoa(strings.Count(status, "\n")+1)+" uncommitted tracked change(s)")
+		why := itoa(strings.Count(status, "\n")+1) + " uncommitted tracked change(s)"
+		if scratch { // never `closed`: nothing names what a scratch tree's changes are for
+			r.set("dirty", why)
+		} else {
+			r.setClosable("dirty", wt, why)
+		}
 		return
 	}
-	if !r.branchMerged(main, branch, base) { // # MUTATION-ANCHOR: 865-G12
+	if !scratch && !r.branchMerged(main, branch, base) { // # MUTATION-ANCHOR: 865-G12
 		n := ""
 		if o, _, rc := reapApplyGit(main, "rev-list", "--count", "origin/"+base+".."+branch); rc == 0 {
 			n = bashSub(o)

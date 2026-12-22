@@ -170,7 +170,7 @@ for l in open(os.path.join(C, "verbs.txt")):
 ORDER = ["done", "ruling", "reply", "challenge-reply", "receipt", "preflight", "secret-give", "secret-look", "secret-give-any", "vault-put"]
 if [v[0] for v in verbs] != ORDER: bad("verbs.txt is not exactly " + ", ".join(ORDER))
 WANT = {"done": ("hw done <project> <task>", "confirm=yes", "stdin=no"),
-        "ruling": ("hw ruling <pane> -", "confirm=no", "stdin=text"),
+        "ruling": ("hw ruling <pane> --expect-task <expected_task> -", "confirm=no", "stdin=text"),
         "reply": ("channel-send --report --reply-hold <pending_reply> <route> <pane> - -", "confirm=no", "stdin=text"),
         "challenge-reply": ("channel-send --ruling --reply-hold <pending_reply> <route> <pane> - -", "confirm=no", "stdin=text"),
         "receipt": ("hw receipt <project> <task>", "confirm=no", "stdin=no"),

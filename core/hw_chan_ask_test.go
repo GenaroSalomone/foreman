@@ -187,7 +187,7 @@ func TestAskGiveReportsChannelSendsExitAndNeverRetriesAnUncertainOne(t *testing.
 	if rc := a.give("ta", "tok", chanSentinel, true); rc != 5 {
 		t.Fatalf("exit 5 of channel-send came back as %d", rc)
 	}
-	if !strings.Contains(a.err.String(), "UNKNOWN") || !strings.Contains(a.err.String(), "not retried") {
+	if !strings.Contains(a.err.String(), "not confirmed yet") || !strings.Contains(a.err.String(), "Do NOT resend") {
 		t.Errorf("stderr: %q", a.err)
 	}
 	if n := strings.Count(a.sentLog(), "hold<<"); n != 1 {

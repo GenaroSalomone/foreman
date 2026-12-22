@@ -302,6 +302,19 @@ func (l *lch) piPersonalSettings(raw []byte) ([]byte, error) {
 		}
 		row["model"], row["thinking"] = tier.Model, tier.Thinking
 	}
+	// A Flash parent uses the OpenCode Go overrides, but the explorer must still run on the personal OpenAI tier.
+	// Keep the child allowlist (and the overrides for every other child) unchanged.
+	flashProvider, _, _ := strings.Cut(piPersonalFlash, "/")
+	flash := object(providers, flashProvider)
+	if flash == nil {
+		return nil, fmt.Errorf("%s subagent overrides are not an object", flashProvider)
+	}
+	explorer := object(flash, explorerName)
+	if explorer == nil {
+		return nil, fmt.Errorf("%s subagent override for %s is not an object", flashProvider, explorerName)
+	}
+	tier := profile[explorerName]
+	explorer["model"], explorer["thinking"] = tier.Model, tier.Thinking
 	out, err := json.MarshalIndent(settings, "", "  ")
 	return append(out, '\n'), err
 }

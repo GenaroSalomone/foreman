@@ -11,6 +11,14 @@ import (
 
 // _send_brief "$pane": the status it returns is the delivery's (0 = delivered or no brief).
 func (l *lch) sendBrief(pane string) int {
+	ticket, err := l.prepareWorkLaunch(pane)
+	if err != nil {
+		l.die("work reservation: " + err.Error() + "; NOTHING was sent")
+	}
+	rollback, err := l.assignmentBeforeBrief(pane)
+	if err != nil {
+		l.die("assignment gate: " + err.Error() + "; NOTHING was sent")
+	}
 	// Before the brief guard: a brief-less run saves to engram too.
 	l.engramRegisterSession()
 	l.ledgerCommitBrief()
@@ -19,8 +27,27 @@ func (l *lch) sendBrief(pane string) int {
 		return 0
 	}
 	l.buildBriefText()
-	// THE SESSION ID IS RECORDED ON BOTH PATHS, and the delivery status is passed through untouched.
-	drc := l.deliverBrief(pane)
+	definitelyNotSent := false
+	drc := l.deliverBrief(pane, func() {
+		definitelyNotSent = true
+		if rollback != nil {
+			if err := rollback(); err != nil {
+				l.warn("assignment gate: " + err.Error())
+			}
+		}
+	})
+	kind, evidence := "uncertain", "herdr did not establish brief admission"
+	if drc == 0 {
+		kind, evidence = "admitted", "herdr confirmed the brief's turn in "+pane+"; brief_sha256="+assignmentDigest(l.briefText)
+	} else if definitelyNotSent {
+		kind, evidence = "not-sent", "herdr preflight refused before submission"
+	} else if ticket != nil {
+		l.warn("brief admission is unknown; reconcile the reserved attempt without resending")
+	}
+	if err := ticket.save(kind, evidence); err != nil {
+		l.warn("work receipt not committed: " + err.Error() + "; reconcile the attempt; do not resend")
+		drc = 1
+	}
 	l.ledgerDispatch(pane, drc)
 	l.receiptSession(pane, drc)
 	l.receiptModel(pane, drc) // || true
@@ -94,7 +121,12 @@ func (l *lch) channelSend(args ...string) (string, int) {
 }
 
 // deliverBrief is _deliver_brief: ONE DELIVERY PATH FOR BRIEFS AND RE-TASKS. 0 = delivered.
-func (l *lch) deliverBrief(pane string) int {
+func (l *lch) deliverBrief(pane string, onNoSend ...func()) int {
+	noSend := func() {
+		if len(onNoSend) != 0 {
+			onNoSend[0]()
+		}
+	}
 	nbytes := strconv.Itoa(len(l.briefText))
 	l.receipt("brief_sha256", l.dlSha256(l.briefText), "shasum -a 256 of the "+nbytes+" bytes passed to the delivery route")
 	l.receipt("brief_bytes", nbytes, "wc -c of BRIEF_TEXT at delivery")
@@ -110,6 +142,7 @@ func (l *lch) deliverBrief(pane string) int {
 
 	// pi: a second look, immediately before anything is typed.
 	if paneVendor == "pi" && l.piDialogBeforeDelivery(pane) {
+		noSend()
 		return 1
 	}
 
@@ -131,9 +164,13 @@ func (l *lch) deliverBrief(pane string) int {
 		l.ok("brief IN THE CONVERSATION on " + pane + " (" + nbytes + " bytes, from " + l.brief + ") — a turn opened")
 		return 0
 	}
+	migrated := obligationEnabled(l.c.brain, l.proj)
 	switch {
 	case strings.Contains(pout, "agent_prompt_stalled"):
 		l.warn("herdr did not observe a turn after submission (agent_prompt_stalled)")
+		if migrated {
+			break // preserve the binding; no replay or legacy re-delivery advice
+		}
 		l.warn("submission is not proof of admission; replay remains subject to the delivery checks below")
 		// ONE EXACT REPLAY, AUTOMATICALLY: exactly once, and exactly the same bytes.
 		l.warn("replaying the exact brief once over herdr")
@@ -155,6 +192,7 @@ func (l *lch) deliverBrief(pane string) int {
 		}
 		l.receipt("brief_admitted", "no — first attempt stalled, replay over herdr also failed", "herdr agent prompt --until working, then channel-send herdr")
 	case strings.Contains(pout, "agent_blocked"):
+		noSend()
 		l.warn(pane + " is blocked and refused the submission before any input was sent")
 	default:
 		first := pout
@@ -163,6 +201,8 @@ func (l *lch) deliverBrief(pane string) int {
 		}
 		l.warn("herdr could not put the brief into " + pane + ": " + first)
 	}
-	l.briefUndelivered(pane)
+	if !migrated {
+		l.briefUndelivered(pane)
+	}
 	return 1
 }

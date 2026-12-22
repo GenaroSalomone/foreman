@@ -311,7 +311,7 @@ func (b *brainRun) replaceAgent(pane, paneAgent string) int {
 			b.errf("brain: background-kept %d/%d\n", alive, total)
 		}
 		if total != 0 && alive == 0 {
-			b.errf("brain: WARNING — none of the %d background processes survived the exit (they may have finished meanwhile).\n", total)
+			b.errf("brain: WARNING — none of the %d background processes is in the process table after the exit: pid %s, all listed before /exit. Their exit status cannot be read (they are not brain's children).\n", total, strings.Join(bgPids, ", "))
 		}
 	}
 	if !gone {

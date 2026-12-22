@@ -2,12 +2,12 @@ package main
 
 // hw outbox flush (bin/hw cmd_outbox; the verb of hw-core is `outbox-flush`, the shim hands it what follows `flush`): redeliver the reports that never reached a
 // brainer. `outbox list` is a read verb and is not ported here. A report whose
-// delivery is UNCERTAIN (channel-send exit 5) is not redelivered blind: it may already be in the brainer's session, and a second
-// copy is the duplicate the exit exists to prevent. The flush settles it from the brainer's own transcript instead (outboxResolve).
+// delivery is not confirmed (channel-send exit 5) is not redelivered blind: a second
+// copy is the duplicate the exit exists to prevent. The delivery settler or the flush settles it from the brainer's own transcript instead (outboxResolve).
 
 import (
 	"bytes"
-	"hwcore/internal/mux"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,11 +16,15 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"hwcore/internal/lifecycle"
+	"hwcore/internal/mux"
+	"hwcore/invokers"
 )
 
 var t3ReChainingOn = regexp.MustCompile(`(?m)^HW_CHAINING_ENABLED='?1`)
 
-var t3ReOutboxMeta = regexp.MustCompile(`/\.hw/.*/outbox/`)
+var t3ReOutboxMeta = regexp.MustCompile(`/\.hw/.*/outbox(-owned)?/`)
 
 // mkOutboxRoots is _outbox_roots: the directories a run's outbox can sit under.
 func (t *t3) mkOutboxRoots(proj string) []string {
@@ -167,13 +171,14 @@ func (t *t3) outboxFlush() int {
 // own) never both send it. The loser leaves it to the holder; what the holder removed, the claim finds gone.
 func (t *t3) outboxFlushOne(m, proj, to string, closeBy time.Time) (fails int) {
 	key := strings.TrimSuffix(m, ".meta")
-	release, held, err := tryLockExisting(key + ".msg")
+	claim, held, err := lockFile(key+".msg", os.O_RDONLY)
 	if err != nil {
-		t.warn("could not claim " + key + ".msg (" + err.Error() + "): sending it unclaimed")
+		t.warn("could not claim " + key + ".msg (" + err.Error() + "): left in the outbox")
+		return 1
 	} else if !held {
 		return 0 // delivered by another flush, or being sent by one right now
 	} else {
-		defer release()
+		defer claim.Close()
 	}
 	if !isFile(key + ".msg") { // the flush that held the claim before this one delivered it
 		return 0
@@ -184,71 +189,159 @@ func (t *t3) outboxFlushOne(m, proj, to string, closeBy time.Time) (fails int) {
 		t.printf("  %s:%s  skipped — %s; left where it is\n", p, task, why)
 		return
 	}
+	state := filepath.Dir(filepath.Dir(key))
+	ownedRecord := filepath.Base(filepath.Dir(key)) == "outbox-owned"
+	owner, err := lifecycle.Open(t3RunDir(state), false)
+	if err != nil || ownedRecord != (owner != nil) {
+		t.warn("outbox ownership is unknown or mixed; evidence held: " + m)
+		return 1
+	}
+	if owner != nil {
+		return t.flushOwned(owner, state, key, m, to, closeBy, claim)
+	}
+	// The task directory's inode is stable across marker renames. A ruling takes the same lock
+	// from claim through rollback or generation advance, so it cannot race these writes.
+	unlock, held, err := tryLockExisting(state)
+	if err != nil {
+		t.warn("could not lock settlement in " + state + ": " + err.Error())
+		return 1
+	}
+	if !held {
+		return 0
+	}
+	defer unlock()
+	receipt := key + ".close"
+	closeOnly := st == "close-pending"
+	if (st == "landed" || closeOnly) && (outboxCloseComplete(receipt) || closeOnly && isFile(state+"/reopened")) {
+		// The old report owes no projection or close after a terminal
+		// disposition, or after a revive reopened an already projected task.
+		t.outboxRetire(key, m)
+		return 0
+	}
+	if claims, _ := filepath.Glob(state + "/.blocked-waiting.resuming.*"); len(claims) != 0 {
+		// A ruling died after claiming the report. Its delivery may have happened; do not reopen its wait.
+		t.warn("a ruling for " + p + ":" + task + " left an unresolved claim; settlement held")
+		return 1
+	}
+	if !outboxCurrent(state, envelope) {
+		t.outboxRetire(key, m)
+		t.printf("  %s:%s  retired superseded envelope %s without settling it\n", p, task, envelope)
+		return 0
+	}
 	vendor := "herdr"
 	if mux.IsHCAddress(t.getenv, to) {
 		vendor = "hc"
 	}
-	landed := false
-	if st == "uncertain" { // # MUTATION-ANCHOR: 841-O01
+	run, seq, approval, reservationReport := t.outboxAssignmentReport(state, m, p, status)
+	confirmed := reservationReport && invokers.HasAssignmentReport(t.c.brain, p, envelope)
+	landed := st == "landed" || closeOnly || st == "confirmed" || confirmed
+	offer := key + ".offer"
+	pid, _ := strconv.Atoi(t3OutboxField(m, "pid"))
+	senderAlive := pid > 0 && t3PidAlive(pid)
+	// A pending entry with an offer is a send that began and whose sender died: as unconfirmed as exit 5.
+	if !landed && (st == "uncertain" || (isFile(offer) && !senderAlive)) { // # MUTATION-ANCHOR: 841-O01
 		// channel-send could not say (exit 5): the receiver's own transcript can. Found: it landed. Not found, its turn over: send it once.
 		verdict, why := t.outboxResolve(m, vendor, to)
 		if verdict == "held" {
-			t.printf("  %s:%s  %s  delivery unconfirmed — NOT redelivered: %s\n", p, task, status, why)
+			t.printf("  %s:%s  %s  not landed yet — NOT redelivered: %s\n", p, task, status, why)
 			return
 		}
 		landed = verdict == "landed"
 	}
-	if pid := t3OutboxField(m, "pid"); pid != "" {
-		if n, err := strconv.Atoi(pid); err == nil && n > 0 && (t3PidAlive(n)) { // # MUTATION-ANCHOR: 841-O02
-			t.printf("  %s:%s  still being sent by done-invoker (pid %s) — left alone\n", p, task, pid)
-			return
-		}
+	if senderAlive && !closeOnly { // # MUTATION-ANCHOR: 841-O02
+		t.printf("  %s:%s  still being sent by done-invoker (pid %d) — left alone\n", p, task, pid)
+		return
 	}
 	msg := "[redelivered from the outbox: the pane this report was first sent to was gone or unreachable]\n" + mkReadSub(key+".msg")
 	rc, delivered, uncertain := 0, landed, false
 	if !landed {
 		cmd := exec.Command(t.binDir()+"/channel-send", "--report", vendor, to, "-", msg)
+		cmd.Env = append(os.Environ(), deliveryOfferEnv+"="+offer, csSettleMeta+"="+m)
 		rc = exitStatus(cmd.Run())
 		delivered, uncertain = mux.DeliveredRC(vendor, rc)
 	}
+	turn := "" // the executor adapter's line, carried as it came: whose turn the report was does not change because it landed late
+	if v := t3OutboxField(m, "pi_report_turn"); v != "" {
+		turn = "pi_report_turn=" + v + "\n"
+	}
 	switch {
 	case delivered:
-		t.fs.remove(key + ".msg") // # MUTATION-ANCHOR: 841-O05
-		t.fs.remove(m)            // # MUTATION-ANCHOR: 841-O06
-		// THE REPORT REACHED THE BRAINER: say so where `hw done` and a re-run of done-invoker look.
-		state := filepath.Dir(filepath.Dir(key))
-		t.fs.write(state+"/done", nil, 0o666) // # MUTATION-ANCHOR: 841-O03
-		// a blocked report that landed leaves the marker done-invoker writes for it: `hw ruling` resumes only from it
-		if status == "blocked" {
-			lines := []string{"since=" + strconv.FormatInt(time.Now().Unix(), 10), "project=" + p, "task=" + task, "envelope=" + envelope}
-			if q, err := os.ReadFile(state + "/queued"); err == nil { // the report turn was already told apart: keep it so
-				for _, l := range strings.Split(string(q), "\n") {
-					if strings.HasPrefix(l, "report_turn_ended=") {
-						lines = append(lines, l)
-					}
+		if !outboxCurrent(state, envelope) { // the task may have advanced while the transport waited
+			t.outboxRetire(key, m)
+			return 0
+		}
+		// Commit receipt and close intent in the replay record first. A crash before handing off
+		// the guarded close leaves it discoverable, and a retry never sends this envelope again.
+		if st != "landed" && !closeOnly {
+			// An interrupted retirement can leave an old disposition beside a
+			// reused key. Only the closer of this landed record may settle it.
+			if err := t.fs.remove(key + ".close"); err != nil && !os.IsNotExist(err) {
+				t.warn("could not clear the old close receipt for " + envelope + ": " + err.Error())
+				return 1
+			}
+			body, err := os.ReadFile(m)
+			if err == nil {
+				body = bytes.Replace(body, []byte("state="+st+"\n"), []byte("state=landed\n"), 1)
+				if !bytes.Contains(body, []byte("\nstate=landed\n")) {
+					body = append(body, []byte("\nstate=landed\n")...)
+				}
+				err = t.fs.writeAtomic(m, body, 0o666)
+			}
+			if err != nil {
+				t.warn("could not record receipt for " + envelope + ": " + err.Error())
+				return 1
+			}
+		}
+		if !closeOnly {
+			// Both transport and assignment evidence must survive before local
+			// projection. A bookkeeping retry never offers this report again.
+			if reservationReport && !confirmed {
+				if err := invokers.ConfirmAssignmentReport(t.c.brain, p, run, seq, envelope, approval); err != nil {
+					t.warn("delivery was confirmed but assignment evidence needs a local retry: " + err.Error())
+					return 1
 				}
 			}
-			t.fs.write(state+"/blocked-waiting", t3Lines(lines...), 0o666)
+			if err := t.outboxSettleLocal(state, status, envelope, p, task, turn, m); err != nil {
+				t.warn("receipt for " + envelope + " is safe, but local settlement failed: " + err.Error() + "; left in the outbox")
+				return 1
+			}
+			if !outboxAudited(state, envelope) {
+				t.transcriptAppend(state, "REPORT", envelope, msg)
+			}
+			if vendor == "hc" {
+				t.hcMarkDelivered(p, task, to)
+			}
+			body, err := os.ReadFile(m)
+			if err == nil {
+				err = t.fs.writeAtomic(m, bytes.Replace(body, []byte("state=landed\n"), []byte("state=close-pending\n"), 1), 0o666)
+			}
+			if err != nil {
+				t.warn("could not record close-only intent for " + envelope + ": " + err.Error())
+				return 1
+			}
 		}
-		t.fs.remove(state + "/reopened") // # MUTATION-ANCHOR: 841-O07
-		t.fs.remove(state + "/delivery-uncertain")
-		t.fs.remove(state + "/queued")
-		t.transcriptAppend(state, "REPORT", envelope, msg) // done-invoker's own line: the transcript says the report landed
-		if vendor == "hc" {
-			t.hcMarkDelivered(p, task, to)
+		settled, err := t.outboxClose(state, receipt, status, p, task, closeBy, claim, nil, "")
+		if err != nil {
+			t.warn("receipt for " + envelope + " is safe, but close is unacknowledged: " + err.Error() + "; left in the outbox")
+			return 1
 		}
-		if landed {
+		if !settled {
+			return 0 // a detached close still owns the claim; no disposition yet
+		}
+		t.outboxRetire(key, m)
+		if confirmed || st == "confirmed" {
+			t.printf("  %s:%s  confirmed delivery finalized locally — nothing redelivered\n", p, task)
+		} else if landed {
 			t.printf("  %s:%s  delivery confirmed: the envelope is in %s's own transcript — settled, nothing redelivered\n", p, task, to)
 		} else {
 			t.printf("  redelivered %s:%s to %s\n", p, task, to)
 		}
-		t.outboxClose(state, status, p, task, closeBy)
 	case uncertain:
 		redelivered := t3OutboxField(m, "redelivered")
 		if redelivered == "" {
 			redelivered = t3IsoNow()
 		}
-		t.fs.writeAtomic(m, t3Lines(
+		body := t3Lines(
 			"envelope="+t3OutboxField(m, "envelope"), // # MUTATION-ANCHOR: 841-O10
 			"project="+p,                         // # MUTATION-ANCHOR: 841-O11
 			"task="+task,                         // # MUTATION-ANCHOR: 841-O12
@@ -257,8 +350,17 @@ func (t *t3) outboxFlushOne(m, proj, to string, closeBy time.Time) (fails int) {
 			"state=uncertain",                    // # MUTATION-ANCHOR: 841-O15
 			"at="+t3IsoNow(),                     // # MUTATION-ANCHOR: 841-O16
 			"redelivered="+redelivered,           // the one redelivery is spent: the next pass only reads the transcript
-		), 0o666)
-		t.warn("redelivering " + p + ":" + task + " to " + to + " is UNCERTAIN (channel-send exit 5): it may already be there; held, not retried")
+		)
+		if approval != "" {
+			body = append(body, "review_approval="+approval+"\n"...)
+		}
+		for _, key := range []string{"work_pane", "work_owner", "work_digest"} {
+			if v := t3OutboxField(m, key); v != "" {
+				body = append(body, key+"="+v+"\n"...)
+			}
+		}
+		t.fs.writeAtomic(m, append(body, turn...), 0o666)
+		t.warn("redelivering " + p + ":" + task + " to " + to + " is not confirmed yet (channel-send exit 5); held: " + csSettleNote)
 		fails++
 	default:
 		t.warn("could not redeliver " + p + ":" + task + " to " + to + " (channel-send exit " + strconv.Itoa(rc) + "); it stays in the outbox")
@@ -267,13 +369,121 @@ func (t *t3) outboxFlushOne(m, proj, to string, closeBy time.Time) (fails int) {
 	return fails
 }
 
+func (t *t3) outboxAssignmentReport(state, meta, project, status string) (run, seq, approval string, eligible bool) {
+	run, seq = t3RunDir(state), "1"
+	if state != run {
+		seq = strings.TrimPrefix(filepath.Base(state), "t")
+	}
+	approval = t3OutboxField(meta, "review_approval")
+	eligible = status == "done" && t.c.t.get(project, "turn_close") == "enforce" &&
+		(approval != "" || invokers.NoReviewReceipt(filepath.Join(run, "receipt.jsonl"), seq))
+	return
+}
+
+// outboxCurrent checks the task and ruling generation encoded by done-invoker, as
+// well as the exact envelope of any pending marker. Legacy entries without a
+// generation-qualified envelope still use the task directory and marker checks.
+func outboxCurrent(state, envelope string) bool {
+	run := t3RunDir(state)
+	if mkTaskDir(run) != state {
+		return false
+	}
+	if strings.HasPrefix(envelope, filepath.Base(run)+":") && envelope != outboxGeneration(state) {
+		return false
+	}
+	for _, name := range []string{"done", "blocked-waiting", "queued", "delivery-uncertain"} {
+		if e := doneFirstKey(state+"/"+name, "envelope"); e != "" && e != envelope {
+			return false
+		}
+	}
+	return true
+}
+
+func outboxGeneration(state string) string {
+	run := t3RunDir(state)
+	id := filepath.Base(run) + ":"
+	if state != run {
+		id += filepath.Base(state) + ":"
+	}
+	id += "done"
+	history, _ := os.ReadFile(state + "/blocked-resumed")
+	if n := bytes.Count(history, []byte("\n")); n > 0 {
+		id += ":r" + strconv.Itoa(n)
+	}
+	return id
+}
+
+func (t *t3) outboxSettleLocal(state, status, envelope, project, task, turn string, meta ...string) error {
+	if err := confirmPendingWorkReport(t.c.brain, project, state, status, envelope, meta...); err != nil {
+		return err // retry this local projection, not the delivered message
+	}
+	var err error
+	if done, readErr := os.ReadFile(state + "/done"); readErr != nil || string(done) != turn {
+		err = t.fs.writeAtomic(state+"/done", []byte(turn), 0o666) // # MUTATION-ANCHOR: 841-O03
+		if err != nil {
+			return err
+		}
+	}
+	if status == "blocked" && !isFile(state+"/blocked-waiting") {
+		lines := []string{"since=" + strconv.FormatInt(time.Now().Unix(), 10), "project=" + project, "task=" + task, "envelope=" + envelope}
+		if ended := doneFirstKey(state+"/queued", "report_turn_ended"); ended != "" {
+			lines = append(lines, "report_turn_ended="+ended)
+		}
+		if err := t.fs.writeAtomic(state+"/blocked-waiting", t3Lines(lines...), 0o666); err != nil {
+			return err
+		}
+	}
+	err = t.fs.remove(state + "/reopened") // # MUTATION-ANCHOR: 841-O07
+	for _, e := range []error{err, t.fs.remove(state + "/delivery-uncertain"), t.fs.remove(state + "/queued")} {
+		if e != nil && !os.IsNotExist(e) {
+			return e
+		}
+	}
+	return nil
+}
+
+func outboxAudited(state, envelope string) bool {
+	header := "  REPORT  envelope=" + envelope
+	for _, line := range strings.Split(mkReadSub(t3RunDir(state)+"/transcript.log"), "\n") {
+		if !strings.HasPrefix(line, " ") && strings.HasSuffix(line, header) {
+			return true
+		}
+	}
+	return false
+}
+
+func outboxCloseComplete(receipt string) bool {
+	verdict := mkReadSub(receipt)
+	return verdict == "closed" || verdict == "refused"
+}
+
+func (t *t3) outboxRetire(key, meta string) {
+	t.fs.remove(key + ".offer")
+	t.fs.remove(meta)         // # MUTATION-ANCHOR: 841-O06
+	t.fs.remove(key + ".msg") // # MUTATION-ANCHOR: 841-O05
+	t.fs.remove(key + ".close")
+}
+
 // outboxResolve settles an `uncertain` entry (channel-send exit 5) with the proof channel-send itself trusts: the receiving
 // brainer's own transcript (claude-delivery-receipt.py). "landed": the envelope is in it. "lost": it is not, the brainer's turn is
 // over and the one redelivery is still unspent. "held": anything else, with why (a herdr pane has no session to read, a turn still
 // running, a transcript not found, a redelivery already spent): never a guess, never a second redelivery.
 func (t *t3) outboxResolve(meta, vendor, to string) (verdict, why string) {
 	envelope := t3OutboxField(meta, "envelope")
+	// offered to a pi adapter: its own entry is the receipt, and the same id may be offered again (channel-send, handToPi)
+	o := readPiOffer(strings.TrimSuffix(meta, ".meta") + ".offer")
+	if o.typedPi {
+		return "held", "a typed send to Pi or an unclassified receiver has no causal receipt"
+	}
+	if o.session != "" {
+		if o.landed() {
+			return "landed", ""
+		}
+		return "lost", ""
+	}
 	switch {
+	case t3OutboxField(meta, "landed") != "": // the delivery settler saw it in the transcript
+		return "landed", ""
 	case vendor != "hc":
 		return "held", "a herdr pane names no claude session whose transcript could be read"
 	case envelope == "":
@@ -281,7 +491,7 @@ func (t *t3) outboxResolve(meta, vendor, to string) (verdict, why string) {
 	}
 	sid := hcSessionOf(t.getenv, to)
 	if sid == "" {
-		return "held", "the claude session of " + to + " could not be established"
+		return "held", "the claude session of " + to + " could not be established (a pi that was typed to keeps no receipt)"
 	}
 	cmd := exec.Command("python3", t.binDir()+"/claude-delivery-receipt.py")
 	cmd.Env = append(os.Environ(), "CHANNEL_TARGET="+sid, "CHANNEL_MESSAGE=Envelope: "+envelope+".", "CHANNEL_LAND_MS=1", "CHANNEL_SINCE=none")
@@ -341,34 +551,30 @@ func (t *t3) outboxForeign(meta, lane string) string {
 // `hw done` runs the pinned verification first (up to 15 minutes, more behind a suite lock) and `brain <lane>` waits for this
 // flush on open, so the close runs in a process of its own and is waited for only until `by` (HW_FLUSH_CLOSE_WAIT_MS, shared by the
 // whole flush, 5 s): a close still running then goes on without us, its output in close.log beside the done marker.
-func (t *t3) outboxClose(state, status, proj, task string, by time.Time) {
-	if status == "done" { // a review's report that landed late: its verdict still ends the reviewed build's default lease
-		if w := t.leaseByVerdict(t3RunDir(state)); w != "" {
-			t.warn(w)
-		}
+func (t *t3) outboxClose(state, receipt, status, proj, task string, by time.Time, claim *os.File, owner *lifecycle.Owner, incarnation string) (bool, error) {
+	acknowledged := func() bool { return outboxCloseComplete(receipt) }
+	if acknowledged() {
+		return true, nil
 	}
-	if t.outboxLease(state, proj, task) { // a --keep-pane run keeps its pane, and the lease `hw next` needs is started here
-		return
-	}
-	if status == "blocked" {
-		return
-	}
-	if env, err := os.ReadFile(t3RunDir(state) + "/env"); err == nil && t3ReChainingOn.Match(env) {
-		return
+	if owner == nil && t.outboxKeepsPane(state, status, proj, task) {
+		return true, nil
 	}
 	logf, err := os.CreateTemp(state, "close.log.")
 	if err != nil {
-		t.warn("the report for " + proj + ":" + task + " landed, but its close could not be started (" + err.Error() + "): `hw done " + proj + " " + task + "` closes the pane")
-		return
+		return false, err
 	}
 	cmd := exec.Command(t.binDir()+"/hw", "done", proj, task)
+	cmd.Env = append(os.Environ(), "HW_OUTBOX_CLOSE_STATE="+state, outboxCloseReceiptEnv+"="+receipt)
+	if owner != nil {
+		cmd.Env = append(cmd.Env, "HW_CORE="+owner.Core, outboxCloseIncarnationEnv+"="+incarnation)
+	}
+	cmd.ExtraFiles = []*os.File{claim} // fd 3: the child keeps the envelope locked across a flusher exit/timeout
 	cmd.Stdout, cmd.Stderr = logf, logf
 	t3Detach(cmd)
 	if err := cmd.Start(); err != nil {
 		logf.Close()
 		os.Remove(logf.Name())
-		t.warn("the report for " + proj + ":" + task + " landed, but `hw done` did not start (" + err.Error() + "): close the pane by hand")
-		return
+		return false, err
 	}
 	waited := make(chan error, 1)
 	go func() { waited <- cmd.Wait() }()
@@ -377,16 +583,31 @@ func (t *t3) outboxClose(state, status, proj, task string, by time.Time) {
 		logf.Close()
 		if err == nil {
 			os.Remove(logf.Name())
-			return
+			if owner != nil && !acknowledged() {
+				return false, fmt.Errorf("owned closer exited without a disposition")
+			}
+			// A synchronous clean exit acknowledges completion. The real closer also
+			// records it itself so a detached success does not depend on this parent.
+			if !acknowledged() {
+				if err := t.fs.writeAtomic(receipt, []byte("closed\n"), 0o600); err != nil {
+					return false, err
+				}
+			}
+			return true, nil
 		}
 		os.Rename(logf.Name(), state+"/close.log")
-		t.warn("the report for " + proj + ":" + task + " landed, but `hw done " + proj + " " + task + "` failed (" + err.Error() + "; " + state + "/close.log): close the pane by hand")
+		if acknowledged() {
+			t.warn("guarded close for " + proj + ":" + task + " was refused; see " + state + "/close.log")
+			return true, nil
+		}
+		return false, err
 	case <-time.After(time.Until(by)):
 		logf.Close() // the child keeps its own descriptor; the name is what we move
 		os.Rename(logf.Name(), state+"/close.log")
 		t.transcriptAppend(state, "CLOSE-PENDING", "-", "hw done "+proj+" "+task+" was still running when the flush ended; its outcome is in close.log")
 		t.printf("  closing %s:%s in the background (hw done verifies first); outcome in %s/close.log\n", proj, task, state)
 	}
+	return false, nil
 }
 
 // t3RunDir is the run directory of a state directory: a chained task keeps its state in `<run>/t<N>`, and the run's own files
@@ -410,6 +631,19 @@ func t3AtoiOr(v string, def int) int {
 // never ran that step, so the executor's next task was refused as "task 1 has no chaining authority" (herdr-app-gaps-fix N-B).
 // The lease is read from the RUN's env file, not the brainer's. It says whether the run holds one (and so keeps its pane): a legacy
 // --keep-pane run, with no lease duration, keeps its pane and has no lease to start, as in done-invoker.
+func (t *t3) outboxKeepsPane(state, status, proj, task string) bool {
+	if status == "done" { // a late review still ends the reviewed build's default lease
+		if w := t.leaseByVerdict(t3RunDir(state)); w != "" {
+			t.warn(w)
+		}
+	}
+	if t.outboxLease(state, proj, task) || status == "blocked" {
+		return true
+	}
+	env, err := os.ReadFile(t3RunDir(state) + "/env")
+	return err == nil && t3ReChainingOn.Match(env)
+}
+
 func (t *t3) outboxLease(state, proj, task string) bool {
 	rundir := t3RunDir(state)
 	env, err := os.ReadFile(rundir + "/env")

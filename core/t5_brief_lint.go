@@ -37,6 +37,7 @@ type briefGate struct {
 func (d *dsp) briefGates() []briefGate {
 	return []briefGate{
 		{"measured-evidence", true, false, d.checkBriefMeasuredEvidence},
+		{"next", true, false, d.checkBriefNext},
 		{"contract", false, false, d.checkBriefContract},
 		{"requested", false, false, d.checkRequested},
 		{"authorizes", false, false, d.checkAuthorizes},

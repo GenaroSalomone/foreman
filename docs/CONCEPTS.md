@@ -270,6 +270,45 @@ foreman keeps what it learns in four places, each with one job.
 - **The brainer's ledger** holds the brainer's agreed state, which would otherwise live only in a conversation that compacts several times a day.
 - **The dispatch ledger** holds one line per real dispatch, so `hw ledger` can say which briefs were never dispatched, are in progress or are done.
 
+## The autonomous loop
+
+A [brainer](#brainer) only acts when something gives it a turn. The autonomous loop keeps the work it owes in a book on disk, `obligations.json` in the lane's directory, and asks that book for the next step when a turn ends. `ledger work` reads and writes it. It is opt-in and limited to some lanes ([L9](KNOWN-LIMITATIONS.md#l9-the-autonomous-loop-runs-only-in-a-migrated-lane)); [HOW-TO.md](HOW-TO.md#run-a-goal-to-the-end-with-ledger-work) walks one goal through it.
+
+### Obligation and attempt
+An obligation is one step the brainer still owes a [goal](#verifiable-done-criterion): define it, decide what is next, dispatch a brief, or evaluate a result. It stays pending until it is resolved. An attempt is one launch of an executor for it, named by run and task number, with its delivery receipt and its report.
+
+**The problem it solves:** one record stood for both "send this" and "wait for it and judge it". A report, or a launch that may not have arrived, looked like the end of the work, or the same brief was sent twice. Here a proven delivery resolves only the dispatch, and opens a second step to evaluate the result.
+
+### Verifiable done criterion
+Every goal carries an acceptance text, written before anything is dispatched. A goal is finished only by a decision that follows a delivered `done` report, with no other step of that goal pending.
+
+**The problem it solves:** an agent declared the work finished because a turn ended or a message said so, and nobody could say against what. Now the text is written first, and the brainer records the evidence against it. The code checks that the report exists and is authentic; judging it against the text is still the brainer's job.
+
+### Lease
+When the loop offers a step, it claims it for one brainer for a minute, under a token. Another brainer cannot take it while the claim is live. A dispatched attempt has a deadline of one hour; after it, the loop asks for the attempt to be checked, not sent again.
+
+**The problem it solves:** two wake-ups picked the same step and launched the same brief twice. And a launch whose outcome was never known stayed "in progress" for ever.
+
+### Backoff
+A turn that ends with a claimed step unchanged counts as a repetition. From the second one, the step is offered again only after a delay: one minute, then double each time, up to one hour. The step stays pending, and you get one notice.
+
+**The problem it solves:** a brainer that could not move a step was asked for it again and again, at full speed, and each round cost a model turn and changed nothing.
+
+### Event wake
+The loop asks the book again when something can have changed: a turn ends, a report arrives, a deadline passes, or a toolchain install that a dispatch waits for appears. A Pi brainer also checks while idle, once a minute and when the book, the orders or the reports change. A Claude Code brainer checks at the end of a turn ([L10](KNOWN-LIMITATIONS.md#l10-a-claude-code-brainer-has-no-idle-check)).
+
+**The problem it solves:** a brainer launched work, its turn ended, and nothing woke it when the report arrived or when the report never came.
+
+### Human boundary
+A step can declare that it needs your authority, as one of three categories: `expense`, `third-party` or `irreversible`, with the exact action. It is not offered until a live order in the [brainer's ledger](#brainers-ledger) names that category, scope and action. When every pending step waits on such authority, you get one message that says which order to write.
+
+**The problem it solves:** an agent either stopped to ask about ordinary work and waited for you, or went ahead with something that spends money, involves another person or cannot be undone. Only these three stop the loop, and an order for one action covers no other.
+
+### Single continuation predicate
+One function answers "is there a step that is authorized, ready and unowned?". The end of a turn, the idle check and `ledger work ready` all call it.
+
+**The problem it solves:** separate counters and checks disagreed. One said the turn could close while another held that work was left, and the brainer went quiet with work it owed. A declaration or a closing sentence now changes nothing in the book.
+
 ## How it compares
 
 | | Isolation | Guards the brainer | UI |

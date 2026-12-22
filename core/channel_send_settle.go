@@ -1,0 +1,324 @@
+package main
+
+// THE DELIVERY SETTLER. Exit 5 (admitted, not confirmed) is not the end of a delivery: the receiver may write the payload
+// into its transcript later (measured 2026-12-13: a brainer mid-/compact took it 16 s after the send, as a user record,
+// 3 s before the proof window closed). So every exit 5 starts a detached copy of this command that watches that transcript
+// until the payload is in it or HW_SETTLE_BOUND_S passes, and then tells the sender ONCE: one line in its own terminal,
+// which it never has to ask for. An outbox entry the send left `uncertain` is settled by the same verdict.
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"hwcore/internal/lifecycle"
+	"hwcore/internal/mux"
+)
+
+const (
+	csSettleEnv  = "HW_SETTLE"      // the detached copy's job (JSON): how it knows it is the settler
+	csSettleMeta = "HW_SETTLE_META" // the outbox entry of this send, for a caller whose environment does not locate it
+	// csSettleMark opens the notice typed into the sender's terminal. A prompt carrying it answers no reply hold, is not a
+	// turn somebody else started after a report (core/t3_holdwitness.go), and starts no settler of its own.
+	csSettleMark   = "[delivery-settler]"
+	csSettleBoundS = 1800
+)
+
+// csSettleNote is what every exit-5 message says in place of a guess.
+const csSettleNote = "a delivery settler is watching the receiver's transcript and tells the sender's terminal once: landed at HH:MM, or not landed after 30 min. Do NOT resend"
+
+type csSettlePi struct{ ID, Session, Text string }
+
+func (p *csSettlePi) landed() bool {
+	return (piOffer{id: p.ID, session: p.Session}).received(func(text string) bool { return text == p.Text })
+}
+
+type csSettleJob struct {
+	Target, Sid, Mark, Message, Sender, SenderVendor, Meta, Out string
+	Parent                                                      int
+	Pi                                                          *csSettlePi    `json:",omitempty"`
+	Hold                                                        *csSettleHold  `json:",omitempty"`
+	TurnNotice                                                  *turnNoticeRef `json:",omitempty"`
+	NoticeOfferID, NoticeSession                                string         `json:",omitempty"`
+}
+
+// csSettleSpawn is what a test injects; nil is the real detached start. Inside a test binary nil starts nothing and says nothing.
+var csSettleSpawn func(cmd *exec.Cmd) error
+
+func isSettleVar(n string) bool { return n == csSettleEnv || n == csSettleMeta }
+
+// startSettler is run on every way out with exit 5.
+func (c *chanSend) startSettler() {
+	if testing.Testing() && csSettleSpawn == nil {
+		return
+	}
+	if c.message == "" || strings.Contains(c.message, csSettleMark) {
+		return
+	}
+	job := csSettleJob{Target: c.tgt, Sid: c.settleSid, Mark: c.settleMark, Message: c.message,
+		Meta: c.getenv(csSettleMeta), Parent: os.Getppid(), Pi: c.settlePi, TurnNotice: c.turnNotice,
+		NoticeOfferID: c.settleNoticeOffer.id, NoticeSession: c.settleNoticeOffer.session,
+		Out: fmt.Sprintf("%s/hw-settle-%d-%d.out", sharedLockDir(c.getenv), time.Now().Unix(), os.Getpid())}
+	if job.Pi != nil && c.holdProven {
+		job.Hold = c.settleHold
+	}
+	job.SenderVendor, job.Sender = "herdr", c.getenv("HERDR_PANE_ID")
+	if mux.Backend(c.getenv) == mux.HC {
+		job.SenderVendor, job.Sender = "hc", c.getenv("HC_TERMINAL_ID")
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return
+	}
+	raw, err := json.Marshal(job)
+	if err != nil {
+		return
+	}
+	f, err := os.OpenFile(job.Out, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	cmd := exec.Command(exe, "channel-send")
+	cmd.Stdout, cmd.Stderr = f, f
+	env := childEnv()
+	if env == nil {
+		env = os.Environ()
+	}
+	cmd.Env = append(env, csSettleEnv+"="+string(raw), "HW_CORE_BIN_DIR="+c.binDir)
+	spawn := csSettleSpawn
+	if spawn == nil {
+		spawn = csSpawn
+	}
+	if err := spawn(cmd); err != nil {
+		os.Remove(job.Out)
+		c.printf("channel-send: the delivery settler could not be started (%v): nothing will report this delivery later.\n", err)
+		return
+	}
+	c.printf("channel-send: %s. Its log: %s\n", csSettleNote, job.Out)
+}
+
+var reEnvelope = regexp.MustCompile(`Envelope: (\S+?)\.(?:\s|$)`)
+
+// settle is the detached copy's whole run.
+func (c *chanSend) settle(raw string) {
+	var job csSettleJob
+	if json.Unmarshal([]byte(raw), &job) != nil {
+		c.die("unreadable " + csSettleEnv)
+	}
+	bound := int64(csSettleBoundS)
+	if n, ok := csMS(c.env("HW_SETTLE_BOUND_S", "")); ok {
+		bound = n
+	}
+	poll, fixed := csMS(c.env("HW_SETTLE_POLL_MS", ""))
+	if !fixed {
+		poll = 2000
+	}
+	c.message = job.Message // the witness (hcLanded) looks for it
+	what, envelope := "your message", ""
+	if m := reEnvelope.FindStringSubmatch(job.Message); m != nil {
+		envelope = m[1]
+		what = "envelope " + envelope
+	}
+	claude := job.Sid != "" && job.Mark != ""
+	offer := piOffer{id: job.NoticeOfferID, session: job.NoticeSession}
+	watchable := job.Pi != nil || claude || offer.id != "" && offer.session != ""
+	landed := false
+	for deadline := time.Now().Add(time.Duration(bound) * time.Second); ; {
+		if _, err := os.Stat(job.Out); err != nil { // the log is gone (a test's tree, a cleaned tmp): nobody is left to tell
+			return
+		}
+		if job.Pi != nil && job.Pi.landed() || offer.landed() {
+			landed = true
+			break
+		}
+		if claude {
+			if _, ok := c.hcLanded(job.Sid, job.Mark, 1); ok {
+				landed = true
+				break
+			}
+		}
+		if !time.Now().Before(deadline) {
+			break
+		}
+		c.sleep(float64(poll) / 1000)
+		if !fixed {
+			poll = min(poll*2, 15000)
+		}
+	}
+	if landed && job.Pi != nil && job.Hold != nil {
+		c.retirePiReply(*job.Hold, job.Target)
+	}
+	verdict := fmt.Sprintf("landed at %s", time.Now().Format("15:04"))
+	if !landed && watchable {
+		verdict = fmt.Sprintf("NOT landed after %s: it is not in the receiver's transcript", csBoundText(bound))
+	} else if !landed {
+		verdict = fmt.Sprintf("NOT confirmed after %s: the receiver has no transcript that can be read", csBoundText(bound))
+	}
+	line := fmt.Sprintf("%s %s to %s: %s.", csSettleMark, what, job.Target, verdict)
+	c.printf("%s\n", line)
+	if job.TurnNotice != nil {
+		if landed {
+			if _, err := job.TurnNotice.pending(true); err != nil {
+				c.printf("channel-send: could not persist turn notice receipt: %v\n", err)
+			}
+		}
+		return // Pi observes the receipt on its existing idle tick, not through another prompt
+	}
+	c.settleTell(job, line)
+	if job.Pi == nil { // Pi outboxes already resolve against the original offer, never a legacy landed stamp.
+		c.settleOutbox(job, envelope, landed)
+	}
+}
+
+func csBoundText(s int64) string {
+	if s >= 60 {
+		return strconv.FormatInt(s/60, 10) + " min"
+	}
+	return strconv.FormatInt(s, 10) + " s"
+}
+
+// settleTell types the verdict into the sender's terminal. Only a terminal running an agent: a person's shell would
+// execute the line. A sender on a dialog is retried; any other outcome of the send is final (never told twice).
+func (c *chanSend) settleTell(job csSettleJob, line string) {
+	if job.Sender == "" || job.Sender == job.Target {
+		return
+	}
+	c.vendor = job.SenderVendor // the settler owns this value: it sends nothing else
+	for i := 0; i < 20; i++ {
+		info, ok := c.agentGet(job.Sender)
+		switch jqRawOr(info, "", "result", "agent", "agent_status") {
+		case "idle", "working", "done", "error", "blocked":
+		default:
+			c.printf("channel-send: %s runs no agent this can read (answered=%v): the verdict stays in this log.\n", job.Sender, ok)
+			return
+		}
+		cmd := exec.Command(c.binDir+"/channel-send", "--report", job.SenderVendor, job.Sender, "-", line)
+		cmd.Stdout, cmd.Stderr = c.err, c.err
+		cmd.Env = envWithout(os.Environ(), isSettleVar)
+		if rc := exitStatus(cmd.Run()); rc != 7 && rc != 1 {
+			return
+		}
+		c.sleep(30)
+	}
+}
+
+// settleOutbox closes the loop for a report the send left in an outbox as `uncertain`. Landed: the flush does what an
+// admitted report does (marker, labels, close). Not landed: the entry stays `uncertain`, so every later flush still reads the
+// receiver's transcript (outboxResolve) before it sends anything: a report that lands after the bound is never sent twice.
+func (c *chanSend) settleOutbox(job csSettleJob, envelope string, landed bool) {
+	if !landed {
+		return
+	}
+	meta := job.Meta
+	if meta == "" && envelope != "" {
+		if wd, run := c.getenv("HW_WORKDIR"), c.getenv("HW_RUN"); wd != "" && run != "" {
+			key := string(bytes.Map(func(r rune) rune {
+				if r == '.' || r == '_' || r == '-' || r >= '0' && r <= '9' || r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' {
+					return r
+				}
+				return '_'
+			}, []byte(envelope)))
+			for _, pat := range []string{"/outbox/", "/t*/outbox/"} {
+				if found, _ := filepath.Glob(wd + "/.hw/" + run + pat + key + ".meta"); len(found) > 0 {
+					meta = found[0]
+				}
+			}
+		}
+	}
+	if meta == "" {
+		return
+	}
+	// the caller marks its entry uncertain AFTER channel-send returns: wait for that, or for the caller to be gone
+	b, err := os.ReadFile(meta)
+	for i := 0; i < 300 && err == nil && !strings.Contains(string(b), "state=uncertain") && job.Parent > 1 && t3PidAlive(job.Parent); i++ {
+		c.sleep(0.1)
+		b, err = os.ReadFile(meta)
+	}
+	project := c.markSettlerLanded(meta, envelope)
+	if project == "" {
+		return
+	}
+	// The producer can still be writing its done/waiting markers after it
+	// publishes the uncertain entry. Flush would leave a live producer alone.
+	pid, _ := strconv.Atoi(t3OutboxField(meta, "pid"))
+	for pid > 1 && t3PidAlive(pid) {
+		if t3OutboxField(meta, "envelope") != envelope {
+			return
+		}
+		c.sleep(0.1)
+	}
+	cmd := exec.Command(c.binDir+"/hw", "outbox", "flush", project, "--to", job.Target)
+	cmd.Stdout, cmd.Stderr = c.err, c.err
+	// `outbox` is a brainer verb: bin/hw refuses it in an executor's environment (core/invokers/done_flush.go)
+	cmd.Env = append(envWithout(os.Environ(), func(n string) bool { return n == "HW_TASK" || n == "HW_RUN" || isSettleVar(n) }),
+		"HW_BRAIN_ROOT="+filepath.Dir(filepath.Clean(c.binDir)))
+	if err := cmd.Run(); err != nil {
+		c.printf("channel-send: hw outbox flush %s: %v; the next `brain %s` settles the entry\n", project, err, project)
+	}
+}
+
+// The transcript settler only writes legacy Claude evidence. Claim the message
+// before locking the task, as flush does, so the previous flush has finished
+// before we kick another. Re-read under the task lock: an exit-5 watcher can
+// outlive a report generation and never has authority over a Pi offer.
+func (c *chanSend) markSettlerLanded(meta, envelope string) string {
+	if envelope == "" || filepath.Base(filepath.Dir(meta)) != "outbox" {
+		return ""
+	}
+	unclaim := c.waitForSettlerLock(strings.TrimSuffix(meta, ".meta")+".msg", meta)
+	if unclaim == nil {
+		return ""
+	}
+	defer unclaim()
+	state := filepath.Dir(filepath.Dir(meta))
+	unlock := c.waitForSettlerLock(state, meta)
+	if unlock == nil {
+		return ""
+	}
+	defer unlock()
+	owner, err := lifecycle.Open(t3RunDir(state), false)
+	if err != nil || owner != nil || t3OutboxField(meta, "envelope") != envelope ||
+		t3OutboxField(meta, "state") != "uncertain" || !outboxCurrent(state, envelope) {
+		return ""
+	}
+	offer := readPiOffer(strings.TrimSuffix(meta, ".meta") + ".offer")
+	if offer.typedPi || offer.session != "" {
+		return ""
+	}
+	b, err := os.ReadFile(meta)
+	if err != nil {
+		return ""
+	}
+	if t3OutboxField(meta, "landed") == "" {
+		if err := writeFileAtomic(meta, append(b, []byte("landed="+time.Now().Format("15:04")+"\n")...)); err != nil {
+			c.printf("channel-send: could not update %s\n", meta)
+			return ""
+		}
+	}
+	return t3OutboxField(meta, "project")
+}
+
+// A detached watcher already has proof. Keep it through contention, but don't
+// wait on a vanished lock or a report the holder has already retired.
+func (c *chanSend) waitForSettlerLock(path, meta string) func() {
+	for isFile(meta) {
+		release, held, err := tryLockExisting(path)
+		if err != nil || held {
+			return release
+		}
+		if _, err := os.Stat(path); err != nil {
+			break
+		}
+		c.sleep(0.1)
+	}
+	return nil
+}

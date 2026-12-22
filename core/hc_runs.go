@@ -21,24 +21,40 @@ var hcReadTimeout = 5 * time.Second // a var so a test on a loaded machine can r
 // hcRunEntries is the live hc executors as herdr agent entries and pane entries; answered is false when
 // `hc ls` could not answer (absent or down), which is "unknown", never "none".
 func hcRunEntries() (agents, panes []any, answered bool) {
+	agents, panes, _, answered = hcScan()
+	return agents, panes, answered
+}
+
+// hcScan also returns every live hc terminal address, executors or not: a lane's brainer pane has no hw_task, yet an
+// orphan whose invoker is that address is not an orphan because its brainer is gone.
+func hcScan() (agents, panes []any, live []string, answered bool) {
 	raw, ok := hcOut(hcReadTimeout, "ls", "--json")
 	if !ok {
-		return nil, nil, false
+		return nil, nil, nil, false
 	}
 	list, listed := hcLsTerminals(raw)
 	if !listed {
-		return nil, nil, false
+		return nil, nil, nil, false
 	}
 	gets := make([]jmap, len(list)) // one slot per terminal: the gets run side by side and the entries keep `hc ls`'s order
+	addrs := make([]string, len(list))
 	forEachWide(warmWidth, len(list), func(i int) {
 		if m, isMap := list[i].(jmap); isMap && hcStr(m, "address") != "" {
-			one, got := hcOut(hcReadTimeout, "get", hcStr(m, "address"), "--json")
+			addrs[i] = hcStr(m, "address")
+			one, got := hcOut(hcReadTimeout, "get", addrs[i], "--json")
 			gets[i], _ = bjParseMap(one, got)
 		}
 	})
-	for _, g := range gets {
+	for i, g := range gets {
 		if g == nil || hcStr(g, "state") != "live" {
 			continue // a finished terminal is not a running executor
+		}
+		id := hcStr(g, "address")
+		if id == "" {
+			id = addrs[i]
+		}
+		if id != "" {
+			live = append(live, id)
 		}
 		if labels, _ := g["labels"].(jmap); hcStr(labels, "hw_task") == "" || hcStr(labels, "hw_role") != "" {
 			continue // not an executor hw launched (a lane's dev server carries the task's labels and an hw_role)
@@ -61,11 +77,10 @@ func hcRunEntries() (agents, panes []any, answered bool) {
 		case "idle", "done":
 			status = "idle"
 		}
-		id := hcStr(g, "address")
 		agents = append(agents, jmap{"pane_id": id, "agent": "hc", "agent_status": status, "tokens": tokens, "cwd": hcStr(g, "cwd")})
 		panes = append(panes, jmap{"pane_id": id, "cwd": hcStr(g, "cwd"), "agent": "hc"})
 	}
-	return agents, panes, true
+	return agents, panes, live, true
 }
 
 func bjParseMap(s string, ok bool) (jmap, bool) {

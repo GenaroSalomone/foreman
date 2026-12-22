@@ -2,8 +2,17 @@
 """The brainer's agreed state, in one small file per lane: <brain>/<lane>/ledger.md.
 
     ledger [--lane L] add order|owed|fact "<text>" [--expires YYYY-MM-DD]
+    ledger [--lane L] landed <task>...                   (written by `hw train push`, not by hand)
     ledger [--lane L] done <n>
     ledger [--lane L] show
+    ledger [--lane L] work migrate                      (retain assignments.json and ledger.md)
+    ledger [--lane L] work rollback-migration           (only before new work)
+    ledger [--lane L] work ready                        (authorized, ready, unowned obligations)
+    ledger [--lane L] work goal <id> <evidence>
+    ledger [--lane L] work criterion <step> <version> <text> <expected-report-sha256> [claim]
+    ledger [--lane L] work decide <step> <version> '<JSON decision>'
+    ledger [--lane L] work verify <step> <version> <concrete-diagnostic-evidence> [claim]
+    ledger [--lane L] work revoke <step> <version> order:<n> "<who>: <why>"
     ledger [--lane L] assign add <id> complete|unknown|goal "<quoted order>"
     ledger [--lane L] assign scope <id> complete|goal "<quoted order>"
     ledger [--lane L] assign human <goal-id> "<whole-goal blocker>"
@@ -12,6 +21,7 @@
     ledger [--lane L] item human|dropped <assignment-id> <item-id> "<reason>"
     ledger [--lane L] item open|done <assignment-id> <item-id>
     ledger [--lane L] item wait <assignment-id> <item-id> <until RFC3339>
+    ledger [--lane L] item revoke <assignment-id> <item-id> order:<n> "<who revoked it>: <why>"  (live Orders in force entry must contain revoke:<assignment/item>)
     ledger [--lane L] turn-close <json>               (written by the Pi brainer's turn_close tool, not by hand)
     ledger [--lane L] wake claim|peek|ack <id>...    (asked by the Pi brainer's idle timer, not by hand)
     ledger [--lane L] running <task> <pane>           (written by `hw <lane> <task>`, not by hand)
@@ -27,7 +37,9 @@ compaction, and the SessionStart hook (matchers startup|resume|clear|compact) pu
   ## Owed              `- <item> (since <date>)`
   ## Handed over       `- <fact> (<date>)`
 
-`add order` is `standing` unless --expires is given; --expires is only for orders. `show` numbers the entries across the
+`add order` is `standing` unless --expires is given. `add owed` needs a `task:<name>` token in its text or --expires, so no
+item outlives its work unnoticed: `landed <task>...` removes (and prints) the Owed lines carrying `task:<task>`, and `show` marks
+one past its expiry EXPIRED (never dropped). `add fact` takes no --expires. `show` numbers the entries across the
 three sections and hides an expired order; `done <n>` removes entry n of that numbering. Every write drops expired
 orders, goes through a temp file and `mv`, and warns on stderr past 4096 bytes (written all the same, the warning says how many bytes the hook re-injects) and is refused (exit 1, nothing written) only past
 32768 unless it shrinks the file (`done` always lands; a refusal names the 3 oldest entries): finish an item with `done` first. A line a person hand-edited in (anything not `- `) is kept verbatim where it was, never dropped, and
@@ -74,6 +86,7 @@ FACT_DAYS = 7  # a Handed-over fact older than this retires on the next write
 TAIL = re.compile(r"\((?:auto since |since )?(\d{4}-\d{2}-\d{2})(?:; expires: ([^()]+))?\)(?: — (?:(?:done|closed) \d{4}-\d{2}-\d{2}|blocked))?$")
 SECTIONS = {"order": "Orders in force", "owed": "Owed", "fact": "Handed over"}
 DATE = re.compile(r"\d{4}-\d{2}-\d{2}$")
+TASK = re.compile(r"(?<![\w-])task:([\w.-]*\w)")  # the task an Owed item waits on; a sentence's closing period is not part of it
 SUFFIX = r"\(\d{4}-\d{2}-\d{2}; expires: [^()]+\)"  # an order's own tail, whatever its expiry says
 DOUBLED_TAIL = re.compile(r"(%s)(?:\s+%s)+$" % (SUFFIX, SUFFIX))
 LOOSE = "loose"  # lines of the file that belong to no known section (a person's edit); kept, never dropped
@@ -82,7 +95,7 @@ REPORTS = ("done", "blocked", "closed")
 RECLAIM_ORDER = ("done", "closed", "blocked", "running")  # what the cap drops first among auto entries
 FOOTER = ('mem_session_summary: only evidence nothing else owns (shas, run ids, lookups) and a pointer here; '
           'never Next, owed items or orders — this ledger and decisions.md own them.\n'
-          'Write: `bin/ledger add order|owed|fact "<text>"` · `bin/ledger done <n>`')
+          'Write: `bin/ledger add order|owed|fact "<text>"` · `bin/ledger done <n>` · an owed text carries `task:<name>`, or add `--expires YYYY-MM-DD`')
 
 
 def empty():
@@ -286,7 +299,8 @@ def show(sections, now):
         if k != shown:
             out.append("## " + SECTIONS[k])
             shown = k
-        out.append("%d. %s" % (n, l[2:]) if n else l)
+        mark = " — EXPIRED" if k == "owed" and expired(l, now) else ""
+        out.append("%d. %s%s" % (n, l[2:], mark) if n else l)
     return "\n".join(sections[LOOSE] + out)
 
 
@@ -323,7 +337,7 @@ def main(argv):
         sys.exit("ledger: no lane: run it under <brain>/<lane>, set CLAUDE_PROJECT_DIR, or pass --lane (a brainer pane needs none)")
     path, now = os.path.join(brain, lane, "ledger.md"), today()
     cmd, rest = (argv[0] if argv else ""), argv[1:]
-    if cmd in ("assign", "item", "turn-close", "wake"):
+    if cmd in ("assign", "item", "turn-close", "wake", "work"):
         here = os.path.dirname(os.path.realpath(__file__))
         arch = {"x86_64": "amd64", "aarch64": "arm64"}.get(platform.machine(), platform.machine())
         native = platform.system().lower() + "-" + arch
@@ -336,19 +350,19 @@ def main(argv):
         print(show(load(path), now))
     elif cmd == "add" and len(rest) >= 2 and rest[0] in SECTIONS:
         kind, text, opts = rest[0], rest[1].strip(), rest[2:]
-        usage = "usage: ledger add order|owed|fact \"<text>\" [--expires YYYY-MM-DD]  (--expires only for an order)"
-        if opts and kind != "order":
-            sys.exit(usage)
-        if opts and not (len(opts) == 2 and opts[0] == "--expires" and DATE.match(opts[1])):
+        usage = "usage: ledger add order|owed|fact \"<text>\" [--expires YYYY-MM-DD]  (--expires only for an order or an owed item)"
+        if opts and not (kind != "fact" and len(opts) == 2 and opts[0] == "--expires" and DATE.match(opts[1])):
             sys.exit(usage)
         if len(text.splitlines()) != 1:  # `parse` splits on \r, \x0b, \x0c, \x85 too, not only \n
             print("ledger: the text is one non-empty line", file=sys.stderr)
             sys.exit(64)
+        if kind == "owed" and not opts and not TASK.search(text):
+            sys.exit("ledger: refused: an owed item needs `task:<name>` in its text (removed when that task lands) or --expires YYYY-MM-DD")
         expiry = opts[1] if opts else "standing"
         if kind == "order" and (had := TAIL.search(text)) and had.group(2):  # text pasted from `show` already ends in its tail: one tail, its expiry kept
             text, expiry = text[:had.start()].rstrip(), opts[1] if opts else had.group(2)
         line = {"order": "- %s (%s; expires: %s)" % (text, now, expiry),
-                "owed": "- %s (since %s)" % (text, now),
+                "owed": "- %s (since %s%s)" % (text, now, "; expires: " + expiry if opts else ""),
                 "fact": "- %s (%s)" % (text, now)}[kind]
         with locked(path):
             sections = load(path)
@@ -378,18 +392,22 @@ def main(argv):
                 owed[i] = owed[i].split(" — ")[0] + mark
                 write(path, lane, sections, now)
                 print("ledger: %s %s" % (rest[0], rest[1]))
-    elif cmd == "acted" and rest and not any(re.search(r"\s", r) for r in rest):
-        pre = re.compile(r"^- act on %s:(?:%s)\S* " % (re.escape(lane), "|".join(re.escape(r) for r in rest)))
+    elif cmd in ("acted", "landed") and rest and not any(re.search(r"\s", r) for r in rest):
+        if cmd == "acted":
+            hit = re.compile(r"^- act on %s:(?:%s)\S* " % (re.escape(lane), "|".join(re.escape(r) for r in rest))).match
+        else:
+            def hit(line):
+                return line.startswith("- ") and not set(rest).isdisjoint(TASK.findall(line))
         with locked(path):
             sections = load(path)
-            gone = [l for l in sections["owed"] if pre.match(l)]
+            gone = [l for l in sections["owed"] if hit(l)]
             if gone:
                 sections["owed"] = [l for l in sections["owed"] if l not in gone]
                 write(path, lane, sections, now)
         for l in gone:
-            print("ledger: acted: " + l[2:])
+            print("ledger: %s: %s" % (cmd, l[2:]))
         if not gone:
-            print("ledger: nothing acted for " + " ".join(rest))
+            print("ledger: nothing %s for %s" % (cmd, " ".join(rest)))
     elif cmd == "done" and len(rest) == 1 and rest[0].isdigit():
         with locked(path):
             sections = load(path)

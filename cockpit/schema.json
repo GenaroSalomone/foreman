@@ -68,6 +68,21 @@
             }
           }
         },
+        "escalations": {
+          "type": "object", "additionalProperties": false,
+          "description": "Optional durable assignment attention for this lane, independent of executor rows. An error is not an empty queue.",
+          "required": ["items", "error"],
+          "properties": {
+            "error": { "type": ["string", "null"] },
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "object", "additionalProperties": false, "required": ["id", "ref", "at"],
+                "properties": { "id": { "type": "string" }, "ref": { "type": "string" }, "at": { "$ref": "#/$defs/ms" } }
+              }
+            }
+          }
+        },
         "rows": {
           "type": "array", "maxItems": 64,
           "description": "Already in hw's order: the mod never sorts. Order is attention rank (challenge, ask, blocked, report, working, idle, gone), then attention_since ascending (null sorts first, as 0), then id. Beyond 64 the writer drops from the end and counts them in totals.omitted.",

@@ -1120,7 +1120,43 @@ def deferred_read_keeps_its_brainers_env():
         mod.set_env(saved)
 
 
-CHECKS = {f.__name__: f for f in (classes, secret_ask, left_for_person, done_tokens_outlive_the_task, report_unconfirmed, row_order, private_files, killed_writer, loop_survives_a_failed_write, herdr_down, rows_cap, size_cap, summary_rejoin, effort_published, strings_are_clean, atomic, debounce,
+def durable_escalation():
+    w = cw.World(tmpdir())
+    w.publish(fail=True)  # no executor or usable mux listing is needed
+    lane = os.path.join(w.tmp, "fat")
+    os.makedirs(lane)
+    book = os.path.join(lane, "assignments.json")
+    item = {"id": "approved-reviews/linux", "ref": "abcdef1", "at": 1767225600123}
+
+    def snapshot():
+        r = cw.run_writer(w, BIN, "--stdout", "--lane", "fat", HW_BRAIN_ROOT=w.tmp)
+        assert r.returncode == 0, r.stderr
+        doc = json.loads(r.stdout)
+        assert not cw.validate_state(doc), "invalid writer contract"
+        assert doc["rows"] == [] and doc["totals"]["executors"] == 0
+        return doc.get("escalations")
+
+    with open(book, "w") as f:
+        json.dump({"approved-reviews": {"Escalated": {"linux": {"At": "2025-12-31T21:00:00.123456789-03:00", "Head": "abcdef1"}}}}, f)
+    assert snapshot() == snapshot() == {"items": [item], "error": None}, "new writer lost or duplicated lane escalation"
+    migrated = os.path.join(lane, "obligations.json")
+    for state, want in (("pending", {"items": [item], "error": None}), ("resolved", None)):
+        with open(migrated, "w") as f:
+            json.dump({"Steps": {"approved-reviews/linux": {"State": state}}}, f)
+        assert snapshot() == want, "a %s step of the migrated book is shown wrong" % state
+    with open(migrated, "w") as f:
+        f.write("invalid JSON")
+    assert snapshot() == {"items": [], "error": "assignment escalations unavailable"}
+    os.remove(migrated)
+    with open(book, "w") as f:
+        f.write("invalid JSON")
+    assert snapshot() == {"items": [], "error": "assignment escalations unavailable"}
+    with open(book, "w") as f:
+        f.write("{}")
+    assert snapshot() is None, "a cleared escalation must disappear"
+
+
+CHECKS = {f.__name__: f for f in (durable_escalation, classes, secret_ask, left_for_person, done_tokens_outlive_the_task, report_unconfirmed, row_order, private_files, killed_writer, loop_survives_a_failed_write, herdr_down, rows_cap, size_cap, summary_rejoin, effort_published, strings_are_clean, atomic, debounce,
                                   loop_dies_with_parent, loop_binds_to_pane, one_writer_for_every_brainer, hung_read_delays_no_brainer, deferred_read_keeps_its_brainers_env, loop_reloads_its_code, dead_writers_files_are_swept, loop_revives_a_dead_train_push, ctx_from_transcript, ctx_live, cut_rule, timing_40, kick_names_its_brainer, lane_published, kick_of_a_gone_brainer_leaves_no_file)}
 
 if __name__ == "__main__":

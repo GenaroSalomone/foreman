@@ -8,7 +8,8 @@ import { Container, Text } from "@earendil-works/pi-tui";
 export default function (pi: ExtensionAPI) {
   pi.registerToolRenderer((name, next) => {
     const base = next();
-    if (name !== "bash" || !base?.renderCall || !base.renderResult) return base;
+    // A downstream renderer that owns its shell already owns both collapsed and expanded views.
+    if (name !== "bash" || base?.renderShell === "self" || !base?.renderCall || !base.renderResult) return base;
     const { renderCall, renderResult } = base;
 
     // The renderer owns one tool row, not its neighbors. One completed row = one call.

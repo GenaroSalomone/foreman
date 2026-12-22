@@ -14,7 +14,7 @@ import (
 var nextKnownKeys = map[string]bool{"agent": true, "model": true, "effort": true, "sdd": true, "placement": true, "worktree": true,
 	"database": true, "invoker": true, "requires": true, "requires-agents": true, "kind": true, "base": true,
 	"decision": true, "delivery": true, "boundary": true, "deployed_check": true, "sandbox": true, "review": true, "review-skip": true, "review_of": true, "round_of": true, "plugins": true,
-	"requested_by": true, "asked": true, "simplest": true, "authorizes": true, "secrets": true, "skills": true}
+	"requested_by": true, "asked": true, "simplest": true, "kills": true, "authorizes": true, "secrets": true, "skills": true, "next": true}
 
 // nextBriefDeclares is _brief_declares: "key\tvalue" per declared key, "__malformed__\t…" and
 // "__unknown__\t<key>" for what it cannot take, nothing for a brief with no frontmatter.
@@ -204,6 +204,10 @@ func nextFmLines(path string) []string {
 	if err != nil {
 		return nil
 	}
+	return nextFmLinesOf(data)
+}
+
+func nextFmLinesOf(data []byte) []string {
 	lines := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
 	if len(lines) == 0 || lines[0] != "---" {
 		return nil
@@ -223,8 +227,12 @@ var nextReAwkLead = regexp.MustCompile(`^[^:]*:[ \t\n\v\f\r]*`)
 // nextFmValue is _brief_fm_value / _brief_boundary / _brief_deployed_check: the first line whose key
 // matches, value trimmed and unquoted once.
 func nextFmValue(key, path string) string {
+	return nextFmValueOf(key, nextFmLines(path))
+}
+
+func nextFmValueOf(key string, lines []string) string {
 	re := regexp.MustCompile(`^[ \t\n\v\f\r]*` + regexp.QuoteMeta(key) + `[ \t\n\v\f\r]*:`)
-	for _, l := range nextFmLines(path) {
+	for _, l := range lines {
 		if !re.MatchString(strings.ToLower(l)) {
 			continue
 		}
@@ -315,6 +323,30 @@ func (a *app) nextRoundGate(brief, rundir string) {
 		a.die(roundNoneRefusal("round_of: "+parent) + " NOTHING was sent and the counter did NOT move.")
 	case len(receiptValues(rundir, "review_run")) > 0:
 		a.die(roundNoneRefusal("a run that already has a review (review_run in "+rundir+"/receipt.jsonl)") + " NOTHING was sent and the counter did NOT move.")
+	}
+}
+
+// nextSetupIntake requires a re-task build brief to say what it kills, like a fresh dispatch.
+// A task text with no brief is a follow-up of the same build.
+func (a *app) nextSetupIntake(brief, rundir string, dry bool) {
+	if brief == "" { // before any read of the run's env: a re-task with no brief must not read (and complain about) an env file twice
+		return
+	}
+	proj, _ := a.nextRunEnv(rundir, "HW_PROJECT", true)
+	if proj != a.c.t.selfLane() || !briefIsBuild(brief) {
+		return
+	}
+	refuse := func(msg string) {
+		if dry { // nothing is sent: say what a real re-task would hear
+			a.warn("WOULD BE REFUSED (a real re-task is): " + msg)
+			return
+		}
+		a.die(msg + " NOTHING was sent.")
+	}
+	if briefRoundOf(brief) == "" {
+		if msg := killsRefusal(nextDecl(nextBriefDeclares(brief), "kills")); msg != "" {
+			refuse(msg)
+		}
 	}
 }
 

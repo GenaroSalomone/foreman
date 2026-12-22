@@ -103,6 +103,7 @@ func (a *app) cmdStatusFull() int {
 	gate := a.startJob(one, nil, (*app).gateQuiet)
 	loadWait := a.startJob(one, nil, (*app).loadWaitQuiet)
 	escalated := a.startJob(one, nil, (*app).reviewEscalatedQuiet)
+	owed := a.startJob(one, nil, func(b *app) int { return b.reviewOwedQuiet(project) })
 	outbox := a.startJob(one, nil, func(b *app) int { return b.outboxQuiet(project) })
 	worktrees := a.startJob(one, []string{"--quiet"}, (*app).cmdWorktrees)
 	agentTools := a.startJob(one, nil, func(b *app) int { return b.agentToolsQuiet(project) })
@@ -125,7 +126,7 @@ func (a *app) cmdStatusFull() int {
 	}
 	a.orphansQuiet(orphans)
 	a.vaultQuiet()
-	for _, j := range []*heldJob{release, gate, loadWait, escalated, outbox, agentTools, throughput, trains} {
+	for _, j := range []*heldJob{release, gate, loadWait, escalated, owed, outbox, agentTools, throughput, trains} {
 		if rc := a.replay(j); rc != 0 {
 			return rc
 		}
@@ -143,11 +144,6 @@ func (a *app) cmdStatusFull() int {
 			}
 		}
 		a.info("scoped to " + project + " — `hw status` with no lane adds the cross-lane checks")
-	}
-	// THE RETRO THE REPORT DID NOT RUN: a reminder, checked here because this is the
-	// screen a brainer opens. It clears itself when engram holds setup/retro/<task>.
-	if project == "" || project == a.retroLane() {
-		a.retroQuiet()
 	}
 	// A NEW VERB NOBODY FINDS IS A VERB NOBODY READS: the command that says what those runs REPORTED
 	p := project

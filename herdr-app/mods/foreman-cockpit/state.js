@@ -142,6 +142,9 @@ export function parseState(text) {
   // fresh-older-writer.json): without the threshold nothing is marked stalled.
   if (!isObj(r) || !(r.no_progress_after_ms === undefined || isMs(r.no_progress_after_ms))) return null;
   if (!isObj(r.cut) || typeof r.cut.running !== "boolean" || !orNull(isStr)(r.cut.holder)) return null;
+  const e = s.escalations;
+  if (e !== undefined && (!isObj(e) || !orNull(isStr)(e.error) || !Array.isArray(e.items) ||
+    !e.items.every((x) => isObj(x) && isStr(x.id) && isStr(x.ref) && isMs(x.at)))) return null;
   if (!Array.isArray(s.rows)) return null;
   const rows = s.rows.filter((r) => !(isObj(r) && isObj(r.ask) && isStr(r.ask.kind) && !ASK_KINDS.has(r.ask.kind)));
   return rows.every(okRow) ? { ...s, rows } : null;
@@ -153,12 +156,12 @@ export const noProgressAfterMs = (state) =>
 
 // The contract's own classification, first match wins. `rows` is what the panel
 // draws: none for a dead file, a down herdr, or a missing one.
-export function classify(state, now) {
+export function classify(state, now, unread = false) {
   if (state === null) return { cls: "dead", why: "no state file", rows: [] };
   const age = now - state.generated_at;
   if (age < 0) return { cls: "dead", age, why: "the writer's clock is ahead", rows: [] };
   if (age > MAX_AGE) return { cls: "dead", age, why: `last ${dur(age)} ago`, rows: [] };
-  if (age > STALE_AFTER) return { cls: "stale", age, rows: state.rows };
+  if (age > STALE_AFTER || unread) return { cls: "stale", age, rows: state.rows };
   if (!state.herdr.ok) return { cls: "herdr-down", age, why: cut(state.herdr.error ?? "no reason given", 80), rows: [] };
   return { cls: "fresh", age, rows: state.rows };
 }
@@ -187,15 +190,47 @@ export function titleOf(r) {
 // none, and a sentence where it has no reader ("n/a — hw has no model reader"); neither is a model to draw.
 export const modelOf = (r) => (typeof r.model === "string" && /^[\w.@:/[\]-]{1,64}$/.test(r.model) ? r.model : null);
 
-// pane → model id for every row whose receipt names one: what the cockpit hands the agents panel (rc1-app-live-qa F4), so
-// both draw the model from the same field (`model_running`, read once by bin/cockpit-state). A row with no model is absent.
-export function modelsByPane(rows) {
-  const out = {};
-  for (const r of rows) {
-    const id = modelOf(r);
-    if (id !== null && isStr(r.pane) && r.pane !== "") out[r.pane] = id;
+// Pane → verified model and executor identity. Only a complete inventory establishes that a missing row is gone.
+// Prefer a fresh snapshot to a stale one, then the newest if two writers name the same pane.
+export function modelsByPane(prev, groups) {
+  const out = Object.create(null);
+  const live = groups.filter((g) => g.cls === "fresh" || g.cls === "stale");
+  live.sort((a, b) => Number(b.cls === "fresh") - Number(a.cls === "fresh") || a.age - b.age);
+  for (const g of live) for (const r of g.rows) {
+    if (!r.pane || Object.hasOwn(out, r.pane)) continue;
+    if (r.attention === "gone") { out[r.pane] = null; continue; }
+    if (!r.run) continue;
+    const { project, task, run } = r;
+    const { file } = g.state;
+    const key = JSON.stringify([file, g.state.invoker_pane, project, task, run, r.task_n]);
+    const id = modelOf(r) ?? (prev[r.pane]?.key === key ? prev[r.pane].id : null);
+    out[r.pane] = id === null ? null : { key, id, project, task, run, file, until: g.state.generated_at + MAX_AGE };
+  }
+  // A capped or failed inventory cannot disprove its omitted rows. Keep the original expiry and live label check.
+  const incomplete = new Set(groups.filter((g) => g.cls !== "dead" && (!g.state.herdr.ok || g.state.totals.omitted > 0)).map((g) => g.state.file));
+  for (const [pane, model] of Object.entries(prev)) {
+    if (model && incomplete.has(model.file) && !Object.hasOwn(out, pane)) out[pane] = model;
   }
   return out;
+}
+
+export const tabOrg = (tab) => tab ?? "personal";
+
+// The writer's own lane identifies its tab. Older snapshots may infer it only from agreeing rows.
+// Scope rows too: a writer may dispatch across lanes. Never guess when the map is not ready.
+export function inTab(states, lanes, tab) {
+  const want = tabOrg(tab);
+  return states.flatMap((state) => {
+    const lane = state.lane?.trim();
+    const belongs = (r) => lanes?.[r.project] === want;
+    if (lane ? lanes?.[lane] !== want : state.rows.length === 0 || !state.rows.every(belongs)) return [];
+    const rows = state.rows.filter(belongs);
+    if (rows.length === state.rows.length && state.totals.omitted === 0) return [state];
+    const count = (what) => rows.filter((r) => r.attention === what).length;
+    return [{ ...state, rows, totals: { executors: rows.length, omitted: 0, working: count("working"), idle: count("idle"),
+      asks: count("ask"), reports: count("report"), blocked: count("blocked"), challenges: count("challenge"),
+      rulings_pending: rows.reduce((n, r) => n + r.rulings_pending.count, 0) } }];
+  });
 }
 
 // Vendor, model, effort and context on one line; an unknown field is left out, not drawn as a dash.
@@ -254,7 +289,13 @@ export function subagentLine(x, now) {
 
 // ---- the attention queue, the context meter and the state filter ----
 
-const WAITS = new Set(["challenge", "ask", "blocked", "report"]);
+const WAITS = new Set(["challenge", "ask", "blocked", "report", "escalated"]);
+
+// Assignment attention has no executor, run, or action target.
+export const escalationRows = (state) => (state?.escalations?.items ?? []).map((e) => ({
+  id: `escalated:${state.lane}:${e.id}`, project: state.lane, task: e.id,
+  attention: "escalated", attention_since: e.at, escalation: e,
+}));
 
 // What an agent left for the person: [{ name, what, at, seen }], [] when the writer sent none. A looked-at value (`seen`) stays
 // offered until `hw done` (OLD: the writer dropped it, and its Look vanished from the row).
@@ -285,6 +326,12 @@ export function waitingQueue(items, rowOf = (x) => x) {
       (heldSince(rowOf(a)) ?? Infinity) - (heldSince(rowOf(b)) ?? Infinity) || rowOf(a).task.localeCompare(rowOf(b).task));
 }
 
+export function attentionQueue(groups) {
+  const escalated = new Map(groups.filter((g) => g.cls === "fresh" || g.cls === "herdr-down")
+    .flatMap((g) => escalationRows(g.state)).map((r) => [r.id, r]));
+  return waitingQueue([...groups.filter((g) => g.cls === "fresh").flatMap((g) => g.rows), ...escalated.values()]);
+}
+
 // The queue block's title: what waits, counted the way a person reads it, as [{ text, stop }] (`stop`: it stopped on the person;
 // C colors those). A secret asked is not an ask to answer (it has no Reply: a person gives the value), and a value left for the
 // person counts once per entry.
@@ -297,6 +344,7 @@ export function queueTitleParts(rows) {
     [n((r) => r.ask?.kind === "secret"), (k) => `${k} secret${s(k)} asked`],
     [n((r) => r.attention === "challenge"), (k) => `${k} challenge${s(k)} to rule`],
     [n((r) => r.attention === "blocked"), (k) => `${k} blocked`],
+    [n((r) => r.attention === "escalated"), (k) => `${k} escalated`],
     [rows.reduce((k, r) => k + leftOf(r).length, 0), (k) => `${k} left for you`, false],
   ].filter(([k]) => k > 0).map(([k, say, stop = true]) => ({ text: say(k), stop }));
 }
@@ -313,7 +361,7 @@ export function queueGroups(rows) {
   for (const r of rows) if (of(r) !== null) (reviews.get(of(r)) ?? reviews.set(of(r), []).get(of(r))).push(r);
   const groups = new Map();
   for (const [k, rs] of reviews) {
-    const build = rows.find((r) => of(r) === null && self(r) === k);
+    const build = rows.find((r) => !r.escalation && of(r) === null && self(r) === k);
     const kids = build === undefined ? rs : [build, ...rs];
     if (kids.length > 1) groups.set(k, { build: rs[0].review_of, reviews: rs.length, rows: kids, tier: kids.some((r) => queueTier(r) === "stop") ? "stop" : "left" });
   }
@@ -321,7 +369,7 @@ export function queueGroups(rows) {
   const placed = new Set();
   for (const r of rows) {
     const k = of(r) ?? self(r);
-    if (!groups.has(k)) out.push({ row: r, tier: queueTier(r) });
+    if (r.escalation || !groups.has(k)) out.push({ row: r, tier: queueTier(r) });
     else if (!placed.has(k)) { placed.add(k); out.push(groups.get(k)); }
   }
   return out;

@@ -9,6 +9,8 @@ package main
 // claude, and antigravity (`agy --conversation <id>`, MEASURED 2026-11-28 on agy 1.5.19); pi's resume is unmeasured on hc.
 
 import (
+	"hwcore/internal/lifecycle"
+
 	"context"
 	"os"
 	"os/exec"
@@ -17,6 +19,30 @@ import (
 	"strings"
 	"time"
 )
+
+// rotateReviveIncarnation is called under reviveCmd's ownership lock before
+// spawning a replacement. An uncertain launch cannot restore the old token.
+func (a *app) rotateReviveIncarnation(rundir string) {
+	o, err := lifecycle.Open(rundir, false)
+	if err != nil {
+		a.reviveDie("cannot establish revive writer: " + err.Error())
+	}
+	if o == nil {
+		return
+	}
+	id, err := lifecycle.ID()
+	if err == nil {
+		err = lifecycle.Atomic(filepath.Join(rundir, lifecycle.IncarnationFile), []byte(id+"\n"))
+	}
+	if err != nil {
+		a.reviveDie("cannot reserve the replacement incarnation: " + err.Error())
+	}
+	for _, name := range []string{"closed-ok", "closed-by-hand"} {
+		if err := os.Remove(filepath.Join(doneTaskDir(rundir), name)); err != nil && !os.IsNotExist(err) {
+			a.reviveDie("cannot clear predecessor close status: " + err.Error())
+		}
+	}
+}
 
 // reviveReopen is the end of a revive of a run that had reported: the reopened marker replaces the done marker.
 func (a *app) reviveReopen(rundir, marker string) {
@@ -135,6 +161,7 @@ func (a *app) reviveOnHC(st *reviveRunState, sid, vendor, cmdArgs string, envSho
 		}
 		a.info("ended " + addr + ": a stale shell holding this task's name")
 	}
+	a.rotateReviveIncarnation(rundir)
 	out, ok := hcOut(60*time.Second, args...)
 	rv, _ := bjParse(brTrimNL(out))
 	addr := ""

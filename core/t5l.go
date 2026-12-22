@@ -118,9 +118,10 @@ func (l *lch) run() {
 	}
 	if lane == "repoless" {
 		l.repolessArm()
-		return
+	} else {
+		l.buildLane()
 	}
-	l.buildLane()
+	l.closeReplaced() // a launch that fails dies above, so it closes nothing
 }
 
 // repolessArm is the `repoless)` arm of bin/hw's `case "$_LANE"`.

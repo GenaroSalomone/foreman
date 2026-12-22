@@ -154,6 +154,14 @@ func (d *dsp) run(argv []string) {
 			d.die("brief is empty: " + d.brief)
 		}
 	}
+	if of := d.independentReviewer(); workReviewRound(d.proj, d.task, of) {
+		if existing := reportedWorkReview(d.c.brain, d.proj, of); existing != nil {
+			d.die(existing.reviewAlreadyReported())
+		}
+	}
+	if d.workSelection != "" && (d.brief == "" || !obligationEnabled(d.c.brain, d.proj)) {
+		d.die("--work-claim requires a brief and a migrated work book")
+	}
 	// A build that owes the independent review is re-tasked by the brainer when the reviewer finds something (one fix round,
 	// design 3.4): its pane has to outlive its report, and that cannot be turned on after the spawn.
 	if !d.keepPane && d.wantReport && !d.here && d.reusePane == "" && d.independentReview() {
@@ -296,6 +304,11 @@ func (d *dsp) parseFlags(rest []string) {
 		case "--brief":
 			d.needVal(rest)
 			d.brief = rest[1]
+			rest = rest[2:]
+		case "--work-claim":
+			d.needVal(rest)
+			d.workSelection = rest[1]
+			d.checkReuse, d.freshSource = false, "--work-claim" // next without the claim must not bypass the selected obligation
 			rest = rest[2:]
 		case "--no-brief":
 			d.noBrief = true

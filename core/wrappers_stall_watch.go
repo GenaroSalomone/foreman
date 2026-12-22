@@ -11,11 +11,14 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
 )
+
+const swPiJobsEnv = "HW_STALL_PI_JOBS" // adapter PID followed by the job IDs named at this turn end
 
 var swSlotRe = regexp.MustCompile(`^heavy\.lock(\.[0-9]+)?$`)
 
@@ -45,14 +48,19 @@ func swInt(s string) int64 {
 	return n
 }
 
-// swReported is `reported`: `done` in the current task's dir (the run dir, or t<N> from task 2 on) and no `reopened` beside it.
-func swReported(state string) bool {
-	dir := state
+// swTaskDir is the current task's dir: the run dir, or t<N> from task 2 on.
+func swTaskDir(state string) string {
 	switch n := swDigits(state + "/task"); n {
 	case "", "0", "1":
+		return state
 	default:
-		dir = state + "/t" + n
+		return state + "/t" + n
 	}
+}
+
+// swReported is `reported`: `done` in the current task's dir (the run dir, or t<N> from task 2 on) and no `reopened` beside it.
+func swReported(state string) bool {
+	dir := swTaskDir(state)
 	_, errDone := os.Stat(dir + "/done")
 	_, errReopened := os.Stat(dir + "/reopened")
 	return errDone == nil && errReopened != nil // MUTATION-ANCHOR: s6-sw-reopened
@@ -134,7 +142,17 @@ func swRun(w *wenv, args []string) int {
 			since = now
 			continue
 		}
-		if swLiveHeavy(w, state, now, limit) { // a child that works is no stall: look again in HW_STALL_MIN
+		if jobs := w.getenv(swPiJobsEnv); jobs != "" {
+			if swLivePiJobs(state, jobs) {
+				since = now
+				continue
+			}
+			// The job may have exited and woken Pi during the process-table read.
+			if swDigits(state+"/turns") != turns || swReported(state) {
+				return 0
+			}
+		}
+		if swLiveHeavy(w, state, now, limit) {
 			since = now
 			continue
 		}
@@ -166,7 +184,7 @@ func swRun(w *wenv, args []string) int {
 		msg := "stall: " + or(w.getenv("HW_PROJECT"), "?") + ":" + or(w.getenv("HW_TASK"), "?") + " (pane " + or(pane, "?") +
 			") ended its turn at " + start.Format("15:04") + ", waiting on " + what + ", and has had no new turn for " +
 			strconv.FormatInt(mins, 10) + " min (HW_STALL_MIN=" + strconv.FormatInt(limit/60, 10) +
-			"). `hw status` shows it STALLED. It may be legitimate (a long heavy run, `setup/heavy --status`; an ask you have not answered) or stuck (an orphaned lock, a stopped holder): look at the pane, then rule it, or `hw done` it."
+			"). `hw status` shows it STALLED. State now: " + swState(w, state) + ". Rule it, or `hw done` it."
 		swAppend(alerts, swStamp(now)+" "+msg+"\n")
 		invoker := w.getenv("HW_INVOKER_PANE")
 		if invoker == "" {
@@ -187,6 +205,31 @@ func swRun(w *wenv, args []string) int {
 	}
 }
 
+// A quiet Pi shell can be queued for a gate worker without a setup/heavy ticket.
+// Its own PID record is only a hint: the process table must still show a child
+// of the executor that ended this turn. Missing or stale records cannot hide a stall.
+func swLivePiJobs(state, jobs string) bool {
+	fields := strings.Fields(jobs)
+	if len(fields) < 2 || !allDigits(fields[0]) {
+		return false
+	}
+	owner, _ := strconv.Atoi(fields[0])
+	if owner <= 1 {
+		return false
+	}
+	procs := t3ProcTable()
+	for _, id := range fields[1:] {
+		if !strings.HasPrefix(id, "bg-") || !allDigits(strings.TrimPrefix(id, "bg-")) {
+			continue
+		}
+		pid, _ := strconv.Atoi(strings.TrimSpace(string(swRead(filepath.Join(state, "bg", fields[0]+"-"+id+".pid")))))
+		if pid > 1 && procs[pid].ppid == owner {
+			return true
+		}
+	}
+	return false
+}
+
 // swLiveHeavy: does this executor hold a setup/heavy slot whose run is still working? A slot's `run` file names the hw run that took it
 // (`<workdir>/.hw/<run>`, the dir stall-watch was started with), its `owner` file `tag pid start`, and the run's raw output is
 // <heavy dir>/heavy-out/.raw.<pid> while the command runs, written as the command prints. Working = the holder is alive and that file
@@ -194,11 +237,15 @@ func swRun(w *wenv, args []string) int {
 // live child, and the alert stands. Cheapest signal there is: three small files, no process table, no match on the pane's tree.
 // A WAITER counts too: its ticket in heavy.queue/<ns>.<pid> (setup/heavy:242) names the run on its 2nd line, and a live pid is a
 // job that will start when its turn comes — a run queued behind another's slot is waiting, not stalled (t2y7, 12-06, 15 false alerts).
-func swLiveHeavy(w *wenv, state string, now time.Time, limit int64) bool {
-	dir := w.getenv("HW_HEAVY_DIR")
-	if dir == "" {
-		dir = w.getenv("HOME") + "/.cache/hw"
+func swHeavyDir(w *wenv) string {
+	if dir := w.getenv("HW_HEAVY_DIR"); dir != "" {
+		return dir
 	}
+	return w.getenv("HOME") + "/.cache/hw"
+}
+
+func swLiveHeavy(w *wenv, state string, now time.Time, limit int64) bool {
+	dir := swHeavyDir(w)
 	locks, _ := filepath.Glob(dir + "/heavy.lock*")
 	for _, lock := range locks {
 		if !swSlotRe.MatchString(filepath.Base(lock)) { // heavy.lock.stale.<pid> is not a slot
@@ -229,6 +276,106 @@ func swLiveHeavy(w *wenv, state string, now time.Time, limit int64) bool {
 		}
 	}
 	return false
+}
+
+// swState is what the alert says instead of asking the reader to look: the background shells of the claude the hook ran under, the
+// heavy slot or queue place of this run with the pids that hold the slots, and the asks still waiting for a reply.
+func swState(w *wenv, state string) string {
+	return swShells(w.getenv(swClaudeEnv)) + "; " + swHeavyState(w, state) + "; " + swAsks(state)
+}
+
+// swClaudeEnv is how the hook hands the watcher the claude it ran under: the watcher is detached, so it cannot find it itself.
+const swClaudeEnv = "HW_STALL_CLAUDE_PID"
+
+func swShells(claude string) string {
+	pid, _ := strconv.Atoi(claude)
+	if pid <= 1 {
+		return "background shells not read (the hook found no claude above it)"
+	}
+	tab := t3ProcTable()
+	if len(tab) == 0 {
+		return "background shells not read (ps gave nothing)"
+	}
+	kids, ok := t3ShellKidPids(tab, pid)
+	if !ok {
+		return "claude pid " + claude + " is gone"
+	}
+	if len(kids) == 0 {
+		return "claude pid " + claude + " alive with no background shell"
+	}
+	s := make([]string, len(kids))
+	for i, k := range kids {
+		s[i] = strconv.Itoa(k)
+	}
+	return "claude pid " + claude + " alive, background shell pid " + strings.Join(s, ", ") + " alive"
+}
+
+func swHeavyState(w *wenv, state string) string {
+	dir := swHeavyDir(w)
+	mine := func(run string) bool { return filepath.Clean(strings.TrimSpace(run)) == filepath.Clean(state) }
+	var own string
+	var holders []string
+	locks, _ := filepath.Glob(dir + "/heavy.lock*")
+	for _, lock := range locks {
+		owner := strings.Fields(string(swRead(lock + "/owner"))) // tag pid start-epoch
+		if !swSlotRe.MatchString(filepath.Base(lock)) || len(owner) < 2 {
+			continue
+		}
+		pid, _ := strconv.Atoi(owner[1])
+		h := owner[0] + " pid " + owner[1]
+		if !swAlive(pid) {
+			h += " DEAD"
+		}
+		for _, mark := range []string{"paused", "frozen"} {
+			if len(swRead(lock+"/"+mark)) > 0 {
+				h += " " + strings.ToUpper(mark)
+			}
+		}
+		if mine(string(swRead(lock + "/run"))) {
+			own = "this run holds a heavy slot (" + h
+			if st, err := os.Stat(dir + "/heavy-out/.raw." + owner[1]); err == nil {
+				own += ", last output " + st.ModTime().Format("15:04")
+			}
+			own += ")"
+			continue
+		}
+		holders = append(holders, h)
+	}
+	if own != "" {
+		return own
+	}
+	tickets, _ := filepath.Glob(dir + "/heavy.queue/*") // <epoch ns>.<pid>, sorted: oldest first
+	sort.Strings(tickets)
+	held := "no slot held"
+	if len(holders) > 0 {
+		held = "slots held by " + strings.Join(holders, ", ")
+	}
+	for i, t := range tickets {
+		if lines := strings.Split(string(swRead(t)), "\n"); len(lines) < 2 || !mine(lines[1]) {
+			continue
+		}
+		pid := filepath.Base(t)[strings.LastIndex(filepath.Base(t), ".")+1:]
+		if n, _ := strconv.Atoi(pid); !swAlive(n) {
+			pid += " DEAD"
+		}
+		return "queued for heavy " + strconv.Itoa(i+1) + " of " + strconv.Itoa(len(tickets)) + " (pid " + pid + "), " + held
+	}
+	return "not in the heavy queue and holds no slot (" + held + ")"
+}
+
+// swAsks names the pending-reply files of the current task: an ask or challenge the brainer has not answered.
+func swAsks(state string) string {
+	found, _ := filepath.Glob(brEscapeGlob(swTaskDir(state)) + "/pending-reply-*")
+	var s []string
+	for _, f := range found {
+		if st, err := os.Stat(f); err == nil && !st.IsDir() && hrHoldRe.MatchString(filepath.Base(f)) {
+			s = append(s, filepath.Base(f)+" since "+st.ModTime().Format("15:04"))
+		}
+	}
+	if len(s) == 0 {
+		return "no ask pending"
+	}
+	return "ask pending: " + strings.Join(s, ", ")
 }
 
 func swAlive(pid int) bool { return pid > 1 && syscall.Kill(pid, 0) != syscall.ESRCH }

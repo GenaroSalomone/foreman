@@ -13,15 +13,15 @@
 # `--advance <old> <new>` skips the merge: <new> must descend from <old> and <old> must still be what <b> holds, and everything
 # after that (the guarding, the measuring, the exits) is THE SAME CODE (hw train push keeps no measure or rollback of its own).
 #
-# MAIN STAYS GREEN. A merge computed here (not --advance: hw train push has already run the full verify-for-push on the tree it advances to)
-# is refused unless the merge TREE has a green verdict: the cached one (<git-common-dir>/hw-push-verified/<tree>, the file verify-for-push
-# writes), else setup/verify-for-push run in a detached worktree of the merge commit through setup/heavy (INCREMENTAL off the last full
-# record, minutes), whose red prints its `not ok` lines and moves nothing. It is skipped, saying so, when main has no setup/verify-for-push
-# (a scratch repo), when the merge changes no path, or when every path it changes is lane documentation the suite does not read
-# (docs_only_diff_covers, the rule pre-push and `hw done` share), or when a green FULL verdict exists for a tree that differs from the merge tree only
-# in such documentation (a brief committed to main while the merge verified). A main that moved by lane documentation alone while the merge was
-# computed re-runs the merge once (MT_RETRIED=1) instead of refusing. No flag skips it. Measured: red full gates re-run whole were 20.3 h of
-# 29.2 h of gate time in 14 days (the 2026-11-29 retro).
+# MAIN STAYS GREEN, AND IT RUNS NO SUITE OF ITS OWN. A merge computed here (not --advance: hw train push has already run the full verify-for-push
+# on the tree it advances to) is refused unless the merge TREE has a green full verdict: the cached one (<git-common-dir>/hw-push-verified/<tree>,
+# the file verify-for-push writes, the train push's among them). A tree with none is refused, naming the train push: that push is the one
+# full-suite verification of a change on its way to main (one-verify-per-change: merge-task's own verify-for-push was 43 suites, 21.6 heavy-hours
+# in 14 days, on trees the train verified again). The gate is skipped, saying so, when main has no setup/verify-for-push (a scratch repo), when the
+# merge changes no path, or when every path it changes is lane documentation the suite does not read (docs_only_diff_covers, the rule pre-push
+# and `hw done` share), or when a green FULL verdict exists for a tree that differs from the merge tree only in such documentation (a brief
+# committed to main meanwhile). A main that moved by lane documentation alone while the merge was computed re-runs the merge once
+# (MT_RETRIED=1) instead of refusing. No flag skips it.
 #
 # IT IS NOT ATOMIC, AND NO VERSION CAN BE: git writes the index and the worktree FIRST and the ref AFTER, so a ref lock, a signal
 # or a write failure in between leaves the checkout on the merge while main has not moved. The exit status is therefore never
@@ -323,7 +323,7 @@ mt_verdict_covers() {
   docs_only_find_verdict "$(git rev-parse --git-common-dir)/hw-push-verified" mt_verdict_accepts "$1"
 }
 mt_gate() {
-  local secs docs wt log rc started run nok err_ok covering
+  local secs docs covering
   # the verifier is main's own: a repo that has none (a scratch one) has no suite to ask
   git cat-file -e "$old:setup/verify-for-push" 2>/dev/null || { gate_note="merge-task: no setup/verify-for-push in $base: nothing to verify"; return 0; }
   [ -n "$touched" ] || { gate_note="merge-task: the merge changes no path: nothing to verify"; return 0; }
@@ -341,25 +341,7 @@ mt_gate() {
   if covering="$(mt_verdict_covers "$tree")"; then
     gate_note="merge-task: tree $tree differs from tree $covering, which has a green full verdict, only in lane documentation the suite does not read: nothing to run"; return 0
   fi
-  git cat-file -e "$new:setup/verify-for-push" 2>/dev/null || mt_refuse "the merge removes setup/verify-for-push, so it cannot be verified. Nothing was changed."
-  wt="$(mktemp -d "${TMPDIR:-/tmp}/merge-task-verify.XXXXXX")" && log="$(mktemp "${TMPDIR:-/tmp}/merge-task-verify-log.XXXXXX")" || mt_refuse "cannot make a scratch directory for the verification. Nothing was changed."
-  git worktree add -q --detach "$wt" "$new" || { rm -rf "$wt" "$log"; mt_refuse "cannot check the merge out in a detached worktree to verify it. Nothing was changed."; }
-  # the progress goes to stderr only when stderr takes a write (probed in a subshell: bash 3.2 keeps a failed `>&2` write in its own buffer and
-  # flushes it into the NEXT command substitution, so one progress line on an unwritable stderr turned a merge that moved main into exit 3)
-  err_ok=0; ( printf '\r' >&2 ) >/dev/null && err_ok=1
-  [ "$err_ok" = 0 ] || printf 'merge-task: tree %s has no green verdict: setup/verify-for-push on %s (incremental off the last full record when it can)\n' "$tree" "$new" >&2
-  started="$(date +%s)"
-  # a merge already inside a heavy slot (HW_HEAVY_RUNNING) does not queue behind itself
-  run=(bash setup/verify-for-push)
-  if [ "${HW_HEAVY_RUNNING:-}" != 1 ] && [ -x "$mt_here/heavy" ]; then run=("$mt_here/heavy" --tag setup-merge-task -- "${run[@]}"); fi
-  if [ "$err_ok" = 1 ]; then (cd -- "$wt" && "${run[@]}") 2>&1 | tee "$log" >&2; rc="${PIPESTATUS[0]}"; else (cd -- "$wt" && "${run[@]}") >"$log" 2>&1; rc=$?; fi
-  git worktree remove --force "$wt" >/dev/null 2>&1 || rm -rf "$wt"
-  nok="$(grep -E '^not ok|FAILED' "$log" | head -n 40)"; rm -f "$log"
-  if [ "$rc" -ne 0 ]; then
-    mt_refuse "the merge tree $tree is RED (verify-for-push exit $rc after $(( $(date +%s) - started ))s), so $base does not move. Nothing was changed.
-$nok"
-  fi
-  gate_note="merge-task: tree $tree verified green in $(( $(date +%s) - started ))s"
+  mt_refuse "the merge tree $tree has no green full verdict, and merge-task runs no suite of its own: the train push is the one verification of a change on its way to $base (hw train add <lane> <task>, then hw train push <lane>). A green setup/verify-for-push of exactly this tree is reused. Nothing was changed."
 }
 [ -n "$adv_old" ] || mt_gate
 

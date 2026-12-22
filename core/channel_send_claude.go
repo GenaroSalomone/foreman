@@ -331,6 +331,7 @@ func (c *chanSend) routeClaude() {
 	if !ok { // this route has no second witness: without a watermark the receipt cannot be told from an earlier send
 		c.die("the receiver's transcript watermark could not be taken (claude-delivery-receipt.py --mark failed), so a delivery to " + c.tgt + " could not be proven. NOTHING was sent.")
 	}
+	c.settleSid, c.settleMark = c.tgt, since
 	cl := exec.Command("claude", "-p", "--model", "haiku", "--effort", "low",
 		"--permission-mode", "bypassPermissions", "--no-session-persistence",
 		"--setting-sources", "", "--strict-mcp-config", "--tools", "SendMessage",
@@ -368,7 +369,7 @@ func (c *chanSend) routeClaude() {
 	land.Stderr = c.err
 	if err := land.Run(); err != nil {
 		c.printf("channel-send: the Claude SendMessage sender's own report is not a receipt, and the payload bytes did NOT appear in receiver session %s's own transcript within %sms.\n", c.tgt, landMS)
-		c.printf("channel-send: that string is a language model reporting on itself; the transcript is the receiver reporting on itself, and only the second is a receipt. This is exit 5, NOT exit 1 — the message MAY be in the receiver. Do not blind-retry; read the receiving pane first. If the transcript is merely slower than the budget, raise it: HW_CLAUDE_LAND_MS=60000 channel-send ...\n")
+		c.printf("channel-send: that string is a language model reporting on itself; the transcript is the receiver reporting on itself, and only the second is a receipt. This is exit 5, NOT exit 1: not confirmed yet, and %s.\n", csSettleNote)
 		c.exit(5)
 	}
 	c.setSent(csSent)

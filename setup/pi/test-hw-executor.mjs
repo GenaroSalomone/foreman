@@ -352,7 +352,10 @@ if (mode === "guard") {
     },
   } };
   await call("session_start", { reason: "startup" }, ctx);
-  const input = () => call("input", { type: "input", source: "interactive", text: scenario === "unproved" ? "done-invoker" : "user input" }, ctx);
+  const input = async () => {
+    await call("input", { type: "input", source: "interactive", text: scenario === "unproved" ? "done-invoker" : "user input" }, ctx);
+    await call("message_end", { type: "message_end", message: { role: "user", content: "user input" } }, ctx); // the model has it
+  };
   const settle = () => call("agent_before_settle", { type: "agent_before_settle", outcome: "completed", entries: [], continue: false }, ctx);
   let state = run, seq = 1;
   const task2 = () => {
@@ -840,7 +843,7 @@ if (mode === "guard") {
   const parse = await import(`${sub}/src/agents/frontmatter.js`);
   const personal = process.argv[4] === "personal";
   const cwd = process.cwd();
-  const ids = ["openai/gpt-6-luna", "openai/gpt-6.1-terra", "openai/gpt-6.2-sol", "openai-codex/gpt-5.6-terra", "opencode-go/deepseek-v4.1-flash", "openai-codex/gpt-5.6-luna"];
+  const ids = ["openai/gpt-6-luna", "openai/gpt-6.1-terra", "openai/gpt-6.2-sol", "openai-codex/gpt-5.6-terra", "opencode-go/deepseek-v4.1-flash", "openai-codex/gpt-5.6-luna", "openai/gpt-6.3-astra"];
   const availableModels = ids.map((ref) => { const [provider, id] = ref.split("/"); return { provider, id, reasoning: true }; });
   const parentModel = availableModels[personal ? 1 : 4];
   const check = async (agent, want, level, override, tools) => {
@@ -869,7 +872,23 @@ if (mode === "guard") {
     const { default: registerSubagents } = await import(`${sub}/src/extension/index.js`);
     const { setChildSessionFactory } = await import(`${sub}/src/runs/shared/child-session.js`);
     const launches = [];
-    setChildSessionFactory({ async create(launch) { launches.push(launch.model); throw new Error("offline child factory: no session created"); } });
+    let answerOffline = false;
+    setChildSessionFactory({ async create(launch) {
+      launches.push(launch.model);
+      if (!answerOffline) throw new Error("offline child factory: no session created");
+      // The real resolver and tool must reach this child; only the inference/output is canned.
+      const messages = [];
+      let emit;
+      return { messages, sessionId: "offline-flash-child", modelId: ids[0],
+        subscribe(listener) { emit = listener; return () => {}; },
+        async prompt() {
+          const message = { role: "assistant", content: [{ type: "text", text: "sample.txt:2" }], provider: "openai", model: "gpt-6-luna",
+            stopReason: "stop", timestamp: Date.now(), usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { total: 0 } } };
+          messages.push(message);
+          emit({ type: "message_end", message });
+        }, async steer() {}, async followUp() {}, async abort() {}, async dispose() {},
+      };
+    } });
     const { EventEmitter } = await import("node:events");
     const bus = new EventEmitter();
     Object.assign(pi, {
@@ -883,7 +902,7 @@ if (mode === "guard") {
       modelRegistry: { getAvailable: () => availableModels, getAll: () => availableModels },
       sessionManager: { getSessionId: () => "offline", getSessionFile: () => undefined, getLeafId: () => null, getEntries: () => [], getBranch: () => [] },
     };
-    for (const [model, want] of [[ids[2], `${ids[2]}:medium`], [`${ids[2]}:low`, `${ids[2]}:low`], [ids[1], `${ids[1]}:medium`], [ids[0], `${ids[0]}:low`]]) {
+    for (const [model, want] of [[ids[2], `${ids[2]}:medium`], [`${ids[2]}:low`, `${ids[2]}:low`], [ids[1], `${ids[1]}:medium`], [ids[0], `${ids[0]}:low`], [ids[6], `${ids[6]}:low`]]) {
       launches.length = 0;
       const input = { agent: "cheap-explorer", task: "Offline launch argument fixture", model, async: false, options: { context: "fresh", artifacts: false, share: false } };
       await call("tool_call", { toolName: "subagent", input }, ctx);
@@ -893,10 +912,43 @@ if (mode === "guard") {
       ok(launches.join() === want && stopped?.includes("offline child factory"),
         `public dispatch from Luna low for ${model}: child launch ${launches.join() || "not reached"}; want ${want}${launches.length ? "" : `; ${stopped}`}`);
     }
+    // The parent is high and the agent's own tier is medium (code-reviewer): only the adapter's own normalization can make an unsuffixed Astra :low,
+    // and an explicit :medium must survive it.
+    pi._thinking = "high";
+    for (const [model, want] of [[ids[6], `${ids[6]}:low`], [`${ids[6]}:medium`, `${ids[6]}:medium`]]) {
+      launches.length = 0;
+      const input = { agent: "code-reviewer", task: "Offline launch argument fixture", model, async: false, options: { context: "fresh", artifacts: false, share: false } };
+      await call("tool_call", { toolName: "subagent", input }, ctx);
+      try { await tools.subagent.execute("offline-launch", input, new AbortController().signal, undefined, ctx); } catch { /* the offline factory stops the launch */ }
+      ok(launches.join() === want, `public dispatch of a medium-tier agent from a high parent for ${model}: child launch ${launches.join() || "not reached"}; want ${want}`);
+    }
+    pi._thinking = "low";
     const chain = { chain: [{ model: ids[2] }, { parallel: [{ model: ids[0] }, { model: `${ids[2]}:low` }, {}] }] };
     await call("tool_call", { toolName: "subagent", input: chain }, ctx);
     ok(chain.chain[0].model === `${ids[2]}:medium` && chain.chain[1].parallel.map(x => x.model).join() === `${ids[0]}:low,${ids[2]}:low,`,
       "structured steps: default known unsuffixed overrides, preserve an explicit suffix and the role default");
+    // Same bare user-scope call named by the steer, under the opt-in Flash parent.
+    const flashCtx = { ...ctx, model: availableModels[4], isIdle: () => false,
+      modelRegistry: { ...ctx.modelRegistry, find: (provider, id) => availableModels.find(m => m.provider === provider && m.id === id), hasConfiguredAuth: () => true } };
+    process.env.HW_PI_EXPLORE_AGENT = "cheap-explorer";
+    // This portion drives the advisory hook; the personal startup gate is covered by personal-sdk-startup.
+    delete process.env.HW_PI_PROFILE;
+    const budgetPi = makePi();
+    process.env.HW_PI_PROFILE = "personal";
+    budgetPi.getAllTools = () => [{ name: "subagent" }];
+    await callOn(budgetPi, "tool_result", { toolName: "read", content: [{ type: "text", text: "x".repeat(40_001) }] }, flashCtx);
+    const steer = budgetPi.sent.find(({ message }) => message.customType === "hw.exploration-budget");
+    launches.length = 0;
+    let flashResult;
+    answerOffline = true;
+    try {
+      flashResult = await tools.subagent.execute("flash-explorer", { agent: "cheap-explorer", agentScope: "user", task: "Find a file:line", async: false,
+        options: { context: "fresh", artifacts: false, share: false } }, new AbortController().signal, undefined, flashCtx);
+    } catch (error) { flashResult = String(error); }
+    finally { answerOffline = false; }
+    const diagnostic = typeof flashResult === "string" ? flashResult : flashResult?.content?.map(part => part.text).join(" ");
+    ok(!!steer && launches.join() === `${ids[0]}:low` && !flashResult?.isError && diagnostic?.includes("sample.txt:2"),
+      `personal Flash: steer=${steer ? "sent" : "absent"}; bare explorer child launch=${launches.join() || "not reached"}; ${diagnostic}`);
     for (const [agent, model] of [["cheap-explorer", ids[4]], ["ops-worker", ids[0]]]) {
       let reason;
       try {
@@ -938,10 +990,10 @@ if (mode === "guard") {
   const scenario = process.argv[4];
   const replacement = scenario.startsWith("replacement");
   const reload = scenario.startsWith("reload");
-  const valid = scenario === "registered" || replacement || reload;
+  const valid = scenario === "registered" || scenario === "registered-flash" || replacement || reload;
   const selectedId = valid ? id : scenario === "fuzzy" ? `${id}-preview` : "fixture-unrelated";
   const alternateProvider = scenario === "reload-external" ? "fixture-external" : "openai";
-  const alternate = scenario === "reload-unlisted" ? "gpt-6-luna-preview" : "gpt-6-luna";
+  const alternate = scenario === "reload-unlisted" ? "gpt-6-luna-preview" : scenario === "reload-astra" ? "gpt-6.3-astra" : "gpt-6-luna";
   let network = 0;
   globalThis.fetch = async () => { network++; throw new Error("network is not permitted in this fixture"); };
   const calls = [], dispositions = [], errors = [];
@@ -1011,6 +1063,16 @@ if (mode === "guard") {
   runtime.setRebindSession(bind);
   try {
     await bind();
+    if (scenario === "registered") {
+      // Foreground children load the required extension again without the detached-child env marker.
+      const childPi = makePi();
+      let aborted = false;
+      const childCtx = { ...fakeCtx({ file: "/s/child.jsonl", id: "child" }), abort() { aborted = true; } };
+      await callOn(childPi, "session_start", { type: "session_start", reason: "startup" }, childCtx);
+      const input = await callOn(childPi, "input", { text: "Find a file and line" }, childCtx);
+      await callOn(childPi, "before_agent_start", { systemPromptOptions: { sections: {} } }, childCtx);
+      ok(!aborted && input?.action !== "handled", "personal root admission does not silence a guarded in-process child");
+    }
     for (const text of ["HC positional initial brief", "Subsequent interactive prompt"]) {
       await session.prompt(text, { preflightResult: d => dispositions.push(d) });
     }
@@ -1049,6 +1111,13 @@ if (mode === "guard") {
       await session.setModel(candidate);
       ok(JSON.parse(receipt("pi-runtime.json")).model_ref === switched, `/model: Pi selected and published ${switched}`);
       await checkTransition("/reload", () => session.reload(), scenario === "reload" ? switched : null, false);
+      // Astra is inside the four-model profile: the fixture's fake key still fails the subscription proof,
+      // but the refusal must say the login is missing, never that the model is outside the profile.
+      if (scenario === "reload-astra") {
+        const row = receipt("receipt.jsonl");
+        ok(/unavailable or lacks its configured OpenAI login/.test(row) && !/outside the personal profile/.test(row),
+          "/reload to Astra: refused for admission, not as outside the personal profile");
+      }
     }
   } finally { session.dispose(); }
 } else if (mode === "specialists") {
@@ -1113,10 +1182,16 @@ if (mode === "guard") {
   // THE EXPLORATION BUDGET (hw-executor.ts, "the exploration budget"): per request, past 3 lookups or 40 KB, ONE steer
   // to the explorer through pi's own sendMessage(deliverAs: "steer"). A child session, an error and a nested call are
   // not lookups, and a lane with no explorer is never nudged.
-  const { readFileSync, existsSync } = await import("node:fs");
+  const { readFileSync, existsSync, mkdirSync, writeFileSync } = await import("node:fs");
   const sent = [];
   pi.sendMessage = (msg, opts) => sent.push({ msg, opts });
   process.env.HW_PI_EXPLORE_AGENT = "cheap-explorer";
+  const sub = scratchDir(`${process.env.HW_WORKDIR}/budget-`);
+  process.env.HW_PI_SUBAGENTS_DIR = sub;
+  mkdirSync(`${sub}/src/agents`, { recursive: true });
+  writeFileSync(`${sub}/src/agents/agents.js`, 'export function discoverAgents() { return { agents: [{ name: "cheap-explorer" }, { name: "unavailable-explorer", model: "fixture/missing-auth" }] }; }');
+  globalThis[Symbol.for("hw.pi.required-child")] = {};
+  pi.getAllTools = () => [{ name: "subagent" }];
   const ctx = fakeCtx({ file: "/s/root.jsonl" });
   ctx.isIdle = () => false;
   await call("session_start", { type: "session_start", reason: "startup" }, ctx);
@@ -1147,13 +1222,41 @@ if (mode === "guard") {
   child.isIdle = () => false;
   for (let i = 1; i <= 5; i++) await callOn(childPi, "tool_result", { type: "tool_result", toolName: "read", toolCallId: `k${i}`, isError: false, content: [{ type: "text", text: "x".repeat(100) }] }, child);
   ok(sent.length === 2 && childSent.length === 0, "a child session's lookups do not steer the executor");
+  const notice = sent[0]?.msg?.content ?? "";
+  ok(/may delegate/.test(notice) && /failed, empty or unavailable/.test(notice) && /keep reading inline/.test(notice) && /never.*block/i.test(notice),
+    "delegation is optional and every explorer failure falls back to inline reading");
+  const prompt = { systemPromptOptions: { sections: {} } };
+  await call("before_agent_start", prompt, ctx);
+  ok(/pi-subagents.*never.*block/i.test(prompt.systemPromptOptions.sections.hw_exploration ?? ""), "hw overrides the plugin's stop rule even before a steer");
+  await call("input", { text: "HW TASK sample\nNo specialist subagents in this lane.\n\n---\nRead files." }, ctx);
+  await call("agent_start", { type: "agent_start" }, ctx);
+  await read("no-specialists", 40_001);
+  ok(sent.length === 2, "the no-specialists task prompt and a steer never coexist");
+  await call("input", { text: "Follow-up in the same task" }, ctx);
+  await call("agent_start", { type: "agent_start" }, ctx);
+  await read("same-task", 40_001);
+  ok(sent.length === 2, "no-specialists stays in force on a follow-up");
+  await call("input", { text: "NEXT TASK (task 2)\nHW TASK sample\nSpecialists available" }, ctx);
+  process.env.HW_PI_EXPLORE_AGENT = "nonexistent-explorer";
+  await call("agent_start", { type: "agent_start" }, ctx);
+  await read("not-loaded", 40_001);
+  ok(sent.length === 2, "a configured explorer that is not loaded is never advertised");
+  process.env.HW_PI_EXPLORE_AGENT = "unavailable-explorer";
+  ctx.modelRegistry.hasConfiguredAuth = () => false;
+  await call("agent_start", { type: "agent_start" }, ctx);
+  await read("unavailable-model", 40_001);
+  ok(sent.length === 2, "an explorer without configured model auth is never advertised");
+  process.env.HW_PI_EXPLORE_AGENT = "cheap-explorer";
+  await call("agent_start", { type: "agent_start" }, ctx);
+  await read("next-task", 40_001);
+  ok(sent.length === 3, "an available explorer can be advertised on the next task that allows delegation");
   // no explorer, no nudge
   delete process.env.HW_PI_EXPLORE_AGENT;
   await call("agent_start", { type: "agent_start" }, ctx);
   for (let i = 1; i <= 5; i++) await read(`m${i}`, 100);
-  ok(sent.length === 2, "a lane with no explorer is never nudged");
+  ok(sent.length === 3, "a lane with no explorer is never nudged");
   const row = (existsSync(`${process.env.HW_WORKDIR}/.hw/${process.env.HW_RUN}/receipt.jsonl`) ? readFileSync(`${process.env.HW_WORKDIR}/.hw/${process.env.HW_RUN}/receipt.jsonl`, "utf8") : "").split("\n").filter(Boolean).map((l) => JSON.parse(l)).filter((x) => x.key === "pi_exploration_budget");
-  ok(row.length === 2 && /steer SENT/.test(row[0]?.value ?? "") && /cheap-explorer/.test(row[0]?.value ?? ""), "each steer is a receipt row with its counts and the agent");
+  ok(row.length === 3 && /steer SENT/.test(row[0]?.value ?? "") && /cheap-explorer/.test(row[0]?.value ?? ""), "each steer is a receipt row with its counts and the agent");
 } else if (mode === "global-rules") {
   // The account's CLAUDE.md (CLAUDE_CONFIG_DIR) goes into pi's own "user instructions" slot, once, for the executor only.
   const file = `${process.env.CLAUDE_CONFIG_DIR}/CLAUDE.md`;

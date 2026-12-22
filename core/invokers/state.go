@@ -2,7 +2,9 @@ package invokers
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"strings"
@@ -56,6 +58,15 @@ func (c *Ctx) envelopePrefix() string {
 		return c.or("HW_RUN", "norun") + ":t" + seq
 	}
 	return c.or("HW_RUN", "norun")
+}
+
+// NoReviewReceipt checks the review mode recorded for this exact task generation.
+func NoReviewReceipt(path, seq string) bool {
+	mode := receiptValue(path, "review_t"+seq)
+	if mode == "" && seq == "1" {
+		mode = receiptValue(path, "review")
+	}
+	return mode == "none"
 }
 
 // receiptValue is `jq -r 'select(.key==$k) | .value' receipt.jsonl | tail -1`
@@ -126,7 +137,12 @@ func (c *Ctx) transcriptAppend(dir, kind, envelope, text string) {
 
 // ── the outbox ─────────────────────────────────────────────────────────────
 
-func (c *Ctx) outboxDir() string { return c.stateDir() + "/outbox" }
+func (c *Ctx) outboxDir() string {
+	if c.incarnation != "" {
+		return c.stateDir() + "/outbox-owned"
+	}
+	return c.stateDir() + "/outbox"
+}
 
 func outboxKey(envelope string) string {
 	b := []byte(envelope)
@@ -138,22 +154,36 @@ func outboxKey(envelope string) string {
 	return string(b)
 }
 
-func (c *Ctx) outboxWriteMeta(envelope, state, status string) error {
+func (c *Ctx) outboxWriteMeta(envelope, state, status, approval string) error {
 	d := c.outboxDir()
 	key := outboxKey(envelope)
 	if status == "" {
 		if b, err := os.ReadFile(d + "/" + key + ".meta"); err == nil {
 			for _, l := range strings.Split(string(b), "\n") {
-				if strings.HasPrefix(l, "status=") {
-					status = strings.TrimPrefix(l, "status=")
-					break
+				if v, ok := strings.CutPrefix(l, "status="); ok {
+					status = v
+				}
+				if v, ok := strings.CutPrefix(l, "review_approval="); ok {
+					approval = v
 				}
 			}
 		}
 	}
 	run := c.or("HW_RUN", "norun")
 	body := "envelope=" + envelope + "\nproject=" + c.get("HW_PROJECT") + "\ntask=" + c.get("HW_TASK") +
-		"\nrun=" + run + "\nstatus=" + status + "\nstate=" + state + "\nat=" + c.stamp() + "\npid=" + itoa(c.Pid) + "\n"
+		"\nrun=" + run + "\nstatus=" + status + "\nstate=" + state + "\nat=" + c.stamp() + "\npid=" + itoa(c.Pid) + "\n" + c.piReportTurn
+	if c.incarnation != "" {
+		body += "incarnation=" + c.incarnation + "\n"
+	}
+	if project := c.get("HW_PROJECT"); assignmentReportID.MatchString(project) && isRegular(c.brainRoot()+"/"+project+"/obligations.json") {
+		if message, err := os.ReadFile(d + "/" + key + ".msg"); err == nil {
+			body += "work_pane=" + c.selfAddress() + "\nwork_owner=" + c.get("HW_INVOKER_PANE") + "\n"
+			body += fmt.Sprintf("work_digest=%x\n", sha256.Sum256(message))
+		}
+	}
+	if approval != "" {
+		body += "review_approval=" + approval + "\n"
+	}
 	// tmp + rename, like the .msg: a reader (outbox flush) never sees a meta half written, without its state=uncertain
 	if err := os.WriteFile(d+"/"+key+".meta.tmp", []byte(body), 0o666); err != nil {
 		return err
@@ -162,7 +192,7 @@ func (c *Ctx) outboxWriteMeta(envelope, state, status string) error {
 }
 
 // outboxPut writes the report down before it is sent.
-func (c *Ctx) outboxPut(envelope, message, status string) error {
+func (c *Ctx) outboxPut(envelope, message, status, approval string) error {
 	d := c.outboxDir()
 	key := outboxKey(envelope)
 	if err := os.MkdirAll(d, 0o777); err != nil {
@@ -176,13 +206,31 @@ func (c *Ctx) outboxPut(envelope, message, status string) error {
 			}
 		}
 	}
+	// an offer belongs to the text it was made for: the same report run again keeps its id, another one (a revived run's) is new
+	if old, err := os.ReadFile(d + "/" + key + ".msg"); err != nil || string(old) != message {
+		os.Remove(d + "/" + key + ".offer")
+	}
 	if err := os.WriteFile(d+"/"+key+".msg.tmp", []byte(message), 0o666); err != nil {
 		return err
 	}
 	if err := os.Rename(d+"/"+key+".msg.tmp", d+"/"+key+".msg"); err != nil {
 		return err
 	}
-	return c.outboxWriteMeta(envelope, state, status)
+	return c.outboxWriteMeta(envelope, state, status, approval)
+}
+
+func (c *Ctx) outboxConfirmed(envelope string) bool {
+	b, err := os.ReadFile(c.outboxDir() + "/" + outboxKey(envelope) + ".meta")
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		switch line {
+		case "state=confirmed", "state=landed", "state=proven", "state=close-pending":
+			return true
+		}
+	}
+	return false
 }
 
 // outboxHoldsDone: a done report waits in the outbox under this envelope.
@@ -197,6 +245,7 @@ func (c *Ctx) outboxSettle(envelope string) {
 	key := outboxKey(envelope)
 	os.Remove(d + "/" + key + ".msg")
 	os.Remove(d + "/" + key + ".meta")
+	os.Remove(d + "/" + key + ".offer")
 }
 
 // deliveryUncertain: channel-send exit 5, said on disk.
@@ -206,6 +255,6 @@ func (c *Ctx) deliveryUncertain(envelope, route string) {
 	os.WriteFile(c.stateDir()+"/delivery-uncertain",
 		[]byte("envelope="+envelope+"\nroute="+route+"\nat="+c.stamp()+"\nchannel_send_exit=5\n"), 0o666)
 	if _, err := os.Stat(d + "/" + key + ".meta"); err == nil {
-		c.outboxWriteMeta(envelope, "uncertain", "")
+		c.outboxWriteMeta(envelope, "uncertain", "", "")
 	}
 }

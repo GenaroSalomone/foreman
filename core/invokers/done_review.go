@@ -8,14 +8,14 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 )
 
 // The build side of the independent review (design §8 C4, §6 brief 3). Two edges of done-invoker, each read-only toward GitHub:
 //   - draftPRGate, before the gates: a build that owes the review, on a product lane, does not close while its open PR is ready for
 //     review. The PR is opened as a draft and `hw done` prints `gh pr ready` only for an approved head.
-//   - reviewAfterDelivery, after the report is delivered: `hw review <lane> <task> --wait` (detached: it holds for the load cap) dispatches the reviewer, and a failure prints
-//     the command for the brainer and sends it to the brainer, or owes it in the lane ledger (review_owed=1 stands in the receipt, so
-//     nothing reads the failure as «nothing owed»).
+//   - reviewDispatch, before the report is delivered: `hw review <lane> <task> --wait` (detached: it holds for the load cap and retries)
+//     dispatches the reviewer, and the report says what happened (review_owed=1 stands in the receipt until a review_run is recorded).
 
 // laneEntry is the lane's row in the lane table, nil when the table or the lane is missing.
 func (c *Ctx) laneEntry(lane string) map[string]any {
@@ -95,9 +95,15 @@ func (c *Ctx) reviewPluginProof(receipt, skills, summary string, proof *Transcri
 	return PluginReviewGate(skills, summary, proof, why)
 }
 
-// reviewDispatchedHere is whether done-invoker dispatches the independent review itself: a delivered build that owes it, at task 1.
+// reviewDispatchedHere is whether done-invoker dispatches the independent review itself: a delivered build that owes it, at task 1,
+// or a re-task whose run pushed a branch other than its task's.
 func (c *Ctx) reviewDispatchedHere(receipt, status string) bool {
-	return status == "done" && c.taskSeq() == "1" && receiptValue(receipt, "review_owed") != ""
+	return reviewOwed(receipt, status) && (c.taskSeq() == "1" || c.pushed)
+}
+
+// reviewOwed is whether this report delivers a build that owes a review.
+func reviewOwed(receipt, status string) bool {
+	return status == "done" && receiptValue(receipt, "review_owed") != ""
 }
 
 // reviewTaskMax and reviewShortLen mirror core/t6_review.go (this package cannot import it); a test there holds the two together.
@@ -121,59 +127,49 @@ const ReviewAutoMarker = "review-auto: "
 
 // reviewAutoProbe asks `hw review <lane> <task> --auto --dry-run` whether a reviewer is owed again: a diff with no code, an approval that
 // carries, and a fix round after an approve owe none (review-agility; the table is core/t6_review_auto.go's). It runs before the report is
-// composed, so the report says what will happen, and before the review and the speculative suite are started. Any failure leaves the
+// composed, so the report says what will happen, and before the review is started. Any failure leaves the
 // answer empty, which is today's behaviour: the review is dispatched.
 func (c *Ctx) reviewAutoProbe(hwBin, receipt, status, project, task string) {
-	if !c.reviewDispatchedHere(receipt, status) {
+	if !reviewOwed(receipt, status) { // a re-task is probed too: hw says whether it pushed elsewhere
 		return
 	}
 	var b bytes.Buffer
-	if c.run(runOpts{stdout: &b, stderr: &b, env: c.environWithout("HW_TASK=", "HW_RUN=")}, hwBin, "review", project, task, "--auto", "--dry-run") != 0 {
-		return
-	}
+	rc := c.run(runOpts{stdout: &b, stderr: &b, env: c.environWithout("HW_TASK=", "HW_RUN=")}, hwBin, "review", project, task, "--auto", "--dry-run")
+	skip := ""
 	for _, l := range strings.Split(b.String(), "\n") {
 		if rest, ok := strings.CutPrefix(l, ReviewAutoMarker); ok {
-			if kind, note, _ := strings.Cut(rest, " "); kind == "skip" {
-				c.autoSkip = note
+			switch kind, note, _ := strings.Cut(rest, " "); kind {
+			case "pushed": // printed before the plan can fail, so a failed plan still reaches the dispatch and its «NOT dispatched»
+				c.pushed = true
+			case "skip":
+				skip = note
 			}
 		}
 	}
+	if rc == 0 && c.reviewDispatchedHere(receipt, status) {
+		c.autoSkip = skip
+	}
 }
 
-// reviewOwedNote is the last line of the report a brainer reads when done-invoker is about to dispatch the review: the report goes
-// out before the dispatch, so it says what will happen, not that it happened, and a brainer that runs `hw review` by hand anyway
-// meets the per-task dispatch lock. The reviewer's name is the one `hw review` will give it for the build's head; without a head
-// (not a git checkout) the line names no reviewer.
-func (c *Ctx) reviewOwedNote(receipt, status, workdir, task string) string {
+// reviewDispatch starts the independent review and returns its outcome for the legacy report's last line. Legacy calls before
+// delivery because a brainer that closes the build's pane on reading the report (`hw done --force`) can kill the invoker before
+// it dispatches. Owned calls after durable publication and leaves the payload alone. The dispatch runs
+// detached (`hw review --auto --wait`, reviewScript): this command waits reviewReportWait for its outcome, and when there is none yet the
+// script tells the brainer the one line that follows. "" when no review is owed here (a re-task's re-check is the brainer's `hw next`).
+func (c *Ctx) reviewDispatch(hwBin, receipt, status, workdir, project, task string) string {
 	if !c.reviewDispatchedHere(receipt, status) {
 		return ""
 	}
-	if c.autoSkip != "" {
+	if c.autoSkip != "" { // the report says why
+		c.printf(c.Stdout, "independent review: %s\n", c.autoSkip)
 		return "review: " + c.autoSkip
 	}
-	who := ""
-	var b bytes.Buffer
-	if rc := c.run(runOpts{stdout: &b}, "git", "-C", workdir, "rev-parse", "HEAD"); rc == 0 {
-		if sha := strings.TrimSpace(b.String()); len(sha) >= reviewShortLen {
-			who = " (reviewer " + ReviewTaskName(task, sha[:reviewShortLen]) + ")"
-		}
-	}
-	return "review: done-invoker dispatches it right after this report" + who + " — do not run hw review; if hw status shows neither the reviewer nor a «waiting for the load cap» row in a few minutes, run it"
-}
-
-// reviewAfterDelivery runs `hw review <lane> <task> --wait` once the report is delivered: task 1 of a build that owes the review (a
-// re-task's re-check is the brainer's `hw next` onto the kept reviewer pane). It never changes the report's outcome.
-func (c *Ctx) reviewAfterDelivery(hwBin, receipt, status, project, task string) {
-	if !c.reviewDispatchedHere(receipt, status) {
-		return
-	}
-	if c.autoSkip != "" { // the report said why
-		c.printf(c.Stdout, "independent review: %s\n", c.autoSkip)
-		return
-	}
 	// `review` is a brainer verb: bin/hw refuses it for an executor (HW_TASK/HW_RUN set), so the invoker, which is hw's own, runs it
-	// without them, as qaLedgerRow does for `ledger` (setup/tests/1338).
+	// without them, as qaLedgerRow does for `ledger` (setup/tests/1338). The run's TMPDIR goes with the run: a retry outlives it.
 	env := c.environWithout("HW_TASK=", "HW_RUN=")
+	if lock := c.get("HW_LOCK_DIR"); lock != "" {
+		env = append(env, "TMPDIR="+lock)
+	}
 	args := []string{"review", project, task}
 	// Only a Claude review inherits the build's Claude account. Pi chooses its login independently.
 	if c.laneEntry(project)["pi_profile"] != "personal" {
@@ -184,43 +180,155 @@ func (c *Ctx) reviewAfterDelivery(hwBin, receipt, status, project, task string) 
 		}
 	}
 	// --wait: a machine over the load/memory cap holds the dispatch (hw status lists it as waiting) instead of leaving the review owed
-	// for a brainer to re-run by hand. A wait is minutes, longer than this command may live (its Bash call is cut): a detached copy
-	// carries it, and tells the brainer or the ledger when it still fails. Without a detached copy the wait runs here.
 	args = append(args, "--wait")
 	review := "hw " + strings.Join(args, " ") // what a brainer re-runs: a bare `hw review` always dispatches
 	args = slices.Insert(args, 3, "--auto")   // what runs: a delivered build that touches a sensitive zone is dispatched as a full review (core/t6_review_auto.go)
-	if c.reviewDetached(hwBin, env, project, review, args) {
-		c.printf(c.Stdout, "independent review handed to a detached `%s`: it waits for the load cap if the machine is over it (hw status lists it as waiting) and dispatches when it clears.\n", review)
-		return
-	}
-	if rc := c.run(runOpts{stdout: c.Stdout, stderr: c.Stderr, env: env}, hwBin, args...); rc != 0 {
-		c.printf(c.Stdout, "THE REPORT IS DELIVERED AND SAFE, but the independent review was NOT dispatched (hw review exit %d; review_owed=1 stands in the receipt). Brainer: run `%s` once the cause above is fixed.\n", rc, review)
-		c.tellReviewNotDispatched(project, review, rc)
-		return
-	}
-	c.printf(c.Stdout, "independent review dispatched by `%s`.\n", review)
+	line := "review: " + c.reviewOutcome(hwBin, env, workdir, project, task, review, args)
+	c.printf(c.Stdout, "independent %s\n", line)
+	return line
 }
 
-// reviewScript is the detached `hw review --wait`: it ends as tellReviewNotDispatched does (the brainer is told; when that fails, the lane ledger owes it).
+// reviewOwedDir holds one file per build whose review done-invoker started, `<lane>.<task>`: the dispatch's state and the command that
+// retries it. `hw status` lists it as «review owed, not running» until the build's receipt has a review_run (core/status_quiet.go).
+func (c *Ctx) reviewOwedDir() string {
+	work := c.get("WORK")
+	if work == "" {
+		work = expandHome(c.get("HOME"), tableWork(c.laneTableDoc()))
+	}
+	if work == "" {
+		return c.runDir() // no lane table: the outcome is still readable, and there is no board to list it on
+	}
+	return work + "/.hw-review-owed"
+}
+
+// reviewReportWait is how long the report waits for the dispatch's outcome (a dispatch takes 5 to 20 s; the whole command has its Bash
+// call's 120 s). reviewTries is the detached copy's own retry count; reviewRetryPause, a var, is shortened by this package's tests.
+const (
+	reviewReportWait = 60 * time.Second
+	reviewTries      = "4"
+)
+
+var reviewRetryPause = "600"
+
+// reviewOutcome spawns the dispatch and reads what it did within reviewReportWait. An answer that is not final leaves `told`, so the
+// detached copy sends the brainer the one line that says it started; it writes the state BEFORE it looks for `told`, and this looks at
+// the state again AFTER creating it, so a dispatch ending in between is never silent.
+func (c *Ctx) reviewOutcome(hwBin string, env []string, workdir, lane, task, review string, args []string) string {
+	state := c.reviewOwedDir() + "/" + lane + "." + task
+	// one log and one `told` per dispatch: a re-run of this command (delivery rc 2) while the first dispatch is still queued for the cap
+	// must not truncate its log or take its start line away
+	log, told := c.runDir()+"/review-dispatch.log", c.runDir()+"/review-dispatch.told"
+	if f, err := os.CreateTemp(c.runDir(), "review-dispatch.*.log"); err == nil {
+		f.Close()
+		log = f.Name()
+		told = strings.TrimSuffix(log, ".log") + ".told"
+	}
+	who := "the reviewer"
+	if sha, rc := c.out("git", "-C", workdir, "rev-parse", "HEAD"); rc == 0 && len(sha) >= reviewShortLen {
+		who = "reviewer " + ReviewTaskName(task, sha[:reviewShortLen])
+	}
+	err := os.MkdirAll(filepath.Dir(state), 0o777)
+	if err == nil {
+		err = os.WriteFile(state, []byte("running\n"+review+"\n"), 0o666)
+	}
+	if err != nil { // the outcome must still be readable: it goes beside the run, where `hw status` does not look
+		c.errf("done-invoker: warning: %s could not be written (%v): hw status will not list this review as owed.\n", state, err)
+		state = c.runDir() + "/review-dispatch"
+	}
+	if !c.reviewDetached(hwBin, env, lane, task, review, state, log, told, args) {
+		c.oweInLedger(lane, "run "+review+" task:"+task)
+		return "NOT running — done-invoker could not start the dispatch, and nothing retries it: run `" + review + "`"
+	}
+	read := func() (string, bool) {
+		raw, _ := os.ReadFile(state)
+		first, _, _ := strings.Cut(string(raw), "\n")
+		kind, rest, _ := strings.Cut(first, "\t")
+		switch kind {
+		case "ok":
+			if note, ok := strings.CutPrefix(rest, "skip "); ok {
+				return note, true
+			}
+			if name, ok := strings.CutPrefix(rest, "started "); ok {
+				who = "reviewer " + strings.Replace(name, " pane ", " in pane ", 1)
+			}
+			return "dispatched — " + who + " is running; do not run hw review", true
+		case "failed":
+			return "NOT running — the dispatch failed (" + strings.Replace(rest, "\t", ": ", 1) + "). done-invoker retries it every " + reviewRetryPause + " s and sends you one line when it starts or gives up; `hw status` lists it as owed. Once the cause is fixed you may run `" + review + "`", false
+		}
+		// a "held" answer is a re-run of this command meeting the first dispatch, which holds the review lock (queued or dispatching): nothing
+		// here started the reviewer, and the first dispatch's own detached copy tells the brainer when it does
+		raw, _ = os.ReadFile(log)
+		queued := func(why string) (string, bool) {
+			why, _, _ = strings.Cut(why, "\n")
+			return "NOT running yet — " + who + " is queued for the load cap (" + why + "); it starts by itself when the machine clears and you get one line then. Do not run hw review", false
+		}
+		if _, held, ok := strings.Cut(string(raw), ReviewAutoMarker+"held "); ok {
+			if _, why, ok := strings.Cut(held, ": "); ok {
+				return queued(why)
+			}
+			return "NOT confirmed yet — " + who + " is being dispatched by an earlier run of this command; you get one line when it starts or fails. Do not run hw review", false
+		}
+		if _, why, ok := strings.Cut(string(raw), "waiting for the cap: "); ok {
+			return queued(why)
+		}
+		return "", false
+	}
+	for end := time.Now().Add(reviewReportWait); ; time.Sleep(100 * time.Millisecond) {
+		line, final := read()
+		if line == "" && time.Now().Before(end) {
+			continue
+		}
+		if final {
+			return line
+		}
+		os.WriteFile(told, nil, 0o666)
+		if again, _ := read(); again != "" {
+			return again
+		}
+		return "NOT confirmed yet — " + who + " is still being dispatched; you get one line when it starts or fails. Do not run hw review"
+	}
+}
+
+// reviewScript is the detached `hw review --wait`: it records its outcome in the state file, retries a failure by itself, and tells the
+// brainer (the lane ledger owes it when that fails) when it gives up, or when it started after the report said it had not.
 const reviewScript = `
-hw="$1"; cs="$2"; ledger="$3"; lane="$4"; review="$5"; route="$6"; pane="$7"; shift 7
-rc=0; bt=$(printf '\140')
-"$hw" "$@" || rc=$?
-[ "$rc" = 0 ] && exit 0
-"$cs" --report "$route" "$pane" - "$lane: the independent review was NOT dispatched (hw review exit $rc): run $bt$review$bt" ||
-  "$ledger" --lane "$lane" add owed "run $review (exit $rc)"
+hw="$1"; cs="$2"; ledger="$3"; lane="$4"; task="$5"; review="$6"; route="$7"; pane="$8"; st="$9"; log="${10}"; told="${11}"; pause="${12}"; tries="${13}"; shift 13
+bt=$(printf '\140'); tab=$(printf '\t')
+put() { printf '%s\n%s\n' "$1" "$review" > "$st.$$" && mv "$st.$$" "$st"; }
+say() { "$cs" --report "$route" "$pane" - "$lane: $1"; }
+n=0
+while :; do
+  n=$((n+1)); rc=0
+  "$hw" "$@" > "$log" 2>&1 || rc=$?
+  [ "$rc" = 0 ] && break
+  why=$(grep -F '✗' "$log" | head -n 1 | sed 's/^.*✗[^ ]* *//')
+  [ -n "$why" ] || why=$(grep -v '^[[:space:]]*$' "$log" | tail -n 1)
+  why=$(printf '%s' "${why:-no output}" | cut -c1-300)
+  put "failed${tab}hw review exit $rc${tab}$why"
+  if [ "$n" -ge "$tries" ]; then
+    say "the independent review was NOT dispatched (hw review exit $rc, $n tries: $why): run $bt$review$bt" ||
+      "$ledger" --lane "$lane" add owed "run $review (exit $rc) task:$task"
+    exit 0
+  fi
+  sleep "$pause"
+  grep -qs review_accepted "${log%/*}/receipt.jsonl" && exit 0
+done
+got=$(sed -n 's/^review-auto: \(started .*\)$/\1/p; s/^review-auto: \(skip .*\)$/\1/p' "$log" | tail -n 1)
+if [ -z "$got" ] && grep -q '^review-auto: held ' "$log"; then exit 0; fi # a dispatch of this review is in flight: its own copy reports
+put "ok${tab}$got"
+if [ -e "$told" ]; then say "the independent review of $task is dispatched: ${got:-hw review exit 0}"; fi
 `
 
-// reviewDetached starts `hw review --wait` in a process of its own that outlives this one; false when it could not be started.
-func (c *Ctx) reviewDetached(hwBin string, env []string, lane, review string, args []string) bool {
+// reviewDetached starts reviewScript in a process of its own that outlives this one and the pane; false when it could not be started.
+func (c *Ctx) reviewDetached(hwBin string, env []string, lane, task, review, state, log, told string, args []string) bool {
 	bash, ok := c.lookPath("bash")
 	if !ok {
 		return false
 	}
-	argv := append([]string{"-c", reviewScript, "_", hwBin, c.channelSend(), c.BinDir + "/ledger", lane, review, c.route(), c.get("HW_INVOKER_PANE")}, args...)
+	argv := append([]string{"-c", reviewScript, "_", hwBin, c.channelSend(), c.BinDir + "/ledger", lane, task, review, c.route(), c.get("HW_INVOKER_PANE"), state, log, told, reviewRetryPause, reviewTries}, args...)
 	cmd := exec.Command(bash, argv...)
-	cmd.Dir = c.Cwd
-	cmd.Env = append(env, "HW_BRAIN_ROOT="+filepath.Dir(filepath.Clean(c.BinDir)))
+	cmd.Dir = filepath.Dir(filepath.Clean(c.BinDir)) // not the worktree: a close removes what runs in it
+	cmd.Env = append(env, "HW_BRAIN_ROOT="+cmd.Dir)
 	return reviewSpawn(cmd) == nil
 }
 
@@ -232,16 +340,6 @@ var reviewSpawn = func(cmd *exec.Cmd) error {
 	}
 	go cmd.Wait() // never waited for by the invoker's exit
 	return nil
-}
-
-// tellReviewNotDispatched puts the failed dispatch where the brainer will see it: the line above goes to this executor's stdout, in a
-// pane nobody reads, after the report is already delivered. One line goes to the brainer; when that delivery fails too, the lane's
-// ledger (bin/ledger, re-injected at start, resume and compaction) owes it.
-func (c *Ctx) tellReviewNotDispatched(lane, review string, rc int) {
-	if c.deliver(sprintf("%s: the independent review was NOT dispatched (hw review exit %d): run `%s`", lane, rc, review), "") == 0 {
-		return
-	}
-	c.oweInLedger(lane, sprintf("run %s (exit %d)", review, rc))
 }
 
 // owe tells the brainer one line and, whether or not it heard, owes the same in the lane ledger: a closed brainer reads it at its start.

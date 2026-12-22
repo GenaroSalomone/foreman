@@ -122,11 +122,11 @@ func (b *brainRun) piBrainerArgs() ([]string, int) {
 	if fresh {
 		id = newPiSessionID()
 	}
-	// On personal resume Pi restores the stored choice; --model would override it.
+	// Personal brainers run Sol medium on fresh AND resume: the flag wins over the model a session stored.
 	if !personal {
 		args = append(args, "--model", b.tab.piRoster().design)
-	} else if fresh {
-		args = append(args, "--model", "openai/gpt-6.3-astra", "--thinking", "low")
+	} else {
+		args = append(args, "--model", piPersonalSol, "--thinking", "medium")
 	}
 	return append(args, "--session-id", id), 0
 }

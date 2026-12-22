@@ -126,6 +126,10 @@ func OutsideAppRefusal(getenv func(string) string, addr string) string {
 	return addr + " is an app terminal (the shape `t3`), but this process is not running as a terminal of an app (HC_TERMINAL_ID is unset, or a herdr TUI is its ancestor), so it names no app and hw will not guess which herdr server to ask. Run it from a terminal of that app, or with that app's HC_TERMINAL_ID, HERDR_APP_HOME and XDG_RUNTIME_DIR in the environment. Nothing was sent."
 }
 
+// ReportProjectionPending means the receiver proved admission but a caller
+// must persist that fact and retry only local work-book projection.
+const ReportProjectionPending = 8
+
 // DeliveredRC reads channel-send's exit table once, for every caller that sends and then books the send: delivered (0; and 4 off
 // the herdr route, where the receiver has the message and only its turn failed) or uncertain (5: it MAY be there — never retry).
 // Anything else is a message that did not land. On herdr 4 is not a code channel-send gives, so it stays "did not land".

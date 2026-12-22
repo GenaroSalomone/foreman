@@ -456,14 +456,21 @@ func (c *chanSend) routeHerdr() {
 			if stRC != 0 {
 				c.die(fmt.Sprintf("agent_blocked was diagnosed, but the proved-%s fallback failed before input reached %s (pane send-text exit %d: %s). NOTHING was sent.", fallback, c.tgt, stRC, bashSub(stOut)))
 			}
+			// the typed text is not in the transcript until Enter: this is the last moment for the watermark
+			info, _ := c.agentGet(c.tgt)
+			if sid := jqRawOr(info, "", "result", "agent", "agent_session", "value"); sid != "" {
+				if since, ok := c.transcriptMark(sid); ok {
+					c.settleSid, c.settleMark = sid, since
+				}
+			}
 			c.setSent(csInflight)
 			skOut, skRC := c.herdr().capture("pane", "send-keys", c.tgt, "enter")
 			if skRC != 0 {
-				c.printf("channel-send: pane send-text reached %s after agent_blocked, but pane send-keys enter failed (exit %d: %s). The %s is in the input buffer but submission is UNCONFIRMED; do not blind-retry.\n", c.tgt, skRC, bashSub(skOut), fallback)
+				c.printf("channel-send: pane send-text reached %s after agent_blocked, but pane send-keys enter failed (exit %d: %s). The %s is in the input buffer, not confirmed yet; %s.\n", c.tgt, skRC, bashSub(skOut), fallback, csSettleNote)
 				c.exit(5)
 			}
 			if fallback == "ruling" || fallback == "answer" {
-				c.printf("channel-send: held %s was submitted to %s through the blocked-pane fallback after agent_blocked, but receiver ingestion is UNCONFIRMED. The reply hold remains; do NOT blind-retry, because the receiver may yet read this input.\n", fallback, c.tgt)
+				c.printf("channel-send: held %s was submitted to %s through the blocked-pane fallback after agent_blocked, and is not confirmed yet. The reply hold remains; %s.\n", fallback, c.tgt, csSettleNote)
 				c.exit(5)
 			}
 			c.setSent(csSent)

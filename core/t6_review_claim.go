@@ -9,8 +9,9 @@ func (a *app) reviewLockPath(lane, rtask string) string {
 
 // reviewClaim says, and returns owned, when another `hw review` of this build at this head already owns the round: it is dispatching
 // now (its lock), or the build's receipt holds a review_run for this very brief, whether or not its reviewer's worktree
-// is still there (a reaped reviewer still owns its round). Nothing is recorded then: a second review_run counts one round twice. release is never nil; a dry run takes no lock.
-func (a *app) reviewClaim(p *reviewPlan, dry bool) (release func(), owned bool) {
+// is still there (a reaped reviewer still owns its round). Nothing is recorded then: a second review_run counts one round twice.
+// inFlight is the first of those: the holder is still dispatching, so no reviewer is known to run. release is never nil; a dry run takes no lock.
+func (a *app) reviewClaim(p *reviewPlan, dry bool) (release func(), owned, inFlight bool) {
 	release = func() {}
 	if !dry {
 		lock := a.reviewLockPath(p.lane, p.rtask)
@@ -20,7 +21,7 @@ func (a *app) reviewClaim(p *reviewPlan, dry bool) (release func(), owned bool) 
 			a.warn("UNESTABLISHED review lock: " + err.Error() + " — reviewing without it")
 		case !held:
 			a.ok(p.lane + ":" + p.rtask + " is being dispatched by " + dispatchLockHolder(lock) + " for " + reviewShort(p.head) + ": this review dispatches and records nothing.")
-			return release, true
+			return release, true, true
 		default:
 			release = rel
 		}
@@ -36,9 +37,9 @@ func (a *app) reviewClaim(p *reviewPlan, dry bool) (release func(), owned bool) 
 			continue
 		}
 		a.ok(p.lane + ":" + rtask + " already owns the review of " + p.lane + ":" + p.task + " at " + reviewShort(p.head) + " (review_run " + p.briefPath + "): this review dispatches and records nothing.")
-		return release, true
+		return release, true, false
 	}
-	return release, false
+	return release, false, false
 }
 
 // reviewerEndedUnreported is true when the reviewer's worktree is still there with no review.md of this head and no live terminal
