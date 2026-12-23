@@ -12,7 +12,9 @@ foreman runs coding agents on top of [herdr](https://herdr.dev) in two roles: a 
 
 ## Three layouts
 
-The herdr app draws the same window three ways. Click `C D G` above the right column to switch ([REFERENCE.md](docs/REFERENCE.md#the-cockpit)). [Watch the 29-second tour](https://github.com/GenaroSalomone/foreman/releases/download/v2.0.0/foreman-2.0.mp4).
+The herdr app draws the same window three ways. Click `C D G` above the right column to switch ([REFERENCE.md](docs/REFERENCE.md#the-cockpit)).
+
+https://github.com/user-attachments/assets/60f93bd3-3383-4327-b81c-92f518fafdd5
 
 **C** (default): black and white, with one color for what waits on you. Pick it to see at a glance where you are needed.
 
