@@ -78,7 +78,7 @@ func (c *chanSend) awaitingChildWarning(t string) (string, bool) {
 // awaitingChildShorten is _awaiting_child_shorten: the warning to cite when the wait is to be cut to a probe.
 func (c *chanSend) awaitingChildShorten(t string, full string) (string, bool) {
 	w, ok := c.awaitingChildWarning(t)
-	if !ok || c.getenv(csOutcomeEnv) != "" { // the detached copy has no caller timeout to protect: it waits the whole budget
+	if !ok {
 		return "", false
 	}
 	fullMS, okN := csMS(full)
@@ -324,10 +324,14 @@ func (c *chanSend) takeLock(budgetS int64) {
 			if who == "" {
 				who = "unknown"
 			}
-			if !c.isReport && !c.holdProven {
+			if !c.isReport && !c.holdProven && !c.direct() {
 				c.die(fmt.Sprintf("another sender has held the delivery lock on %s for over %ds (%s, pid %s, still alive). Nothing was sent, so nothing was lost — retry, or investigate that process.", c.tgt, budgetS, lock, who))
 			}
-			c.printf("channel-send: reply/report: another sender has held %s for %ds (pid %s), so this expected reply is being SENT WITHOUT THE LOCK. The lock only makes the idle gate atomic; waiting behind a gated sender would deadlock the receiver against the answer it is holding for.\n", lock, budgetS, who)
+			what, subject := "reply/report: ", "this expected reply"
+			if c.direct() {
+				what, subject = "", "the message"
+			}
+			c.printf("channel-send: %sanother sender has held %s for %ds (pid %s), so %s is being SENT WITHOUT THE LOCK. The lock only makes the idle gate atomic; waiting behind a gated sender would deadlock the receiver against the answer it is holding for.\n", what, lock, budgetS, who, subject)
 			return
 		}
 		c.sleep(1)
@@ -351,9 +355,18 @@ func (c *chanSend) routeHerdr() {
 	if c.isRuling && !c.holdProven { // # MUTATION-ANCHOR: 41-G01
 		c.rulingGate(c.tgt, c.tgt)
 	}
-	waitS := c.waitBudgetFor(c.tgt)
-	waitMS, waitOK := csMS(waitS)
-	c.setBudgetText(waitS)
+	direct := c.direct() // a plain message never waits, so it has no budget to announce
+	var waitS string
+	var waitMS int64
+	var waitOK bool
+	budget := func() {
+		waitS = c.waitBudgetFor(c.tgt)
+		waitMS, waitOK = csMS(waitS)
+		c.setBudgetText(waitS)
+	}
+	if !direct {
+		budget()
+	}
 	skipWait := false
 	if c.isReport {
 		skipWait = true
@@ -374,8 +387,7 @@ func (c *chanSend) routeHerdr() {
 	}
 	uwWarning := ""
 	uwFullMS := waitMS
-	uwFullS := waitS
-	if !skipWait { // # MUTATION-ANCHOR: 111-G06
+	if !skipWait && !direct { // # MUTATION-ANCHOR: 111-G06
 		if w, ok := c.awaitingChildShorten(c.tgt, waitS); ok { // # MUTATION-ANCHOR: 111-G01
 			uwWarning = w
 			waitMS, waitOK = c.probeMS, true
@@ -383,7 +395,7 @@ func (c *chanSend) routeHerdr() {
 		}
 	}
 	var budgetS int64
-	if c.isReport || c.holdProven {
+	if c.isReport || c.holdProven || direct {
 		budgetS = 15
 		if v := c.getenv("HW_REPORT_LOCK_WAIT_S"); v != "" {
 			budgetS, _ = csMS(v)
@@ -391,8 +403,15 @@ func (c *chanSend) routeHerdr() {
 	} else {
 		budgetS = uwFullMS/1000 + 5 // # MUTATION-ANCHOR: 111-G08
 	}
-	_ = uwFullS
 	c.takeLock(budgetS)
+	if direct {
+		if c.skipsGate() {
+			skipWait = true
+		} else {
+			budget()
+			uwFullMS = waitMS
+		}
+	}
 
 	preStatus := c.preStatus(c.tgt)
 

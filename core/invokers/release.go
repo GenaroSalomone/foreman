@@ -50,7 +50,7 @@ func (c *Ctx) ReleaseGate(raw, artifacts string) (string, error) {
 func (c *Ctx) qaLedgerRow(lane, task string) (row struct {
 	DoneAt string `json:"done_at"`
 }, err error) {
-	cmd := exec.Command(c.BinDir+"/hw", "ledger", lane, "--task", task, "--state", "done", "--json")
+	cmd := exec.Command(c.BinDir+"/hw", "_ledger", lane, "--task", task, "--state", "done", "--json")
 	for _, kv := range os.Environ() {
 		if !strings.HasPrefix(kv, "HW_TASK=") && !strings.HasPrefix(kv, "HW_RUN=") {
 			cmd.Env = append(cmd.Env, kv)
@@ -61,9 +61,9 @@ func (c *Ctx) qaLedgerRow(lane, task string) (row struct {
 	out, runErr := cmd.Output()
 	if runErr != nil {
 		if msg := strings.TrimSpace(stderr.String()); msg != "" {
-			return row, fmt.Errorf("hw ledger failed (%v): %s", runErr, msg)
+			return row, fmt.Errorf("hw _ledger failed (%v): %s", runErr, msg)
 		}
-		return row, fmt.Errorf("hw ledger failed (%v)", runErr)
+		return row, fmt.Errorf("hw _ledger failed (%v)", runErr)
 	}
 	json.Unmarshal([]byte(strings.SplitN(strings.TrimSpace(string(out)), "\n", 2)[0]), &row)
 	return row, nil

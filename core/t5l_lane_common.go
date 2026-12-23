@@ -149,9 +149,6 @@ func d2TrackedSkills(main string) map[string]bool {
 	return set
 }
 
-// d2SkillTracked: git tracks something at main/rel, so a worktree checks it out itself.
-func d2SkillTracked(main, rel string) bool { return d2TrackedSkills(main)[rel] }
-
 // d2SkillWithheld is the prefix of withheld that name starts with, "" when none.
 func d2SkillWithheld(name string, withheld []string) string {
 	for _, p := range withheld {

@@ -34,7 +34,6 @@ type extCall struct {
 type extResult struct {
 	Out, Err string
 	RC       int
-	TimedOut bool // the call's Timeout expired
 }
 
 // extHook, when not nil, answers a call (live runs the real thing). Set only by tests.
@@ -100,7 +99,7 @@ func extExec(c extCall) extResult {
 	if c.Signal {
 		rc = doneExit(err)
 	}
-	return extResult{Out: out.String(), Err: errb.String(), RC: rc, TimedOut: err != nil && ctx.Err() != nil}
+	return extResult{Out: out.String(), Err: errb.String(), RC: rc}
 }
 
 // errOf is the error a helper that returns `error` hands back for a status.

@@ -78,7 +78,6 @@ func (d *dsp) dispatchDefaults(argv []string) {
 		}
 	}
 	d.tab = true
-	d.checkHandles = true
 	d.checkReuse = true
 	d.baseSrc = "lane default"
 	d.dispatchRoute = "fresh"
@@ -175,9 +174,6 @@ func (d *dsp) run(argv []string) {
 	if !d.wtExplicit && d.wantWT && d.briefAsked() == "investigate" && !d.briefRequires("repo") && !d.briefRequires("database") {
 		d.wantWT, d.wtSrc = false, "default for asked: investigate"
 	}
-	if d.here && d.tabExplicit { // # MUTATION-ANCHOR: 844-M04
-		d.die("--here and --tab are two different placements: --here splits your pane and drops the worktree, --tab gives the task its own tab and keeps it. Pick one.")
-	}
 	if d.here {
 		d.tab = false
 	}
@@ -241,7 +237,7 @@ func (d *dsp) run(argv []string) {
 	d.checkAgentNameFree(d.task)
 	d.requireLane()
 	if d.here && !d.wtExplicit { // # MUTATION-ANCHOR: 844-M10
-		d.wantWT, d.wtSrc = false, "implied by --here"
+		d.wantWT, d.wtSrc = false, "implied by --placement here"
 	}
 	if d.c.t.get(d.proj, "repoless") == "1" {
 		d.wantWT, d.wtSrc = false, "n/a (repo-less lane)"
@@ -290,13 +286,6 @@ func (d *dsp) parseFlags(rest []string) {
 			d.needVal(rest)
 			d.account, d.accountSrc = rest[1], "chosen"
 			rest = rest[2:]
-		case "--subagent-model":
-			d.needVal(rest)
-			if !validSubagentModel(rest[1]) {
-				d.die("--subagent-model '" + rest[1] + "' is not a model: inherit, an alias (haiku, sonnet, opus, fable) or a claude-* id. Nothing was built.")
-			}
-			d.subagentModel, d.subagentModelSrc = rest[1], "chosen" // # MUTATION-ANCHOR: 844-232-M07
-			rest = rest[2:]
 		case "--permissions":
 			d.needVal(rest)
 			d.permissionsFlag = rest[1]
@@ -310,20 +299,9 @@ func (d *dsp) parseFlags(rest []string) {
 			d.workSelection = rest[1]
 			d.checkReuse, d.freshSource = false, "--work-claim" // next without the claim must not bypass the selected obligation
 			rest = rest[2:]
-		case "--no-brief":
-			d.noBrief = true
-			rest = rest[1:]
 		case "--model":
 			d.needVal(rest)
 			d.model, d.modelSrc = rest[1], "chosen"
-			rest = rest[2:]
-		case "--model-why":
-			d.needVal(rest)
-			d.modelWhy, d.modelWhySrc = rest[1], "flag"
-			rest = rest[2:]
-		case "--requested-by":
-			d.needVal(rest)
-			d.requestedBy, d.requestedBySrc = rest[1], "flag"
 			rest = rest[2:]
 		case "--below-floor-why":
 			d.needVal(rest)
@@ -385,14 +363,11 @@ func (d *dsp) parseFlags(rest []string) {
 			d.needVal(rest)
 			d.keepPaneWhy = rest[1]
 			rest = rest[2:]
-		case "--here":
-			d.here, d.hereSrc = true, "chosen"
-			rest = rest[1:]
 		case "--placement":
 			d.needVal(rest)
 			switch rest[1] {
 			case "project-tab":
-				d.tab, d.tabExplicit, d.here = true, true, false
+				d.tab, d.here = true, false
 			case "legacy-space":
 				d.tab, d.spaceExplicit, d.here = false, true, false
 			case "here":
@@ -423,22 +398,14 @@ func (d *dsp) parseFlags(rest []string) {
 			}
 			d.wtSrc, d.wtExplicit = "chosen", true
 			rest = rest[2:]
-		case "--tab":
-			d.tab, d.tabExplicit, d.hereSrc = true, true, "chosen"
-			rest = rest[1:]
-		case "--space":
-			d.tab, d.spaceExplicit, d.hereSrc = false, true, "chosen"
-			rest = rest[1:]
-		case "--no-handle-check":
-			d.checkHandles = false
-			rest = rest[1:]
-		case "--allow-stale-hooks":
-			d.allowStaleHooks = true
-			rest = rest[1:]
 		case "--fresh":
 			d.checkReuse, d.freshSource = false, "--fresh" // # MUTATION-ANCHOR: 844-71-M02
 			rest = rest[1:]
 		default:
+			name, _, _ := strings.Cut(rest[0], "=")
+			if r, ok := removedDispatchFlags[name]; ok {
+				d.die(name + " was removed in 2.0: " + r + ". NOTHING was built.")
+			}
 			if v, ok := strings.CutPrefix(rest[0], "--wait="); ok {
 				m, err := strconv.Atoi(v)
 				if err != nil || m < 1 {

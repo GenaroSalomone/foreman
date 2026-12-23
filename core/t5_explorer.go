@@ -274,7 +274,7 @@ func (d *dsp) checkTopTierDecision() {
 	// --model sonnet whatever chose the model, so its way out is --below-floor-why (review of consult-role-build, R2/R7).
 	head := "this task is declared kind=" + d.taskKind + " and " + d.model + " is the top tier, with no open decision named. The top tier is for an uncertainty: a consultant is kind: design + asked: investigate + decision: <what is undecided>, and a task with nothing undecided runs on sonnet."
 	lower := "or launch with --model sonnet"
-	who, named := "", "Name it with a decision: line in the brief's frontmatter (or --model-why \"<the open decision>\")"
+	who, named := "", "Name it with a decision: line in the brief's frontmatter"
 	switch {
 	case strings.HasPrefix(d.modelSrc, "default"):
 		who, lower = "hw's default for kind "+d.taskKind, "or pass --model sonnet"
@@ -285,7 +285,7 @@ func (d *dsp) checkTopTierDecision() {
 	}
 	if who != "" {
 		head = who + " is " + d.model + ", the top tier, and no open decision is named. The top tier is for an uncertainty:"
-		named = "the brief needs a `decision:` line naming what is undecided (or --model-why \"<the open decision>\")"
+		named = "the brief needs a `decision:` line naming what is undecided"
 	}
 	if floor := d.projectModelFloor(d.proj); floor != "" && modelIsTopTier(floor) {
 		lower = "or, if this task really must run lower, --model sonnet with --below-floor-why \"<reason>\""

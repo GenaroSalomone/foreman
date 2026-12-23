@@ -9,7 +9,7 @@ package main
 // path it always took, byte for byte: `hcRoute` is false with no HC_TERMINAL_ID.
 //
 // Every vendor launches as one `hc run` terminal with the brief as its launch task (hcRunArgs: the vendor's own binary and
-// brief flag). --here splits a herdr pane: hcRefusal says so, once, for the dry run and for
+// brief flag). --placement here splits a herdr pane: hcRefusal says so, once, for the dry run and for
 // the launch. A lane's dev servers are `hc run` terminals of their own (hcDevStart), carrying the task's
 // labels so `hw done` and reap end them with the executor.
 
@@ -25,7 +25,7 @@ func (l *lch) hcRoute() bool { return l.onHC() }
 // hcLayoutDoc stands where `layout.apply` answered: the launch asks it for the labelled agent and shell panes.
 const hcLayoutDoc = `{"layout":{"panes":[{"type":"pane","label":"agent","pane_id":"hc"},{"type":"pane","label":"shell","pane_id":"hc"}]}}`
 
-// hcRefusal is what this dispatch's route does not launch — on herdr-core --here, off it antigravity — "" when it launches
+// hcRefusal is what this dispatch's route does not launch — on herdr-core --placement here, off it antigravity — "" when it launches
 // the dispatch. It is ONE function, asked by the dry run (before the manifest's ✓) and again by the launch (hcLaneGate), so
 // the dry run prints every refusal the real dispatch would make — a refusal only the launch knew was a ✓ that died (a
 // brainer in the app, 2026-11-11).
@@ -45,14 +45,14 @@ func (d *dsp) hcRefusal() string {
 	switch {
 	case d.here:
 		// the reason, not "not yet": on the app hw starts an executor as its own `hc run` terminal, and it has no pane of the caller's to split
-		return "--here splits a herdr pane, and this shell runs under herdr-core (the herdr app), where hw starts every executor as its own `hc run` terminal: there is no pane of the caller's for it to split (the app can place a terminal beside another, `herdr-app do terminal.keep` with `place`, but hw does not drive that and it is unmeasured). Dispatch without --here (`--worktree none --no-db` is the same no-worktree run, in a tab of its own), or from a herdr TUI pane. NOTHING was built."
+		return "--placement here splits a herdr pane, and this shell runs under herdr-core (the herdr app), where hw starts every executor as its own `hc run` terminal: there is no pane of the caller's for it to split (the app can place a terminal beside another, `herdr-app do terminal.keep` with `place`, but hw does not drive that and it is unmeasured). Dispatch without it (`--worktree none --no-db` is the same no-worktree run, in a tab of its own), or from a herdr TUI pane. NOTHING was built."
 	}
 	return ""
 }
 
 // agyTUIRefusal is hcRefusal's answer for antigravity off the herdr app: the dry run prints it, and the launch (every lane's
-// hcLaneGate, --here included) dies with it before anything is built.
-const agyTUIRefusal = "--agent antigravity runs on the herdr app (herdr-core, `hc`) only: its delivery, guard and turn end were measured there, never in a herdr TUI pane (and --here would start agy in a split pane with none of foreman's hooks). NOTHING was built; dispatch from the app, or use --agent claude."
+// hcLaneGate, --placement here included) dies with it before anything is built.
+const agyTUIRefusal = "--agent antigravity runs on the herdr app (herdr-core, `hc`) only: its delivery, guard and turn end were measured there, never in a herdr TUI pane (and --placement here would start agy in a split pane with none of foreman's hooks). NOTHING was built; dispatch from the app, or use --agent claude."
 
 // piFreeTUIRefusal is hcRefusal's answer for pi on the free roster off the herdr app: a herdr TUI pane starts the vendor
 // itself, so there is no place to put `hw secret run` between hw and pi, and a pi with no key would answer 401.
@@ -176,7 +176,8 @@ func (l *lch) hcRunArgs(cwd string) []string {
 		args = append(args, "-u", "HW_PI_PROFILE", "-u", "HW_PI_PRODUCT_CONTEXT", "-u", "HW_PI_FALLBACK_MODEL", "-u", "HW_PI_FALLBACK_THINKING")
 	}
 	if l.agent == "claude" {
-		args = append(args, "CLAUDE_CODE_FORCE_SESSION_PERSISTENCE=1", "CLAUDE_CODE_BASH_EDIT_DIFF=0")
+		// -u before the first NAME=VALUE: the brainer's compact window is not an executor's
+		args = append(args, "-u", compactWindowEnv, "CLAUDE_CODE_FORCE_SESSION_PERSISTENCE=1", "CLAUDE_CODE_BASH_EDIT_DIFF=0")
 	}
 	args = append(args, l.hcEnvWords(cwd)...)
 	args = append(args, hcPathWord(l.binDir(), l.env("PATH")))
@@ -408,11 +409,10 @@ func hcWorkingTitle(title string) bool {
 	return false
 }
 
-// hcBriefProved waits for a receiver turn; legacy lanes also accept a working status or spinner.
+// hcBriefProved waits for proof that the terminal this launch just created took the brief: a live record that is working
+// (status, or the title's spinner while no status is reported) or a turn past 0. The turn counter moves only when a turn
+// ENDS, so it cannot be the one witness. A status that says anything else (idle, blocked) outweighs a spinner.
 func (l *lch) hcBriefProved(addr string) string {
-	// A working title is useful launch diagnostics, not enough to discharge
-	// an obligation. Require a receiver turn on this freshly allocated address.
-	strict := obligationEnabled(l.c.brain, l.proj)
 	budget := lrcMillis(l.env("HW_HC_PROOF_MS"), 30000)
 	for waited := int64(0); ; waited += 1000 {
 		out, rc := l.sh(cmdSpec{name: "hc", args: []string{"get", addr, "--json"}, quiet: true, synth: `{"state":"live","turn":1}`})
@@ -420,9 +420,9 @@ func (l *lch) hcBriefProved(addr string) string {
 		if m, isMap := v.(jmap); rc == 0 && ok && isMap && hcStr(m, "state") == "live" {
 			turn := pyStr(m["turn"])
 			switch {
-			case !strict && bjRaw(bjGet(m, "status", "state")) == "working":
+			case bjRaw(bjGet(m, "status", "state")) == "working":
 				return "status=working"
-			case !strict && hcWorkingTitle(hcStr(m, "title")):
+			case m["status"] == nil && hcWorkingTitle(hcStr(m, "title")):
 				return "the terminal title's working spinner, not status"
 			case turn != "" && turn != "None" && turn != "0":
 				return "turn " + turn + " (past 0)"
@@ -441,7 +441,7 @@ func (l *lch) hcUnproved(addr string) string {
 	if l.agent == "pi" {
 		witness = "no Pi launch input receipt confirmed admission; reconcile the launch"
 	} else if obligationEnabled(l.c.brain, l.proj) {
-		witness = "no receiver turn confirmed admission; reconcile the reserved attempt"
+		witness += "; no receiver turn confirmed admission, reconcile the reserved attempt"
 	}
 	return "the brief was passed to " + addr + " as its launch task, but " + witness + ". " + l.hcScreen(addr) + " Do NOT re-send the brief."
 }

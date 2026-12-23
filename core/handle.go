@@ -13,7 +13,7 @@ import (
 )
 
 func (a *app) keychainAvailable() bool {
-	if a.getenv("HW_NO_KEYCHAIN") == "1" { // # MUTATION-ANCHOR: 816-G29
+	if a.getenv("HW_NO_KEYCHAIN") == "1" {
 		return false
 	}
 	_, err := exec.LookPath("security")
@@ -51,33 +51,4 @@ func whoami() string {
 		return u.Username
 	}
 	return ""
-}
-
-func (a *app) cmdHandle() int {
-	if len(a.args) < 1 {
-		a.die("usage: hw handle <keychain-handle> [<handle>...]")
-	}
-	if !a.keychainAvailable() {
-		a.warn("no keychain backend on " + unameS() + ": hw cannot tell whether a handle exists")
-		a.warn("the macOS Keychain is the only store hw checks. Here, keep a credential in a file or an env var")
-		a.warn("only its consumer can read (chmod 600, outside every repo) and name that in the brief instead of a handle")
-		return 2 // # MUTATION-ANCHOR: 816-G12
-	}
-	a.step("keychain handles")
-	rc := 0
-	for _, h := range a.args {
-		if handleExists(h) {
-			a.ok(h + " — present")
-		} else {
-			a.warn(h + " — ABSENT (nothing in the keychain has that service name)")
-			rc = 1 // # MUTATION-ANCHOR: 816-G11
-		}
-	}
-	if rc != 0 {
-		a.printf("\n  %sstore one with:%s security add-generic-password -s <handle> -a %s -w '<value>'\n", a.cDim, a.c0, whoami())
-		a.printf("  %sonly presence is checked here — hw never reads a value, and neither should a brainer.%s\n\n", a.cDim, a.c0)
-	} else {
-		a.printf("\n  %sonly presence was checked — no value was read, printed or logged.%s\n\n", a.cDim, a.c0)
-	}
-	return rc
 }

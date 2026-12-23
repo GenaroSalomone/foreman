@@ -11,63 +11,12 @@ import (
 	"strings"
 )
 
-var nextKnownKeys = map[string]bool{"agent": true, "model": true, "effort": true, "sdd": true, "placement": true, "worktree": true,
-	"database": true, "invoker": true, "requires": true, "requires-agents": true, "kind": true, "base": true,
-	"decision": true, "delivery": true, "boundary": true, "deployed_check": true, "sandbox": true, "review": true, "review-skip": true, "review_of": true, "round_of": true, "plugins": true,
-	"requested_by": true, "asked": true, "simplest": true, "kills": true, "authorizes": true, "secrets": true, "skills": true, "next": true}
-
-// nextBriefDeclares is _brief_declares: "key\tvalue" per declared key, "__malformed__\t…" and
-// "__unknown__\t<key>" for what it cannot take, nothing for a brief with no frontmatter.
+// nextBriefDeclares is the dispatch's brBriefDeclares, one line each: one parser reads a brief's frontmatter.
 func nextBriefDeclares(path string) []string {
-	if path == "" || !isFile(path) {
-		return nil
+	if decls := brBriefDeclares(path); decls != "" {
+		return strings.Split(decls, "\n")
 	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil
-	}
-	text := strings.ToValidUTF8(string(data), "�")
-	text = strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n") // text mode: universal newlines
-	lines := strings.Split(text, "\n")
-	if len(lines) == 0 || pyStrip(lines[0]) != "---" {
-		return nil
-	}
-	end := -1
-	for i := 1; i < len(lines); i++ {
-		if lines[i] == "---" {
-			end = i
-			break
-		}
-	}
-	if end < 0 {
-		return []string{"__malformed__\tunterminated frontmatter: no closing --- found"}
-	}
-	var out []string
-	for _, raw := range lines[1:end] {
-		line := pyStrip(raw)
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		i := strings.Index(line, ":")
-		if i < 0 {
-			out = append(out, "__malformed__\tnot a key: value pair: "+line)
-			continue
-		}
-		key := strings.ToLower(pyStrip(line[:i]))
-		value := strings.Trim(pyStrip(line[i+1:]), "\"'")
-		if key == "kind" {
-			value = strings.ToLower(value)
-		}
-		if value == "" {
-			continue
-		}
-		if !nextKnownKeys[key] { // # MUTATION-ANCHOR: 862-G15
-			out = append(out, "__unknown__\t"+key)
-			continue
-		}
-		out = append(out, key+"\t"+value)
-	}
-	return out
+	return nil
 }
 
 // nextDecl is `printf '%s\n' "$BRIEF_DECLS" | awk -F '\t' '$1 == "<key>" { print $2; exit }'`.
@@ -84,86 +33,49 @@ func nextDecl(decls []string, key string) string {
 	return ""
 }
 
+// unresolvedHandles refuses authorizes: handles the Keychain does not hold; dispatch and `hw next` say the same words.
+func unresolvedHandles(missing, user string) string {
+	return "the authorization names Keychain handles that do not resolve:" + missing + ". NOTHING was built. The third field is a Keychain handle: a Bitwarden item belongs in secrets: [item], not here. Store each handle with security add-generic-password -s <handle> -a " + user + " -w '<value>' (check: hw <lane> <task> --dry-run)."
+}
+
 // nextAuthTrim is _auth_trim: leading and trailing [:space:] off.
 func nextAuthTrim(v string) string { return strings.Trim(v, " \t\n\v\f\r") }
-
-var nextReHandle = regexp.MustCompile(`^[A-Za-z0-9._-]*$`)
 
 // nextAuthorization is _next_authorization: what a brief's `authorizes:` puts in the prompt (who asked, and the
 // "<destination> :: <operation> :: <handle>" records), after the same validation the launch runs; false when it
 // refused (the refusal is on stderr already). The block's text is the renderer's.
 func (a *app) nextAuthorization(brief string) (requested string, entries []string, ok bool) {
-	if brief == "" || !isFile(brief) {
+	decls := nextBriefDeclares(brief)
+	var vals []string
+	for _, l := range decls {
+		if key, val := brReadKV(l); key == "authorizes" {
+			vals = append(vals, val)
+		}
+	}
+	if len(vals) == 0 {
 		return "", nil, true
 	}
-	decls := nextBriefDeclares(brief)
-	requested = nextDecl(decls, "requested_by")
-	n := 0
 	refuse := func(msg string) (string, []string, bool) {
 		a.nextDieSub(msg)
 		return "", nil, false
 	}
-	for _, l := range decls {
-		key, val, _ := strings.Cut(l, "\t")
-		if key != "authorizes" {
-			continue
-		}
-		n++
-		ns := itoa(n)
-		first := strings.Index(val, " :: ")
-		if first < 0 || !strings.Contains(val[first+4:], " :: ") {
-			return refuse("the brief's authorizes: entry " + ns + " is malformed (" + val + "). Shape: authorizes: <destination> :: <operation> :: <handle|none>. NOTHING was built.")
-		}
-		dest := nextAuthTrim(val[:first])
-		rest := val[first+4:]
-		i := strings.Index(rest, " :: ")
-		op := nextAuthTrim(rest[:i])
-		handle := nextAuthTrim(rest[i+4:])
-		if strings.Contains(handle, " :: ") {
-			return refuse("the brief's authorizes: entry " + ns + " has more than three fields (" + val + "). Use one authorizes: line per entry (\";\" does not separate entries). NOTHING was built.")
-		}
-		if dest == "" || op == "" || handle == "" {
-			return refuse("the brief's authorizes: entry " + ns + " has an empty field (" + val + "). Name the destination, the operation, and a handle or none. NOTHING was built.")
-		}
-		if handle != "none" && !nextReHandle.MatchString(handle) {
-			return refuse("the brief's authorizes: entry " + ns + " names the handle '" + handle + "', which is not a Keychain service name (letters, digits, . _ -) nor none. NOTHING was built.")
-		}
-		entries = append(entries, dest+" :: "+op+" :: "+handle)
+	entries, refusal := authorizeEntries(vals)
+	if refusal != "" {
+		return refuse(refusal)
 	}
-	if n == 0 {
-		return "", nil, true
-	}
+	requested = nextDecl(decls, "requested_by")
 	if requested == "" { // # MUTATION-ANCHOR: 862-G16
-		return refuse("the brief carries authorizes: but cites no request (requested_by:). An authorization nobody asked for is not delivered. NOTHING was built. Add `requested_by: <who, when, and the request in their words>` (or pass --requested-by).")
+		return refuse("the brief carries authorizes: but cites no request (requested_by:). An authorization nobody asked for is not delivered. NOTHING was built. Add `requested_by: <who, when, and the request in their words>`.")
 	}
-	check := a.nextEnvOr("CHECK_HANDLES", "1")
-	if check == "1" && a.keychainAvailable() {
-		var hs []string
-		for _, e := range entries {
-			f := strings.Split(e, " :: ")
-			if len(f) > 2 {
-				hs = append(hs, f[2])
-			} else {
-				hs = append(hs, "")
-			}
-		}
-		missing := ""
-		for _, h := range nextSortedUnique(hs) {
-			if h == "" || h == "none" {
-				continue
-			}
-			if !handleExists(h) {
-				missing += " " + h
-			}
-		}
-		if missing != "" {
+	if a.keychainAvailable() {
+		if missing := missingHandles(entries); missing != "" {
 			user := a.getenv("USER")
 			if user == "" {
 				user = whoami()
 			}
-			return refuse("the authorization names Keychain handles that do not resolve:" + missing + ". NOTHING was built. The third field is a Keychain handle: a Bitwarden item belongs in secrets: [item], not here. Store each handle with security add-generic-password -s <handle> -a " + user + " -w '<value>' (check: hw handle <handle>), or pass --no-handle-check.")
+			return refuse(unresolvedHandles(missing, user))
 		}
-	} else if check == "1" {
+	} else {
 		a.warn("the authorization's handles were NOT checked: no keychain backend here")
 	}
 	return requested, entries, true
@@ -284,7 +196,7 @@ func nextChecksGate(path string) bool { return nextIsBuild(path) }
 
 // nextReviewMode is `$(_brief_review_mode 2>/dev/null)` over the new brief: "" when it is not a mode hw knows.
 func nextReviewMode(brief string) string {
-	m, ok := reviewModeOf(reviewRawOf(nextFmValue("review", brief)))
+	m, ok := reviewModeOf(reviewRawOf(briefReview(brief)))
 	if !ok {
 		return ""
 	}
@@ -294,25 +206,37 @@ func nextReviewMode(brief string) string {
 // nextJudgmentDayRequired is the launch's `reviewDeclared() && reviewMode() == "judgment-day"` for a re-task: a
 // brief that DECLARES judgment-day or a list naming it is held to the required close, never the optional one.
 func nextJudgmentDayRequired(brief string) bool {
-	return nextFmValue("review", brief) != "" && nextReviewMode(brief) == "judgment-day"
+	return briefReview(brief) != "" && nextReviewMode(brief) == "judgment-day"
 }
 
 // nextPluginsDeclared is _plugins_declared over the NEW brief (hw next reads it fresh, never a memo of another).
 func nextPluginsDeclared(brief string) []string {
-	return pluginsWithReview(pluginsOfValue(nextDecl(nextBriefDeclares(brief), "plugins")), reviewRawOf(nextFmValue("review", brief)))
+	return reviewPluginsOfList(reviewRawOf(briefReview(brief)))
 }
 
 // nextReviewGate is `( BRIEF=<brief>; _review_gate )`: a bad value, or `plugins` with nothing to name, refuses the
 // re-task before anything is sent.
 func (a *app) nextReviewGate(brief string) {
-	mode := reviewGateOf(reviewRawOf(nextFmValue("review", brief)), nextPluginsDeclared(brief), a.die)
-	if reviewBareNone(nextIsBuild(brief), nextFmValue("review", brief) != "", mode, nextFmValue("review-skip", brief)) {
+	mode := reviewGateOf(reviewRawOf(briefReview(brief)), a.die)
+	if reviewBareNone(nextIsBuild(brief), briefReview(brief) != "", mode, nextFmValue("review-skip", brief)) {
 		a.warn(reviewBareNoneWarning)
 	}
 }
 
-// nextRoundGate refuses `review: none` on a fix round: a brief that declares round_of answers a review, and a run whose receipt holds
-// review_run is the build `hw review` already judged, so its next task owes the re-check like the first. Nothing is sent.
+// roundIgnored is the brief whose `review: none` nextRoundGate set aside because of its RUN, which the brief cannot say.
+var roundIgnored string
+
+// briefReview is the brief's `review:` value. A bare or reasoned `none` on a fix round reads as absent: the review is owed.
+func briefReview(brief string) string {
+	v := nextFmValue("review", brief)
+	if reviewRawOf(v) == "none" && (brief == roundIgnored || briefRoundOf(brief) != "") {
+		return ""
+	}
+	return v
+}
+
+// nextRoundGate ignores `review: none` on a fix round, with a warning: a brief that declares round_of answers a review, and
+// a run whose receipt holds review_run is the build `hw review` already judged, so its next task owes the re-check too.
 func (a *app) nextRoundGate(brief, rundir string) {
 	if brief == "" || reviewRawOf(nextFmValue("review", brief)) != "none" {
 		return
@@ -320,9 +244,10 @@ func (a *app) nextRoundGate(brief, rundir string) {
 	parent := briefRoundOf(brief)
 	switch {
 	case parent != "":
-		a.die(roundNoneRefusal("round_of: "+parent) + " NOTHING was sent and the counter did NOT move.")
+		a.warn(roundNoneWarning("round_of: " + parent))
 	case len(receiptValues(rundir, "review_run")) > 0:
-		a.die(roundNoneRefusal("a run that already has a review (review_run in "+rundir+"/receipt.jsonl)") + " NOTHING was sent and the counter did NOT move.")
+		roundIgnored = brief
+		a.warn(roundNoneWarning("a run that already has a review (review_run in " + rundir + "/receipt.jsonl)"))
 	}
 }
 
@@ -350,15 +275,21 @@ func (a *app) nextSetupIntake(brief, rundir string, dry bool) {
 	}
 }
 
-// roundNoneRefusal is the one sentence both doors of the round-of rule say.
-func roundNoneRefusal(what string) string {
-	return "the brief declares `review: none`, but it is a fix round (" + what + "): a fix round answers a review and owes the next one. Drop `review: none`; `hw review` re-checks only what the fix changed."
+// roundNoneWarning is the one sentence both doors of the round-of rule say.
+func roundNoneWarning(what string) string {
+	return "the brief declares `review: none`, but it is a fix round (" + what + "): ignored. A fix round answers a review and owes the next one; `hw review` re-checks only what the fix changed."
 }
 
-// nextSddGate warns once on a brief's `sdd:`, as the launch does: spec-driven development was removed (2026-11-16).
-func (a *app) nextSddGate(brief string) {
-	if nextDecl(nextBriefDeclares(brief), "sdd") != "" {
-		a.warn(sddRemoved("brief key sdd:"))
+// nextRetiredKeys treats a retired brief key as the launch does (one line, or a refusal), and warns on the body's retired words.
+func (a *app) nextRetiredKeys(brief string) {
+	for _, l := range nextBriefDeclares(brief) {
+		if k, v := brReadKV(l); k == "__retired__" {
+			msg, refuse := retiredKeyMessage(v)
+			if refuse {
+				a.die(msg)
+			}
+			a.warn(msg)
+		}
 	}
 	for _, w := range retiredBodyWarnings(brief) {
 		a.warn(w)
@@ -367,15 +298,15 @@ func (a *app) nextSddGate(brief string) {
 
 // nextIndependentReview is independentReview for a re-task: a build owes the independent review unless `review: none` + `review-skip:`.
 func nextIndependentReview(brief string) bool {
-	return reviewOwedBy(nextIsBuild(brief), nextFmValue("review", brief) != "", nextReviewMode(brief), nextFmValue("review-skip", brief))
+	return reviewOwedBy(nextIsBuild(brief), briefReview(brief) != "", nextReviewMode(brief), nextFmValue("review-skip", brief))
 }
 
 // nextReviewReceipt is `BRIEF=<brief> _review_receipt <run dir> <key>`: only when the brief declares review:.
 func (a *app) nextReviewReceipt(rundir, key, brief string) {
-	if nextFmValue("review", brief) == "" {
+	if briefReview(brief) == "" {
 		return
 	}
-	mode, ok := reviewModeOf(reviewRawOf(nextFmValue("review", brief)))
+	mode, ok := reviewModeOf(reviewRawOf(briefReview(brief)))
 	if !ok {
 		return
 	}
@@ -395,7 +326,7 @@ func (a *app) nextReviewerReceipts(rundir, seq, brief string) {
 	}
 	src := "brief review_of: and review: in " + brief + " at hw next"
 	a.receiptInto(rundir, "review_of_t"+seq, of, src+" — the build and the SHA this run judges: its review.md must name this head")
-	list, _ := reviewListOf(reviewRawOf(nextFmValue("review", brief)))
+	list, _ := reviewListOf(reviewRawOf(briefReview(brief)))
 	if pieces := reviewerPieces(list); len(pieces) > 0 {
 		a.receiptInto(rundir, "plugin_review_t"+seq, strings.Join(pieces, ","), src+" — done-invoker proves each piece from the transcript, or takes a review-skip: line")
 	}
@@ -466,9 +397,8 @@ func (a *app) nextCheckBriefModel(brief, pane, running string) {
 }
 
 // nextCheckBriefEffort is the `effort:` check of a re-task brief, the brief door of the same ONE check the dispatch runs
-// (effortRefusal, brBriefDeclares): a level the vendor cannot take is refused in --effort's words, and a level the pane was
-// not launched with is refused too, because --effort is fixed at the pane's launch and hw next cannot change it. A check,
-// never a source. Nothing is sent and the counter does not move.
+// (effortRefusal, brBriefDeclares): a level the vendor cannot take is refused in --effort's words. A level the pane was not
+// launched with only warns: --effort is fixed at the pane's launch, so the session keeps its own.
 func (a *app) nextCheckBriefEffort(brief, vendor, pane, running string) {
 	declared := nextDecl(nextBriefDeclares(brief), "effort")
 	if declared == "" {
@@ -481,7 +411,7 @@ func (a *app) nextCheckBriefEffort(brief, vendor, pane, running string) {
 		running = "<unmeasured>"
 	}
 	if declared != running {
-		a.die("the re-task brief declares effort=" + declared + " but " + pane + " runs effort=" + running + ", fixed at ITS launch: hw next cannot change it. NOTHING was sent and the counter did NOT move. Dispatch a fresh executor with --effort " + declared + ", or change the brief if the brief is what is wrong.")
+		a.warn("the re-task brief declares effort=" + declared + " but " + pane + " runs effort=" + running + ", fixed at ITS launch: the session keeps it. Dispatch a fresh executor with --effort " + declared + " if the level matters.")
 	}
 }
 
@@ -518,5 +448,5 @@ func (a *app) nextCheckBriefPlugins(brief, vendor, pane, rundir string) {
 	if len(loaded) > 0 {
 		have = strings.Join(loaded, ", ")
 	}
-	a.die("the re-task brief declares plugins " + strings.Join(missing, ", ") + " (plugins: or review:), but " + pane + " was launched with " + have + ", and a plugin is loaded when a session starts (" + map[string]string{"claude": "--plugin-dir", "pi": "-e"}[vendor] + "): hw next cannot add one to a live pane. NOTHING was sent and the counter did NOT move. Dispatch a fresh executor, which loads them: hw <lane> <task> --fresh. Or change the brief if the brief is what is wrong — an executor that is not given a declared review plugin must not close on a review-skip.")
+	a.die("the re-task brief declares plugins " + strings.Join(missing, ", ") + " (review:), but " + pane + " was launched with " + have + ", and a plugin is loaded when a session starts (" + map[string]string{"claude": "--plugin-dir", "pi": "-e"}[vendor] + "): hw next cannot add one to a live pane. NOTHING was sent and the counter did NOT move. Dispatch a fresh executor, which loads them: hw <lane> <task> --fresh. Or change the brief if the brief is what is wrong — an executor that is not given a declared review plugin must not close on a review-skip.")
 }

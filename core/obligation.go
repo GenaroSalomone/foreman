@@ -45,6 +45,7 @@ type obligationBook struct {
 
 type workResolution struct {
 	Result, Evidence string
+	At               *time.Time `json:",omitempty"` // when a step was resolved: a report written later is not the one it settled
 }
 
 type workGoal struct {
@@ -274,7 +275,8 @@ func (b *obligationBook) defineCriterion(id string, version uint64, criterion wo
 
 func (s *workStep) resolve(result, evidence string) {
 	s.State = workResolved
-	s.Resolution = &workResolution{Result: result, Evidence: evidence}
+	now := obligationNow()
+	s.Resolution = &workResolution{Result: result, Evidence: evidence, At: &now}
 	s.Version++
 	s.Claim = nil
 }
@@ -518,7 +520,9 @@ func (b *obligationBook) reportEnvelope(identity workIdentity, report workReport
 		a.PriorReports[a.ReportEnvelope] = *a.Report
 	}
 	a.Report, a.ReportEnvelope = &report, envelope
-	if s := b.Steps[a.Evaluation]; s != nil && s.State == workPending {
+	// A revived run can report after its forced close dropped the evaluation.
+	if s := b.Steps[a.Evaluation]; s != nil && (s.State == workPending || a.droppedByClose(s)) {
+		s.State, s.Resolution = workPending, nil
 		s.Version++
 		s.Claim, s.WaitUntil = nil, nil
 	}

@@ -15,7 +15,7 @@ chmod +x "$STUB/herdr"
 
 run_wait() {
   PATH="$STUB:$PATH" TURN_STATE="${TURN_STATE:-handback_refused}" \
-    "$1" wait-one wT:p1 --timeout-ms 10 2>&1
+    "$1" _wait-one wT:p1 --timeout-ms 10 2>&1
 }
 
 out="$(run_wait "$BIN/hw")" && rc=0 || rc=$?

@@ -6,7 +6,7 @@ How the guards are meant to hold, and where they stop, is in [`THREAT-MODEL.md`]
 ### L1. macOS and Linux only
 - **Limit:** foreman runs on macOS and Linux. Windows (native, Git Bash) is not supported; WSL2 is a Linux and may work, untested.
 - **Why:** macOS is where it is developed and tested. Linux is checked in a Debian container (the suite, green) but not
-  with a live herdr and a live agent, and it has no keychain backend: `hw handle` exits 2 and `secret-unlock --setup|--auto` is macOS only.
+  with a live herdr and a live agent, and it has no keychain backend: handles are not checked and `secret-unlock --setup|--auto` is macOS only.
 - **Workaround:** on Linux, unlock the Bitwarden vault by hand before a dispatch; elsewhere use a macOS or Linux machine.
 
 ### L2. The guards are a tripwire, not a boundary
@@ -33,8 +33,9 @@ How the guards are meant to hold, and where they stop, is in [`THREAT-MODEL.md`]
   (setup steps and versions: [`INSTALL.md`](INSTALL.md), [`REFERENCE.md`](REFERENCE.md)).
 
 ### L4. An Antigravity CLI executor is not at full parity
+- **Status:** Antigravity (`--agent antigravity`) is experimental: it works as before and may change or leave in a minor version.
 - **Limit:** `--agent antigravity` launches on the herdr app (`hc`) only; the herdr TUI route is refused. It refuses
-  `kind: review` briefs and a brief's own `plugins:`; no specialist or cheap explorer is delegable; every agy tool the
+  `kind: review` briefs; no specialist or cheap explorer is delegable; every agy tool the
   guard translator does not translate or know to be inert is denied, which today includes `run_workflow`, `swarm`, a
   subagent sent to another workspace and every MCP server but engram (whose tools are allowed by exact name); hw has no reader for
   its transcript (retro, usage) and cannot see its quota; a review of its build runs on claude (`hw review` takes no
@@ -65,7 +66,7 @@ How the guards are meant to hold, and where they stop, is in [`THREAT-MODEL.md`]
 ### L8. Your repository's own hooks must resolve
 - **Limit:** `hw` refuses to launch into a worktree whose versioned `.claude/settings.json` hooks name a missing binary.
 - **Why:** a hook that cannot run would fail inside an executor that runs unattended.
-- **Workaround:** install the binary, or pass `--allow-stale-hooks`; the override is recorded in the run's receipt.
+- **Workaround:** install the binary, or merge the base branch into the worktree's branch.
 
 ### L9. The autonomous loop runs only in a migrated lane
 - **Limit:** a lane is on the loop only after `ledger work migrate`, run in its personal Pi brainer with an existing `assignments.json` and `ledger.md`. After that, `ledger work` answers the lane's brainer, in Claude Code on the account the lane declares or in Pi on the personal one, and never an executor. In Claude Code a subagent acts as its brainer: the code cannot tell them apart.
@@ -91,3 +92,8 @@ How the guards are meant to hold, and where they stop, is in [`THREAT-MODEL.md`]
 - **Limit:** after one hour without a report, an attempt is offered for verification. Only in the herdr app does the loop see that the executor is still working and extend the deadline.
 - **Why:** the liveness probe reads the app's terminal state.
 - **Workaround:** record what you see with `ledger work verify`; do not send the brief again.
+
+### L14. A Pi brainer that opens a new conversation can miss a report
+- **Limit:** a report that reaches a Pi brainer in the middle of a turn is recorded in the open conversation. If you run `/new` before Pi has shown it, the new conversation does not show it and the sender does not send it again.
+- **Why:** the Pi extension confirms a report when it is written to the conversation, not when the model reads it.
+- **Workaround:** let the turn end before `/new`. A missed report is still in the previous conversation: resume it to read it.

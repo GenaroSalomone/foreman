@@ -93,7 +93,7 @@ func runJSON(args []string, stdout, stderr io.Writer, getenv func(string) string
 		}
 		return jsonUsageTee(doc, rest[0], stdout, time.Now())
 	case "ctx":
-		return jsonCtx(doc, stdout)
+		return jsonCtx(doc, stdout, getenv)
 	}
 	fmt.Fprintf(stderr, "hw-core json: %s is not an op (get, entries, set, usage-tee, ctx, lane-env)\n", op)
 	return 64
@@ -304,44 +304,41 @@ func labelClaudeBrainerModel(doc *jval, getenv func(string) string) {
 	}
 }
 
-// jsonCtx is statusline-seg ctx's jq program: the context window as a percentage, the tokens in it and its size.
-func jsonCtx(doc *jval, out io.Writer) int {
+// jsonCtx is statusline-seg ctx's program: the context as a percentage, the tokens in it and the ceiling they are
+// measured against: where the session compacts (compactCeiling) when that is configured, else the model's size.
+func jsonCtx(doc *jval, out io.Writer, getenv func(string) string) int {
 	w := orObj(walk(doc, ".context_window"))
-	num := func(v *jval) (float64, bool) {
-		if v == nil || v.kind != vNum {
-			return 0, false
-		}
-		f, err := strconv.ParseFloat(v.s, 64)
-		return f, err == nil
-	}
 	size := 0.0
 	if s := walk(w, ".context_window_size"); s != nil && s.truthy() {
-		f, ok := num(s)
+		f, ok := jsonNum(s)
 		if !ok {
 			return 1
 		}
 		size = f
 	}
-	used, haveUsed := num(walk(w, ".used_percentage"))
+	used, haveUsed := jsonNum(walk(w, ".used_percentage"))
+	ceil, window := compactCeiling(doc, size, getenv)
 	u := walk(w, ".current_usage")
 	var tok float64
 	haveTok := true
 	switch {
 	case u != nil && u.kind == vObj:
 		for _, k := range []string{"input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"} {
-			if f, ok := num(walk(u, "."+k)); ok {
+			if f, ok := jsonNum(walk(u, "."+k)); ok {
 				tok += f
 			}
 		}
 	case u != nil && u.kind == vNum:
-		tok, _ = num(u)
+		tok, _ = jsonNum(u)
 	case haveUsed && size > 0:
-		tok = used * size / 100
+		tok = used * window / 100 // Claude Code's percentage is of the window
 	default:
 		haveTok = false
 	}
 	var pct float64
 	switch {
+	case ceil > 0 && haveTok:
+		pct, size = tok/ceil*100, ceil
 	case haveUsed:
 		pct = used
 	case haveTok && size > 0:
@@ -355,6 +352,14 @@ func jsonCtx(doc *jval, out io.Writer) int {
 	f := func(x float64) string { return strconv.FormatFloat(math.Floor(x), 'f', -1, 64) }
 	fmt.Fprintf(out, "%s\t%s\t%s\n", f(pct), f(tok), f(size))
 	return 0
+}
+
+func jsonNum(v *jval) (float64, bool) {
+	if v == nil || v.kind != vNum {
+		return 0, false
+	}
+	f, err := strconv.ParseFloat(v.s, 64)
+	return f, err == nil
 }
 
 func orObj(v *jval) *jval {

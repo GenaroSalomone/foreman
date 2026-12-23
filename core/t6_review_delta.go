@@ -12,8 +12,10 @@ package main
 import (
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // reviewDelta is a re-check of V..head: V's verdict and where its review.md is, the reviewer that wrote it, and T.
@@ -22,6 +24,7 @@ type reviewDelta struct {
 	review     string // V's review.md, the reviewer's prior rows
 	kept       string // where a re-tasked reviewer finds it: the copy hw leaves beside the review.md its new review replaces
 	rtask      string // the task whose worktree holds V's reviewer ("" when only a prior_review names it)
+	unrecorded bool   // found by its brief, not by the build's receipt (reviewBriefedPrior)
 	tHow       string // how the delta start (V, or the merge-tree of V and the base) was derived
 }
 
@@ -103,10 +106,62 @@ func (a *app) reviewPriorOf(lane, wt string) (d reviewDelta, ok bool) {
 	return reviewDelta{}, false
 }
 
+// reviewBriefedPrior is the newest judged head the receipts do not link: a reviewer whose dispatch failed after it started (no
+// review_run), or whose build or own worktree was reaped. It is proven by the two files that outlive both: hw's review brief
+// (`review_of: <lane>:<task>@<sha>`, for the task or a parent its round_of names) and that reviewer's review.md, in its worktree or
+// in the reap archive, whose verdict names the same sha. A --at benchmark is not a round. The result is marked unrecorded: `hw done`
+// cannot see it, so it never stands in for a dispatch.
+func (a *app) reviewBriefedPrior(lane, task string) (best reviewDelta, ok bool) {
+	chain := a.reviewChainOf(lane, task)
+	briefs, _ := filepath.Glob(a.c.brain + "/" + lane + "/briefs/*-review-*.md")
+	var newest time.Time
+	archive := (&doneRun{app: a}).archiveRoot() + "/" + lane + "/" // walked once: <task> and <date>/<task>, a repeat suffixed .<stamp>
+	archived, _ := filepath.Glob(archive + "*/.artifacts/review.md")
+	dated, _ := filepath.Glob(archive + "*/*/.artifacts/review.md")
+	archived = append(archived, dated...)
+	for _, brief := range briefs {
+		rtask := strings.TrimSuffix(filepath.Base(brief), ".md")
+		of, sha, _ := strings.Cut(nextFmValue("review_of", brief), "@")
+		of, mine := strings.CutPrefix(of, lane+":")
+		if !mine || !has(chain, of) || strings.Contains(rtask, "-review-at-") {
+			continue
+		}
+		paths := []string{a.reviewerArtifactsOf(lane, rtask) + "/review.md"}
+		for _, path := range archived {
+			if dir := filepath.Base(filepath.Dir(filepath.Dir(path))); dir == rtask || strings.HasPrefix(dir, rtask+".") {
+				paths = append(paths, path)
+			}
+		}
+		for _, path := range paths {
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				continue
+			}
+			verdict, v, vok := reviewVerdictOf(string(raw))
+			if at := reviewWrittenAt(path); vok && reviewSameSHA(v, sha) && at.After(newest) {
+				best, ok, newest = reviewDelta{v: v, verdict: verdict, review: path, rtask: rtask, unrecorded: true}, true, at
+			}
+		}
+	}
+	return best, ok
+}
+
+// reviewWrittenAt is when a review.md was last written, the zero time when there is none; the reap archive's copy keeps it.
+func reviewWrittenAt(path string) time.Time {
+	st, err := os.Stat(path)
+	if err != nil {
+		return time.Time{}
+	}
+	return st.ModTime()
+}
+
 // reviewDeltaPlan makes the plan a re-check of V..head when the build has a V and the delta can be measured; p.from then starts at T.
 // Otherwise it is the full review, and p.fullWhy says why when there was a V.
 func (a *app) reviewDeltaPlan(p *reviewPlan, checkout, mm string) {
 	d, ok := a.reviewPriorOf(p.lane, p.wt)
+	if b, found := a.reviewBriefedPrior(p.lane, p.task); found && (!ok || (b.v != d.v && reviewWrittenAt(b.review).After(reviewWrittenAt(d.review)))) {
+		d, ok = b, true
+	}
 	if !ok {
 		return
 	}
@@ -166,6 +221,8 @@ func (a *app) reviewRoute(p *reviewPlan, account string) {
 		switch st := nextLeaseEligibility(rundir, nextCurrentTask(rundir)); {
 		case st != "live":
 			p.retaskWhy = "the reviewer's chaining lease is " + st
+		case p.jd && reviewJudgesDenied(rundir):
+			p.retaskWhy = "the delta runs Judgment Day, and the reviewer was launched without the judges"
 		case len(missing) > 0:
 			p.retaskWhy = "the delta's pieces need plugins the reviewer was not launched with: " + strings.Join(missing, ", ")
 		case has(p.list, reviewQAItem) && len(receiptValues(rundir, "web_port")) == 0:
@@ -205,6 +262,13 @@ func (a *app) reviewPaneFact(pane, rundir, before string) string {
 	return read + "; the run's task counter is still " + before
 }
 
+// reviewJudgesDenied is true when the reviewer of that run was launched with the Judgment Day judges denied (reviewerSettings):
+// a settings file is read at launch only, so such a pane can never run them.
+func reviewJudgesDenied(rundir string) bool {
+	b, _ := os.ReadFile(executorSettingsFile(rundir))
+	return strings.Contains(string(b), "Agent("+vdJudges[0]+")")
+}
+
 // reviewRunHW runs the brain's own `hw` with args, its output on ours: the verbs `hw review` hands the work to.
 func (a *app) reviewRunHW(args []string) error {
 	cmd := exec.Command(a.c.brain+"/bin/hw", args...)
@@ -223,7 +287,7 @@ func (d *reviewDelta) priorPath() string {
 // reviewMissingPlugins is the plugins the reviewer's `review:` list loads that its pane was not launched with.
 func reviewMissingPlugins(list, loaded []string) []string {
 	var out []string
-	for _, n := range pluginsWithReview(nil, "["+strings.Join(list, ", ")+"]") {
+	for _, n := range reviewPluginsOfList("["+strings.Join(list, ", ")+"]") {
 		if !has(loaded, n) {
 			out = append(out, n)
 		}

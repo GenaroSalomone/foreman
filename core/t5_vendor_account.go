@@ -156,24 +156,6 @@ func (d *dsp) claudeFirstRunCommand(cfgDir string) string {
 	return "claude --dangerously-skip-permissions"
 }
 
-// validSubagentModel is _valid_subagent_model: inherit, an alias, or claude-<[a-z0-9.-]+>.
-func validSubagentModel(v string) bool {
-	switch v {
-	case "inherit", "haiku", "sonnet", "opus", "fable":
-		return true
-	}
-	rest, ok := strings.CutPrefix(v, "claude-")
-	if !ok || rest == "" { // # MUTATION-ANCHOR: 844-232-M09
-		return false
-	}
-	for _, r := range rest {
-		if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '.' || r == '-') { // # MUTATION-ANCHOR: 844-232-M10
-			return false
-		}
-	}
-	return true
-}
-
 // resolveSubagentModel is _resolve_subagent_model: the manifest line for the model the executor's subagents run on.
 func (d *dsp) resolveSubagentModel() {
 	m, src := orDefaultStr(d.subagentModel, "inherit"), orDefaultStr(d.subagentModelSrc, "default")

@@ -49,6 +49,24 @@ func t3Arith(s string) (int64, bool) {
 	return v, err == nil
 }
 
+// chainingLease is `hw chaining-lease <op>`: the internal verb of the hooks and invokers.
+func (t *t3) chainingLease() int {
+	op := ""
+	if len(t.args) > 0 {
+		op, t.args = t.args[0], t.args[1:]
+	}
+	switch op {
+	case "start":
+		return t.leaseStart()
+	case "expire":
+		return t.leaseExpire()
+	case "verdict":
+		return t.leaseVerdict()
+	}
+	t.die("internal chaining-lease needs start, expire or verdict")
+	return 1
+}
+
 func (t *t3) leaseStart() int {
 	rundir := t.getenv("HW_WORKDIR") + "/.hw/" + t.getenv("HW_RUN")
 	seq := mkTaskSeq(rundir)
@@ -110,7 +128,7 @@ func (t *t3) leaseStart() int {
 		if err != nil {
 			return 1
 		}
-		cmd := exec.Command("nohup", "bash", "-c", `sleep "$1"; exec "$2" chaining-lease-expire "$3" "$4" "$5"`, "_",
+		cmd := exec.Command("nohup", "bash", "-c", `sleep "$1"; exec "$2" chaining-lease expire "$3" "$4" "$5"`, "_",
 			seconds, t.binDir()+"/hw", rundir, token, seq)
 		cmd.Stdout, cmd.Stderr = logf, logf
 		if devnull, err := os.Open(os.DevNull); err == nil { // an async list has no stdin
@@ -154,7 +172,7 @@ func endBlockedWait(taskdir string) bool {
 
 func (t *t3) leaseExpire() int {
 	if len(t.args) != 3 {
-		t.die("internal chaining-lease-expire needs rundir token task")
+		t.die("internal chaining-lease expire needs rundir token task")
 	}
 	rundir, token, seq := t.args[0], t.args[1], t.args[2]
 	lease := rundir + "/chaining-lease"

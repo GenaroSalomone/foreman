@@ -15,16 +15,21 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"hwcore/internal/chanidx"
@@ -58,6 +63,11 @@ type hsWorld struct {
 	// autoDegraded: a machine failure that left a live session in place, so cmdAuto answered 0.
 	autoKind     string
 	autoDegraded bool
+
+	lock     *os.File      // the bw lock while this process holds it (hold)
+	lockWait time.Duration // how long to wait for it; 0: a minute over the longest deadline
+	deadline time.Duration // hsBwDeadline when 0
+	loud     io.Writer     // the real stderr, for what must be said even inside quietly
 }
 
 func (w *hsWorld) getenv(k string) string {
@@ -130,45 +140,116 @@ func (w *hsWorld) needBw() string {
 
 // bw runs the vault CLI with its stderr dropped and returns stdout and the exit status (-1: it did not start).
 func (w *hsWorld) bw(bw string, env []string, args ...string) (string, int) {
-	o, _, rc := w.bwStderr(bw, env, args...)
+	o, _, rc := w.bwMust(bw, env, nil, args...)
 	return o, rc
 }
 
-// bwStderr is bw that also hands back stderr. Only --auto's unlock reads it, and only to log it through redact.
-func (w *hsWorld) bwStderr(bw string, env []string, args ...string) (string, string, int) {
-	c := exec.Command(bw, args...)
-	c.Env = env
-	var o, e bytes.Buffer
-	c.Stdout, c.Stderr = &o, &e
-	if err := c.Run(); err != nil {
-		if ee, ok := err.(*exec.ExitError); ok {
-			return o.String(), e.String(), ee.ExitCode()
-		}
-		return o.String(), e.String(), -1
+// hold takes the one machine-wide bw lock (~/.cache/hw/bw.lock) unless this process already has it, and returns what
+// lets it go: `defer w.hold()()`.
+// bw rewrites data.json in place and reads it at start outside its own lockfile: a read that meets a half-written file
+// makes bw write {} over it, and the login is gone. Every bw process is started under this lock and inherits its
+// descriptor, so killing hw with -9 frees it only when that bw has ended. A waiter that runs out of time dies: nothing
+// runs unlocked. The session check and the unlock are one held step, so callers who find the vault locked unlock it once.
+func (w *hsWorld) hold() (release func()) {
+	if w.lock != nil {
+		return func() {}
 	}
-	return o.String(), e.String(), 0
+	wait := w.lockWait
+	if wait == 0 {
+		wait = max(hsBwDeadline, w.unlockLimit()) + time.Minute
+	}
+	l, err := hsLock(w.getenv("HOME")+"/.cache/hw", wait)
+	if err != nil {
+		w.die(err.Error())
+	}
+	w.lock = l
+	return func() {
+		hsUnlock(l)
+		w.lock = nil
+	}
 }
 
-// bwStderrT is bwStderr with a deadline: timedOut says this process killed bw for exceeding it.
-func (w *hsWorld) bwStderrT(bw string, env []string, limit time.Duration, args ...string) (string, string, int, bool) {
-	ctx, cancel := context.WithTimeout(context.Background(), limit)
+// bwRun is the one place a bw process runs: under the lock, never able to prompt (BW_NOINTERACTION), in a process group of
+// its own, with a deadline. Past the deadline, or on a signal to hw, the whole group is killed. timedOut says it was the
+// deadline; rc -1: bw did not start or was killed.
+func (w *hsWorld) bwRun(bw string, env []string, stdin io.Reader, limit time.Duration, args ...string) (so, se string, rc int, timedOut bool) {
+	defer w.hold()() // before the deadline: it starts once the lock is ours
+	// bw is out of hw's group, so a Ctrl-C or a TERM reaches it only through this. A HUP or INT hw was started ignoring (nohup, a
+	// background job) is left alone: watching it would turn it back on. Go cannot tell that of a TERM. None left: no watch
+	// (Notify of none is of all).
+	sig, stop := context.Background(), context.CancelFunc(func() {})
+	if heed := slices.DeleteFunc([]os.Signal{os.Interrupt, syscall.SIGTERM, syscall.SIGHUP}, signal.Ignored); len(heed) > 0 {
+		sig, stop = signal.NotifyContext(sig, heed...)
+	}
+	defer stop()
+	ctx, cancel := context.WithTimeout(sig, limit)
 	defer cancel()
 	c := exec.CommandContext(ctx, bw, args...)
-	c.Env = env
+	c.Env = envSet(env, "BW_NOINTERACTION", "true")
+	c.Stdin = stdin
+	c.ExtraFiles = []*os.File{w.lock}
+	hsOwnGroup(c)
 	c.WaitDelay = 5 * time.Second // a node that left a child holding the pipes must not hold us
 	var o, e bytes.Buffer
 	c.Stdout, c.Stderr = &o, &e
-	if err := c.Run(); err != nil {
-		timedOut := ctx.Err() == context.DeadlineExceeded
-		if ee, ok := err.(*exec.ExitError); ok && !timedOut {
-			return o.String(), e.String(), ee.ExitCode(), false
-		}
-		return o.String(), e.String(), -1, timedOut
+	err := c.Run()
+	if sig.Err() != nil {
+		w.sayDie("interrupted while " + hsBwName(args) + " ran: it was killed")
 	}
-	return o.String(), e.String(), 0, false
+	if err == nil || errors.Is(err, exec.ErrWaitDelay) && ctx.Err() == nil {
+		return o.String(), e.String(), 0, false
+	}
+	timedOut = ctx.Err() == context.DeadlineExceeded
+	if ee, ok := err.(*exec.ExitError); ok && !timedOut {
+		return o.String(), e.String(), ee.ExitCode(), false
+	}
+	return o.String(), e.String(), -1, timedOut
 }
 
-// hsUnlockTimeout: seconds bw unlock may take (HW_BW_UNLOCK_TIMEOUT, 1 to 600; default 120). A KDF takes seconds, not minutes.
+// hsBwName is the command for a message: the verb and its object, never a flag's value.
+func hsBwName(args []string) string {
+	n := "bw " + args[0]
+	if len(args) > 1 && !strings.HasPrefix(args[1], "-") {
+		n += " " + args[1]
+	}
+	return n
+}
+
+// sayDie is die that is heard even inside quietly.
+func (w *hsWorld) sayDie(msg string) {
+	if w.loud != nil {
+		w.err = w.loud
+	}
+	w.die(msg)
+}
+
+// hsBwDeadline is every bw's deadline but the unlock's, whose own is hsUnlockTimeout: seconds of work, with room for a
+// loaded machine. The lock wait is 60 s over the longer of the two, so a waiter outlasts any one hung bw.
+const hsBwDeadline = 120 * time.Second
+
+func (w *hsWorld) unlockLimit() time.Duration {
+	return time.Duration(hsUnlockTimeout(w.getenv("HW_BW_UNLOCK_TIMEOUT"))) * time.Second
+}
+
+// bwMust is bwRun for every call but --auto's unlock: a bw that hangs ends the run, which frees the lock.
+func (w *hsWorld) bwMust(bw string, env []string, stdin io.Reader, args ...string) (string, string, int) {
+	limit := cmp.Or(w.deadline, hsBwDeadline)
+	if args[0] == "unlock" {
+		limit = w.unlockLimit()
+	}
+	o, e, rc, timedOut := w.bwRun(bw, env, stdin, limit, args...)
+	if timedOut {
+		w.sayDie(fmt.Sprintf("%s did not answer within %d s and was killed", hsBwName(args), int(limit/time.Second)))
+	}
+	return o, e, rc
+}
+
+// bwStderrT is bwMust with the caller's deadline: a timeout is handed back, not fatal (--auto keeps the session).
+func (w *hsWorld) bwStderrT(bw string, env []string, limit time.Duration, args ...string) (string, string, int, bool) {
+	return w.bwRun(bw, env, nil, limit, args...)
+}
+
+// hsUnlockTimeout: seconds an unlock may take (HW_BW_UNLOCK_TIMEOUT, 1 to 600; default 120). A KDF takes seconds, not minutes.
 func hsUnlockTimeout(v string) int {
 	if n, err := strconv.Atoi(v); err == nil && n >= 1 && n <= 600 {
 		return n
@@ -457,6 +538,7 @@ func (w *hsWorld) masterForget(sec string) {
 // cmdAuto: the Keychain item → bw unlock --passwordenv → the session file. It returns the status of the bash's.
 func (w *hsWorld) cmdAuto(hours int64) int {
 	w.autoKind, w.autoDegraded = "", false
+	defer w.hold()()
 	bw := w.needBw()
 	sec := w.needSecurity()
 	out, _ := w.bw(bw, w.noSession(), "status")
@@ -542,13 +624,19 @@ func (w *hsWorld) readLine(secret bool) string {
 	return string(b)
 }
 
+// askMaster is the master password typed at hw's own prompt, not echoed.
+func (w *hsWorld) askMaster() string {
+	fmt.Fprint(w.err, "Bitwarden master password (not echoed): ")
+	pw := w.readLine(true)
+	fmt.Fprint(w.err, "\n")
+	return pw
+}
+
 // cmdSetup: once, a person, a plain terminal.
 func (w *hsWorld) cmdSetup() int {
 	w.needBw()
 	sec := w.needSecurity()
-	fmt.Fprint(w.err, "Bitwarden master password (not echoed): ")
-	pw := w.readLine(true)
-	fmt.Fprint(w.err, "\n")
+	pw := w.askMaster()
 	fmt.Fprint(w.err, "Again: ")
 	pw2 := w.readLine(true)
 	fmt.Fprint(w.err, "\n")
@@ -601,7 +689,7 @@ func (w *hsWorld) cmdUnlock(args []string) int {
 			mode = "setup"
 			args = args[1:]
 		case "-h", "--help":
-			fmt.Fprintf(w.out, "usage: secret-unlock [--hours N]   unlock Bitwarden (bw prompts for the master password); default 12 h\n       secret-unlock --lock       lock the vault and drop the session file\n       secret-unlock --setup      ONCE, a person: store the master password in the Keychain (service %s)\n       secret-unlock --auto       unlock from that item, no prompt (a job you schedule runs this hourly; a session with over half its life left is left alone)\n", hsMasterService)
+			fmt.Fprintf(w.out, "usage: secret-unlock [--hours N]   unlock Bitwarden (hw asks for the master password, not echoed); default 12 h\n       secret-unlock --lock       lock the vault and drop the session file\n       secret-unlock --setup      ONCE, a person: store the master password in the Keychain (service %s)\n       secret-unlock --auto       unlock from that item, no prompt (a job you schedule runs this hourly; a session with over half its life left is left alone)\n", hsMasterService)
 			return 0
 		default:
 			w.die("unknown option: " + args[0] + " (secret-unlock --help)")
@@ -609,6 +697,7 @@ func (w *hsWorld) cmdUnlock(args []string) int {
 	}
 	bw := w.needBw()
 	if mode == "lock" {
+		defer w.hold()()
 		w.bw(bw, w.noSession(), "lock")
 		os.Remove(w.sessionFile())
 		fmt.Fprint(w.out, "locked: vault locked, session file removed\n")
@@ -621,9 +710,11 @@ func (w *hsWorld) cmdUnlock(args []string) int {
 	switch mode {
 	case "auto":
 		rc := 0
+		release := w.hold()
 		if !w.autoFresh(bw, h) {
 			rc = w.cmdAuto(h)
 		}
+		release() // the alert below runs no bw and may wait on channel-send
 		w.vaultAlert(rc)
 		return rc
 	case "setup":
@@ -633,16 +724,18 @@ func (w *hsWorld) cmdUnlock(args []string) int {
 	if hsStatus(out) == "unauthenticated" {
 		w.die("bw is not logged in: run `bw login` once, then secret-unlock")
 	}
-	// bw prompts for the master password on the terminal itself and, with --raw, prints only the token on stdout.
-	c := exec.Command(bw, "unlock", "--raw")
-	c.Env = w.noSession()
-	c.Stdin, c.Stderr = os.Stdin, w.err
-	var o bytes.Buffer
-	c.Stdout = &o
-	if c.Run() != nil {
+	// The password is read here, not by bw: bw must not sit on the lock while a person types.
+	pw := w.askMaster()
+	if pw == "" { // bw would read it as unset and ask for itself
+		w.die("an empty password: bw was not run and nothing was unlocked")
+	}
+	defer w.hold()()
+	o, e, rc := w.bwMust(bw, envSet(w.noSession(), "BW_HW_MASTER", pw), nil, "unlock", "--passwordenv", "BW_HW_MASTER", "--raw")
+	io.WriteString(w.err, e)
+	if rc != 0 {
 		w.die("bw unlock failed (wrong master password?)")
 	}
-	tok := trimNL(o.String())
+	tok := trimNL(o)
 	if tok == "" {
 		w.die("bw unlock returned no session")
 	}
@@ -830,8 +923,9 @@ func (w *hsWorld) cmdCheck(args []string) int {
 
 func (w *hsWorld) cmdStatus() int {
 	bw := w.needBw()
+	defer w.hold()()
 	// No vault is opened: a bw that cannot print its own version cannot unlock anything, and that is the machine's, not the password's.
-	if vo, ve, vrc := w.bwStderr(bw, w.noSession(), "--version"); vrc != 0 || trimNL(vo) == "" {
+	if vo, ve, vrc := w.bwMust(bw, w.noSession(), nil, "--version"); vrc != 0 || trimNL(vo) == "" {
 		fmt.Fprintf(w.out, "%s\n", hsToolReason(w.redact(ve+" "+vo)))
 		if left := w.keptSessionLeft(); left > 0 {
 			fmt.Fprintf(w.out, "the session is kept (%d min left) and works again once bw runs\n", left/60)
@@ -851,6 +945,7 @@ func (w *hsWorld) cmdStatus() int {
 // sessionOrAuto: a live session, or ONE `secret-unlock --auto` try (the Keychain's master password, no prompt). `ensure`,
 // `check`, `run` and `put` share it, so no verb refuses a locked vault the Keychain could have opened.
 func (w *hsWorld) sessionOrAuto(bw string) bool {
+	defer w.hold()()
 	if w.sessionLoad(bw) {
 		return true
 	}
@@ -1039,16 +1134,8 @@ func (w *hsWorld) hsStdinPipe() bool {
 
 // bwStdin is `printf '%s' "$enc" | bw …`, with stderr dropped, as the bash's writes are.
 func (w *hsWorld) bwStdin(bw, input string, env []string, args ...string) int {
-	c := exec.Command(bw, args...)
-	c.Env = env
-	c.Stdin = strings.NewReader(input)
-	if err := c.Run(); err != nil {
-		if ee, ok := err.(*exec.ExitError); ok {
-			return ee.ExitCode()
-		}
-		return -1
-	}
-	return 0
+	_, _, rc := w.bwMust(bw, env, strings.NewReader(input), args...)
+	return rc
 }
 
 func hsItemJSON(s string) map[string]any {
@@ -1466,6 +1553,7 @@ func runHwSecret(args []string, w *hsWorld) (rc int) {
 			rc = e.rc
 		}
 	}()
+	w.loud = w.err
 	verb := ""
 	if len(args) > 0 {
 		verb = args[0]

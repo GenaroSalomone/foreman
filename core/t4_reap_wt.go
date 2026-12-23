@@ -322,19 +322,24 @@ func (r *wtEngine) branchMerged(main, branch, base string) bool {
 	} else {
 		return false
 	}
+	return r.squashMerged(main, branch, ref, base, false)
+}
+
+// squashMerged is the evidence of a merge that ancestry cannot see, for `hw reap` and `hw done` alike: ref already holds every
+// path the branch contributed, or a PR merged into base holds its tip (exactHead: only a PR whose head IS the tip).
+func (r *wtEngine) squashMerged(main, branch, ref, base string, exactHead bool) bool {
 	mbOut, _, _ := reapApplyGit(main, "merge-base", ref, branch)
 	mb := bashSub(mbOut)
 	if mb == "" {
 		return false
 	}
 	// A branch that changed nothing is not evidence of a merge.
-	names, _, _ := reapApplyGit(main, "diff", "-z", "--name-only", mb, branch)
+	names, _, _ := reapApplyGit(main, "diff", "-z", "--name-only", "--no-renames", mb, branch)
 	if strings.ReplaceAll(names, "\x00", "") == "" {
 		return false
 	}
-	names2, _, _ := reapApplyGit(main, "diff", "-z", "--name-only", mb, branch)
 	var paths []string
-	for _, p := range strings.Split(names2, "\x00") {
+	for _, p := range strings.Split(names, "\x00") {
 		if p != "" {
 			paths = append(paths, p)
 		}
@@ -347,7 +352,7 @@ func (r *wtEngine) branchMerged(main, branch, base string) bool {
 		r.evidence = "squash-merged: every path it contributed is already identical in " + base
 		return true
 	}
-	return r.prMerged(main, branch, base)
+	return r.prMerged(main, branch, base, exactHead)
 }
 
 // prList is _wt_pr_list: every PR of the repository, once per repository.
@@ -387,7 +392,7 @@ func (r *wtEngine) prList(main string) bool {
 }
 
 // prMerged is _wt_pr_merged: the branch tip is in the head of a PR merged into the lane's base, and no PR of it is open.
-func (r *wtEngine) prMerged(main, branch, base string) bool {
+func (r *wtEngine) prMerged(main, branch, base string, exactHead bool) bool {
 	if !r.prList(main) {
 		return false
 	}
@@ -419,7 +424,7 @@ func (r *wtEngine) prMerged(main, branch, base string) bool {
 		if !(state == "MERGED" && oid != "" && prbase == base) {
 			continue
 		}
-		if oid == tip || reapApplyGitRC(main, "merge-base", "--is-ancestor", tip, oid) == 0 {
+		if oid == tip || (!exactHead && reapApplyGitRC(main, "merge-base", "--is-ancestor", tip, oid) == 0) {
 			r.evidence = "PR-merged: its tip is in the head of a PR merged into " + base
 			return true
 		}

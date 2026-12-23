@@ -312,7 +312,7 @@ func (a *app) reviveFrameworkArgs(st *reviveRunState, vendor, cmdArgs, rundir st
 		// file in the run's own directory, as at launch
 		if file := executorSettingsFile(rundir); !reviveHasWord(args, "--settings") && !vdSpace(file) {
 			lane := a.reviveLaneObj(st.proj)
-			if os.WriteFile(file, []byte(executorSettings(a.c.t.sources, brainRulesPath(lane, st.cwd), lane)+"\n"), 0o600) == nil {
+			if os.WriteFile(file, []byte(executorSettings(compactFile(a.c.brain, "executor"), a.c.t.sources, brainRulesPath(lane, st.cwd), lane)+"\n"), 0o600) == nil {
 				args += " --settings " + file
 			} else {
 				a.warn("the executor's settings file could not be written to " + file + ": this executor starts with every skill listed")

@@ -57,6 +57,10 @@
       "exit": 0,
       "seconds": 3.04
     },
+    "1277-herdr-mods-share-one-look.sh": {
+      "exit": 0,
+      "seconds": 1.42
+    },
     "128-an-ancestors-verdict-can-cover-a-quieter-tip.sh": {
       "exit": 0,
       "seconds": 2.0
@@ -92,6 +96,14 @@
     "152-la-atribucion-muere-en-commit-msg.sh": {
       "exit": 0,
       "seconds": 7.75
+    },
+    "1521-el-instalador-pone-los-tres-layouts-de-la-herdr-app.sh": {
+      "exit": 0,
+      "seconds": 12.0
+    },
+    "1522-upgrade-nombra-lo-abierto-y-check-pide-la-identidad.sh": {
+      "exit": 0,
+      "seconds": 12.0
     },
     "168-un-hijo-no-cierra-la-tarea-del-padre.sh": {
       "exit": 0,

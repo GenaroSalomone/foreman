@@ -11,6 +11,4 @@ RECOVERY AND CLEANUP
                                     Closes a --blocked executor left unanswered past
                                     HW_BLOCKED_WAIT_HOURS (default 24).
     hw sweep [--apply]              close tabs of runs that REPORTED, only hw's own
-    hw worktrees [<lane>] [--migrate]
-                                    worktrees outside their repo's canonical root
 

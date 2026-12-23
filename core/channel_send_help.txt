@@ -2,22 +2,19 @@ usage: channel-send [--require admitted|processed] [--id logical-id] [--allow-tu
 
 Deliver one message with the requested receiver-owned receipt, or use Herdr's gate.
 
---queue: to a WORKING hw executor (claude), do not wait for its idle (up to 540 s): the message is written into its run
-directory and returns at once, exit 0 saying QUEUED. The executor's Stop hook hands it over at its next turn end, or its
-done-invoker if it reports first: the boundary the gate waits for, never mid-turn, once. Exit 0 is "queued", not
-"delivered"; the line says where it sits (pending-ruling.<n>, ruling-delivered.<n> once it landed). Any other target (idle,
-not an hw executor) is sent as usual. For a message that changes the task use `hw ruling` / `hw next`.
+A PLAIN MESSAGE NEVER WAITS: it ends delivered, stored where the receiver's own hook hands it over, or in an error.
+  - receiver idle: sent.
+  - mid-turn, not an hw executor (a brainer): sent at once, with the proof --report gives (short lock, no idle wait).
+  - claude executor mid-turn: QUEUED in its run directory, exit 0 (pending-ruling.<n>, ruling-delivered.<n> once it
+    landed); its Stop hook hands it over at the next turn end, or its done-invoker if it reports first. For a message that
+    changes the task use `hw ruling` / `hw next`. --queue is accepted and means the same.
+  - pi or antigravity executor mid-run, or an executor waiting on a background child: sent at once.
+  - blocked on a permission, question or auth prompt: exit 1, nothing typed.
+--wait (hw next, the brief delivery, a resumed ruling), --ruling, --reply-hold, --id, --allow-turn-ended and
+--require processed keep the idle gate; --report never waits.
+Exception: the `claude` vendor to a session in a herdr pane still waits for its idle; name the pane on the herdr route.
 
-A PLAIN MESSAGE TO A RECEIVER THAT IS WORKING DOES NOT BLOCK YOU, to any receiver (a brainer, an executor, a pi pane): a
-detached copy of this command waits for the receiver's idle (up to 540 s) and delivers then, with the proof an inline send
-gives, and this call returns at once with exit 0 saying QUEUED. Exit 0 there is "handed over", not "delivered": the line
-names the outcome file (hw-send-<epoch>-<pid>.out under HW_LOCK_DIR, TMPDIR or /tmp), whose last line is
-`OUTCOME exit=<n>` with the table below (0 delivered, 1 NOT DELIVERED — it never idled in 540 s, 4, 5). An idle receiver is
-sent to inline, as before. --wait keeps the old behaviour for the caller that needs the proof in its own exit code (hw next,
-the brief delivery and a resumed ruling pass it); --report, --ruling, --reply-hold, --id, --allow-turn-ended and
---require processed never detach.
-
-EXIT CODES, because callers branch on them (inline, or in the outcome file for a detached send):
+EXIT CODES, because callers branch on them:
   0  delivered (and processed, if --require processed)
   1  NOT delivered — nothing landed, nothing was lost, retry is free
   4  delivered and provably in the receiver's session; its TURN failed.

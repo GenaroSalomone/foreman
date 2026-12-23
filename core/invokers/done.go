@@ -216,7 +216,7 @@ loop:
 	herdrPane := c.selfAddress()
 	if !checkOnly {
 		if pane == "" {
-			return die("no HW_INVOKER_PANE — this pane was not launched by hw with --here, so there is no brainer to notify. Report to %s in this pane instead.", c.operator())
+			return die("no HW_INVOKER_PANE — this pane was not launched by hw with --placement here, so there is no brainer to notify. Report to %s in this pane instead.", c.operator())
 		}
 		if herdrPane == "" {
 			return die("no HERDR_PANE_ID — not running inside a herdr pane.")
@@ -851,7 +851,7 @@ loop:
 		*kickBlocked = true
 	}
 	if chainingLease {
-		lrc := c.run(runOpts{stdin: c.Stdin, stdout: c.Stdout, stderr: c.Stderr}, hwBin, "chaining-lease-start")
+		lrc := c.run(runOpts{stdin: c.Stdin, stdout: c.Stdout, stderr: c.Stderr}, hwBin, "chaining-lease", "start")
 		if lrc != 0 {
 			c.errf("done-invoker: THE REPORT IS DELIVERED AND SAFE, but bounded chaining lease setup failed (exit %d). Refusing silent unbounded retention; attempting the normal owner-aware close now.\n", lrc)
 			doneArgs := []string{"done", project, task}

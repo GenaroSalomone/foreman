@@ -764,7 +764,7 @@ HELP_FIRST = ("help", "-h", "--help")
 
 # The verbs hw-core's own executor gate refuses: `--dry-run` is no validation for them (`hw sweep --apply --dry-run`
 # ignores it). A rehearsal is a DISPATCH, whose first word is the lane's.
-BRAINER_FIRSTS = ("next", "ruling", "unstick", "reap", "sweep", "briefs", "preview", "revive", "train", "done")
+BRAINER_FIRSTS = ("next", "ruling", "unstick", "reap", "sweep", "revive", "train", "done")
 
 
 def _first_ok(first, rest):

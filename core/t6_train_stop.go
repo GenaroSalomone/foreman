@@ -5,6 +5,7 @@ package main
 
 import (
 	"errors"
+	"maps"
 	"os"
 	"os/exec"
 	"slices"
@@ -14,10 +15,9 @@ import (
 	"time"
 )
 
-const (
-	trainRedPoll   = 200 * time.Millisecond
-	trainStopGrace = 30 * time.Second
-)
+const trainRedPoll = 200 * time.Millisecond
+
+var trainStopGrace = 30 * time.Second // a test shortens it
 
 // watchSuite runs cmd telling the runner what to start first (HW_TEST_FIRST) and reading the reds as they happen (HW_TEST_RED_LIVE).
 func (r *trainRun) watchSuite(cmd *exec.Cmd, w, c string) (int, []trainHit) {
@@ -45,12 +45,13 @@ func (r *trainRun) watchSuite(cmd *exec.Cmd, w, c string) (int, []trainHit) {
 	cmd.Stdout, cmd.Stderr = r.out, r.err
 	cmd.WaitDelay = trainStopGrace
 
-	if err := cmd.Start(); err != nil {
+	wait, err := r.startSuite(cmd)
+	if err != nil {
 		return exitStatus(err), nil
 	}
 	done := make(chan error, 1)
 	go func() {
-		err := cmd.Wait()
+		err := wait()
 		if errors.Is(err, exec.ErrWaitDelay) { // returned only in place of nil: the suite itself was green
 			err = nil
 		}
@@ -88,6 +89,63 @@ func (r *trainRun) watchSuite(cmd *exec.Cmd, w, c string) (int, []trainHit) {
 	}
 }
 
+// startSuite starts a suite the signal handler knows how to end. Its wait, and any later start, never return once the train is
+// stopping: what a suite cut short said must move nothing.
+func (r *trainRun) startSuite(cmd *exec.Cmd) (wait func() error, err error) {
+	r.mu.Lock()
+	if r.stopping {
+		r.mu.Unlock()
+		select {}
+	}
+	defer r.mu.Unlock()
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	gone := make(chan error)
+	if r.suites == nil {
+		r.suites = map[int]chan error{}
+	}
+	r.suites[cmd.Process.Pid] = gone
+	return func() error {
+		err := cmd.Wait()
+		close(gone)
+		r.mu.Lock()
+		delete(r.suites, cmd.Process.Pid)
+		stopping := r.stopping
+		r.mu.Unlock()
+		if stopping {
+			select {}
+		}
+		return err
+	}, nil
+}
+
+// runStartedSuite is cmd.Run for a suite.
+func (r *trainRun) runStartedSuite(cmd *exec.Cmd) error {
+	wait, err := r.startSuite(cmd)
+	if err != nil {
+		return err
+	}
+	return wait()
+}
+
+// endSuites is TERM, grace, KILL on every suite still running, with trainStopTree; from here on none starts.
+func (r *trainRun) endSuites() {
+	r.mu.Lock()
+	r.stopping = true
+	running := maps.Clone(r.suites)
+	r.mu.Unlock()
+	var all sync.WaitGroup
+	for pid, gone := range running {
+		all.Add(1)
+		go func() {
+			defer all.Done()
+			trainStopTree(pid, gone)
+		}()
+	}
+	all.Wait()
+}
+
 // pin is who eject would take off for red, when every one of those jobs is red alone on some task; else nil.
 func (r *trainRun) pin(w, c string, red []string) []trainHit {
 	hits, ok := r.hits(w, c, red)
@@ -119,12 +177,19 @@ func trainStopTree(root int, done <-chan error) {
 		syscall.Kill(p, syscall.SIGTERM)
 		syscall.Kill(p, syscall.SIGCONT)
 	}
+	end := time.Now().Add(trainStopGrace)
 	select {
 	case <-done:
+		done = nil
 	case <-time.After(trainStopGrace):
-		for _, p := range tree {
-			syscall.Kill(p, syscall.SIGKILL)
-		}
+	}
+	for time.Now().Before(end) && slices.ContainsFunc(tree, pidAlive) { // the root is gone, what it started may not be
+		time.Sleep(trainRedPoll / 2)
+	}
+	for _, p := range tree {
+		syscall.Kill(p, syscall.SIGKILL)
+	}
+	if done != nil {
 		<-done
 	}
 }

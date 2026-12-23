@@ -263,9 +263,9 @@ if [ -z "$full_flag" ] && [ "$_cold" = 0 ] && [ -f "$ROOT/setup/hooks/suite-trig
   fi
 fi
 
-# AFTER A RED FULL RUN THE FIX COSTS MINUTES, NOT A SUITE (setup/verdict-incremental).
+# AFTER A RED RUN THE FIX COSTS MINUTES, NOT A SUITE (setup/verdict-incremental).
 # The 0.3.7 train paid this script six times in ~5 hours, one whole suite per
-# fix. A full run leaves a per-job record (below); the next run on a nearby
+# fix. Every run leaves a per-job record (below); the next run on a nearby
 # tree reruns only the jobs red then plus the ones the diff can reach, and a
 # green caches a full verdict that NAMES the run it stands on. Anything the
 # planner cannot vouch for — the runner changed, too big a diff, no record, a
@@ -287,6 +287,7 @@ if [ -f "$vi" ]; then
       base_tree="$(printf '%s' "$plan_head" | sed -n 's/.*base_tree=\([0-9a-f]*\).*/\1/p')"
       chain_depth="$(printf '%s' "$plan_head" | sed -n 's/.* chain_depth=\([0-9][0-9]*\)$/\1/p')"
       chain_depth="${chain_depth:-1}"
+      base_reds="$(printf '%s' "$plan_head" | sed -n 's/.* base_reds=\([0-9][0-9]*\) .*/\1/p')"
       plan_why="$plan_head"
       echo "verify-for-push: INCREMENTAL — $plan_head" >&2
       printf '%s\n' "$plan_out" | sed -n 's/^run /    run /p' >&2 ;;
@@ -301,7 +302,7 @@ if [ -f "$vi" ]; then
 fi
 
 if [ -n "$only_file" ]; then
-  echo "verify-for-push: running the jobs a recorded full run cannot vouch for against $commit (tree $tree)." >&2
+  echo "verify-for-push: running the jobs a recorded run cannot vouch for against $commit (tree $tree)." >&2
 else
   echo "verify-for-push: running the full suite against $commit (tree $tree) — this is the ~1000s cost, run here, never inside pre-push." >&2
 fi
@@ -331,19 +332,36 @@ timings="${HW_TEST_TIMINGS:-${TMPDIR:-/tmp}/verify-for-push-timings.$tree.tsv}"
 # stopped at its first red cost one ~13-minute run per red — 0.3.0-rc.1 needed
 # three in a row, each showing one problem. Every job runs, every red is listed
 # at the end, and the exit is still red, so nothing is cached below.
-HW_TEST_ONLY="$only_file" HW_TEST_RESULTS="$results" HW_TEST_REPLAYED="$replayed" HW_TEST_TREE="$tree" HW_TEST_TIMINGS="$timings" HW_TEST_GATE=full bash setup/test-hw --keep-going 2>&1 | tee "$log" || rc=$?
+# A SIGNAL THAT ENDS THIS SCRIPT ENDS THE SUITE (2026-12-22: a TERM here left the runner and its jobs going for a result nobody
+# would read). The pipeline runs in the background, so the trap runs at once; `set -m` keeps INT from being ignored in it.
+stop_suite() {  # <exit code> — the runner's wrapper (setup/test-hw-snapshot.py) ends its whole tree on a TERM, KILLing what outlives 10 s
+  trap '' INT TERM HUP
+  kill -TERM "$suite" 2>/dev/null
+  wait "$suite" 2>/dev/null
+  exit "$1"
+}
+set -m
+HW_TEST_ONLY="$only_file" HW_TEST_RESULTS="$results" HW_TEST_REPLAYED="$replayed" HW_TEST_TREE="$tree" HW_TEST_TIMINGS="$timings" HW_TEST_GATE=full bash setup/test-hw --keep-going 2>&1 | tee "$log" &
+suite="$(jobs -p)"   # the pipeline's first process, the runner; tee ends with it
+set +m
+trap 'stop_suite 130' INT
+trap 'stop_suite 143' TERM  # MUTATION-ANCHOR: 1520-VFP
+trap 'stop_suite 129' HUP
+wait %1 || rc=$?
+trap - INT TERM HUP
 elapsed=$(( $(date +%s) - started ))
-# A FULL RUN LEAVES ITS PER-JOB RECORD WHETHER IT WAS GREEN OR RED: it is what
-# the next, nearby tree starts from. A GREEN incremental run leaves one too, made of
-# its base's rows overlaid by the jobs it re-ran and chained to it (`--base-tree`):
-# without it every tree after the first fix paid the distance to the one full run
-# again, and past the caps that was a new full run per merge (2026-10-14). The
-# planner caps the chain (HW_VERDICT_MAX_CHAIN); a red incremental run leaves none.
+# EVERY RUN LEAVES ITS PER-JOB RECORD, GREEN OR RED: it is what the next, nearby
+# tree starts from. A full run's is its rows; an incremental one's is its base's
+# rows overlaid by the jobs it re-ran, chained to it (`--base-tree`) — without it
+# every tree after the first fix paid the distance to the one full run again
+# (2026-10-14), and a red batch paid it again for its 636 green jobs (2026-12-22).
+# A red row is always re-run by the plan that starts from it. The planner caps the
+# chain (HW_VERDICT_MAX_CHAIN) and refuses a red that belongs to no job.
 if [ -f "$vi" ] && [ -s "$results" ]; then
   if [ -z "$only_file" ]; then
     python3 "$vi" record "$ROOT" --results "$results" --rc "$rc" --elapsed "$elapsed" --tree "$tree" --commit "$commit" >&2 \
       || echo "verify-for-push: could not record this run's per-job results — the next run on a nearby tree will be a full one" >&2
-  elif [ "$rc" -eq 0 ]; then
+  else
     python3 "$vi" record "$ROOT" --results "$results" --rc "$rc" --elapsed "$elapsed" --tree "$tree" --commit "$commit" --base-tree "$base_tree" >&2 || echo "verify-for-push: could not record this incremental run — the next tree will start from $base_tree or a full run" >&2  # MUTATION-ANCHOR: 820-M07
   fi
 fi
@@ -362,7 +380,8 @@ if [ -n "$only_file" ]; then
   # `headline=` already parses, and names the run it stands on.
   _n="$(LC_ALL=C sed -n 's/^INCREMENTAL: \([0-9][0-9]*\) tests passed.*/\1/p' "$log" | tail -1)"
   _jobs="$(grep -c . "$only_file" || true)"
-  headline="${_n:-0} tests passed  (TRACKED only — INCREMENTAL: the $_jobs jobs a recorded full run (tree $base_tree) cannot vouch for; the rest are that run's)"
+  headline="${_n:-0} tests passed  (TRACKED only — INCREMENTAL: the $_jobs jobs a recorded run (tree $base_tree) cannot vouch for; the rest are that run's)"
+  [ "${base_reds:-0}" = 0 ] || headline="${headline%)} — started from a red run: $base_reds red job(s), all re-run)"
 else
   headline="$(grep -E '^[0-9]+ tests passed' "$log" | tail -1 || true)"
 fi

@@ -1122,6 +1122,16 @@ SUBAGENT_TAIL = 256 * 1024
 _SUBS = {}   # jsonl path -> ((mtime_ns, size), ended, started_ms)
 
 
+def _subagent_meta(path):
+    """The string fields of a subagent's `.meta.json`, {} when there is none."""
+    try:
+        with open(path[:-len(".jsonl")] + ".meta.json", encoding="utf-8", errors="replace") as fh:
+            m = json.load(fh)
+    except (OSError, ValueError):
+        return {}
+    return {k: v for k, v in m.items() if isinstance(v, str)} if isinstance(m, dict) else {}
+
+
 def _subagent_facts(path, st):
     """(ended, started_ms) of one subagent transcript: its first timestamp and whether its last line is an end_turn."""
     sig = (st.st_mtime_ns, st.st_size)
@@ -1154,8 +1164,8 @@ def _subagent_facts(path, st):
 
 def subagents_of(transcript, now):
     """The session's subagents of the last 24 h, running first, newest first, at most SUBAGENT_MAX; [] when none."""
-    base = transcript[:-len(".jsonl")] if transcript.endswith(".jsonl") else transcript
     out = []
+    base = transcript[:-len(".jsonl")] if transcript.endswith(".jsonl") else transcript
     for path in glob.glob(os.path.join(glob.escape(base), "subagents", "agent-*.jsonl")):
         try:
             st = os.stat(path)
@@ -1165,18 +1175,12 @@ def subagents_of(transcript, now):
         if now - last > SUBAGENT_WINDOW_MS:
             continue
         ended, started = _subagent_facts(path, st)
-        meta = {}
-        try:
-            with open(path[:-len(".jsonl")] + ".meta.json", encoding="utf-8", errors="replace") as fh:
-                m = json.load(fh)
-            meta = m if isinstance(m, dict) else {}
-        except (OSError, ValueError):
-            pass
+        meta = _subagent_meta(path)
         state = "done" if ended else ("stale" if now - last > SUBAGENT_STALE_MS else "running")  # MUTATION-ANCHOR: 925-M02
-        text = lambda k: meta.get(k) if isinstance(meta.get(k), str) else None
-        out.append({"type": (text("agentType") or "agent")[:60], "description": (text("description") or "")[:120],
-                    "model": text("model"), "state": state, "started_ms": started if started is not None else last,
-                    "last_ms": last})
+        sub = {"type": (meta.get("agentType") or "agent")[:60], "description": meta.get("description", "")[:120],
+               "model": meta.get("model"), "state": state, "started_ms": started if started is not None else last,
+               "last_ms": last}
+        out.append(sub)
     out.sort(key=lambda x: (x["state"] != "running", -x["last_ms"]))
     return out[:SUBAGENT_MAX]  # MUTATION-ANCHOR: 925-M03
 

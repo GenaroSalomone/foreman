@@ -133,29 +133,6 @@ func (c *Ctx) replyCommand(logicalID, intent, holdFile string) (string, error) {
 	return cs + " --report " + bashQ(route) + " " + bashQ(target) + " " + bashQ(endpoint) + ` "<your answer>"`, nil
 }
 
-// hcLiveTerminals is `hc ls --json` (live terminals only): address -> cwd. false when hc cannot answer, which is not
-// evidence that a terminal is gone.
-func (c *Ctx) hcLiveTerminals() (map[string]string, bool) {
-	out, rc := c.out("hc", "ls", "--json", "--label", "label=brain")
-	if rc != 0 {
-		return nil, false
-	}
-	doc, ok := decodeDoc(out)
-	v, _ := jqPath(doc, "terminals")
-	list, isList := v.([]any)
-	if !ok || !isList {
-		return nil, false
-	}
-	live := map[string]string{}
-	for _, e := range list {
-		m, _ := e.(map[string]any)
-		addr, _ := m["address"].(string)
-		cwd, _ := m["cwd"].(string)
-		live[addr] = cwd
-	}
-	return live, true
-}
-
 // followBrainer re-points an hc invoker whose terminal is gone at the lane's CURRENT brainer: `brain <lane>` reopened
 // it as a new terminal (t6 -> t9), and the address baked into the executor's environment still names the old one.
 // Gone is what `hc get` says of the recorded pane (not live, or unknown): a live invoker is never re-pointed, whatever
@@ -167,22 +144,49 @@ func (c *Ctx) followBrainer() (gone bool) {
 	if !mux.IsHCAddress(c.get, pane) || c.get("HW_PROJECT") == "" { // no project, no brainer directory to match
 		return false
 	}
-	if c.hcTerminalLive(pane) {
-		return false
+	brainers, gone := LaneBrainers(func(args ...string) (string, bool) {
+		out, rc := c.out("hc", args...)
+		return out, rc == 0
+	}, filepath.Join(filepath.Dir(c.BinDir), c.get("HW_PROJECT")), pane)
+	if len(brainers) == 0 {
+		return gone
 	}
-	live, ok := c.hcLiveTerminals()
-	if !ok {
-		return false
+	c.Env["HW_INVOKER_PANE"] = brainers[0]
+	c.repointRunEnv(pane, brainers[0])
+	return false
+}
+
+// LaneBrainers is the one proof a relaunch re-points an owner on (followBrainer, and the work ledger through it). gone:
+// `hc get old` does not say live AND `hc ls --json` (live terminals only) answers, since hc that cannot answer is no
+// evidence that a terminal is gone. brainers are the live label=brain terminals whose cwd is laneDir.
+func LaneBrainers(hc func(args ...string) (string, bool), laneDir, old string) (brainers []string, gone bool) {
+	field := func(args []string, key string) (any, bool) {
+		out, ok := hc(args...)
+		if !ok {
+			return nil, false
+		}
+		doc, ok := decodeDoc(out)
+		v, _ := jqPath(doc, key)
+		return v, ok
 	}
-	want, _ := filepath.EvalSymlinks(filepath.Join(filepath.Dir(c.BinDir), c.get("HW_PROJECT")))
-	for addr, cwd := range live {
+	if state, _ := field([]string{"get", old, "--json"}, "state"); state == "live" {
+		return nil, false
+	}
+	v, ok := field([]string{"ls", "--json", "--label", "label=brain"}, "terminals")
+	list, isList := v.([]any)
+	if !ok || !isList {
+		return nil, false
+	}
+	want, _ := filepath.EvalSymlinks(laneDir)
+	for _, e := range list {
+		m, _ := e.(map[string]any)
+		addr, _ := m["address"].(string)
+		cwd, _ := m["cwd"].(string)
 		if got, _ := filepath.EvalSymlinks(cwd); got != "" && got == want {
-			c.Env["HW_INVOKER_PANE"] = addr
-			c.repointRunEnv(pane, addr)
-			return false
+			brainers = append(brainers, addr)
 		}
 	}
-	return true
+	return brainers, true
 }
 
 // repointRunEnv rewrites the run's env file row for the closed brainer: channel-send's --report-state proof compares the
@@ -205,16 +209,4 @@ func (c *Ctx) repointRunEnv(old, addr string) {
 	if os.Rename(tmp, path) != nil {
 		os.Remove(tmp)
 	}
-}
-
-// hcTerminalLive is `hc get <id>` saying the terminal is live. A failed `hc get` reads as "not live", which is only
-// the first half of "gone": followBrainer asks `hc ls` next and keeps the address when hc cannot answer that either.
-func (c *Ctx) hcTerminalLive(id string) bool {
-	out, rc := c.out("hc", "get", id, "--json")
-	if rc != 0 {
-		return false
-	}
-	doc, _ := decodeDoc(out)
-	v, _ := jqPath(doc, "state")
-	return v == "live"
 }

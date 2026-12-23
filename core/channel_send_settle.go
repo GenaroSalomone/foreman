@@ -9,6 +9,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -48,6 +49,19 @@ type csSettleJob struct {
 	Hold                                                        *csSettleHold  `json:",omitempty"`
 	TurnNotice                                                  *turnNoticeRef `json:",omitempty"`
 	NoticeOfferID, NoticeSession                                string         `json:",omitempty"`
+}
+
+// csSpawn starts a detached command. Inside a test binary the default refuses: os.Executable() there is the go test binary, and
+// re-exec'ing it detached leaves orphans that outlive the run.
+var csSpawn = func(cmd *exec.Cmd) error {
+	if testing.Testing() {
+		return errors.New("no detached copy inside a test binary")
+	}
+	t3Detach(cmd)
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	return cmd.Process.Release()
 }
 
 // csSettleSpawn is what a test injects; nil is the real detached start. Inside a test binary nil starts nothing and says nothing.

@@ -21,7 +21,7 @@ mkdir -p "$TMP/tools" && cp -R "$SRC/bin/." "$TMP/tools/" && find "$TMP/tools" -
 # Nothing a case started outlives the subject, red or cut too: its brainer, and an `hc serve` a tool opened in the case's HOME.
 end_cases() {
   local p
-  for p in $(ps -axEwwo pid=,command= 2>/dev/null | awk -v h="HOME=$TMP/[0-9]+/home" '$0 ~ h { print $1 }'); do kill -9 "$p" 2>/dev/null || true; done
+  for p in $(ps -axEwwo pid=,command= 2>/dev/null | awk -v h="$TMP/[0-9]+/" '$0 ~ h { print $1 }'); do kill -9 "$p" 2>/dev/null || true; done
 }
 trap end_cases EXIT
 

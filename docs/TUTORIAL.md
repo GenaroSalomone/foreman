@@ -120,7 +120,7 @@ A fresh reviewer is working in a tab of its own on the build's head. Its report 
 hw done demo hello
 ```
 
-`hw done` runs the brief's Verification (`✓ VERIFIED  exit 0  test -s HELLO.md`), closes the executor's tab and, for an approved review at the branch head, prints `Merge it:` with the git commands (`cd`, `git checkout main`, `git merge --no-ff task/hello`), then `review: approved at <sha>`. Merging is yours, never foreman's.
+`hw done` takes the approved review of this exact head in place of the brief's Verification (without one it runs it: `✓ VERIFIED  exit 0  test -s HELLO.md`), closes the executor's tab and, for an approved review at the branch head, prints `Merge it:` with the git commands (`cd`, `git checkout main`, `git merge --no-ff task/hello`), then `review: approved at <sha>`. Merging is yours, never foreman's.
 
 ## 11. Merge and clean up
 

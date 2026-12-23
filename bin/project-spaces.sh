@@ -1,7 +1,7 @@
 # project-spaces.sh — the ONE table mapping a project to its herdr workspace.
 #
 # WHY THIS FILE EXISTS. `bin/brain` labelled its workspace `brain:<proj>` and
-# `bin/hw --tab` labelled its own `hw:<project>`, so a project had two workspaces
+# `bin/hw` (project-tab) labelled its own `hw:<project>`, so a project had two workspaces
 # and neither meant "the project". Making them agree needs one table, in one
 # place: two copies of a mapping is the drift that produced most of 2026-08-24's
 # frictions, where a rule corrected in one file stayed wrong in another.

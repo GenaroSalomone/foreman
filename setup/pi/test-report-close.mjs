@@ -27,6 +27,21 @@ const sdk = new URL(cli.pathname.endsWith("/bundle/cli.js") ? "../index.js" : ".
 const { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager } = await import(sdk.href);
 const { createAssistantMessageEventStream } = await import(new URL("../node_modules/@earendil-works/pi-ai/dist/index.js", sdk));
 globalThis.fetch = async () => assert.fail("offline fixture must never access the network");
+// Nothing this case launched outlives it, a cut one too. Background shells and stall-watch run detached, so they are found by the
+// case's own directory, in their command line or environment. The driver's ancestors name it as well and are left alone.
+const sweep = () => {
+  const rows = spawnSync("ps", ["-axEwwo", "pid=,ppid=,command="], { encoding: "utf8", maxBuffer: 1 << 26 }).stdout.split("\n")
+    .map((l) => /^\s*(\d+)\s+(\d+)\s(.*)$/.exec(l)).filter(Boolean);
+  const parent = new Map(rows.map(([, pid, ppid]) => [+pid, +ppid])), keep = new Set();
+  for (let pid = process.pid; pid > 1; pid = parent.get(pid)) keep.add(pid);
+  for (const [, pid, , command] of rows) {
+    if (command.includes(`${root}/`) && !keep.has(+pid)) try { process.kill(+pid, "SIGKILL"); } catch { /* already gone */ }
+  }
+};
+if (root && role === "executor") {
+  process.on("exit", sweep);
+  for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"]) process.once(signal, () => process.exit(143));
+}
 const agentDir = at(`agent-${role}`);
 process.env.PI_CODING_AGENT_DIR = agentDir;
 
@@ -226,8 +241,11 @@ const replaceCommand = (name, script) => {
   writeFileSync(path, `#!/bin/sh\n${script(moved)}\n`, { mode: 0o755 });
   return () => renameSync(moved, path);
 };
+// SIGKILL is not instant: a wrapper that returns straight after `kill` can let its parent reap it and carry on before the
+// signal takes effect. It returns only once the parent is gone, so the parent never sees the command finish.
+const killParent = 'kill -9 "$PPID"; while kill -0 "$PPID" 2>/dev/null; do sleep .05; done';
 const loseSender = async () => {
-  const restore = replaceCommand("channel-send", (real) => `"${real}" "$@"; kill -9 $PPID`);
+  const restore = replaceCommand("channel-send", (real) => `"${real}" "$@"; ${killParent}`);
   try { await tell("the brief", report(), { text: "reported" }, { text: "x" }, { text: "x" }); }
   finally { restore(); }
   assert(!existsSync(join(rd, "done")), "the fixture must lose the marker" + explain());
@@ -510,11 +528,25 @@ const scenarios = {
     assert.equal(rc(), "0", explain());
     assert(existsSync(join(rd, "blocked-waiting")) && !killed());
     await tell("a note typed by hand", { text: "noted" });
-    script.push(report(), { text: "reported" });
-    const ruled = await brainerCli("ruling", "t2", "go on: use the second option");
-    assert.equal(ruled.rc, 0, ruled.out);
-    await until("the second report", () => read(join(rd, "done")) !== "" && pi.session.isIdle);
-    assert.equal(await closedByItself(), "0", explain());
+    // The ruling's send returns only after the close it opened the way to has given its verdict.
+    const restore = replaceCommand("channel-send", (real) => `
+if [ "$1" = --wait ]; then
+  "${real}" "$@"; rc=$?
+  while [ ! -f "${at("ruling-may-return")}" ]; do sleep .05; done
+  exit "$rc"
+fi
+exec "${real}" "$@"`);
+    try {
+      script.push(report(), { text: "reported" });
+      const ruling = brainerCli("ruling", "t2", "go on: use the second option");
+      assert.equal(await closedByItself(), "0", explain());
+      writeFileSync(at("ruling-may-return"), "");
+      const ruled = await ruling;
+      assert.equal(ruled.rc, 0, ruled.out);
+    } finally {
+      writeFileSync(at("ruling-may-return"), "");
+      restore();
+    }
     assert(killed(), explain());
     await until("both reports shown", () => copies() === 2);
   },
@@ -564,7 +596,7 @@ const scenarios = {
   async flusherDies() {
     await loseSender();
     const restore = replaceCommand("hw", (real) => `
-if [ "$1" = done ]; then kill -9 "$PPID"; exit 1; fi
+if [ "$1" = done ]; then ${killParent}; exit 1; fi
 exec "${real}" "$@"`);
     try {
       const interrupted = await flush();
@@ -825,11 +857,18 @@ exec "${real}" "$@"`);
     const before = labels().hw_turns;
     const answered = replyHold();
     writeFileSync(at("delay-report"), "");
-    const log = settleLog(await sendReport("late answer before next settler scan", { hold: answered, settle: "25", poll: "10000" }));
-    rmSync(at("delay-report"));
-    await until("Pi publishes its post-reply turn end", () => labels().hw_turns !== before && labels().hw_turn_state);
-    assert(reportShown("late answer before next settler scan"));
-    assert(existsSync(answered) && labels().hw_turn_state === "ended_holding", "fixture did not publish the hold before settlement");
+    const log = settleLog(await sendReport("late answer before next settler scan", { hold: answered, settle: "25" }));
+    // Hold the settler while the turn ends: the hold must be published before anybody consumes the answer.
+    const settlers = spawnSync("/usr/sbin/lsof", ["-t", log], { encoding: "utf8" }).stdout.split("\n").filter(Boolean).map(Number);
+    assert.equal(settlers.length, 1, `expected one settler holding ${log}`);
+    process.kill(settlers[0], "SIGSTOP");
+    try {
+      rmSync(at("delay-report"));
+      await until("Pi publishes its post-reply turn end", () => labels().hw_turns !== before && labels().hw_turn_state);
+      assert(reportShown("late answer before next settler scan"));
+      assert(existsSync(answered) && labels().hw_turn_state === "ended_holding",
+        `fixture did not publish the hold before settlement (hold present: ${existsSync(answered)}, turn state: ${labels().hw_turn_state})`);
+    } finally { process.kill(settlers[0], "SIGCONT"); }
     await until("settler confirms and consumes the late answer", () => read(log).includes("landed at") && !existsSync(answered));
     assert.equal(labels().hw_ask_state, "answered");
     assert.notEqual(labels().hw_turn_state, "ended_holding", `confirmed answer still leaves the Pi turn holding (ask state ${labels().hw_ask_state})`);
@@ -999,7 +1038,8 @@ let failed = 0;
 try { await scenarios[scenario](); console.log(`ok - ${scenario}`); }
 catch (e) {
   failed = 1;
-  console.log(`not ok - ${scenario}: ${e.message}`);
+  const saw = !e.generatedMessage && ["strictEqual", "deepStrictEqual"].includes(e.operator) ? `saw ${JSON.stringify(e.actual)}, expected ${JSON.stringify(e.expected)} ` : "";
+  console.log(`not ok - ${scenario}: ${saw}${e.message}`);
   if (e.message.startsWith("timed out")) console.log(explain());
   console.log("run dir: " + readdirSync(rd).join(" "));
   if (owned) console.log(read(join(rd, "receipt.jsonl")).split("\n").filter(l => l.includes("pi_ruling_capability")).join("\n"));

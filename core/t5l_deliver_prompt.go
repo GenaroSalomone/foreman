@@ -51,7 +51,7 @@ func (l *lch) specialistAgents(dir string) string {
 	return strings.TrimSuffix(strings.Join(names, " "), " ")
 }
 
-// briefQaOverride is _brief_qa_override: what, if anything, in this brief asks for a browser or a deployed check.
+// briefQaOverride is _brief_qa_override: what, if anything, in this brief asks for a browser.
 func (l *lch) briefQaOverride() string {
 	f := l.brief
 	if !isFile(f) {
@@ -61,12 +61,6 @@ func (l *lch) briefQaOverride() string {
 	req := strings.ReplaceAll(briefFmValue("requires", f), " ", "")
 	if strings.Contains(","+req+",", ",browser,") || strings.Contains(","+req+",", ",claude-in-chrome,") {
 		why = "requires: " + req
-	}
-	dc := briefFmValue("deployed_check", f)
-	if why == "" {
-		if dc == "required" {
-			why = "deployed_check: required"
-		}
 	}
 	return why
 }

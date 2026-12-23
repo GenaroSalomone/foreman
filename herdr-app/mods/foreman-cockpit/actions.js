@@ -81,7 +81,7 @@ export const vaultOffer = (table) => {
   return spec?.tty ? { id: "vault-put", label: "Save to vault", verb: "vault-put", params: {}, text: spec.text, confirm: spec.confirm, tty: true } : null;
 };
 
-// What a row's card offers under it when the row is not in the queue (the queue entry carries its buttons): its terminal verbs.
+// What a row offers on its key icon when it is not in the queue (the queue entry carries its buttons): its terminal verbs.
 export const cardOffers = (row, table) => (waitsOnPerson(row) ? [] : offers(row, table).filter((o) => o.tty));
 
 // What a queue entry offers: never Done (it lives on the lane list's `reported` row, behind its confirm), and a row that is

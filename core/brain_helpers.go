@@ -409,6 +409,7 @@ func (b *brainRun) sessionEnvPrep(pane string) {
 	prep := "unset CLAUDE_CODE_CHILD_SESSION"                  // # MUTATION-ANCHOR: go-810-M03
 	prep += "; export CLAUDE_CODE_FORCE_SESSION_PERSISTENCE=1" // # MUTATION-ANCHOR: go-810-M04
 	prep += "; export CLAUDE_CODE_BASH_EDIT_DIFF=0"            // # MUTATION-ANCHOR: go-810-M05
+	prep += "; export " + compactWindowEnv + "=" + reviveQuote(b.compactWindow()) // a reused pane got no `--env`
 	if !b.herdrOK("pane", "run", pane, prep) {
 		b.errf("claude: could not clear CLAUDE_CODE_CHILD_SESSION in %s; Claude may report 'Transcript saving is off'.\n", pane)
 	}

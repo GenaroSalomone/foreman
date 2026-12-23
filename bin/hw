@@ -75,9 +75,11 @@ case "$1" in
   -V|--version) ;;
   status) shift; set -- status-full "$@" ;;
   outbox) if [ "${2:-}" = flush ]; then shift 2; set -- outbox-flush "$@"; fi ;;
-  receipt|log|handle|help|worktrees|ruling|human-boundary|executor-turn-end|chaining-lease-start|chaining-lease-expire|chaining-lease-verdict|docker-hold|output|stage) ;;
-  review-range|review-delta|review|preflight|reports|sweep|reap|wait|wait-one|wait-monitor|train|suite|ledger|briefs|cockpit-state|secret) ;;
-  done|next|revive|preview) ;;
+  receipt|log|help|ruling|human-boundary|executor-turn-end|chaining-lease|docker-hold|output|stage) ;;
+  review-range|review-delta|review|preflight|reports|sweep|reap|wait|_wait-one|_wait-monitor|train|suite|_ledger|secret) ;;
+  done|next|revive) ;;
+  # removed in 2.0: hw-core names the replacement (core/removed.go)
+  handle|worktrees|wait-one|wait-monitor|ledger|briefs|cockpit-state|preview|chaining-lease-start|chaining-lease-expire|chaining-lease-verdict|retro-done) ;;
   *)  # not a verb: `hw <project> <task> …` is a dispatch, and -h/--help anywhere in it asks for the help instead
       for _a in "$@"; do case "$_a" in -h|--help) exec "$_core" help ;; esac; done
       set -- dispatch "$@" ;;

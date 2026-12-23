@@ -28,12 +28,12 @@ COMMANDS
 HELP TOPICS                            hw help <topic>; `hw help all` prints every one
     dispatch     the launch form per lane, placement and isolation
     flags        every launch flag
-    commands     the other commands: reports, next, preview, ruling, ...
+    commands     the other commands: reports, next, ruling, ...
     exit-codes   what each exit status means
-    recovery     revive, reap, sweep, worktrees
+    recovery     revive, reap, sweep
     advanced     what only some brains use: accounts, model floors, secrets, suites
     lanes        the fields of a lane in projects.json, and `brief_note`
-    internal     what hooks and tools call, not you: cockpit-state, output, stage, wait
+    internal     what hooks and tools call, not you: output, stage, wait
     epic         work for more than one executor: phases, parallel, review, merge
 
     -h, --help      this page            -V, --version   print the version

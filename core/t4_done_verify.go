@@ -229,19 +229,31 @@ func (d *doneRun) cleanHead(wd string) (string, bool) {
 	return head, true
 }
 
-// verifyMerged: a clean HEAD already an ancestor of the lane's base was gated by the merge that put it there (setup/merge-task, a PR).
+// verifyMerged: a clean HEAD already merged into the lane's base was gated by the merge that put it there (setup/merge-task, a PR).
 // Re-running the pinned gate measured nothing new: with no diff left, the gate's selector answers `all` and the WHOLE fast gate runs
-// (8-12 min, past the 900 s ceiling: receipt exit 124, 2026-11-18). Only ancestry counts — an unmerged branch is still verified.
+// (8-12 min, past the 900 s ceiling: receipt exit 124, 2026-11-18). Merged is ancestry, or what a squash leaves (squashMerged, the
+// evidence `hw reap` reads) — an unmerged branch is still verified.
 // The ref is the lane's canonical one, base_ref_prefix + base (a lane with no prefix: local `main`; one with `origin/`: `origin/develop`), never a stale sibling.
-func (d *doneRun) verifyMerged(rundir, wd, proj, head string) bool {
+func (d *doneRun) verifyMerged(rundir, wd, proj, branch, head string) bool {
 	base := d.c.t.baseOrMain(proj)
 	ref := d.c.t.get(proj, "base_ref_prefix") + base
-	if _, rc := doneGit(wd, "merge-base", "--is-ancestor", head, ref); rc != 0 {
+	if _, rc := doneGit(wd, "merge-base", "--is-ancestor", head, ref); rc == 0 {
+		d.receiptInto(rundir, "verify_run", "skipped — merged: "+head+" is already in "+ref,
+			"git merge-base --is-ancestor "+head+" "+ref+" in "+wd+", and git status is clean; the merge was the gate, the pinned verification was not run")
+		d.info("verification skipped — this branch is already merged into " + ref + "; nothing here claims more than that")
+		return true
+	}
+	// squashMerged reads the branch by name: it speaks for this checkout only when the branch is at HEAD.
+	tip, rc := doneGit(wd, "rev-parse", "--verify", "-q", "refs/heads/"+branch)
+	if rc != 0 || bashSub(tip) != head {
 		return false
 	}
-	d.receiptInto(rundir, "verify_run", "skipped — merged: "+head+" is already in "+ref,
-		"git merge-base --is-ancestor "+head+" "+ref+" in "+wd+", and git status is clean; the merge was the gate, the pinned verification was not run")
-	d.info("verification skipped — this branch is already merged into " + ref + "; nothing here claims more than that")
+	if !d.squashMerged(wd, branch, ref, base, true) {
+		return false
+	}
+	d.receiptInto(rundir, "verify_run", "skipped — merged: "+head+", "+d.evidence,
+		"the merge evidence `hw reap` reads, for "+branch+" at "+head+" against "+ref+" in "+wd+", and git status is clean; the merge was the gate, the pinned verification was not run")
+	d.info("verification skipped — " + d.evidence + "; nothing here claims more than that")
 	return true
 }
 
@@ -275,7 +287,7 @@ func doneVerdictKey(pinned string) (key string, viaHeavy bool) {
 }
 
 // verifyShortcut is _verify_shortcut: a clean checkout already measured, or already merged, is decided from disk.
-func (d *doneRun) verifyShortcut(rundir, wd, proj, pin string) bool {
+func (d *doneRun) verifyShortcut(rundir, wd, proj, task, branch, pin string) bool {
 	head, ok := d.cleanHead(wd)
 	if !ok {
 		return false
@@ -290,7 +302,13 @@ func (d *doneRun) verifyShortcut(rundir, wd, proj, pin string) bool {
 		d.info("verification skipped — no change since dispatch (" + base + "); nothing here claims more than that")
 		return true
 	}
-	if d.verifyMerged(rundir, wd, proj, head) {
+	if d.verifyMerged(rundir, wd, proj, branch, head) {
+		return true
+	}
+	if by := d.approvedHead(rundir, wd, proj, task, branch, head); by != "" {
+		d.receiptInto(rundir, "verify_run", "skipped — approved: review "+by+" approved "+head,
+			"the review.md of "+by+" says `verdict: approve` at HEAD "+head+", the tip of "+branch+", and git status is clean in "+wd+"; the pinned verification was not run")
+		d.info("verification skipped — review " + by + " approved this exact head (" + reviewShort(head) + "); it stands in for the run")
 		return true
 	}
 	pinned, ok := donePinnedLine(pin)
@@ -390,7 +408,7 @@ func doneBashArith(s string) int64 {
 }
 
 // verifyAtClose is _verify_at_close: the brief's pinned verification, run here, its exit and hash receipted.
-func (d *doneRun) verifyAtClose(rundir, workdir, vproj, vtask string) {
+func (d *doneRun) verifyAtClose(rundir, workdir, vproj, vtask, branch string) {
 	a := d.app
 	rundir = strings.TrimSuffix(rundir, "/")
 	if rundir == "" || !isDir(rundir) {
@@ -427,7 +445,7 @@ func (d *doneRun) verifyAtClose(rundir, workdir, vproj, vtask string) {
 		a.warn("NOT VERIFIED: " + workdir + " is gone, so the pinned verification could not run")
 		return
 	}
-	if d.verifyShortcut(rundir, workdir, vproj, pin) { // # MUTATION-ANCHOR: 861-G26
+	if d.verifyShortcut(rundir, workdir, vproj, vtask, branch, pin) { // # MUTATION-ANCHOR: 861-G26
 		a.info("measured: hw receipt " + vproj + " " + vtask)
 		return
 	}

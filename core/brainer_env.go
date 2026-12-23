@@ -10,6 +10,22 @@ package main
 
 import "strings"
 
+// A brainer lives long and rereads its whole context every turn, so it compacts early. This variable wins over the
+// account's autoCompactWindow, which is the executors' value: no executor may inherit it (t5l_env.go, t5l_hc.go,
+// t4_revive_hc.go). This is the one place of the number.
+const (
+	compactWindowEnv     = "CLAUDE_CODE_AUTO_COMPACT_WINDOW"
+	brainerCompactWindow = "300000"
+)
+
+// compactWindow is the brainer's: what the operator exported before `brain`, else brainerCompactWindow.
+func (b *brainRun) compactWindow() string {
+	if v := b.getenv(compactWindowEnv); v != "" {
+		return v
+	}
+	return brainerCompactWindow
+}
+
 // brainerLaunch is a lane's brainer setup.
 type brainerLaunch struct {
 	pairs                []string // K=V, in today's order
@@ -95,6 +111,9 @@ func (b *brainRun) planBrainer(proj string) (brainerLaunch, bool) {
 	if b.kind == agyVendor { // its hooks ask bin/hw-stop-hook.sh, whose brainer branch finds the brain's table from here
 		p.pairs = append(p.pairs, "HW_BRAIN_ROOT="+b.brain)
 	}
+	if b.kind == "claude" {
+		p.pairs = append(p.pairs, compactWindowEnv+"="+b.compactWindow())
+	}
 	// THE COCKPIT MOD FINDS ITS STATE FILE FROM THE PANE'S OWN ENVIRONMENT.
 	if b.kind == "claude" && b.work != "" { // # MUTATION-ANCHOR: go-803-M08
 		p.pairs = append(p.pairs, "HW_COCKPIT_WORK="+b.work)
@@ -130,6 +149,7 @@ func (b *brainRun) brainerAgentArgs(p brainerLaunch, pane, tab string, hc bool) 
 		b.unsetenv("CLAUDE_CODE_CHILD_SESSION")
 		b.setenv("CLAUDE_CODE_FORCE_SESSION_PERSISTENCE", "1") // # MUTATION-ANCHOR: go-892-M03
 		b.setenv("CLAUDE_CODE_BASH_EDIT_DIFF", "0")            // # MUTATION-ANCHOR: go-892-M05
+		b.setenv(compactWindowEnv, b.compactWindow())
 	case b.kind == "claude" && !hc:
 		b.sessionEnvPrep(pane) // # MUTATION-ANCHOR: go-810-M01
 	}
@@ -161,7 +181,7 @@ func (b *brainRun) brainerAgentArgs(p brainerLaunch, pane, tab string, hc bool) 
 	// THE TOOLS AND LISTINGS NO BRAINER USES stay out of its first turn, as they do for executors (same table, same settings JSON).
 	// MEASURED 2026-12-11: dead tools -4.6k tokens, a plugin tool source a lane does not list -16.4k.
 	settingsFile := cache + "/hw/brainer-settings-" + b.proj + ".json"
-	doc := claudeSettings("", brainerHiddenPlugins(b.tab.sources, b.tab.getList(b.proj, "mcp")), nil, nil)
+	doc := claudeSettings(compactFile(b.brain, "brainer"), "", brainerHiddenPlugins(b.tab.sources, b.tab.getList(b.proj, "mcp")), nil, nil)
 	if err := writeFileAtomic(settingsFile, []byte(doc+"\n")); err != nil {
 		b.errf("brain: could not write the brainer's --settings at %s\n", settingsFile)
 		return nil, 1

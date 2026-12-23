@@ -52,7 +52,7 @@ func (d *dsp) briefGates() []briefGate {
 var lintSkipsGate = map[string]bool{"release": true}
 
 // lintSkipsKey is the frontmatter keys checkBriefContract does not act on in the lint, for the same reason.
-var lintSkipsKey = map[string]bool{"requires": true, "requires-agents": true, "skills": true, "plugins": true, "after": true, "epic": true}
+var lintSkipsKey = map[string]bool{"requires": true, "requires-agents": true, "after": true}
 
 // runBriefGates runs the gates of one position (early or late), each ending the dispatch on its refusal. In the lint every gate runs
 // and its refusal is collected.
@@ -154,6 +154,6 @@ func (a *app) cmdBriefLint() int {
 	for _, m := range d.lint.found {
 		a.printf("  ✗ %s\n", m)
 	}
-	a.printf("  (hw-core brief-lint reads only the brief: flags typed at dispatch — --requested-by, --top-tier-why, --model-why — can answer some of these)\n")
+	a.printf("  (hw-core brief-lint reads only the brief: flags typed at dispatch — --top-tier-why — can answer some of these)\n")
 	return 1
 }

@@ -18,7 +18,7 @@ brief() {  # <kind> -> path of a brief declaring it
   printf '%s' "$f"
 }
 
-out="$(launch pi-none --no-brief --model opencode-go/deepseek-v4.1-flash)"
+out="$(launch pi-none --brief "$HW_TEST_BRIEF" --model opencode-go/deepseek-v4.1-flash)"
 case "$out" in *"dry run — nothing created"*) pass "--agent pi reaches the dry-run manifest" ;; *) fail "--agent pi was not accepted: $out" ;; esac
 case "$out" in *"--agent must be"*) fail "--agent pi refused as an unknown vendor: $out" ;; esac
 case "$out" in *"--model opencode-go/deepseek-v4.1-flash"*) pass "the pi model rides as --model provider/id" ;; *) fail "no --model provider/id in the agent args: $out" ;; esac
@@ -27,10 +27,10 @@ case "$out" in *"setup/pi/hw-executor.ts --exclude-tools mcp__engram__* -ns"*) p
 case "$out" in *"hw_engram"*) pass "the manifest names the engram proxy as the pi extension's hw_engram" ;; *) fail "no hw_engram proxy line: $out" ;; esac
 case "$out" in *"pi has no permission prompts"*) pass "the permissions line says pi has none" ;; *) fail "permissions line wrong for pi: $out" ;; esac
 
-out="$(launch pi-bare --no-brief --model deepseek-v4-pro)"
+out="$(launch pi-bare --brief "$HW_TEST_BRIEF" --model deepseek-v4-pro)"
 case "$out" in *"pi needs provider/model"*) pass "a bare pi model id is refused with the provider/model form" ;; *) fail "bare pi model not refused: $out" ;; esac
 
-out="$(launch pi-ask --no-brief --model opencode-go/glm-5.3 --permissions ask)"
+out="$(launch pi-ask --brief "$HW_TEST_BRIEF" --model opencode-go/glm-5.3 --permissions ask)"
 case "$out" in *"--permissions ask cannot be honoured on pi"*) pass "--permissions ask is refused on pi" ;; *) fail "pi ask not refused: $out" ;; esac
 
 for row in "build opencode-go/deepseek-v4.1-flash" "design opencode-go/deepseek-v4.1-flash" "audit opencode-go/deepseek-v4.1-flash" \
@@ -43,7 +43,7 @@ for row in "build opencode-go/deepseek-v4.1-flash" "design opencode-go/deepseek-
   esac
 done
 
-out="$(launch pi-account --no-brief --model opencode-go/deepseek-v4.1-flash)"
+out="$(launch pi-account --brief "$HW_TEST_BRIEF" --model opencode-go/deepseek-v4.1-flash)"
 case "$out" in *"NOT APPLIED"*) pass "the account reaches Claude Code only: pi's manifest says NOT APPLIED" ;; *) fail "no NOT APPLIED for pi's account: $out" ;; esac
 
 # THINKING BY KIND (the operator, 2026-10-11; the brainer's roster ruling): explore off, every other kind low, never high by default;
@@ -56,7 +56,7 @@ for row in "build low" "design low" "audit low" "review low" "explore off"; do
 done
 out="$(launch pi-think-flag --brief "$(brief explore)" --effort minimal)"
 case "$out" in *"--thinking minimal"*) pass "--effort overrides the roster's thinking" ;; *) fail "--effort minimal did not reach pi: $out" ;; esac
-out="$(launch pi-think-bad --no-brief --model opencode-go/glm-5.3 --effort ultra)"
+out="$(launch pi-think-bad --brief "$HW_TEST_BRIEF" --model opencode-go/glm-5.3 --effort ultra)"
 case "$out" in *"pi --effort must be one of: off minimal"*) pass "an effort pi does not know is refused" ;; *) fail "pi accepted --effort ultra: $out" ;; esac
 
 # ── the free roster (projects.json pi_roster = free): the free pair, the roster named, and the testing-only warning ──

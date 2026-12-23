@@ -99,7 +99,7 @@ func hrTurns(run string) int64 {
 	if err != nil {
 		return 0
 	}
-	v := strings.TrimSpace(string(b))
+	v := strings.TrimSuffix(strings.TrimSpace(string(b)), t3HeldMark)
 	if v == "" || strings.Trim(v, "0123456789") != "" {
 		return 0
 	}

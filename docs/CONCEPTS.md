@@ -7,7 +7,7 @@ entries instead of defining a word again. To do something, go to [HOW-TO.md](HOW
 ## Glossary
 
 Each word has one meaning. A word in backticks is a literal (a key, a flag value, a file name) and keeps its spelling,
-because the [1.0 promise](REFERENCE.md#what-10-promises) covers it.
+because the [2.x promise](REFERENCE.md#what-2x-promises) covers it.
 
 **The six words**
 
@@ -49,7 +49,7 @@ The branch a task's worktree is cut from, and the one its review is measured aga
 **Roles and programs**
 
 ### agent
-The program that runs a brainer or an executor: Claude Code, pi or the Antigravity CLI. The lane's `vendor` key names its default agent, and `--agent` picks one for a single dispatch.
+The program that runs a brainer or an executor: Claude Code, pi or the Antigravity CLI (experimental: it may change or leave in a minor version). The lane's `vendor` key names its default agent, and `--agent` picks one for a single dispatch.
 
 ### subagent
 A helper an agent starts inside its own session, such as `cheap-explorer` or a lane's `qa-tester`. Write "subagent", never just "agent".
@@ -100,9 +100,6 @@ Reports written to disk that never reached a brainer. `hw outbox` lists them, `h
 
 ### receipt
 What `hw receipt <lane> <task>` prints: what the run measured (model, account, review tier and more) next to what was dispatched.
-
-### preview
-A task's dev environment, kept after its agent is released: tab, dev server, ports and database, held under a lease by `hw done --keep-preview`. `hw preview` lists the leases.
 
 ### train
 The branch `train-<lane>`. `hw train add` merges reported tasks into it, and `hw train push` runs the full suite on it once and then moves the base to it.
@@ -155,7 +152,7 @@ A command that Claude Code or pi runs on an event (Stop, SessionStart, before a 
 A credential that a brief names as a Bitwarden item (`secrets: [<item>]`, folder `agents`), never as a value. An executor reaches it only through `hw secret run`.
 
 ### handle
-The name of a macOS Keychain item. `hw handle <handle>` reports whether it resolves and never reads the value.
+The name of a macOS Keychain item. A dispatch refuses a brief naming one that does not resolve, and never reads the value.
 
 ### suite
 A lane's test command, run with `hw suite <lane> -- <cmd>` behind that lane's suite lock, so only one runs at a time.
@@ -163,7 +160,7 @@ A lane's test command, run with `hw suite <lane> -- <cmd>` behind that lane's su
 **The ledgers: two things, two names**
 
 ### dispatch ledger
-One line per real dispatch, in `~/work/.hw-ledger/<lane>.jsonl`. `hw ledger` reads it.
+One line per real dispatch, in `~/work/.hw-ledger/<lane>.jsonl`. `hw status` reads it.
 
 ### brainer's ledger
 The brainer's agreed state (orders in force, items owed, facts handed over) in `<brain>/<lane>/ledger.md`. `bin/ledger` writes it, and a SessionStart hook puts it back into the brainer's context.
@@ -212,7 +209,7 @@ The executor commits on its branch, asks with `ask-invoker` if it needs a decisi
 reaches the brainer without polling. `hw done` runs the brief's verification and closes the tab; merging is up to you, and
 `hw reap` then removes what is left.
 
-![foreman architecture: you talk to a brainer that cannot write to your repository; hw dispatches its briefs to executors in their own worktrees, reports come back through done-invoker and ask-invoker, a fresh reviewer checks each branch (the diff decides: none, delta or full), approved work leaves through hw train (a red suite ejects only the tasks that cause it, the rest lands) under setup/heavy, engram keeps the memory, and herdr hosts every session](foreman-architecture.png)
+![foreman architecture: you talk to a brainer that cannot write to your repository; hw dispatches its briefs to executors in their own worktrees, reports come back through done-invoker and ask-invoker, a fresh reviewer checks each branch, approved work leaves through hw train once its tests pass, engram keeps the memory, and herdr hosts every session](foreman-architecture.png)
 
 You do the planning and the merge, and nothing else is yours. Everything in between is a command you can read: [HOW-TO.md](HOW-TO.md) walks it goal by goal.
 
@@ -268,7 +265,7 @@ foreman keeps what it learns in four places, each with one job.
 - **engram** is the [memory](#memory): a brainer's context and an executor's findings, kept across sessions. It is recommended, not required. Without it every report still reaches the brainer, but nothing is saved and the next session starts cold. A lane files its memories under its [memory label](#memory-label).
 - **`decisions.md`**, at `<brain>/<lane>/decisions.md`, holds what the lane decided, what that rules out, and what would reverse it. It is a file in your brain, so it is read, diffed and committed like code.
 - **The brainer's ledger** holds the brainer's agreed state, which would otherwise live only in a conversation that compacts several times a day.
-- **The dispatch ledger** holds one line per real dispatch, so `hw ledger` can say which briefs were never dispatched, are in progress or are done.
+- **The dispatch ledger** holds one line per real dispatch, so `hw` can say which briefs were never dispatched, are in progress or are done.
 
 ## The autonomous loop
 

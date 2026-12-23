@@ -610,6 +610,9 @@ PY
 # that dispatches --agent pi asserts that roster, and the real projects.json may select another (free) one.
 pin_pi_go_roster() { table_mutant "$TMP/pi-go-roster.json" 't["pi_roster"] = "go"' && export HW_PROJECTS_JSON="$TMP/pi-go-roster.json"; }
 
+# pin_lane_personal_pi <lane> — that lane on its personal Pi profile, whatever account the operator has it on today.
+pin_lane_personal_pi() { table_mutant "$TMP/personal-pi.json" "t['lanes']['$1'].update(account='personal', pi_profile='personal')" && export HW_PROJECTS_JSON="$TMP/personal-pi.json"; }
+
 # Subjects exercising Claude or Go routing through the setup worktree use a work-profile fixture.
 # The production setup profile is tested separately by 11-lane-defaults with the real table.
 pin_setup_work_profile() {
@@ -879,23 +882,20 @@ fi
 # not turn every old fixture with an empty pane list into a different test. A
 # report-specific subject calls hw_dry_report and supplies a live brainer pane.
 #
-# THE SAME MOVE FOR THE CITED REQUEST (2026-09-28). A lane with requested_by: required refuses a dispatch
-# that cites no request, and a fixture about placement or ports is not about
-# that. So these helpers cite one, appended LAST so it overrides any in "$@";
-# the subject that asserts on the citation itself,
-# setup/tests/191-lanzar-solo-lo-pedido.sh, uses hw_dry_uncited. Its model-floor
-# fixtures get no such pass either: they cite their own request via REQ.
-HW_TEST_CITATION=(--requested-by "setup test suite fixture")
-#
-# AND FOR THE BRIEF (2026-10-07). A launch with no brief is refused unless `--no-brief`
-# says it is on purpose, and most fixtures dispatch a task name no brief exists for: the
-# fixture is about placement or ports, not about the contract. `--no-brief` only lifts the
-# refusal — a brief that IS found is still read — so these helpers pass it; the subject
-# that asserts on the refusal itself, setup/tests/811-*, calls hw directly.
-HW_TEST_NO_BRIEF=(--no-brief)
-hw_dry() { "$ROOT/bin/hw" "$@" "${HW_TEST_CITATION[@]}" "${HW_TEST_NO_BRIEF[@]}" --no-report --dry-run=full 2>&1 | sed 's/\x1b\[[0-9;]*m//g'; }
-hw_dry_report() { "$ROOT/bin/hw" "$@" "${HW_TEST_CITATION[@]}" "${HW_TEST_NO_BRIEF[@]}" --dry-run=full 2>&1 | sed 's/\x1b\[[0-9;]*m//g'; }
-hw_dry_uncited() { "$ROOT/bin/hw" "$@" "${HW_TEST_NO_BRIEF[@]}" --no-report --dry-run=full 2>&1 | sed 's/\x1b\[[0-9;]*m//g'; }
+# THE SAME MOVE FOR THE BRIEF AND THE CITED REQUEST (2026-10-07). A launch with no brief is refused, and a lane with
+# requested_by: required refuses one that cites no request; a fixture about placement or ports is not about either. So
+# these helpers hand a one-line brief that cites one, unless "$@" already names a brief. The subjects that assert on the
+# refusals (setup/tests/811-*, 191-*) call hw directly or use hw_dry_uncited.
+HW_TEST_BRIEF="$TMP/one-line-brief.md"
+printf -- '---\nrequested_by: setup test suite fixture\nnext: none\nkills: red: test fixture\n---\nSay hello and report done.\n' >"$HW_TEST_BRIEF"
+printf -- '---\nnext: none\n---\nSay hello and report done.\n' >"$TMP/uncited-brief.md"
+_hw_dry() { # <brief> <hw args...>
+  local b="$1"; shift
+  case " $* " in *" --brief "*) "$ROOT/bin/hw" "$@" --dry-run=full 2>&1 ;; *) "$ROOT/bin/hw" "$@" --brief "$b" --dry-run=full 2>&1 ;; esac | sed 's/\x1b\[[0-9;]*m//g'
+}
+hw_dry() { _hw_dry "$HW_TEST_BRIEF" "$@" --no-report; }
+hw_dry_report() { _hw_dry "$HW_TEST_BRIEF" "$@"; }
+hw_dry_uncited() { _hw_dry "$TMP/uncited-brief.md" "$@" --no-report; }
 
 # expect_out <label> <pattern> <hw args...>
 expect_out() {
@@ -1123,16 +1123,6 @@ seed_full_recorded() { # <repo>
 
 # load_scale_live [<cap>] — load_scale of the machine as it is: the injected readings are ignored (setup/tests/733).
 load_scale_live() { HW_TEST_LOAD1= HW_TEST_NCPU= HW_TEST_PROBE= load_scale "$@"; }
-
-# load_scale_since <before> [<cap>] — the multiplier for an event that BEGAN when load_scale_live read <before> and ends now: the larger of the two. A limit
-# scaled by the load read once, after the event, is judged by the load it had dropped to (798 A8: 1638 ms against 1000, 2255 against 2000, flaky ledger).
-load_scale_since() { local b="$1" n; n="$(load_scale_live "${2:-3}")"; [ "$b" -le "$n" ] && printf '%s' "$n" || printf '%s' "$b"; }
-
-# load_watch <file> [<cap>] — run it with `&`: load_scale_live every 0.3 s into <file> until killed. load_peak <file> — the largest answer in it (1 with none).
-# A limit scaled by the load read at the start and at the end of an event misses a burst between the two (798 A8: 4178 ms against 4000 with the load read at both
-# ends); the watcher sees it, and load_scale_since <load_peak> keeps the larger of that and the load now.
-load_watch() { while :; do printf '%s\n' "$(load_scale_live "${2:-3}")" >> "$1"; sleep 0.3; done; }
-load_peak() { awk 'BEGIN { m = 1 } $1 + 0 > m { m = $1 + 0 } END { print m }' "$1" 2>/dev/null || printf 1; }
 
 # Waits that stretch with the load, shared by the subjects that poll a process (1040, 1131). LS is load_scale's answer, taken once by the subject
 # (`LS="$(load_scale 6)"`); a window is how long an EVENT may take, polled every 0.1 s and left the moment the condition holds.

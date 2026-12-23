@@ -1,5 +1,5 @@
 // usage.js against the shape bin/statusline-usage-tee writes. Plain node.
-import { ageText, level, lineOf, parseUsage, sortAccounts } from "./usage.js";
+import { ageText, level, lineOf, parseUsage, sortAccounts, stripOf } from "./usage.js";
 
 let failed = 0;
 let checks = 0;
@@ -41,6 +41,11 @@ eq("age", [ageText(30), ageText(600), ageText(7200), ageText(200000)], ["1m", "1
 const oc = parseUsage(JSON.stringify({ account: "opencode", written_at: 1000, rate_limits: { five_hour: { used_percentage: 10, resets_at: 5000 }, seven_day: { used_percentage: 20, resets_at: 9000 }, thirty_day: { used_percentage: 96, resets_at: 9000 } } }));
 eq("opencode-go draws 5h 7d 30d", lineOf(oc, 2000).parts.map((p) => `${p.label} ${p.text}`), ["5h 10%", "7d 20%", "30d 96%"]);
 eq("the monthly window sets the level", lineOf(oc, 2000).level, "crit");
+
+const strip = (l) => [stripOf(l).top?.pct ?? null, stripOf(l).windows.map((w) => w.text).join(" · ")];
+eq("the strip: the highest window and every one", strip(lineOf(u, 2000)), [97, "5h 97 · 7d 41"]);
+eq("a window past its reset is not the highest", strip(lineOf(u, 6000)), [41, "5h — · 7d 41"]);
+eq("nothing known", strip(lineOf(u, 9500)), [null, "5h — · 7d —"]);
 
 const chat = (rate_limits, account = "chatgpt") => lineOf(parseUsage(file({ account, rate_limits })), 2000).parts.map((p) => `${p.label} ${p.text}`);
 const weekly = { seven_day: { used_percentage: 41 } };

@@ -150,9 +150,16 @@ func (c *chanSend) routeHC() {
 	if c.isRuling && !c.holdProven {
 		c.rulingGate(c.tgt, c.tgt)
 	}
-	waitS := c.waitBudgetFor(c.tgt)
-	waitMS, _ := csMS(waitS)
-	c.setBudgetText(waitS)
+	direct := c.direct() // a plain message never waits, so it has no budget to announce
+	var waitMS int64
+	budget := func() {
+		waitS := c.waitBudgetFor(c.tgt)
+		waitMS, _ = csMS(waitS)
+		c.setBudgetText(waitS)
+	}
+	if !direct {
+		budget()
+	}
 	skipWait := false
 	if c.isReport {
 		skipWait = true
@@ -171,7 +178,7 @@ func (c *chanSend) routeHC() {
 		}
 	}
 	var lockS int64
-	if c.isReport || c.holdProven {
+	if c.isReport || c.holdProven || direct {
 		lockS = 15
 		if v := c.getenv("HW_REPORT_LOCK_WAIT_S"); v != "" {
 			lockS, _ = csMS(v)
@@ -182,6 +189,13 @@ func (c *chanSend) routeHC() {
 	c.takeLock(lockS)
 	if c.turnNotice != nil {
 		c.checkTurnNoticePending()
+	}
+	if direct {
+		if c.skipsGate() {
+			skipWait = true
+		} else {
+			budget()
+		}
 	}
 
 	if !skipWait {
@@ -231,7 +245,7 @@ func (c *chanSend) routeHC() {
 	app, _ := bjGet(term, "status", "app").(string)
 	knownNonPi := hcStr(term, "state") == "live" && !hcRunsPi(term) &&
 		((app != "" && app != "unknown") || filepath.Base(hcFirstArg(term)) == "claude")
-	requiresReceipt := c.isReport && !knownNonPi
+	requiresReceipt := (c.isReport || c.atOnce) && !knownNonPi
 	sid := ""
 	if !requiresReceipt {
 		sid = hcSessionIn(c.getenv, term)
@@ -274,7 +288,7 @@ func (c *chanSend) routeHC() {
 		c.releaseLock()
 	}
 	if requiresReceipt {
-		c.printf("channel-send: hc typed the report to %s, but its receiver is Pi or unclassified and no receipt adapter answered: ADMITTED, NOT CONFIRMED. A turn change is not proof. Do NOT resend.\n", c.tgt)
+		c.printf("channel-send: hc typed the message to %s, but its receiver is Pi or unclassified and no receipt adapter answered: ADMITTED, NOT CONFIRMED. A turn change is not proof. Do NOT resend.\n", c.tgt)
 		c.exit(5)
 	}
 	proofMS := c.hcProofMS()

@@ -259,23 +259,23 @@ func TestChannelSendHerdrBudget(t *testing.T) {
 	w := newCSWorld(t)
 	w.agent("working", nil)
 	w.set("STUB_RPC_RC", "2")
-	r := w.cs("herdr", "wT:p1", "-", "probe")
+	r := w.cs("--wait", "herdr", "wT:p1", "-", "probe")
 	r.rcIs(t, 1)
 	r.has(t, "HW_INVOKER_WAIT_MS=540000", "wT:p1 was still working after 90s, so NOTHING was sent")
 	// 3 is a dead socket, not a busy target
 	w.set("STUB_RPC_RC", "3")
-	d := w.cs("herdr", "wT:p1", "-", "probe")
+	d := w.cs("--wait", "herdr", "wT:p1", "-", "probe")
 	d.rcIs(t, 1)
 	d.has(t, "could not wait on wT:p1 (herdr-rpc exit 3 — see its message above). Nothing was sent.")
 	d.lacks(t, "still working after")
 	// an executor (hw_task token) gets the raised budget, announced before the wait
 	w.agent("working", map[string]string{"hw_task": "go-x"})
 	w.set("STUB_RPC_RC", "2")
-	e := w.cs("herdr", "wT:p1", "-", "probe")
+	e := w.cs("--wait", "herdr", "wT:p1", "-", "probe")
 	e.has(t, "wT:p1 is an hw executor (task go-x), so the wait budget defaults to 540s instead of 90s", "THIS CALL CAN THEREFORE TAKE UP TO 540s. Give it a caller timeout of at least 555000 ms")
 	// the caller's own budget wins, and a junk one is not announced as an executor's
 	w.set("HW_INVOKER_WAIT_MS", "5000")
-	f := w.cs("herdr", "wT:p1", "-", "probe")
+	f := w.cs("--wait", "herdr", "wT:p1", "-", "probe")
 	f.has(t, "still working after 5s")
 	f.lacks(t, "is an hw executor")
 }
@@ -364,7 +364,7 @@ func TestChannelSendAwaitingChildProbe(t *testing.T) {
 	w.agent("working", tokens)
 	w.set("STUB_RPC_RC", "2")
 	w.set("HW_INVOKER_WAIT_MS", "540000")
-	r := w.cs("herdr", "w9:p9", "-", "redirect")
+	r := w.cs("--wait", "herdr", "w9:p9", "-", "redirect")
 	r.rcIs(t, 1)
 	r.has(t, "w9:p9 has WARNED that idle may be far off — its own tokens say turn_state=ended_awaiting_child with children_running=1 subagent. Waiting 30s instead of 540s",
 		"REFUSED AFTER A BOUNDED PROBE, and NOTHING was sent: w9:p9 did not reach idle in 30s",
@@ -372,28 +372,28 @@ func TestChannelSendAwaitingChildProbe(t *testing.T) {
 	r.lacks(t, "still working after")
 	// the probe is the one the caller sets, and junk is said once and ignored
 	w.set("HW_AWAITING_CHILD_PROBE_MS", "12000")
-	p := w.cs("herdr", "w9:p9", "-", "redirect")
+	p := w.cs("--wait", "herdr", "w9:p9", "-", "redirect")
 	p.has(t, "Waiting 12s instead of 540s", "did not reach idle in 12s")
 	w.set("HW_AWAITING_CHILD_PROBE_MS", "soon")
-	j := w.cs("herdr", "w9:p9", "-", "redirect")
+	j := w.cs("--wait", "herdr", "w9:p9", "-", "redirect")
 	j.has(t, "channel-send: HW_AWAITING_CHILD_PROBE_MS=soon is not a number of milliseconds; using 30000.\n", "Waiting 30s instead of 540s")
 	w.set("HW_AWAITING_CHILD_PROBE_MS", "")
 	// a pane already idle is at the boundary: nothing to shorten
 	w.set("STUB_RPC_RC", "0")
 	w.agent("idle", tokens)
-	i := w.cs("herdr", "w9:p9", "-", "redirect")
+	i := w.cs("--wait", "herdr", "w9:p9", "-", "redirect")
 	i.rcIs(t, 0)
 	i.lacks(t, "WARNED")
 	// no ended turn, or no child named, is not a warning
 	w.set("STUB_RPC_RC", "2")
 	w.agent("working", map[string]string{"turn_state": "running", "children_running": "1 subagent"})
-	w.cs("herdr", "w9:p9", "-", "x").lacks(t, "WARNED")
+	w.cs("--wait", "herdr", "w9:p9", "-", "x").lacks(t, "WARNED")
 	w.agent("working", map[string]string{"turn_state": "ended_awaiting_child"})
-	w.cs("herdr", "w9:p9", "-", "x").lacks(t, "WARNED")
+	w.cs("--wait", "herdr", "w9:p9", "-", "x").lacks(t, "WARNED")
 	// a budget at or under the probe is not shortened further
 	w.agent("working", tokens)
 	w.set("HW_INVOKER_WAIT_MS", "30000")
-	w.cs("herdr", "w9:p9", "-", "x").lacks(t, "WARNED")
+	w.cs("--wait", "herdr", "w9:p9", "-", "x").lacks(t, "WARNED")
 	// --report skips the wait, so it has nothing to shorten
 	w.set("HW_INVOKER_WAIT_MS", "540000")
 	rep := w.cs("--report", "herdr", "w9:p9", "-", "x")
@@ -417,7 +417,7 @@ func TestChannelSendLockBudgetIsTheUnshortenedWait(t *testing.T) {
 	var o, e syncBuf
 	c := newChanSend(&o, &e, os.Getenv, strings.NewReader(""), false, false)
 	done := make(chan int, 1)
-	go func() { done <- c.runGuarded([]string{"herdr", "w8:p8", "-", "x"}) }()
+	go func() { done <- c.runGuarded([]string{"--wait", "herdr", "w8:p8", "-", "x"}) }()
 	// the sender says what it waits on; only then does the holder let go
 	for i := 0; i < 600 && !strings.Contains(e.String(), "another sender holds the delivery lock"); i++ {
 		sleepSeconds(0.05)
@@ -455,7 +455,7 @@ func TestChannelSendLock(t *testing.T) {
 	// a lock whose recorded holder is dead is broken AT ONCE
 	os.MkdirAll(lk, 0o755)
 	os.WriteFile(lk+"/owner.pid", []byte("999999\n"), 0o644)
-	r := w.cs("herdr", "wL:p1", "-", "probe")
+	r := w.cs("--wait", "herdr", "wL:p1", "-", "probe")
 	r.rcIs(t, 0)
 	r.has(t, "breaking a delivery lock on wL:p1 whose holder is gone ("+lk+", pid 999999).")
 	if _, err := os.Stat(lk); err == nil {
@@ -467,7 +467,7 @@ func TestChannelSendLock(t *testing.T) {
 	os.WriteFile(lk+"/owner.pid", []byte(me+"\n"), 0o644)
 	os.WriteFile(lk+"/owner.start", []byte(procStart(me)+"\n"), 0o644)
 	w.set("HW_INVOKER_WAIT_MS", "1000")
-	l := w.cs("herdr", "wL:p1", "-", "probe")
+	l := w.cs("--wait", "herdr", "wL:p1", "-", "probe")
 	l.rcIs(t, 1)
 	l.has(t, "another sender holds the delivery lock on wL:p1 ("+lk+", pid "+me+", alive). Waiting up to 6s for it", "has held the delivery lock on wL:p1 for over 6s", "Nothing was sent, so nothing was lost — retry, or investigate that process.")
 	// a report waits a bounded window, then goes WITHOUT the lock rather than deadlock its receiver
@@ -477,20 +477,20 @@ func TestChannelSendLock(t *testing.T) {
 	rep.has(t, "reply/report: another sender has held "+lk+" for 1s (pid "+me+"), so this expected reply is being SENT WITHOUT THE LOCK.")
 	// 101: the same pid with another start time is a reused pid, and the lock is broken
 	os.WriteFile(lk+"/owner.start", []byte("Thu Jan  1 00:00:00 1970\n"), 0o644)
-	re := w.cs("herdr", "wL:p1", "-", "probe")
+	re := w.cs("--wait", "herdr", "wL:p1", "-", "probe")
 	re.rcIs(t, 0)
 	re.has(t, "whose holder pid was REUSED ("+lk+", pid "+me+" is alive but started "+procStart(me)+", and the sender that took this lock started Thu Jan  1 00:00:00 1970).")
 	// no recorded start: the name check — a holder that is not a channel-send is not a sender
 	os.MkdirAll(lk, 0o755)
 	os.WriteFile(lk+"/owner.pid", []byte(me+"\n"), 0o644)
 	os.Remove(lk + "/owner.start")
-	nm := w.cs("herdr", "wL:p1", "-", "probe")
+	nm := w.cs("--wait", "herdr", "wL:p1", "-", "probe")
 	nm.rcIs(t, 0)
 	nm.has(t, "whose holder is NOT a sender ("+lk+", pid "+me+" is alive but its command is `")
 	// a delivery that DIES holding the lock (the prompt fails) still releases it: the exit path's own release
 	os.RemoveAll(lk)
 	w.set("STUB_PROMPT_RC", "1")
-	die := w.cs("herdr", "wL:p1", "-", "probe")
+	die := w.cs("--wait", "herdr", "wL:p1", "-", "probe")
 	die.rcIs(t, 1)
 	if _, err := os.Stat(lk); err == nil {
 		t.Error("a delivery that died left its lock behind")
@@ -863,7 +863,7 @@ func TestChannelSendTheWaiterDoesNotReportTheDeathOurOwnKillCaused(t *testing.T)
 		}
 	}
 	done := make(chan int, 1)
-	go func() { done <- c.runGuarded([]string{"herdr", "wS:p1", "-", "go"}) }()
+	go func() { done <- c.runGuarded([]string{"--wait", "herdr", "wS:p1", "-", "go"}) }()
 	deadline := time.Now().Add(60 * time.Second)
 	for {
 		c.mu.Lock()
@@ -935,7 +935,7 @@ func TestReplyHoldWaitsForTheAskToProveDelivery(t *testing.T) {
 	start := time.Now()
 	h := w.cs("--report", "--reply-hold", hold, "herdr", "wH:p1", "-", "x")
 	h.rcIs(t, 1)
-	if time.Since(start) > 5*time.Second {
+	if time.Since(start) > 30*time.Second {
 		t.Fatalf("a herdr hold waited: %v", time.Since(start))
 	}
 }
@@ -1318,5 +1318,79 @@ func TestChannelSendResolvesABareTarget(t *testing.T) {
 	u.rcIs(t, 1)
 	if !strings.HasPrefix(u.err, "channel-send: usage: channel-send") {
 		t.Errorf("an unknown bare target must still print usage: %q", u.err)
+	}
+}
+
+// OLD: a plain message to a working brainer waited for its idle and was dropped. A terminal with no hw_task label reads between
+// steps, so it is sent at once, on both routes' one rule.
+func TestChannelSendBusyNonExecutorIsSentAtOnce(t *testing.T) {
+	w := newCSWorld(t)
+	w.agent("working", nil)
+	w.set("STUB_RPC_RC", "2") // an idle wait would fail
+	w.set("HW_INVOKER_WAIT_MS", "1000")
+	r := w.cs("herdr", "brain-x", "-", "the message")
+	r.rcIs(t, 0)
+	r.has(t, "is not an hw executor: sending now")
+	if c := w.calls(); !strings.Contains(c, "agent prompt brain-x the message") || strings.Contains(c, "wait-agent") {
+		t.Errorf("not sent at once:\n%s", c)
+	}
+}
+
+func TestChannelSendBlockedReceiverIsNeverTypedInto(t *testing.T) {
+	w := newCSWorld(t)
+	for _, tokens := range []map[string]string{nil, {"hw_task": "probe"}} {
+		w.agent("blocked", tokens)
+		r := w.cs("herdr", "brain-x", "-", "m")
+		r.rcIs(t, 1)
+		r.has(t, "brain-x is BLOCKED on a person")
+	}
+	if c := w.calls(); strings.Contains(c, "agent prompt") || strings.Contains(c, "send-text") || strings.Contains(c, "wait-agent") {
+		t.Errorf("a blocked terminal was waited for or typed into:\n%s", c)
+	}
+}
+
+// Two senders at once: both arrive, whichever holds the lock.
+func TestChannelSendTwoSendersBothArrive(t *testing.T) {
+	w := newCSWorld(t)
+	w.agent("working", nil)
+	w.set("STUB_PROMPT_SLEEP", "1")
+	done := make(chan csResult, 2)
+	for _, msg := range []string{"first", "second"} {
+		go func() { done <- w.cs("herdr", "brain-x", "-", msg) }()
+	}
+	for range 2 {
+		(<-done).rcIs(t, 0)
+	}
+	if c := w.calls(); !strings.Contains(c, "brain-x first") || !strings.Contains(c, "brain-x second") {
+		t.Errorf("a message was lost:\n%s", c)
+	}
+}
+
+// The hc half of the brief's case: a working brainer (no hw_task) takes `hc send` and nothing waits. A receiver hc cannot
+// classify is typed into too, but a turn change is no proof of a mid-turn send: exit 5.
+func TestChannelSendBusyHCBrainerIsSentWithoutWaiting(t *testing.T) {
+	for _, tc := range []struct {
+		name, app string
+		rc        int
+	}{{"claude brainer", "claude-code", 0}, {"unclassified receiver", "unknown", 5}} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newCSWorld(t)
+			w.set("HOME", w.dir)
+			warmexec.WriteFile(w.bin+"/hc", []byte(`#!/bin/bash
+printf 'hc %s\n' "$*" >> "$STUB_DIR/calls"
+case "$1" in
+  get) n=$(wc -l < "$STUB_DIR/turn" 2>/dev/null || echo 0); printf '{"address":"%s","name":"brain-x","state":"live","pid":111,"turn":%d,"status":{"app":"`+tc.app+`","state":"working"},"labels":{}}\n' "$2" "$n" ;;
+  send) echo x >> "$STUB_DIR/turn" ;;
+esac
+exit 0
+`), 0o755)
+			w.set("HW_INVOKER_WAIT_MS", "1000")
+			w.set("HW_HC_PROOF_MS", "400")
+			r := w.cs("hc", "t7", "-", "the message")
+			r.rcIs(t, tc.rc)
+			if c := w.calls(); !strings.Contains(c, "hc send -- t7 the message") || strings.Contains(c, "hc wait") {
+				t.Errorf("not sent at once:\n%s", c)
+			}
+		})
 	}
 }

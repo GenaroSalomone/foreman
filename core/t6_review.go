@@ -1,6 +1,6 @@
 package main
 
-// `hw review <lane> <task> [--dry-run] [--here] [--at <sha>] [--account <name>] [--model <m>] [--effort <e>]`: the independent review of a build (design: brain/archive/setup/
+// `hw review <lane> <task> [--dry-run] [--at <sha>] [--account <name>] [--model <m>] [--effort <e>]`: the independent review of a build (design: brain/archive/setup/
 // review-by-default-design/design.md §2, §3, §6 «Brief 1», §8 C1 C3 S1 S2). It measures the build's diff, picks the
 // tier, writes the reviewer's brief from docs/REVIEW-BRIEF.md and dispatches an independent executor on a branch
 // cut at the reviewed SHA. It is a brainer verb: an executor reaches only its `--dry-run`.
@@ -86,9 +86,10 @@ func reviewMeasure(numstatZ string) (code int, codeFiles []string, docLines int)
 
 // reviewerOwed is false only when no reviewer is dispatched: tier 0, and no changes-needed to answer. A prose-only fix after
 // changes-needed is still owed one, because `hw done` denies until a review says approve (a prose delta carries an approve, never a
-// changes-needed), and a reviewer is who marks the prior rows resolved or open.
+// changes-needed), and a reviewer is who marks the prior rows resolved or open. Likewise after a verdict no receipt links: `hw done`
+// has no review_run to read until a reviewer is dispatched.
 func (p *reviewPlan) reviewerOwed() bool {
-	return p.tier != "0" || (p.delta != nil && p.delta.verdict == "changes-needed")
+	return p.tier != "0" || (p.delta != nil && (p.delta.verdict == "changes-needed" || p.delta.unrecorded))
 }
 
 // reviewTierOf is 0, S or L by code-only lines.
@@ -292,7 +293,7 @@ type reviewPlan struct {
 	agent, model, effort                    string       // fresh reviewer's selection, also used in its brief
 }
 
-const reviewUsage = "hw review <lane> <task> [--dry-run] [--here] [--no-report] [--auto] [--at <sha>] [--account <name>] [--model <m>] [--effort <e>] [--lift-cap \"<why>\"] [--wait[=MIN]]"
+const reviewUsage = "hw review <lane> <task> [--dry-run] [--no-report] [--auto] [--at <sha>] [--account <name>] [--model <m>] [--effort <e>] [--lift-cap \"<why>\"] [--wait[=MIN]]"
 
 // reviewFixRoundCap is the most fix rounds one build gets (review-lean): the review that answers the last one and still says
 // changes-needed escalates to the brainer instead (t6_review_escalate.go).
@@ -326,7 +327,7 @@ func reviewIsFlag(x string) bool {
 	if _, _, _, ok := reviewValuedFlag(nil, 0, x); ok {
 		return true
 	}
-	return x == "--dry-run" || x == "--here" || x == "--no-report" || x == "--auto" || reviewIsWait(x)
+	return x == "--dry-run" || x == "--no-report" || x == "--auto" || reviewIsWait(x)
 }
 
 // reviewIsWait is dispatch's --wait[=MIN], carried to the reviewer's dispatch as spelled: the launch holds for the load cap instead of leaving the review owed.
@@ -336,7 +337,7 @@ func reviewIsWait(x string) bool { return x == "--wait" || strings.HasPrefix(x, 
 func (a *app) reviewAutoCall() bool { return slices.Contains(a.args, "--auto") }
 
 func (a *app) cmdReview() int {
-	dry, here, noReport, auto := false, false, false, false
+	dry, noReport, auto := false, false, false
 	at, account, liftCap, model, effort, wait := "", "", "", "", "", ""
 	var pos []string
 	for i := 0; i < len(a.args); i++ {
@@ -363,7 +364,7 @@ func (a *app) cmdReview() int {
 		case "--dry-run":
 			dry = true
 		case "--here":
-			here = true
+			a.die("hw review: --here was removed in 2.0, with nothing in its place: the reviewer gets its own tab. Nothing was built.")
 		case "--auto": // done-invoker's call: the cases where no reviewer is owed again are decided here (t6_review_auto.go); with --dry-run it only says so
 			auto = true
 		case "--no-report": // dispatch's own flag, carried: a rehearsal from a shell that is no brainer's pane has nowhere to report
@@ -474,7 +475,7 @@ func (a *app) cmdReview() int {
 	}
 	a.printf("  model        %s (%s)\n", p.model, p.modelFrom)
 
-	a.reviewQAGate(p, here) // before anything is claimed
+	a.reviewQAGate(p) // before anything is claimed
 
 	if !p.at { // a past head is a benchmark, never a round of the build
 		release, owned, inFlight := a.reviewClaim(p, dry)
@@ -534,14 +535,8 @@ func (a *app) cmdReview() int {
 	if has(p.list, reviewQAItem) && a.c.devServerMode(p.lane) == "opt-in" { // qa needs the dev server a lane only starts when asked
 		args = append(args, "--dev-server")
 	}
-	if here {
-		args = append(args, "--here")
-	}
-	// An investigation defaults to no worktree. A personal Pi reviewer needs its own checkout at the reviewed SHA even
-	// when it splits a TUI pane; an explicit --worktree new overrides --here's default without bypassing the QA or HC gates.
-	if !here || p.agent == "pi" {
-		args = append(args, "--worktree", "new")
-	}
+	// An investigation defaults to no worktree; a reviewer needs its own checkout at the reviewed SHA.
+	args = append(args, "--worktree", "new")
 	if noReport {
 		args = append(args, "--no-report")
 	}
@@ -805,7 +800,7 @@ func (a *app) reviewPlanOf(laneArg, task, at string, full bool) *reviewPlan {
 		a.die("hw review: " + task + " is itself a review run (its brief declares review_of): a review is not reviewed, and its branch is never offered for merge")
 	}
 	p.requestedBy = nextFmValue("requested_by", p.buildBrief)
-	review := reviewRawOf(nextFmValue("review", p.buildBrief))
+	review := reviewRawOf(briefReview(p.buildBrief))
 	mode, _ := reviewModeOf(review)
 	p.jd = mode == "judgment-day"
 	p.buildRunDir = a.reviewRunDir(p.wt)
@@ -838,7 +833,7 @@ func (a *app) reviewPlanOf(laneArg, task, at string, full bool) *reviewPlan {
 	if p.delta != nil && p.tier != "L" && p.jd { // a fix round's check is not the high-risk read the whole build got: Judgment Day only when the delta is itself L
 		p.jd, p.jdDropped = false, true
 	}
-	p.extraBrief = reviewExtraPlugins(review, pluginsOfValue(nextDecl(nextBriefDeclares(p.buildBrief), "plugins")))
+	p.extraBrief = reviewExtraPlugins(review)
 	for _, n := range a.c.t.reviewLaneDefault(lane) {
 		if !has(p.extraBrief, n) && !has(p.extraLane, n) {
 			p.extraLane = append(p.extraLane, n)
@@ -929,13 +924,28 @@ func (a *app) reviewLaneMergeBase(checkout, lane, head, fallback string) string 
 }
 
 // reviewMergeBaseOf is `git merge-base head ref` for the first of prefix+lb and lb that has one, and that ref; "" when neither does.
+// origin/lb wins over it when its merge-base is newer: a lane with no prefix whose local base is pinned behind origin measured the PRs
+// merged there as the build's own (2026-12-22). Not when that merge-base is head (a round pushed to its base branch).
 func reviewMergeBaseOf(checkout, head, prefix, lb string) (mb, ref string) {
-	for _, ref := range []string{prefix + lb, lb} {
-		if m, ok := gitRun(checkout, nil, "merge-base", head, ref); ok && strings.TrimSpace(string(m)) != "" {
-			return strings.TrimSpace(string(m)), ref
+	of := func(r string) string {
+		m, ok := gitRun(checkout, nil, "merge-base", head, r)
+		if !ok {
+			return ""
+		}
+		return strings.TrimSpace(string(m))
+	}
+	for _, r := range []string{prefix + lb, lb} {
+		if mb = of(r); mb != "" {
+			ref = r
+			break
 		}
 	}
-	return "", ""
+	if o := of("origin/" + lb); o != "" && o != head && o != mb {
+		if _, newer := gitRun(checkout, nil, "merge-base", "--is-ancestor", mb, o); mb == "" || newer {
+			return o, "origin/" + lb
+		}
+	}
+	return mb, ref
 }
 
 // reviewFromWithoutLane starts a full review's diff at the merge-tree of its base and the lane's newer commits when the branch merged

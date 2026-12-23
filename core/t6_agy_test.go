@@ -232,18 +232,18 @@ func TestAgyPrepareWritesTheLaneSkills(t *testing.T) {
 	if err := os.Symlink(filepath.Join(home, "elsewhere", "linked-skill"), filepath.Join(wd, ".claude", "skills", "linked-skill")); err != nil {
 		t.Fatal(err)
 	}
-	// the account's user-level skills: only the one the brief names is the executor's
+	// the account's user-level skills are not the lane's
 	vdWrite(t, filepath.Join(home, ".claude", "skills", "named-skill", "SKILL.md"), "named\n", 0o644)
 	vdWrite(t, filepath.Join(home, ".claude", "skills", "unnamed-skill", "SKILL.md"), "unnamed\n", 0o644)
 	l.brief = filepath.Join(wd, "brief.md")
-	vdWrite(t, l.brief, "---\nkind: build\nskills: [named-skill, lane-skill]\n---\n# t\n", 0o644)
+	vdWrite(t, l.brief, "---\nkind: build\n---\n# t\n", 0o644)
 	before := agyFiles(t, filepath.Join(wd, ".claude"))
 	if !l.agyPrepare(wd) {
 		t.Fatal("agyPrepare failed")
 	}
 	l.fs.flush()
 	got := strings.Join(agyFiles(t, filepath.Join(agyPlugin(wd), "skills")), " ")
-	want := "linked-skill/SKILL.md lane-skill/SKILL.md lane-skill/scripts/run.sh named-skill/SKILL.md"
+	want := "linked-skill/SKILL.md lane-skill/SKILL.md lane-skill/scripts/run.sh"
 	if g, w := sortedWords(got), sortedWords(want); g != w {
 		t.Errorf("the plugin's skills/:\n got %s\nwant %s", g, w)
 	}
@@ -260,7 +260,7 @@ func TestAgyPrepareWritesTheLaneSkills(t *testing.T) {
 	if ag := agyFiles(t, filepath.Join(wd, ".agents")); strings.Join(ag, " ") != "plugins.json" {
 		t.Errorf("the worktree's .agents holds more than the pointer: %v", ag)
 	}
-	if rec, _ := os.ReadFile(filepath.Join(wd, ".hw", agyRun, "receipt.jsonl")); !strings.Contains(string(rec), "3 skills of .claude/skills") {
+	if rec, _ := os.ReadFile(filepath.Join(wd, ".hw", agyRun, "receipt.jsonl")); !strings.Contains(string(rec), "2 skills of .claude/skills") {
 		t.Errorf("the receipt does not count the skills: %s", rec)
 	}
 }

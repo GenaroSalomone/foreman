@@ -131,8 +131,8 @@ func (a *app) reviveOnHC(st *reviveRunState, sid, vendor, cmdArgs string, envSho
 		"--label", "herdr.space=" + a.c.t.get(proj, "space"),
 		"--", "env", "-u", "HERDR_ENV", "-u", "HERDR_PANE_ID", "-u", "HERDR_SOCKET_PATH", "-u", "HERDR_TAB_ID", "-u", "HERDR_WORKSPACE_ID",
 		"-u", "HW_INVOKER_PANE", "-u", "CLAUDE_CODE_CHILD_SESSION"}
-	if vendor == "claude" {
-		args = append(args, "CLAUDE_CODE_FORCE_SESSION_PERSISTENCE=1", "CLAUDE_CODE_BASH_EDIT_DIFF=0")
+	if vendor == "claude" { // -u before the first NAME=VALUE: the brainer's compact window is not an executor's
+		args = append(args, "-u", compactWindowEnv, "CLAUDE_CODE_FORCE_SESSION_PERSISTENCE=1", "CLAUDE_CODE_BASH_EDIT_DIFF=0")
 	}
 	args = append(args, envShown...)
 	args = append(args, hcPathWord(a.reviveBinDir(), a.getenv("PATH")))

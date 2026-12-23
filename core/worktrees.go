@@ -1,8 +1,6 @@
 package main
 
-// `hw worktrees` (cmd_worktrees, bin/hw:9740, and _wt_occupants, bin/hw:8961):
-// the audit of where each repo lane's worktrees live. It reads herdr to learn
-// who is working in a stray worktree, and moves a free one only under --migrate.
+// The stray worktrees `hw status` warns about, and who works in one (occupants). herdr is read, nothing is moved.
 
 import (
 	"os"
@@ -194,34 +192,15 @@ func gitOut(dir string, args ...string) (string, bool) {
 	return r.Out, r.RC == 0
 }
 
-func (a *app) cmdWorktrees() int {
-	migrate, quiet, filter := false, false, ""
-	for _, arg := range a.args {
-		switch {
-		case arg == "--migrate":
-			migrate = true
-		case arg == "--quiet":
-			quiet = true
-		case strings.HasPrefix(arg, "-"):
-			a.die("unknown option: " + arg + " — usage: hw worktrees [<lane>] [--migrate]")
-		default:
-			filter = a.c.t.canonProject(arg)
-		}
-	}
-	if a.getenv("HW_CORE_READONLY") != "" { // read-only: a verb that moves nothing, never moves anything
-		migrate = false
-	}
-	strays, moved := 0, 0
+// strayWorktrees is the survey `hw status` runs: every worktree outside its lane's canonical root, and who holds it. It
+// says nothing when there is none, and moves nothing.
+func (a *app) strayWorktrees() int {
+	strays := 0
 	occ := &occupantsReader{h: herdrClient{getenv: a.getenv}, win: windowsPaths(a.getenv)}
-	if !migrate { // --migrate moves worktrees between reads: it reads one at a time, as it always did
-		a.warmWorktreeReads(filter)
-	}
+	a.warmWorktreeReads()
 	for _, proj := range a.c.t.survey {
 		main := a.c.checkout(proj)
 		if main == "" { // _repo_lanes: a lane with a checkout
-			continue
-		}
-		if filter != "" && filter != proj {
 			continue
 		}
 		wtDir := a.c.lanePath(proj, "worktree", "__probe__")
@@ -233,9 +212,6 @@ func (a *app) cmdWorktrees() int {
 			a.warn(proj + ": no checkout at " + main)
 			continue
 		}
-		if !quiet {
-			a.printf("\n  %s%s%s  canonical: %s\n", a.cB, proj, a.c0, root)
-		}
 		listing, _ := gitOut(main, "worktree", "list", "--porcelain")
 		for _, line := range strings.Split(listing, "\n") {
 			if !strings.HasPrefix(line, "worktree ") {
@@ -246,15 +222,9 @@ func (a *app) cmdWorktrees() int {
 				continue
 			}
 			if strings.HasPrefix(path, root+"/") { // # MUTATION-ANCHOR: 826-G12
-				if !quiet {
-					a.info(filepath.Base(path) + " — in place")
-				}
 				continue
 			}
 			if strings.HasPrefix(path, main+"/.git/") { // # MUTATION-ANCHOR: 826-G26
-				if !quiet {
-					a.info(filepath.Base(filepath.Dir(path)) + "/" + filepath.Base(path) + " — internal (.git), left alone")
-				}
 				continue
 			}
 			strays++
@@ -278,9 +248,7 @@ func (a *app) cmdWorktrees() int {
 				leaf = branch[strings.LastIndexByte(branch, '/')+1:]
 			}
 			target := root + "/" + leaf
-			if quiet {
-				a.printf("\n  %sworktrees%s\n", a.cB, a.c0)
-			}
+			a.printf("\n  %sworktrees%s\n", a.cB, a.c0)
 			a.warn("OUTSIDE " + proj + "'s canonical root: " + path)
 			plural := "ies"
 			if dirty == "1" {
@@ -314,44 +282,27 @@ func (a *app) cmdWorktrees() int {
 				a.printf("      %s%s already exists — resolve by hand%s\n", a.cDim, target, a.c0)
 				continue
 			}
-			if migrate { // # MUTATION-ANCHOR: 826-G15
-				// `git -C main worktree move path target 2>/dev/null`, through the seam the in-process tests hook
-				if mv := extRun(extCall{Name: "git", Args: []string{"-C", main, "worktree", "move", path, target}}); mv.RC == 0 {
-					a.ok("moved into " + target)
-					moved++
-				} else {
-					a.warn("git worktree move failed — left where it is")
-				}
-			} else {
-				a.printf("      %swould move to %s (add --migrate)%s\n", a.cDim, target, a.c0)
-			}
+			a.printf("      %smove it: git -C %s worktree move %s %s%s\n", a.cDim, main, path, target, a.c0)
 		}
 	}
-	if quiet && strays == 0 {
+	if strays == 0 {
 		return 0
 	}
 	a.printf("\n")
-	switch {
-	case strays == 0:
-		a.ok("every worktree is under its repo's canonical root")
-	case migrate:
-		a.ok("moved " + itoa(moved) + " of " + itoa(strays))
-	default:
-		a.info(itoa(strays) + " outside the canonical root. Add --migrate to move the free ones.")
-	}
+	a.info(itoa(strays) + " outside the canonical root.")
 	return 0
 }
 
-// warmWorktreeReads asks, side by side, the git reads cmdWorktrees makes one after another — each lane's worktree list, then the
+// warmWorktreeReads asks, side by side, the git reads strayWorktrees makes one after another — each lane's worktree list, then the
 // status and branch of every worktree outside its canonical root (a stray costs a `git status` of a whole tree) — so the loop
 // below finds them in the memo. The loop stays the authority: a path warmed here that it skips is only a read nobody uses.
-func (a *app) warmWorktreeReads(filter string) {
+func (a *app) warmWorktreeReads() {
 	type lane struct{ main, root string }
 	var lanes []lane
 	for _, proj := range a.c.t.survey {
 		main := a.c.checkout(proj)
 		wtDir := a.c.lanePath(proj, "worktree", "__probe__")
-		if main == "" || (filter != "" && filter != proj) || wtDir == "" || !isDir(main) {
+		if main == "" || wtDir == "" || !isDir(main) {
 			continue
 		}
 		lanes = append(lanes, lane{main, filepath.Dir(wtDir)})

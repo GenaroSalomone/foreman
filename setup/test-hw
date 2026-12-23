@@ -1748,23 +1748,35 @@ elif [ -z "${HW_TEST_JOBS:-}" ] && [ -z "${TEST_HW_NESTED:-}" ] && [ "$HW_TEST_G
     JOBS="$MACHINE_JOBS"
   fi
 fi
-# THE JOBS FOLLOW THE LOAD, decided once, at start (2026-10-05). Above
-# 2x the cpu count on the 1-minute load average the machine is already past what
-# the timing subjects were measured on (the six-job default above), so this run
-# takes fewer jobs, in proportion, never below one, and says so. An explicit
+# THE JOBS FOLLOW THE LOAD, for as long as the run goes (2026-10-05; re-read since
+# 2026-12-23). Above 2x the cpu count on the 1-minute load average the
+# machine is already past what the timing subjects were measured on (the six-job
+# default above), so this run starts fewer jobs at once, in proportion, never
+# below one; when the load falls it goes back to JOBS, the full number. It says so
+# each time the number changes. A running job is never stopped: JOBS_NOW bounds new
+# starts only. It is read again after a job ends and at least every 30 s. An explicit
 # HW_TEST_JOBS is the operator's own number and is left alone. The reading is
 # HW_TEST_LOAD1 / HW_TEST_NCPU when both are set (the injectables
 # fast-gate-budget.sh already uses). setup/tests/730 holds it.
-if [ -z "${HW_TEST_JOBS:-}" ] && [ -z "${TEST_HW_NESTED:-}" ] && [ "$JOBS" -gt 1 ] && declare -F sg_load_ncpu >/dev/null 2>&1; then
-  read -r _ld_x100 _ld_ncpu <<< "$(sg_load_ncpu)" || true
-  if [ -n "${_ld_x100:-}" ] && [ "${_ld_ncpu:-0}" -gt 0 ] && [ "$_ld_x100" -gt $(( _ld_ncpu * 200 )) ]; then  # MUTATION-ANCHOR: 730-M04
-    _ld_jobs=$(( JOBS * _ld_ncpu * 200 / _ld_x100 ))
-    [ "$_ld_jobs" -lt "$JOBS" ] || _ld_jobs=$(( JOBS - 1 ))
-    [ "$_ld_jobs" -ge 1 ] || _ld_jobs=1
-    printf 'runner: load average %s.%02d on %s cpus is above 2x — this run takes %s job(s) at once, not %s (HW_TEST_JOBS overrides)\n' \
-      "$(( _ld_x100 / 100 ))" "$(( _ld_x100 % 100 ))" "$_ld_ncpu" "$_ld_jobs" "$JOBS" >&2
-    JOBS="$_ld_jobs"
+JOBS_NOW="$JOBS"; LD_ON=0; LD_DUE=0; LD_AT=0
+_ld_follow() {
+  local x100="" ncpu="" n="$JOBS" above=""
+  LD_DUE=0; LD_AT=$SECONDS
+  read -r x100 ncpu <<< "$(sg_load_ncpu)" || true
+  [ -n "$x100" ] && [ "${ncpu:-0}" -gt 0 ] || return 0
+  if [ "$x100" -gt $(( ncpu * 200 )) ]; then  # MUTATION-ANCHOR: 730-M04
+    n=$(( JOBS * ncpu * 200 / x100 ))
+    [ "$n" -lt "$JOBS" ] || n=$(( JOBS - 1 ))
+    [ "$n" -ge 1 ] || n=1
+    above=" is above 2x"
   fi
+  [ "$n" != "$JOBS_NOW" ] || return 0
+  printf 'runner: load average %s.%02d on %s cpus%s — this run takes %s job(s) at once, not %s (HW_TEST_JOBS overrides)\n' \
+    "$(( x100 / 100 ))" "$(( x100 % 100 ))" "$ncpu" "$above" "$n" "$JOBS_NOW" >&2
+  JOBS_NOW="$n"
+}
+if [ -z "${HW_TEST_JOBS:-}" ] && [ -z "${TEST_HW_NESTED:-}" ] && [ "$JOBS" -gt 1 ] && declare -F sg_load_ncpu >/dev/null 2>&1; then
+  LD_ON=1; _ld_follow
 fi
 # whether a PARENT runner started this one, read before this runner marks itself and every runner it starts as nested
 _RUNNER_STARTED_NESTED="${TEST_HW_NESTED:-}"
@@ -2780,7 +2792,7 @@ _reap() {
           EARLY_Q="$EARLY_Q $idx"
         fi
       fi
-      RUNNING=$((RUNNING - 1))
+      RUNNING=$((RUNNING - 1)); LD_DUE=1
       if [ "${JOB_LANE[$idx]}" = exclusive ]; then
         EXCLUSIVE_OWED=$((EXCLUSIVE_OWED - 1))
         # The machine is handed back once this run's LAST timing subject is
@@ -2833,7 +2845,8 @@ _top_up() {
     fi
     return 0
   fi
-  if [ "$RUNNING" -lt "$JOBS" ] && [ "${NEXT_EMIT:-0}" -lt "$JOB_TOTAL" ] \
+  if [ "$LD_ON" = 1 ] && [ "$NONEXCL_LEFT" -gt 0 ] && { [ "$LD_DUE" = 1 ] || [ $(( SECONDS - LD_AT )) -ge 30 ]; }; then _ld_follow; fi
+  if [ "$RUNNING" -lt "$JOBS_NOW" ] && [ "${NEXT_EMIT:-0}" -lt "$JOB_TOTAL" ] \
      && [ "${JOB_LAUNCHED[${NEXT_EMIT:-0}]}" = 0 ]; then
     idx="${NEXT_EMIT:-0}"
     if [ "${JOB_LANE[$idx]}" != exclusive ]; then
@@ -2841,7 +2854,7 @@ _top_up() {
     fi
   fi
   for idx in $SCHED_ORDER; do
-    [ "$RUNNING" -lt "$JOBS" ] || break
+    [ "$RUNNING" -lt "$JOBS_NOW" ] || break
     if [ "${JOB_LAUNCHED[$idx]}" = 0 ]; then
       if [ "${JOB_LANE[$idx]}" = exclusive ]; then continue; fi
       _try_launch "$idx" || break
@@ -2965,6 +2978,8 @@ _job_red() {
 _retry_job() { # <idx> → the job's own command run again into $JOBDIR/<idx>.rt.out and .rt.err; its exit
   local idx="$1" f="${JOB_PATH[$1]}" kind="${JOB_KIND[$1]}" _r=bash
   rm -f "$JOBDIR/$idx.rt.timeout"
+  # the retry gets a TMPDIR of the job folder, as its first run did: macOS' own is behind the /var symlink, and a test that compares paths is red there and nowhere in the pool
+  mkdir -p "$JOBDIR/r$idx"; local -x TMPDIR="$JOBDIR/r$idx"
   if [ "$kind" = subject ]; then
     fg_time_cmd "$JOBDIR/$idx.rt.out" "$JOBDIR/$idx.rt.err" fg_capped "$HERE/suite-data/test-budgets.json" "$(basename "$f")" "$JOBDIR/$idx.rt.timeout" bash "$f"
     return

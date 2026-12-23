@@ -36,6 +36,8 @@
 set -uo pipefail
 
 SRC="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"   # scripts/ sits one level under the checkout
+# shellcheck source=lib/hw/deps.sh
+. "$SRC/lib/hw/deps.sh" || exit 1
 INIT_CMD="${FOREMAN_INIT_CMD:-./install.sh init}"
 FRONT="${INIT_CMD% init}"
 BRAIN_DIR="" LANE="demo" REPO="" BIN_DIR="" YES=0 DRY=0 WITH_RP=0
@@ -174,9 +176,9 @@ case "${SHELL##*/}" in
   bash|zsh) ok "shell ${SHELL##*/}" ;;
   *) warn "your login shell is '${SHELL:-unset}': foreman is measured with zsh and bash (chsh -s /bin/zsh switches); hw itself runs under bash either way" ;;
 esac
-if [ -z "$(git config --global --get user.name 2>/dev/null)" ] || [ -z "$(git config --global --get user.email 2>/dev/null)" ]; then
-  warn "git has no user.name/user.email — an executor's commit fails without them. Set them: git config --global user.name 'Your Name' && git config --global user.email you@example.com"
-  yours "git identity: git config --global user.name 'Your Name' && git config --global user.email you@example.com"
+if git_identity_missing; then
+  warn "$GIT_IDENTITY_WARNING"
+  yours "git identity: $GIT_IDENTITY_FIX"
 fi
 if [ "$MISSING" -gt 0 ]; then   # MUTATION-ANCHOR: 824-M01
   if [ "$CLT_MISSING" -gt 0 ]; then   # MUTATION-ANCHOR: 824-M05
@@ -357,9 +359,9 @@ HW="$BIN/hw"
 if [ "$DRY" = 1 ]; then
   would "run: hw $LANE $SAMPLE_TASK --brief $BRIEF --dry-run"
 else
-  dispatch() { (cd "$BRAIN/$LANE" && PATH="$BIN:$PATH" "$HW" "$LANE" "$SAMPLE_TASK" --brief "$BRIEF" --dry-run "$@" </dev/null 2>&1) | strip_ansi; }
+  # --no-report: a dry run builds nothing, and the terminal init is typed in is not the lane's brainer, so hw would refuse to report to it.
+  dispatch() { (cd "$BRAIN/$LANE" && PATH="$BIN:$PATH" "$HW" "$LANE" "$SAMPLE_TASK" --brief "$BRIEF" --dry-run --no-report </dev/null 2>&1) | strip_ansi; }   # MUTATION-ANCHOR: 824-M09
   rc=0; out="$(dispatch)" || rc=$?
-  # A dry run builds nothing, so it needs no return channel: from a plain terminal the manifest says UNRESOLVED and the plan is the same.
   if [ "$rc" = 0 ] && grep -q 'dry run — nothing created' <<<"$out"; then
     printf '%s\n' "$out" | grep -E '^  dispatch |^    (agent|worktree|base|brief|verify) ' | sed 's/^/  /'
     ok "dry run: hw $LANE $SAMPLE_TASK"

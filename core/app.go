@@ -136,16 +136,20 @@ func runWith(args []string, stdout, stderr io.Writer, color bool, getenv func(st
 		}
 	}()
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "hw-core: no verb (receipt, log, handle, help, status, status-full, executor-gate, worktrees, review-range, review-delta, preflight, outbox, reports, sweep, reap, wait, wait-one, wait-monitor, dispatch, done, next, revive, preview, and the T3 writers)")
+		fmt.Fprintln(stderr, "hw-core: no verb (receipt, log, help, status, status-full, executor-gate, review-range, review-delta, preflight, outbox, reports, sweep, reap, wait, dispatch, done, next, revive, and the T3 writers)")
 		return 64
 	}
 	verb := args[0]
+	if verb == "executor-gate" && len(args) > 1 { // before the gate reads it as a dispatch
+		refuseRemoved(t, args[1])
+	}
+	refuseRemoved(t, verb)
 	if verb == "brain" { // bin/brain, ported (brain.go): its own --help and --version answer with no lane table
 		return brainEntry(args[1:], stdout, stderr, getenv, stdin)
 	}
 	switch verb {
-	case "receipt", "log", "handle", "help", "status", "worktrees", "executor-gate", "picker": // picker: `hw` with no arguments on a terminal (picker.go)
-	case "review-range", "review-delta", "preflight", "outbox", "reports", "sweep", "reap", "wait", "wait-one", "wait-monitor", "status-full": // T2; status-full is all of `hw status`
+	case "receipt", "log", "help", "status", "executor-gate", "picker": // picker: `hw` with no arguments on a terminal (picker.go)
+	case "review-range", "review-delta", "preflight", "outbox", "reports", "sweep", "reap", "wait", "_wait-one", "_wait-monitor", "status-full": // T2; status-full is all of `hw status`
 		for _, tool := range []string{"herdr", "git"} { // bin/hw's `need herdr; need git`, before any verb
 			if _, err := exec.LookPath(tool); err != nil {
 				t.die("missing required command: " + tool)
@@ -177,10 +181,10 @@ func runWith(args []string, stdout, stderr io.Writer, color bool, getenv func(st
 			}
 			break
 		}
-		fmt.Fprintf(stderr, "hw-core: %s is not a verb of hw-core (receipt, log, handle, help, status, status-full, executor-gate, worktrees, review-range, review-delta, preflight, outbox, reports, sweep, reap, wait, wait-one, wait-monitor, dispatch, done, next, revive, preview, and the T3 writers: ruling, human-boundary, executor-turn-end, chaining-lease-start, chaining-lease-expire, chaining-lease-verdict, docker-hold, outbox-flush, output, stage)\n", verb)
+		fmt.Fprintf(stderr, "hw-core: %s is not a verb of hw-core (receipt, log, help, status, status-full, executor-gate, review-range, review-delta, preflight, outbox, reports, sweep, reap, wait, dispatch, done, next, revive, and the T3 writers: ruling, human-boundary, executor-turn-end, chaining-lease, docker-hold, outbox-flush, output, stage)\n", verb)
 		return 64
 	}
-	if verb == "status" || verb == "worktrees" { // bin/hw's `need herdr`, not an empty "herdr unreachable: "
+	if verb == "status" { // bin/hw's `need herdr`, not an empty "herdr unreachable: "
 		if _, err := exec.LookPath("herdr"); err != nil {
 			t.die("missing required command: herdr")
 		}
@@ -220,8 +224,6 @@ func runWith(args []string, stdout, stderr io.Writer, color bool, getenv func(st
 		a.cmdReceiptArgs()
 	case "log":
 		a.cmdLogArgs()
-	case "handle":
-		return a.cmdHandle()
 	case "help":
 		a.cmdHelp()
 	case "picker":
@@ -230,8 +232,6 @@ func runWith(args []string, stdout, stderr io.Writer, color bool, getenv func(st
 		return a.cmdStatusArgs()
 	case "status-full":
 		return a.cmdStatusFull()
-	case "worktrees":
-		return a.cmdWorktrees()
 	case "review-range":
 		return a.cmdReviewRange()
 	case "review-delta":
@@ -249,9 +249,9 @@ func runWith(args []string, stdout, stderr io.Writer, color bool, getenv func(st
 			return a.cmdSweepApply()
 		}
 		return a.cmdSweep()
-	case "wait-one":
+	case "_wait-one":
 		return a.cmdWaitOne()
-	case "wait-monitor":
+	case "_wait-monitor":
 		return a.cmdWaitMonitor()
 	case "wait":
 		return a.cmdWait()
@@ -284,7 +284,7 @@ func (a *app) outsideAppGate(verb string) {
 	var addrs []string
 	args := a.args
 	switch verb {
-	case "wait", "wait-one":
+	case "wait", "_wait-one":
 		for i := 0; i < len(args); i++ {
 			switch {
 			case args[i] == "--timeout-ms":

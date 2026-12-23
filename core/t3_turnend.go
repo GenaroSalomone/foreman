@@ -381,6 +381,72 @@ func t3JSONObj(kv [][2]string) string {
 	return b.String()
 }
 
+// A turn that ended holding (or at a human boundary) is no longer "ended" once a new turn works. No hook of ours runs when a
+// Claude turn starts, so the main agent's first tool call withdraws the claim (PostToolUse). The local record that there is
+// one to withdraw is a ` held` suffix on the run's `turns` counter: no new file, and no hc or herdr call when there is none.
+// Known limit: between the start of the turn and its first tool call the old state is still published.
+
+const t3HeldMark = " held"
+
+func (t *t3) claudeExecutor() bool {
+	v := t.getenv("HW_EXECUTOR_VENDOR")
+	return v == "" || v == "claude"
+}
+
+// markHeld records whether the state just published is one a later tool call has to withdraw.
+func (t *t3) markHeld(stateDir, state string) {
+	b, err := os.ReadFile(stateDir + "/turns")
+	if err != nil {
+		return
+	}
+	held := state == "ended_holding" || state == "ended_human_boundary"
+	if held == strings.Contains(string(b), t3HeldMark) {
+		return
+	}
+	mark := ""
+	if held {
+		mark = t3HeldMark
+	}
+	t.fs.write(stateDir+"/turns", []byte(t3Digits(string(b))+mark+"\n"), 0o666)
+}
+
+// withdrawHeld blanks the held claim, once. The mark goes first: a publish that fails is left to the next turn end.
+func (t *t3) withdrawHeld(stateDir string) {
+	if !t.claudeExecutor() {
+		return
+	}
+	b, err := os.ReadFile(stateDir + "/turns")
+	if err != nil || !strings.Contains(string(b), t3HeldMark) {
+		return
+	}
+	t.fs.write(stateDir+"/turns", []byte(t3Digits(string(b))+"\n"), 0o666)
+	names := []string{"turn_state", "hold_kind", "human_boundary"}
+	if mux.Backend(t.getenv) == mux.HC {
+		args := []string{"label", t.getenv("HC_TERMINAL_ID")}
+		for _, n := range names {
+			args = append(args, mux.LabelName(n)+"=")
+		}
+		t3HCLabel(args, 2*time.Second)
+		return
+	}
+	tokens := [][2]string{}
+	for _, n := range names {
+		tokens = append(tokens, [2]string{n, `""`})
+	}
+	t.herdrTokens(tokens, 2*time.Second)
+}
+
+// herdrTokens merges the executor's tokens (values already encoded) into its pane.
+func (t *t3) herdrTokens(tokens [][2]string, timeout time.Duration) {
+	params := json.RawMessage(t3JSONObj([][2]string{
+		{"pane_id", t3JSONStr(t.getenv("HERDR_PANE_ID"))}, // # MUTATION-ANCHOR: 841-U10
+		{"source", t3JSONStr("hw:executor-turn-end")},     // # MUTATION-ANCHOR: 841-U11
+		{"ttl_ms", "86400000"},                            // # MUTATION-ANCHOR: 841-U12
+		{"tokens", t3JSONObj(tokens)},
+	}))
+	t3HerdrCall(t.getenv("HERDR_SOCKET_PATH"), "pane.report_metadata", params, timeout)
+}
+
 // publish reports whether it SENT the label to the pane (false: read-only, no pane, or a ctx it could not read); the hc and herdr calls return no error, so not that the pane took it.
 func (t *t3) publish(state string, turns int64, extraName, extraValue string) bool {
 	if dir, ok := t.executorStateDir(); ok && t.piHoldBoundary() {
@@ -421,6 +487,9 @@ func (t *t3) publishTurn(state string, turns int64, extraName, extraValue string
 	backend := mux.Backend(t.getenv)
 	if t.fs.readonly || (backend == mux.Herdr && (t.getenv("HERDR_ENV") != "1" || t.getenv("HERDR_PANE_ID") == "")) {
 		return false
+	}
+	if dir, ok := t.executorStateDir(); ok && t.claudeExecutor() {
+		t.markHeld(dir, state)
 	}
 	ctx := t.ctxJSON()
 	proj := t.getenv("HW_PROJECT")
@@ -469,13 +538,7 @@ func (t *t3) publishTurn(state string, turns int64, extraName, extraValue string
 		t.executorCockpitKick()
 		return true
 	}
-	params := json.RawMessage(t3JSONObj([][2]string{
-		{"pane_id", t3JSONStr(t.getenv("HERDR_PANE_ID"))}, // # MUTATION-ANCHOR: 841-U10
-		{"source", t3JSONStr("hw:executor-turn-end")},     // # MUTATION-ANCHOR: 841-U11
-		{"ttl_ms", "86400000"},                            // # MUTATION-ANCHOR: 841-U12
-		{"tokens", t3JSONObj(tokens)},
-	}))
-	t3HerdrCall(t.getenv("HERDR_SOCKET_PATH"), "pane.report_metadata", params, 10*time.Second)
+	t.herdrTokens(tokens, 10*time.Second)
 	// The cockpit shows this turn end: one debounced write (bin/cockpit-state --kick).
 	t.executorCockpitKick() // # MUTATION-ANCHOR: 841-T08
 	return true

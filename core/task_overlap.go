@@ -8,7 +8,6 @@ package main
 
 import (
 	"os"
-	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -230,52 +229,4 @@ func plural(n int, one string) string {
 		return "1 " + one
 	}
 	return itoa(n) + " " + one + "s"
-}
-
-// migrationPaths is the paths a migrations glob owns: the glob matches the path or any directory above it, so
-// `drizzle/*` owns drizzle/0153_x.sql and drizzle/meta/_journal.json alike.
-func migrationPaths(glob string, paths []string) []string {
-	var out []string
-	for _, p := range paths {
-		for q := p; q != "."; q = path.Dir(q) {
-			if ok, _ := path.Match(glob, q); ok {
-				out = append(out, p)
-				break
-			}
-		}
-	}
-	return out
-}
-
-// checkEpicMigrations: a phased epic takes one migration number twice (two parallel phases, measured twice in a product
-// lane), so a brief that declares `epic: <name>` is refused while another live phase of that epic names a path of the
-// lane's `migrations` glob (projects.json) as this one does. `--ignore-after --why` goes through, as it does for after:.
-func (d *dsp) checkEpicMigrations(epic string) {
-	glob, repo := d.c.t.get(d.proj, "migrations"), d.overlapRepo()
-	if glob == "" || repo == "" {
-		return
-	}
-	mine := migrationPaths(glob, briefPaths(repo, d.brief))
-	if len(mine) == 0 {
-		return
-	}
-	for _, r := range ledgerCollect(pyRealpath(d.c.brain), d.ledgerDir(), []string{d.proj}, "", "", "in-progress") {
-		brief := ""
-		if b := r.get("brief"); ledgerTruthy(b) {
-			brief = ledgerPyStr(b)
-		}
-		if r.task.s == d.task || brief == "" || nextFmValue("epic", brief) != epic {
-			continue
-		}
-		theirs := migrationPaths(glob, briefPaths(repo, brief))
-		if len(theirs) == 0 {
-			continue
-		}
-		msg := "epic " + epic + ": the live phase " + r.task.s + " already names a migration path (" + strings.Join(theirs, " ") + ") and this brief names " + strings.Join(mine, " ") + ". One phase owns an epic's migrations (two parallel phases have taken the same number)"
-		if d.ignoreAfter {
-			d.warn(msg + " — dispatched by --ignore-after: " + d.ignoreAfterWhy)
-			return
-		}
-		d.die(msg + ". NOTHING was built. Sequence the phases with after:, or, if this dispatch really must go now, say why with --ignore-after --why \"<reason>\".")
-	}
 }

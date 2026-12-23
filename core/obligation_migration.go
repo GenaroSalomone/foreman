@@ -99,7 +99,7 @@ func convertObligations(legacy assignmentBook, now time.Time) (*obligationBook, 
 			goal = id
 			g := &workGoal{State: workPending, Evidence: "legacy assignment " + id + " order " + a.Order}
 			if a.Closed {
-				g.State, g.Resolution = workResolved, &workResolution{"done", "historical recorded close (not a new completion)"}
+				g.State, g.Resolution = workResolved, &workResolution{Result: "done", Evidence: "historical recorded close (not a new completion)"}
 			}
 			b.Goals[goal] = g
 		}
@@ -135,7 +135,7 @@ func convertObligations(legacy assignmentBook, now time.Time) (*obligationBook, 
 				if i.Revocation != "" {
 					reason += ": " + i.Revocation
 				}
-				s.State, s.Resolution = workResolved, &workResolution{i.State, reason}
+				s.State, s.Resolution = workResolved, &workResolution{Result: i.State, Evidence: reason}
 			case a.Closed:
 				return nil, fmt.Errorf("closed legacy goal has nonterminal item %s", key)
 			case i.State != "open" && i.State != "pending" && i.State != "running" && i.State != "wait" && i.State != "human":

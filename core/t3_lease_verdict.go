@@ -26,7 +26,7 @@ const leaseRearmSeconds = 3600
 
 func (t *t3) leaseVerdict() int {
 	if len(t.args) != 1 {
-		t.die("internal chaining-lease-verdict needs the review run's directory")
+		t.die("internal chaining-lease verdict needs the review run's directory")
 	}
 	if w := t.leaseByVerdict(t.args[0]); w != "" {
 		t.warn(w)
@@ -81,11 +81,11 @@ func (t *t3) leaseOf(lane, task, verdict string) string {
 	hw := t.binDir() + "/hw"
 	switch verdict {
 	case "approve":
-		if out, err := exec.Command(hw, "chaining-lease-expire", brd, t3LeaseField(brd, "token"), bseq).CombinedOutput(); err != nil {
+		if out, err := exec.Command(hw, "chaining-lease", "expire", brd, t3LeaseField(brd, "token"), bseq).CombinedOutput(); err != nil {
 			return "the review approved " + lane + ":" + task + ", but its lease could not be expired (" + err.Error() + "): " + strings.TrimSpace(string(out))
 		}
 	case "changes-needed":
-		cmd := exec.Command(hw, "chaining-lease-start")
+		cmd := exec.Command(hw, "chaining-lease", "start")
 		cmd.Env = append(os.Environ(), "HW_WORKDIR="+wt, "HW_RUN="+filepath.Base(brd),
 			"HW_CHAINING_LEASE_SECONDS="+strconv.Itoa(leaseRearmSeconds), "HW_CHAINING_LEASE_REASON="+t3LeaseField(brd, "reason"),
 			"HW_CHAINING_LEASE_HOLDER="+t3LeaseField(brd, "holder"))

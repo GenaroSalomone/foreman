@@ -43,10 +43,17 @@ const RANK = { ok: 0, warn: 1, crit: 2 };
 // One line of text per account: "personal   5h 96%   7d 41%". Its level is the worst window's.
 export function lineOf(u, nowS) {
   const parts = [...(u.account === "chatgpt" && u.five === null ? [] : [["5h", live(u.five, nowS)]]), ["7d", live(u.seven, nowS)], ...(u.thirty ? [["30d", live(u.thirty, nowS)]] : [])]
-    .map(([l, w]) => ({ label: l, text: w === null ? "—" : `${Math.round(w.pct)}%`, level: w === null ? "ok" : level(Math.round(w.pct)) }));
+    .map(([l, w]) => ({ label: l, pct: w === null ? null : Math.round(w.pct), text: w === null ? "—" : `${Math.round(w.pct)}%`, level: w === null ? "ok" : level(Math.round(w.pct)) }));
   const worst = parts.reduce((a, p) => (RANK[p.level] > RANK[a] ? p.level : a), "ok");
   const ageS = Math.max(0, nowS - u.writtenAt);
   return { account: u.account, parts, level: worst, stale: ageS > STALE_AFTER_S, ageS };
+}
+
+// An account's cell in the strip: its highest window (`top`, null when none is known) and every window as `5h 14`; a lone known window
+// is only named, its number is the cell's own.
+export function stripOf(line) {
+  const top = line.parts.reduce((a, p) => (p.pct !== null && (a === null || p.pct > a.pct) ? p : a), null);
+  return { top, windows: line.parts.map((p) => ({ level: p.level, text: top !== null && line.parts.length === 1 ? p.label : `${p.label} ${p.pct ?? "—"}` })) };
 }
 
 // Sorted by account name; the default account first, as the brainers use it.

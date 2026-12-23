@@ -7,6 +7,7 @@ package main
 
 import (
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"strings"
 )
@@ -35,7 +36,7 @@ type promptFacts struct {
 	model                         string        // the model the executor was asked to run (pi: the one it runs on)
 	explorer                      *explorerTier // the cheap explorer on this executor (nil = not there)
 	laneNote                      string
-	laneQA                        string // "requires: browser", "deployed_check: required": why the brief overrides the lane's QA
+	laneQA                        string // "requires: browser": why the brief overrides the lane's QA
 	qaNote                        string // the lane's qa_note: what its QA specialist does with the target URL
 	portWeb                       string
 	build                         bool // kind build or unset: closes with the behaviour rule and checks.md
@@ -232,6 +233,8 @@ func contractText(f *promptFacts) string {
 	brief := f.brief
 	if brief == "" {
 		brief = "<no brief file>"
+	} else if abs, err := filepath.Abs(brief); err == nil {
+		brief = abs // the executor's cwd is not the brainer's
 	}
 	return `HW TASK ` + f.lane + `/` + f.task + ` — ` + orDefault2(f.vendor, "an") + ` executor, unattended: nobody reads this pane.
 Your brief is below, and on disk at ` + brief + ` if you lose it.
@@ -450,8 +453,8 @@ const consultantNote = `You are the consultant: the brainer decides, you advise.
 
 The artifact goes to $HW_ARTIFACTS and the findings to engram with a topic_key.`
 
-// behaviourFixText is the red-test rule; the fast-gate clause only where the repo carries setup/test-hw, and it says the full gate is
-// the brainer's (2026-11-09: executors kept running it and the brainer killed five). What done-invoker checks does not move.
+// behaviourFixText is the red-test rule; the verification clause only where the repo carries setup/test-hw: each thing is verified
+// once, and every gate is the train's. Why: setup/runbooks/setup-build-checks.md § Quién verifica qué. What done-invoker checks does not move.
 func behaviourFixText(f *promptFacts) string {
 	s := `A behaviour fix ships the test that fails on the old code. Prove it: revert
 the fix, see that test red, restore it, see it green, and say so in the commit. An existing expectation that asserts the old behaviour is the
@@ -460,9 +463,9 @@ changes no expectation, and one that does has broken something.`
 	if f.fastGate {
 		s += `
 
-Verify touched subjects only, in the background (foreground: cut at 600 s):
-git diff --name-only "$(git merge-base HEAD main)" > "$HW_ARTIFACTS/changed"; HW_TEST_CHANGED="$HW_ARTIFACTS/changed" HW_TEST_GATE=fast bash setup/test-hw --keep-going
-The full fast gate is the brainer's: do not run it. If that line exits 75 nothing ran: run each subject it lists (bash setup/tests/<n>.sh); Go: setup/heavy --short -- sh -c 'cd core && go test -count=1 -timeout 110s -run <T> .'.`
+Verify once: the subject you wrote or changed (OLD/NEW and its mutant) plus a focused ` + "`go test -run`" + ` of the Go you touched:
+setup/heavy --short -- sh -c 'cd core && go test -count=1 -timeout 110s -run <T> .'
+Commit with ` + "`setup/commit-tree -m \"<msg>\" <path>...`" + `: it runs the touched subjects of 20 s or less. The rest is the train's; run no gate.`
 	}
 	return s
 }

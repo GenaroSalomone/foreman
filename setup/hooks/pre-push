@@ -353,6 +353,13 @@ EOF
 #                           byte-identical: 113 asserts the real header of
 #                           of three lanes' files
 #   <lane>/decisions/**     every lane but setup's
+#   <lane>/ledger.md        every lane but setup's: the subjects that open one do
+#                           it through a whole `hw` dispatch, and 17 of them passed
+#                           with every lane's ledger rewritten
+#                           (2026-12-22); 1361 walks both for paths of the root and
+#                           bin/move-root's ALLOW exempts them, as it does briefs
+#   <lane>/drafts/**.md     every lane but setup's, whose drafts/ the export manifest
+#                           does not classify (606)
 # setup/decisions.md and setup/decisions/** stay OUT: 151 runs
 # `decisions index setup --all` against the live tree and asserts two titles
 # are still reachable, so editing either CAN flip the verdict. 16 also reads

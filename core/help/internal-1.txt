@@ -1,9 +1,6 @@
 INTERNAL: CALLED BY HOOKS AND TOOLS, NOT BY YOU
     Hooks, invokers and executors call these. A person has no need to type one.
 
-    hw cockpit-state [--once|--loop N]
-                                    write the file the brainer's cockpit panel reads
-                                    (`brain` keeps it fresh; the invokers refresh it on events)
     hw output tree <path>...        executor declaration of repository-tree output
     hw output none | outside <ref>  executor declaration of no-tree / external output
     hw stage                        brainer check: which executor declared each staged path

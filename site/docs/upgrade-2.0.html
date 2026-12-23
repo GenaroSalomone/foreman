@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="foreman-source" content="docs/UPGRADE-2.0.md sha256:63e5b3dac6bb03b1e7197f6f9e2196724707e49566e11679fb43ff4e83518877">
+<title>Upgrading from 1.x to 2.0 — foreman</title>
+<link rel="canonical" href="https://foremanhq.genarosalomone.workers.dev/docs/upgrade-2.0.html">
+<link rel="icon" href="../favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../site.css">
+</head>
+<body>
+<header class="wrap mast">
+  <a href="../index.html">foreman</a>
+  <nav aria-label="Site">
+    <a class="out" href="../docs.html">Docs</a>
+    <a class="out" href="../faq.html">FAQ</a>
+    <a class="out" href="../changelog.html">Changelog</a>
+    <a class="out" href="https://github.com/GenaroSalomone/foreman">GitHub</a>
+  </nav>
+</header>
+<main id="top" class="wrap page doc">
+<header><h1>Upgrading from 1.x to 2.0</h1><p class="src">From <code>docs/UPGRADE-2.0.md</code> of this release.</p></header>
+<details class="toc"><summary>On this page</summary><ul><li class="h2"><a href="#verbs">Verbs</a></li><li class="h2"><a href="#flags">Flags</a></li><li class="h2"><a href="#brief-keys-that-refuse-the-dispatch">Brief keys that refuse the dispatch</a></li><li class="h2"><a href="#brief-keys-ignored-with-one-line">Brief keys ignored with one line</a></li><li class="h2"><a href="#brief-keys-that-behave-differently">Brief keys that behave differently</a></li><li class="h2"><a href="#lane-settings">Lane settings</a></li></ul></details>
+<article>
+<pre><code class="language-sh">foreman-setup upgrade --brain ~/brain</code></pre>
+<p>A removed verb or flag fails and names its replacement. Close or finish running tasks first: <strong>a chaining lease still counting when you upgrade was scheduled with a removed verb, so its timer fails and the pane stays open.</strong> Close it with <code>hw done &lt;lane&gt; &lt;task&gt;</code>.</p>
+<h2 id="verbs">Verbs</h2>
+<div class="table"><table><thead><tr><th>Removed</th><th>Use instead</th></tr></thead><tbody><tr><td><code>hw wait-one</code>, <code>hw wait-monitor</code></td><td><code>hw wait &lt;pane&gt; [pane ...]</code></td></tr><tr><td><code>hw cockpit-state</code></td><td><code>bin/cockpit-state</code> in the brain</td></tr><tr><td><code>hw preview</code></td><td><code>hw done</code> (<code>--keep-pane --why &quot;&lt;who&gt;&quot;</code> at dispatch keeps the executor); a lease written by 1.x ends at its <code>until</code>, or when you delete <code>&lt;run dir&gt;/lease</code></td></tr><tr><td><code>hw worktrees</code></td><td><code>git worktree list</code> and <code>hw reap</code>; <code>hw status</code> still warns about strays. <code>worktrees --migrate</code> is gone</td></tr><tr><td><code>hw ledger</code></td><td><code>hw status &lt;lane&gt;</code></td></tr><tr><td><code>hw briefs</code></td><td>in your brain, <code>mkdir -p &lt;lane&gt;/briefs/archive/&lt;yyyy-mm&gt;</code>, then <code>mv &lt;lane&gt;/briefs/&lt;task&gt;.md &lt;lane&gt;/briefs/archive/&lt;yyyy-mm&gt;/</code> (<code>git mv</code> if your brain is a repository); <code>mv</code> it back to restore. The <code>N finished briefs</code> line of <code>hw status</code> is gone</td></tr><tr><td><code>hw retro-done</code></td><td>nothing: ask your brainer for a retro</td></tr><tr><td><code>hw handle</code></td><td><code>hw &lt;lane&gt; &lt;task&gt; --dry-run</code> names a handle that does not resolve</td></tr><tr><td><code>hw chaining-lease-start</code>, <code>-expire</code>, <code>-verdict</code></td><td>internal: <code>hw chaining-lease &lt;start|expire|verdict&gt;</code></td></tr></tbody></table></div>
+<h2 id="flags">Flags</h2>
+<div class="table"><table><thead><tr><th>Removed</th><th>Use instead</th></tr></thead><tbody><tr><td><code>--tab</code></td><td><code>--placement project-tab</code></td></tr><tr><td><code>--space</code></td><td><code>--placement legacy-space</code></td></tr><tr><td><code>--here</code></td><td><code>--placement here --worktree none</code></td></tr><tr><td><code>hw review --here</code></td><td>nothing: the reviewer gets its own tab</td></tr><tr><td><code>--no-handle-check</code></td><td>create the handle or Bitwarden item before dispatching</td></tr><tr><td><code>--allow-stale-hooks</code> (dispatch and <code>hw next</code>)</td><td>merge the lane's base branch into the worktree's branch, then run the command again</td></tr><tr><td><code>hw done --keep-preview</code></td><td><code>hw done</code> without it; <code>--keep-pane --why &quot;&lt;who&gt;&quot;</code> at dispatch keeps the executor</td></tr><tr><td><code>hw done --why</code></td><td>nothing: it only labelled <code>--keep-preview</code></td></tr><tr><td><code>hw next --wait-ms</code></td><td>the <code>HW_NEXT_WAIT_MS</code> environment variable</td></tr><tr><td><code>--subagent-model</code></td><td><code>subagent_model</code> in <code>projects.json</code></td></tr><tr><td><code>--no-brief</code></td><td>a one-line brief (<code>--brief &lt;file&gt;</code>)</td></tr><tr><td><code>--requested-by</code></td><td><code>requested_by:</code> in the brief's frontmatter</td></tr><tr><td><code>--model-why</code></td><td><code>decision:</code> in the brief's frontmatter</td></tr></tbody></table></div>
+<h2 id="brief-keys-that-refuse-the-dispatch">Brief keys that refuse the dispatch</h2>
+<div class="table"><table><thead><tr><th>Removed</th><th>Use instead</th></tr></thead><tbody><tr><td><code>placement:</code></td><td><code>--placement</code></td></tr><tr><td><code>database:</code></td><td><code>--no-db</code> for the main database</td></tr><tr><td><code>invoker:</code></td><td><code>--report-to</code>, typed by a person</td></tr><tr><td><code>worktree:</code></td><td><code>--worktree new|none</code></td></tr><tr><td><code>plugins:</code></td><td>review plugins in <code>review: [&lt;plugin&gt;, …]</code>; for another vendored skill, name the path of its <code>SKILL.md</code> in the brief's text</td></tr><tr><td><code>skills:</code></td><td>name the skill in the brief's body</td></tr><tr><td><code>review: plugins</code></td><td><code>review: [thermo, …]</code></td></tr></tbody></table></div>
+<h2 id="brief-keys-ignored-with-one-line">Brief keys ignored with one line</h2>
+<div class="table"><table><thead><tr><th>Removed</th><th>Use instead</th></tr></thead><tbody><tr><td><code>delivery:</code></td><td>nothing: delete the line</td></tr><tr><td><code>sandbox:</code></td><td>nothing: delete the line</td></tr><tr><td><code>sdd:</code></td><td>nothing: delete the line</td></tr><tr><td><code>deployed_check:</code></td><td><code>requires: browser</code></td></tr><tr><td><code>epic:</code></td><td><code>after: [&lt;task&gt;, …]</code></td></tr></tbody></table></div>
+<h2 id="brief-keys-that-behave-differently">Brief keys that behave differently</h2>
+<p>No action is needed for a brief that dispatched in 1.x.</p>
+<div class="table"><table><thead><tr><th>Key</th><th>In 2.0</th></tr></thead><tbody><tr><td><code>authorizes:</code></td><td>also reads a YAML list; an unreadable entry is refused instead of dropped</td></tr><tr><td><code>effort:</code></td><td><code>hw next</code> with another value warns and goes on; another <code>model:</code> is still refused</td></tr><tr><td><code>review: none</code></td><td>on a fix round it is ignored with a warning: the review is still owed</td></tr><tr><td><code>simplest:</code></td><td>any wording that names what was rejected</td></tr><tr><td><code>asked:</code></td><td>optional: it comes from <code>kind</code>; an explore that builds writes <code>asked: build</code></td></tr><tr><td><code>agent: antigravity</code></td><td>Antigravity (<code>--agent antigravity</code>) is experimental: it works as before and may change or leave in a minor version.</td></tr></tbody></table></div>
+<h2 id="lane-settings">Lane settings</h2>
+<p><code>migrations</code> in <code>projects.json</code> is accepted and ignored.</p>
+</article>
+</main>
+<footer class="wrap">
+  <span>foreman &middot; not related to Ruby&rsquo;s foreman</span>
+  <nav aria-label="Footer">
+    <a href="../index.html">Home</a> &middot; <a href="../faq.html">FAQ</a> &middot; <a href="../changelog.html">Changelog</a> &middot; <a href="https://github.com/GenaroSalomone/foreman">github.com/GenaroSalomone/foreman</a>
+  </nav>
+</footer>
+
+</body>
+</html>

@@ -16,7 +16,7 @@ type lch struct {
 	hcLiveRun    string // hcLive: the hw_run label of the live executor terminal it found, "" when none
 	lenvState           // t5l_env.go     the run's environment, trust, artifacts
 	lrcState            // t5l_receipt.go the receipt, the ledger, the engram session, stale-hook refusal
-	lspState            // t5l_space.go   workspace/tab/layout, --here
+	lspState            // t5l_space.go   workspace/tab/layout, --placement here
 	llnState            // t5l_lanes.go   the lane builders (worktree, ports, database, dependencies)
 
 	fs *fsx // every file write of the launch goes through it

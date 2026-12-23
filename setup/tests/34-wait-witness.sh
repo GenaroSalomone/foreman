@@ -87,7 +87,7 @@ hw_wait() {
   : > "$W_WAITS"; : > "$W_TICK"
   # The public command now launches a detached set monitor. This subject pins
   # the unchanged one-target verdict engine that each monitor worker executes.
-  "$BIN/hw" wait-one "$@" 2>&1 | sed 's/\x1b\[[0-9;]*m//g'
+  "$BIN/hw" _wait-one "$@" 2>&1 | sed 's/\x1b\[[0-9;]*m//g'
   printf '%s' "${PIPESTATUS[0]}" > "$WAIT_RC_FILE"
 }
 expect_rc() {

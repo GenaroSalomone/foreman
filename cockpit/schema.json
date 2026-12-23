@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "cockpit-contract-v1",
   "title": "Cockpit contract v1",
-  "description": "Two documents share this file: `state` (written by `hw cockpit-state`, read-only for the mod) and `preflight` (printed by `hw preflight --json`). Timestamps are epoch milliseconds. A field that the schema allows to be null is always present. The writer emits exactly the fields this file names. A reader checks `schema` and reads the fields it uses; it ignores a field it does not know, and treats a file in which a field it uses is missing or of the wrong type as dead.",
+  "description": "Two documents share this file: `state` (written by `bin/cockpit-state`, read-only for the mod) and `preflight` (printed by `hw preflight --json`). Timestamps are epoch milliseconds. A field that the schema allows to be null is always present. The writer emits exactly the fields this file names. A reader checks `schema` and reads the fields it uses; it ignores a field it does not know, and treats a file in which a field it uses is missing or of the wrong type as dead.",
   "oneOf": [
     { "$ref": "#/$defs/state" },
     { "$ref": "#/$defs/preflight" }

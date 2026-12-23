@@ -1,0 +1,326 @@
+{
+  "id": "root",
+  "cloned_from": {
+    "name": "main",
+    "version": "0.1.14"
+  },
+  "link_handlers": ["foreman-files"],
+  "type": "column",
+  "background": "chrome",
+  "children": [
+    {
+      "id": "middle",
+      "type": "row",
+      "size": {
+        "weight": 1
+      },
+      "divider": {
+        "width": 1,
+        "color": "border"
+      },
+      "children": [
+        {
+          "id": "sidebar",
+          "type": "column",
+          "size": {
+            "px": 248
+          },
+          "min": 44,
+          "max": 480,
+          "background": "surface",
+          "resizable": false,
+          "children": [
+            {
+              "id": "brand",
+              "type": "block",
+              "size": {
+                "px": 46
+              },
+              "window_drag": true,
+              "content": {
+                "mod": "workspace-chrome"
+              }
+            },
+            {
+              "id": "sidebar-lists",
+              "type": "column",
+              "children": [
+                {
+                  "id": "spaces",
+                  "type": "block",
+                  "size": {
+                    "weight": 1
+                  },
+                  "min": 90,
+                  "content": {
+                    "mod": "foreman-spaces",
+                    "props": {
+                      "projects": "~/brain/projects.json"
+                    }
+                  }
+                },
+                {
+                  "id": "agents",
+                  "type": "block",
+                  "size": {
+                    "weight": 1
+                  },
+                  "min": 90,
+                  "content": {
+                    "mod": "foreman-agents",
+                    "props": {
+                      "look": "g"
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "id": "sidebar-footer",
+              "type": "block",
+              "size": {
+                "px": 69
+              },
+              "content": {
+                "mod": "workspace-chrome",
+                "props": {
+                  "footer": true
+                }
+              }
+            }
+          ]
+        },
+        {
+          "id": "work",
+          "type": "column",
+          "background": "background",
+          "resizable": false,
+          "children": [
+            {
+              "id": "tabs",
+              "type": "block",
+              "content": {
+                "mod": "foreman-tabs"
+              },
+              "size": {
+                "px": 32
+              },
+              "window_drag": true
+            },
+            {
+              "id": "work-body",
+              "type": "row",
+              "children": [
+                {
+                  "id": "main",
+                  "type": "block",
+                  "content": {
+                    "tab": "active",
+                    "pane": {
+                      "header": {
+                        "content": {
+                          "mod": "pane"
+                        },
+                        "reveal": "always",
+                        "height": 28,
+                        "position": "top"
+                      },
+                      "background": "background",
+                      "border": {
+                        "width": 1,
+                        "color": "border"
+                      },
+                      "focus": {
+                        "width": 1,
+                        "color": "input"
+                      },
+                      "radius": 0,
+                      "gap": 1,
+                      "lone": true
+                    }
+                  }
+                },
+                {
+                  "id": "panel",
+                  "type": "column",
+                  "children": [
+                    {
+                      "id": "panel-body",
+                      "type": "stack",
+                      "children": [
+                        {
+                          "id": "files",
+                          "type": "block",
+                          "content": {
+                            "mod": "foreman-files",
+                            "props": {
+                              "look": "g"
+                            }
+                          }
+                        },
+                        {
+                          "id": "changes",
+                          "type": "block",
+                          "content": {
+                            "mod": "changes"
+                          }
+                        }
+                      ],
+                      "active": "files"
+                    }
+                  ],
+                  "size": {
+                    "px": 368
+                  },
+                  "min": 280,
+                  "max": 900,
+                  "hidden": true
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "cockpit",
+          "type": "column",
+          "size": {
+            "px": 400
+          },
+          "min": 240,
+          "max": 900,
+          "background": "surface",
+          "children": [
+            {
+              "id": "right-tabs",
+              "type": "block",
+              "size": {
+                "px": 58
+              },
+              "content": {
+                "mod": "foreman-cockpit",
+                "props": {
+                  "switch": {
+                    "stack": "right-body",
+                    "items": [
+                      {
+                        "child": "cockpit-body",
+                        "label": "Cockpit"
+                      },
+                      {
+                        "child": "issues-body",
+                        "label": "Issues"
+                      },
+                      {
+                        "child": "ports-body",
+                        "label": "Ports"
+                      },
+                      {
+                        "child": "history-body",
+                        "label": "History"
+                      }
+                    ]
+                  },
+                  "look": "g"
+                }
+              }
+            },
+            {
+              "id": "right-body",
+              "type": "stack",
+              "active": "cockpit-body",
+              "size": {
+                "weight": 1
+              },
+              "children": [
+                {
+                  "id": "cockpit-body",
+                  "type": "block",
+                  "size": {
+                    "weight": 1
+                  },
+                  "content": {
+                    "mod": "foreman-cockpit",
+                    "props": {
+                      "dir": "~/work/.cockpit",
+                      "verbs": "~/brain/cockpit/verbs.txt",
+                      "look": "g"
+                    }
+                  }
+                },
+                {
+                  "id": "issues-body",
+                  "type": "block",
+                  "size": {
+                    "weight": 1
+                  },
+                  "content": {
+                    "mod": "foreman-issues",
+                    "props": {
+                      "config": "~/brain/herdr-app/issues.json",
+                      "dir": "~/work/.cockpit",
+                      "look": "g"
+                    }
+                  }
+                },
+                {
+                  "id": "ports-body",
+                  "type": "block",
+                  "size": {
+                    "weight": 1
+                  },
+                  "content": {
+                    "mod": "foreman-ports",
+                    "props": {
+                      "dir": "~/work/.cockpit",
+                      "look": "g"
+                    }
+                  }
+                },
+                {
+                  "id": "history-body",
+                  "type": "block",
+                  "size": {
+                    "weight": 1
+                  },
+                  "content": {
+                    "mod": "foreman-history",
+                    "props": {
+                      "brain": "~/brain",
+                      "work": "~/work",
+                      "archive": "~/archive",
+                      "look": "g"
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "status",
+      "type": "block",
+      "content": {
+        "mod": "workspace-status"
+      },
+      "size": {
+        "px": 26
+      }
+    }
+  ],
+  "titlebar": "none",
+  "traffic_lights": [
+    12,
+    16
+  ],
+  "theme": "g-zed",
+  "font": "Lilex",
+  "font_size": 13,
+  "ui_font": "IBM Plex Sans",
+  "terminal_padding": [
+    8,
+    0
+  ],
+  "preview": "layouts/foreman-g.png"
+}

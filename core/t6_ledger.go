@@ -21,48 +21,33 @@ import (
 	"unicode/utf8"
 )
 
-const ledgerHelp = `hw ledger [<lane>] [--brief <path> | --task <task>] [--state <state>] [--json]
-
-  One row per brief (and per dispatch with no brief): never-dispatched, in-progress or done,
-  from the dispatch ledger ($WORK/.hw-ledger/<lane>.jsonl) plus the run's done marker.
-  --state never-dispatched|in-progress|done   keep only that state
-  --json                                      one JSON object per row
-`
-
 // ledgerNow is time.time(); the tests move it.
 var ledgerNow = time.Now
 
 func (a *app) cmdLedger() int {
-	lane, brief, task, state := "", "", "", ""
-	asJSON := false
+	lane, task, state := "", "", ""
 	args := a.args
 	for len(args) > 0 {
 		switch args[0] {
-		case "--brief", "--task", "--state":
+		case "--task", "--state":
 			if len(args) < 2 { // _need_val
 				a.die(args[0] + " needs a value")
 			}
 			switch args[0] {
-			case "--brief":
-				brief = args[1]
 			case "--task":
 				task = args[1]
 			default:
 				state = args[1]
 			}
 			args = args[2:]
-		case "--json":
-			asJSON = true
+		case "--json": // the one output; the flag stays for the callers that pass it
 			args = args[1:]
-		case "-h", "--help":
-			a.printf("%s", ledgerHelp)
-			return 0
 		default:
 			if strings.HasPrefix(args[0], "-") {
-				a.die("unknown option: " + args[0] + " (usage: hw ledger [<lane>] [--brief <path>|--task <t>] [--state <s>] [--json])")
+				a.die("unknown option: " + args[0] + " (usage: hw _ledger [<lane>] [--task <t>] [--state <s>] [--json])")
 			}
 			if lane != "" {
-				a.die("hw ledger takes one lane (got: " + lane + ", " + args[0] + ")")
+				a.die("hw _ledger takes one lane (got: " + lane + ", " + args[0] + ")")
 			}
 			lane = a.c.t.canonProject(args[0])
 			args = args[1:]
@@ -73,28 +58,13 @@ func (a *app) cmdLedger() int {
 	default:
 		a.die("--state must be never-dispatched, in-progress or done (got: " + state + ")")
 	}
-	if brief != "" && task != "" {
-		a.die("--brief and --task name the same row two ways; pass one")
-	}
-	if brief != "" {
-		if !isFile(brief) {
-			a.die("no such brief: " + brief)
-		}
-		d, _ := lrcPhys(nextDirname(brief)) // $(cd "$(dirname "$brief")" && pwd -P)
-		brief = d + "/" + nextBasename(brief)
-	}
 	lanes := a.c.t.names
 	if lane != "" {
 		lanes = []string{lane}
 	}
 	ldir := a.nextEnvOr("HW_LEDGER_DIR", nextOr(a.c.work, a.c.home+"/work")+"/.hw-ledger")
-	rows := ledgerCollect(pyRealpath(a.c.brain), ldir, lanes, brief, task, state)
-	for _, r := range rows {
-		if asJSON {
-			a.printf("%s\n", r.json())
-		} else {
-			a.printf("%s\n", r.text())
-		}
+	for _, r := range ledgerCollect(pyRealpath(a.c.brain), ldir, lanes, task, state) {
+		a.printf("%s\n", r.json())
 	}
 	return 0
 }
@@ -557,36 +527,6 @@ func (r *ledgerRow) get(k string) *jval {
 
 func (r *ledgerRow) json() string { return ledgerDump(&jval{kind: vObj, obj: r.m}) }
 
-// text is `"%-16s %-14s %s%s%s"`.
-func (r *ledgerRow) text() string {
-	extra := ""
-	if r.state != "never-dispatched" {
-		ts := ""
-		if t := r.get("ts"); ledgerTruthy(t) {
-			ts = ledgerPyStr(t)
-		}
-		if rs := []rune(ts); len(rs) > 16 {
-			ts = string(rs[:16])
-		}
-		mv := "-"
-		if m := r.get("model"); ledgerTruthy(m) {
-			mv = ledgerPyStr(m)
-		} else if v := r.get("vendor"); ledgerTruthy(v) {
-			mv = ledgerPyStr(v)
-		}
-		run := ""
-		if v := r.get("run"); ledgerTruthy(v) {
-			run = ledgerPyStr(v)
-		}
-		extra = "  " + ts + "  " + mv + "  " + run
-	}
-	suffix := ""
-	if r.archived {
-		suffix = "  (archived)"
-	}
-	return pyLjust(r.state, 16) + " " + pyLjust(r.lane, 14) + " " + ledgerPyStr(r.task) + extra + suffix
-}
-
 func ledgerIso(sec int64) string { return time.Unix(sec, 0).UTC().Format("2006-01-02T15:04:05Z") }
 
 // ledgerJudge is judge(): the state of the lane's last dispatch of a task, from the run directory's markers and
@@ -670,7 +610,7 @@ func ledgerDispatchedRow(lane string, task *jval, st, ev string, brief *jval, hi
 
 // ledgerCollect is the body of the Python: every lane's rows (briefs, archived briefs, then dispatches that
 // point at no brief), the done markers written back, and --state applied last.
-func ledgerCollect(brain, ldir string, lanes []string, onlyBrief, onlyTask, onlyState string) []*ledgerRow {
+func ledgerCollect(brain, ldir string, lanes []string, onlyTask, onlyState string) []*ledgerRow {
 	var out []*ledgerRow
 	for _, lane := range lanes {
 		path := joinPath(ldir, lane+".jsonl")
@@ -711,9 +651,6 @@ func ledgerCollect(brain, ldir string, lanes []string, onlyBrief, onlyTask, only
 			if strings.HasPrefix(name, "_") || (archived && (flat[name] || listed[name])) {
 				continue
 			}
-			if onlyBrief != "" && pyRealpath(f) != onlyBrief {
-				continue
-			}
 			if onlyTask != "" && name != onlyTask {
 				continue
 			}
@@ -741,7 +678,7 @@ func ledgerCollect(brain, ldir string, lanes []string, onlyBrief, onlyTask, only
 		for _, k := range order {
 			hist := byTask[k]
 			task := ledgerGet(hist[0], "task")
-			if (task.kind == vStr && listed[task.s]) || onlyBrief != "" {
+			if (task.kind == vStr && listed[task.s]) {
 				continue
 			}
 			if onlyTask != "" && !(task.kind == vStr && task.s == onlyTask) {

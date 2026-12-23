@@ -550,12 +550,8 @@ func (d *dsp) rtChildEnv() []string {
 	// preamble it builds reads HW_EXECUTOR_VENDOR, else AGENT. A child process sees it only through the environment.
 	over := map[string]string{"HW_EXECUTOR_VENDOR": d.agent, "AGENT": d.agent}
 	// The same goes for what the dispatch's own flags and brief decided and `_next_authorization` / the preamble read
-	// as shell variables: CHECK_HANDLES (--no-handle-check), REQUESTED_BY (--requested-by or the brief's) and
+	// as shell variables: REQUESTED_BY (the brief's) and
 	// TASK_KIND (declared or inferred). Without them the child re-reads the brief alone and can answer differently.
-	over["CHECK_HANDLES"] = "0"
-	if d.checkHandles {
-		over["CHECK_HANDLES"] = "1"
-	}
 	over["REQUESTED_BY"], over["REQUESTED_BY_SRC"] = d.requestedBy, d.requestedBySrc
 	over["TASK_KIND"], over["TASK_KIND_SRC"] = d.taskKind, d.taskKindSrc
 	if d.rtInvokerExported {

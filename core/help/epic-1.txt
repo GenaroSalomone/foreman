@@ -1,14 +1,14 @@
 hw help epic — work that needs more than one executor (read before the first brief)
 
     Each phase is its own task, brief, branch and pull request; the briefs and
-    `after:` are the plan (no `epic:` key, no plan file). Source after each rule.
+    `after:` are the plan (there is no plan file). Source after each rule.
 
     Phase A owns the one migration and the shared types, and runs serially first.
     Later phases run in parallel only on disjoint paths, declared in each brief.
     Each later phase says `after: [<A>]`; it takes the lane's base once A merged.
         (hw help flags: `after:`, `--base`)
     One pull request and one independent review per phase.
-    A money or concurrency phase declares `review: [judgment-day, tests]`.
+    A money or concurrency phase declares `review: [judgment-day]`.
         (hw help flags: `review:`)
     Recommended last: a `kind: review` task with `after:` on every phase, running
     e2e and QA on the integrated tree; a phase review sees only its own diff.

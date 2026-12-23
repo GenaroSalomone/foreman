@@ -94,6 +94,7 @@ type chanSend struct {
 	allowTurnEnded, isReport, isRuling, queue                      bool
 	wait                                                           bool // --wait: no detaching, the caller needs the proof inline
 	holdProven, reportProven                                       bool
+	atOnce                                                         bool // a plain message typed into a receiver that is mid-turn: proven as --report is
 	vendor, tgt, endpoint, message                                 string
 	witnessDetail, pane                                            string
 	paneRead                                                       bool
@@ -165,7 +166,6 @@ func (c *chanSend) runGuarded(args []string) (rc int) {
 		if rc == 5 {
 			c.startSettler()
 		}
-		c.outcomeLine(rc)
 	}()
 	if job := c.getenv(csSettleEnv); job != "" {
 		c.settle(job)
@@ -469,11 +469,8 @@ parse:
 	stop := c.installSignals()
 	defer stop()
 	c.sanitizeProbe()
-	if c.queue && c.queueToExecutor() {
-		return
-	}
-	if c.detachIfBusy() {
-		return
+	if c.queue {
+		c.checkQueueFlag()
 	}
 	c.route()
 	c.clearReplyHold()

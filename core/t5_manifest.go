@@ -371,7 +371,7 @@ func (d *dsp) dispatchManifest(dir string) {
 		case !d.wantWT:
 			devserverLine = "none — no worktree to run one in  (" + d.wtSrc + ")"
 		case d.here:
-			devserverLine = "none — --here exits before a dev server would start  (" + d.hereSrc + ")" // # MUTATION-ANCHOR: 844-171-M05
+			devserverLine = "none — --placement here exits before a dev server would start  (" + d.hereSrc + ")" // # MUTATION-ANCHOR: 844-171-M05
 		case dev == "always":
 			devserverLine = "always started (this lane has no opt-out)"
 		case d.wantDevserver: // # MUTATION-ANCHOR: 844-M32
@@ -617,9 +617,9 @@ func (d *dsp) dispatchManifest(dir string) {
 		return
 	}
 	if d.spaceExplicit { // # MUTATION-ANCHOR: 844-M44
-		d.warn("--space selects the LEGACY placement model")
+		d.warn("--placement legacy-space selects the LEGACY placement model")
 		d.warn("this task consumes a whole workspace instead of a tab in the project's " + d.c.t.get(d.proj, "space") + " space")
-		d.warn("prefer --tab unless this task specifically requires a separate workspace")
+		d.warn("prefer --placement project-tab unless this task specifically requires a separate workspace")
 	}
 	d.refuseUnestablishedAccount()
 	if d.account != "default" && !d.accountApplies && d.agent != "claude" {

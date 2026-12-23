@@ -10,9 +10,6 @@
                         A dispatched fix round (round_of:, or base: task/<parent>)
                         closes it early, with the parent family's reported panes.
     --dry-run          print the dispatch, create nothing.
-    --allow-stale-hooks launch even though the worktree's versioned hook settings
-                       (.claude/settings*.json)
-                       invoke a binary not on PATH — recorded in the receipt
     --fresh            build a fresh executor even when a reusable one is live
                        (contaminated context, another vendor/model, deliberate
                        concurrent work — recorded in the manifest)
@@ -27,6 +24,10 @@ BRIEF KEYS (front-matter; docs/BRIEF-TEMPLATE.md lists the ones in use, this is 
     requested_by: "<who, date: the request, quoted>"  and  asked: investigate|build
                        what was asked for. hw refuses a dispatch without it where the lane
                        requires one and warns elsewhere; `investigate` does not implement.
+                       asked: absent is derived from kind (build: build; explore, audit:
+                       investigate, so no worktree). An explore that builds writes asked: build.
+    simplest: as ordered | <any text naming what was rejected>
+                       a kind: build is refused without it, or with a <…> placeholder.
     kills: product|feature|red: <what>
                        setup builds only, refused without it: the product-lane request, the
                        operator-asked feature or the landing-blocking red this build ends.
@@ -40,17 +41,16 @@ BRIEF KEYS (front-matter; docs/BRIEF-TEMPLATE.md lists the ones in use, this is 
                        what the task NEEDS. hw warns, never refuses, when the target may
                        not have it: it knows the vendor, not what the session can reach.
     authorizes: <destination> :: <operation> :: <handle|none>
-                       a remote operation the operator authorized, one entry per line (a `;`
-                       does not separate entries). A Bitwarden item is not a handle: it goes
+                       a remote operation the operator authorized, one entry per line or
+                       as a YAML list (a `;` does not separate entries); an entry that
+                       cannot be read is refused. A Bitwarden item is not a handle: it goes
                        in `secrets:`.
     secrets: [<item>, …]  Bitwarden items (folder `agents`) the task needs, by name, never a
                        value; hw checks each is there before building. The executor reaches
                        one only as `hw secret run <item> --as VAR -- <cmd>`.
-    placement: project-tab|legacy-space|here   worktree: new|none   database: own|main
-                       the dispatch fields as checks (the flags still choose).
-    invoker: <pane>    the brainer pane that must receive the report.
     review-skip: <why> with `review: none`: the one opt-out of a build's independent
-                       review; the reason lands in the manifest.
+                       review; the reason lands in the manifest. On a fix round `none` is
+                       ignored with a warning.
     release: prod      a brief that writes prod data or deploys to prod. REQUIRES
                        env-from: and env-to: (app uuids), env-diff: {NAME: needed|not-needed}
                        (one ruling per name that differs, no more), screens: [<name>, …]
@@ -68,22 +68,20 @@ BRIEF KEYS (front-matter; docs/BRIEF-TEMPLATE.md lists the ones in use, this is 
                        "(brief)"); a lane floor or --model still decides, and a
                        disagreement is refused before anything is built.
     effort: <level>    the same, for --effort: the same levels per vendor and
-                       the same refusal words. A brief that declares neither
+                       the same refusal words (`hw next` only warns on another level: the
+                       session keeps it; another model: is refused). A brief that declares neither
                        model: nor effort: gets one warning naming both.
     requires-agents: [primary:|subagent:]<name>[, …]
                        agents the task cannot do without. hw refuses the
                        dispatch when the executor cannot reach one from its
                        work directory, instead of warning.
-    skills: [<name>, …]  skills the task needs: each must resolve for the executor
-                       (worktree .claude/skills/<name>/SKILL.md, after replication, or the
-                       account's user-level skills dir) or hw refuses the dispatch.
-    review: judgment-day|plugins|none
+    review: judgment-day|none|[<plugin>, …]
                        the review, in every lane. A build owes
                        the independent review for every value, absent too
                        (`hw review`; the builder runs no Judgment Day):
-                       judgment-day has the reviewer run Judgment Day; plugins
-                       and list items add the plugins: review skills to the
-                       review tier; none opts out only with a review-skip:
+                       judgment-day has the reviewer run Judgment Day; list
+                       items add review plugins (thermo, ponytail, pstack,
+                       tests) to the review tier; none opts out only with a review-skip:
                        line. Other kinds owe none: absent = no review. Another
                        value refuses the dispatch; `rdd`
                        was removed (use judgment-day).
@@ -100,22 +98,11 @@ BRIEF KEYS (front-matter; docs/BRIEF-TEMPLATE.md lists the ones in use, this is 
                        every reviewer of its builds; to change one build's
                        review after dispatch, edit its brief's review: list
                        before `hw review`, never a ruling to the builder.
-    plugins: [<name>, …]  installed review plugins (thermo, ponytail, pstack)
-                       loaded into THIS executor only. They are an optional
-                       install step, off by default (setup/vendor/plugins/install
-                       or install.sh --with-review-plugins, into <brain>/plugins).
-                       claude: one --plugin-dir each, hooks running natively in
-                       that session (writes redirected to $HW_ARTIFACTS/plugin-state);
-                       pi: one -e <plugin dir> each (skills and extension);
-                       A name that is not installed refuses the dispatch before anything is built,
-                       naming the command that installs them.
-                       `webguide` (Chrome's modern web guidance) is guidance loaded at build time, not a
-                       review piece: name it here on a brief that touches UI, never in `review:`.
     boundary: <what must never cross>
                        a build is not accepted as done without
                        $HW_ARTIFACTS/design-judgment.md naming it and ending
                        JUDGMENT: APPROVED (Judgment Day's design mode).
-    decision: <what is undecided>   as --model-why.
+    decision: <what is undecided>   the open decision a task works out (--model).
     after: [<task>, …] the tasks of this lane the brief waits for. Before anything
                        is built hw checks each is reported (done-invoker) and
                        its branch is an ancestor of the base (a branch already

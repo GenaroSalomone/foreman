@@ -23,13 +23,14 @@ round. Judge the bytes at `{{head}}`; change nothing and post nothing to GitHub.
 - The prior review: `{{prior_review}}`. Read it before the diff. For **each of its `blocker` rows** write one line in `review.md`, under a
   `## Prior rows` heading, **with no `|` in it** (review.md's finding rows are the only lines that carry one):
   `<id>: resolved — <file:line at the head, what now holds>` or `<id>: open — <why it still stands>`. A blocker that is open is a
-  `blocker` row again, in the finding rows, so the verdict stays `changes-needed`. Its `should` and `follow-up` rows are not re-judged.
+  `blocker` row again, in the finding rows, so the verdict stays `changes-needed`. Do not open its `should` and `follow-up` rows.
   If the build's brief has a `## Findings` table with a `disposition` column (a fix round's: `accepted`, `declined` or `deferred`
   per prior row), end each row's line with `[disposition: <that value>]`, and with `[disposition: none recorded]` when the brief
   has no such table or no row for it. The disposition is data for the next retro: it never changes a verdict.
 - **A new finding row is a `blocker` this delta introduced (a fix that broke something, or a path the fix opened), or there is none and
-  you approve.** The rest of the build was judged last round: do not re-review it. A `should` or a defect outside the delta that you
-  see goes in ONE line under a `## Backlog` heading in `review.md`, with no `|` in it, never a row (this narrows «What you leave» below). Read the files the delta touches, not only its hunks.
+  you approve.** The rest of the build was judged last round: do not re-review it, and write no `follow-up` rows. Under a
+  `## Backlog` heading in `review.md` go only defects a user would meet, outside the delta or below a blocker: at most 3 lines, with
+  no `|` in them, never a row (this narrows «What you leave» below). Read the files the delta touches, not only its hunks.
 - Intent: the build's brief, {{build_brief}}. Read it for what was asked, never for what was done.
 - The builder's `checks.md`, PR body and test results are **claims, not evidence**. Re-derive what you rely on: run the tests
   yourself when one decides a finding.

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="foreman-source" content="docs/TUTORIAL.md sha256:1a34135c82a1a21c897b910ec11dfdac80b57aab608bcb80a6d5d2dddee0df06">
+<meta name="foreman-source" content="docs/TUTORIAL.md sha256:b83c2f76ecd2711fae4a825ccc7a5d829c4ed24e49aa31f82f0ab98df7686d3e">
 <title>Your first task — foreman</title>
 <link rel="canonical" href="https://foremanhq.genarosalomone.workers.dev/docs/tutorial.html">
 <link rel="icon" href="../favicon.svg" type="image/svg+xml">
@@ -78,7 +78,7 @@ cat ~/code/toy/README.md</code></pre>
 <p>A fresh reviewer is working in a tab of its own on the build's head. Its report arrives in the brainer's session as the reviewer's own summary, in free words: it says <code>approve</code> or <code>changes-needed</code> and what it found, and its wording changes from run to run. The <a href="concepts.html#verdict">verdict</a> itself is the fixed first line of the reviewer's <code>review.md</code>: <code>verdict: approve  head: &lt;sha&gt;</code> or <code>verdict: changes-needed  head: &lt;sha&gt;</code>, which is what <code>hw done</code> reads. No review plugin is needed for this; <a href="install.html#review-plugins">INSTALL.md</a> says how to add them.</p>
 <h2 id="10-close-it">10. Close it</h2>
 <pre><code class="language-sh">hw done demo hello</code></pre>
-<p><code>hw done</code> runs the brief's Verification (<code>✓ VERIFIED  exit 0  test -s HELLO.md</code>), closes the executor's tab and, for an approved review at the branch head, prints <code>Merge it:</code> with the git commands (<code>cd</code>, <code>git checkout main</code>, <code>git merge --no-ff task/hello</code>), then <code>review: approved at &lt;sha&gt;</code>. Merging is yours, never foreman's.</p>
+<p><code>hw done</code> takes the approved review of this exact head in place of the brief's Verification (without one it runs it: <code>✓ VERIFIED  exit 0  test -s HELLO.md</code>), closes the executor's tab and, for an approved review at the branch head, prints <code>Merge it:</code> with the git commands (<code>cd</code>, <code>git checkout main</code>, <code>git merge --no-ff task/hello</code>), then <code>review: approved at &lt;sha&gt;</code>. Merging is yours, never foreman's.</p>
 <h2 id="11-merge-and-clean-up">11. Merge and clean up</h2>
 <pre><code class="language-sh">git -C ~/code/toy merge task/hello
 hw reap demo --apply</code></pre>

@@ -31,6 +31,7 @@ type execState struct {
 	verdict, status, rundir, seq, cwd string
 	run, vendor                       string // live hw_run and herdr's `agent` for the pane
 	children, endedAt                 string // the pane's tokens children_running and turn_ended_at
+	turnState                         string // and turn_state
 }
 
 // t3WitnessRunDir is witness_run_dir: the run directory at or above cwd, the pane's own run first.
@@ -148,7 +149,7 @@ func (t *t3) executorState(pane string) execState {
 	}
 	return execState{verdict: verdict, status: status, rundir: rundir, seq: seq, cwd: cwd,
 		run: run, vendor: canonVendor(jqRawOr(info, "", "result", "agent", "agent")),
-		children: children, endedAt: jqRawOr(info, "", "result", "agent", "tokens", "turn_ended_at")}
+		turnState: state, children: children, endedAt: jqRawOr(info, "", "result", "agent", "tokens", "turn_ended_at")}
 }
 
 // t3RulingRefusal is hw-actions' ruling_refusal: the die() text for a verdict, "" when it would queue.
@@ -728,11 +729,18 @@ func (t *t3) resumeBlocked(pane, rundir, seq, text string, dry bool) int {
 	}
 	t.dockerResumeTask(filepath.Dir(filepath.Dir(rundir))) // the database it was blocked on is up before the ruling lands
 
+	// The turns counted against the report being answered are zeroed BEFORE the send: pi can act on the ruling, report again
+	// and close before the transport returns. Zeroed, not removed: without the file `hw done` reads the pane's old label.
+	counter := rundir + "/turns-post-report"
+	counted, countErr := os.ReadFile(counter)
+	zeroCount := func() { t.fs.writeAtomic(counter, []byte(seq+" 0\n"), 0o666) }
+	zeroCount()
 	route, target, ep := "herdr", pane, "-"
 	if mux.IsHCAddress(t.getenv, pane) {
 		route = "hc"
 	}
 	msg := "RULING FROM YOUR BRAINER, answering your --blocked report on task " + seq + ". It RESUMES THE SAME TASK in this session: keep what you have, act on the ruling — and if it contradicts what you already did, say so rather than quietly redoing it — then report again with done-invoker (no --retask: the task counter did not move).\n\n" + text
+	clearReport := t.holdReport(pane)
 	cmd := exec.Command(t.binDir()+"/channel-send", "--wait", route, target, ep, msg)
 	cmd.Stderr = t.err
 	sendRC := exitStatus(cmd.Run()) // stdout to /dev/null, as bash sends it
@@ -748,12 +756,18 @@ func (t *t3) resumeBlocked(pane, rundir, seq, text string, dry bool) int {
 		}
 	}
 	if !delivered && !uncertain {
+		if countErr == nil {
+			t.fs.writeAtomic(counter, counted, 0o666)
+		} else {
+			t.fs.remove(counter)
+		}
 		rollbackGeneration()
 		clearReportMarkers(successor)
 		t.fs.rename(doneClaim, taskdir+"/done")
 		t.fs.rename(claim, marker)
 		t.die("delivery to " + pane + " failed via " + route + " (exit " + itoa(sendRC) + "). Nothing changed: task " + seq + " is still blocked-waiting and its pane is untouched. Fix the transport and retry.")
 	}
+	clearReport()
 	clearReportMarkers(predecessor)
 	// A blocked report filed while the send waited was nudged by the stop hook, and this ruling answers it. Only pi can
 	// act on the ruling and file its next report before the transport returns: that one, under the successor, stays.
@@ -763,9 +777,8 @@ func (t *t3) resumeBlocked(pane, rundir, seq, text string, dry bool) int {
 	if isFile(marker) && (vendor != "pi" || blockedField(marker, "envelope") != successor) {
 		t.fs.remove(marker)
 		t.fs.remove(taskdir + "/done")
+		zeroCount() // a turn counted while the send waited was counted against the report just consumed
 	}
-	// The task is open again: turns after the NEXT report are counted from zero, not on top of whatever happened while it waited.
-	t.fs.remove(rundir + "/turns-post-report")
 	t.fs.remove(rundir + "/clock-due") // post-tool parked it while the task was reported: the resumed executor wants its clock line
 	t.fs.remove(claim)
 	t.fs.remove(doneClaim)

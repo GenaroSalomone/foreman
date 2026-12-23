@@ -41,7 +41,14 @@ claim() { CLAIMS=$((CLAIMS + 1)); pass "$1"; }
 H="$TMP/h"; mkdir -p "$H/bin"
 cp "$ROOT/bin/channel-send" "$ROOT/bin/done-invoker" "$ROOT/bin/ask-invoker" \
    "$H/bin/" 2>/dev/null || true
-cp "$TMP/bin/herdr" "$H/bin/herdr"
+# the pane does not exist, so herdr says so: a plain message asks `agent get` first and is sent at once to a pane that answers idle
+# (mensaje-al-brainer-llega), which is what the shared stub answers for any name
+cat > "$H/bin/herdr" <<STUB
+#!/usr/bin/env bash
+case "\${1:-} \${2:-}" in "agent get"|"agent prompt") echo '{"error":{"code":"agent_not_found"}}'; exit 1 ;; esac
+exec "$TMP/bin/herdr" "\$@"
+STUB
+chmod +x "$H/bin/herdr"
 cat > "$H/bin/herdr-rpc" <<'STUB'
 #!/usr/bin/env bash
 exit "${STUB_RPC_RC:-4}"

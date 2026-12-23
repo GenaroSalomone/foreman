@@ -32,22 +32,31 @@ const trainUsage = "usage: hw train add <lane> <task> | status <lane> | push <la
 // trainBudgetsPath is the one file whose conflict the train resolves.
 const trainBudgetsPath = "setup/suite-data/test-budgets.json"
 
+// trainLandLimit is how many tasks one warm push verifies and lands: a red holds back few, and a small diff runs a narrow suite.
+const trainLandLimit = 3
+
+// trainAutoEnv marks a `hw train push` nobody typed (done-invoker's auto-land, the revival of a dead push).
+const trainAutoEnv = "HW_TRAIN_AUTO"
+
 type trainRun struct {
 	*app
 	co, base, proj string // HW_TRAIN_CHECKOUT, HW_TRAIN_BASE, the canonical project
 	taskBranch     string // HW_TRAIN_TASK_BRANCH
 	taskWT         string // HW_TRAIN_TASK_WT
 	cold           bool   // push --cold: the suite is the cold full gate the release cut accepts
+	auto           bool   // a push nobody typed (trainAutoEnv): a hold can stop it
 	t, tref        string // train-<lane>, refs/heads/train-<lane>
 	common, state  string // the git common dir, <it>/hw-train
 	lockDir, pushL string
 	events         string // <state>/<lane>.events: one line per verb, append-only
-	held           string // <state>/<lane>.held: a red push wrote it; auto-land adds while it stands and does not push
+	held           string // <state>/<lane>.held: a failed push or a person wrote it (trainHold); it stops the pushes nobody typed
 	failed         string // <state>/<lane>.failed: an auto-land push failed leaving no hold (landScript writes it)
 	repush         string // <state>/<lane>.repush: the one automatic re-push of a dead push is spent (t6_train_notes.go); a push-end removes it
 
 	mu                 sync.Mutex
 	haveLock, havePush bool
+	suites             map[int]chan error   // suites running, by pid: closed when waited (startSuite)
+	stopping           bool                 // the train was signalled: no suite starts
 	reached            map[string]extResult // verdict-incremental reach, per task merge commit
 }
 
@@ -93,7 +102,7 @@ func (a *app) cmdTrain() int {
 	} else if len(args) != 2 {
 		a.die("usage: hw train " + verb + " <lane>" + suffix)
 	}
-	r.base = a.c.t.get(proj, "base_ref_prefix") + a.c.t.get(proj, "base")
+	r.base = a.trainBase(proj)
 	return r.main(verb, args[2:])
 }
 
@@ -120,11 +129,8 @@ func (r *trainRun) refuse(format string, v ...any) {
 }
 
 // g is `git -C "$CO" …`; stderr is kept for the caller to forward or drop.
-func (r *trainRun) g(args ...string) extResult { return r.gWithin(0, args...) }
-
-// gWithin is g killed after d (0: never).
-func (r *trainRun) gWithin(d time.Duration, args ...string) extResult {
-	return extRun(extCall{Name: "git", Args: append([]string{"-C", r.co}, args...), KeepErr: true, Timeout: d})
+func (r *trainRun) g(args ...string) extResult {
+	return extRun(extCall{Name: "git", Args: append([]string{"-C", r.co}, args...), KeepErr: true})
 }
 
 // gv is `$(g …)` under set -e: the output without trailing newlines, or the verb ends with git's status and its
@@ -272,6 +278,7 @@ func (r *trainRun) main(verb string, rest []string) (rc int) {
 	defer signal.Stop(sig)
 	go func() {
 		if s, ok := <-sig; ok {
+			r.endSuites()
 			r.release()
 			n := 128
 			if ss, ok := s.(syscall.Signal); ok {
@@ -511,7 +518,13 @@ func (r *trainRun) cmdAdd(rest []string) {
 			r.say("WARNING: %s has uncommitted tracked changes — they are not on %s and do not travel", wt, br)
 		}
 	}
-	r.goldenCheck(task, sha) // before the lock: its subjects take tens of seconds and a push or another add must not wait on them
+	// An approved build the train lacks is recorded first: an add that stops after this shows as APPROVED, NOT ON TRAIN.
+	if !r.has(sha, r.tref) && !r.has(sha, "refs/heads/"+r.base) {
+		if _, ok, _ := r.reviewGate(task, br, wt, sha); ok {
+			r.event("try", task, sha)
+		}
+	}
+	r.goldenCheck(task, sha) // before the lock: its subjects can take minutes and a push or another add must not wait on them
 	r.lock()
 	r.syncBase()
 	if r.has(sha, r.tref) {
@@ -558,20 +571,26 @@ func (r *trainRun) ejectedCheck(task, br, head string) {
 	}
 }
 
+// reviewGate is the review's answer for head: ok when the gate allows it or a brainer's `review_accepted` covers it (why).
+func (r *trainRun) reviewGate(task, br, wt, head string) (g mergeGate, ok bool, why string) {
+	runDir := r.reviewRunDir(wt)
+	g = r.newDoneRun().reviewGate(r.proj, task, r.co, wt, br, runDir, "")
+	if !g.allow && !g.never && runDir != "" {
+		why = reviewAcceptedAt(runDir+"/receipt.jsonl", head)
+	}
+	return g, g.allow || why != "", why
+}
+
 // reviewCheck refuses a build whose review did not approve its head: the doneRun.reviewGate `hw done` offers a merge by, with no
 // override here. The one bypass is a brainer's `review_accepted` already recorded in the build's receipt; a review run's own
 // branch is never added, whatever the receipt says.
 func (r *trainRun) reviewCheck(task, br, wt, head string) {
-	runDir := r.reviewRunDir(wt)
-	g := r.newDoneRun().reviewGate(r.proj, task, r.co, wt, br, runDir, "")
-	if g.allow {
-		return
-	}
-	if !g.never && runDir != "" {
-		if why := reviewAcceptedAt(runDir+"/receipt.jsonl", head); why != "" {
+	g, ok, why := r.reviewGate(task, br, wt, head)
+	if ok {
+		if why != "" {
 			r.say("review ACCEPTED by a brainer (receipt review_accepted): %s", why)
-			return
 		}
+		return
 	}
 	r.errf("hw train: %s — nothing was added.\n", g.deny)
 	for _, l := range append(g.why, g.how...) {
@@ -623,16 +642,110 @@ func (r *trainRun) event(verb, task, sha string, verdict ...string) {
 // refuseHeld is refuse for a push that ended red (the suite, a second MAIN MOVED, the advance): it writes the hold first, so auto-land
 // goes on adding but does not push until a green push clears it. The page is the auto push's own (done-invoker's detached copy).
 func (r *trainRun) refuseHeld(sha, format string, v ...any) {
-	msg := fmt.Sprintf(format, v...)
+	r.hold(sha, "", fmt.Sprintf(format, v...))
+}
+
+// hold writes the hold and refuses; tree (" tree=<sha>", for a red that ejected nobody) narrows it to the tree that went red. A person's hold is never written over: it would turn into one that a new tree passes.
+func (r *trainRun) hold(sha, tree, msg string) {
 	os.Remove(r.failed) // the hold says it now
-	if err := os.WriteFile(r.held, []byte(time.Now().UTC().Format(time.RFC3339)+" "+sha+" "+msg+"\n"), 0o666); err != nil {
-		r.say("WARNING: could not write %s: %v", r.held, err)
+	if h, held := readTrainHold(r.held); !held || !h.manual {
+		if err := os.WriteFile(r.held, []byte(time.Now().UTC().Format(time.RFC3339)+" "+sha+tree+" "+msg+"\n"), 0o666); err != nil {
+			r.say("WARNING: could not write %s: %v", r.held, err)
+		}
 	}
 	r.refuse("%s", msg)
 }
 
+// stopped is whether the hold stops a push nobody typed from running a suite on c: a red tree's hold stops that tree only, every
+// other hold stops them all. A push typed by hand is never stopped.
+func (r *trainRun) stopped(c string) bool {
+	if !r.auto {
+		return false
+	}
+	h, held := readTrainHold(r.held)
+	if !held || (h.tree != "" && h.tree != r.gv("rev-parse", c+"^{tree}")) {
+		return false
+	}
+	r.say("%s is HELD: not pushing %s by itself (`hw train status %s`)", r.t, r.short(c), r.proj)
+	return true
+}
+
+// newestMerges splits the task merges of tip, newest first: each task's newest one, and the older ones a re-add superseded.
+func (r *trainRun) newestMerges(tip string) (newest, older [][2]string) {
+	seen := map[string]bool{}
+	for _, m := range r.trainTasksOf(tip) {
+		if _, ok := r.taskOf(m[1]); !ok {
+			continue
+		}
+		if seen[m[1]] {
+			older = append(older, m)
+		} else {
+			seen[m[1]] = true
+			newest = append(newest, m)
+		}
+	}
+	return newest, older
+}
+
+// dropSuperseded rebuilds the train (read under the lock: an add may have arrived) on the base with each task once, at its newest merge,
+// and returns the new tip; "", with nothing moved, when a task does not merge that way or is built on a superseded commit of another
+// (that would take it along).
+func (r *trainRun) dropSuperseded() string {
+	r.lock()
+	defer r.unlock()
+	old, _ := r.tip(r.tref)
+	nw, _ := r.tip("refs/heads/" + r.base)
+	newest, older := r.newestMerges(old)
+	for i := len(newest) - 1; i >= 0; i-- { // oldest first
+		m := newest[i]
+		theirs := r.gv("rev-parse", m[0]+"^2")
+		for _, o := range older {
+			if o[1] != m[1] && r.carries(o[0]+"^2", theirs, o[0]+"^1") != "" {
+				return ""
+			}
+		}
+		next, _, _ := r.mergeCommit(nw, theirs, m[1])
+		if next == "" {
+			return ""
+		}
+		nw = next
+	}
+	r.gx("update-ref", "-m", "hw train: drop superseded merges", r.tref, nw, old)
+	return nw
+}
+
+// cut is what one push verifies of the train at tip: its oldest trainLandLimit tasks, each at its newest merge, with a moved base taken
+// in. tip itself when it holds no more, under --cold (the release's suite takes everything), or when the oldest ones cannot be cut
+// without a superseded merge or do not merge with the base alone.
+func (r *trainRun) cut(tip string) string {
+	if r.cold {
+		return tip
+	}
+	newest, older := r.newestMerges(tip)
+	if len(older) > 0 {
+		nw := r.dropSuperseded()
+		if nw == "" {
+			return tip
+		}
+		tip = nw
+		newest, _ = r.newestMerges(tip)
+	}
+	if len(newest) <= trainLandLimit {
+		return tip
+	}
+	c := newest[len(newest)-trainLandLimit][0]
+	if h, _ := r.tip("refs/heads/" + r.base); !r.has(h, c) {
+		m, _, _ := r.mergeCommit(c, h, r.base)
+		if m == "" {
+			return tip
+		}
+		return m
+	}
+	return c
+}
+
 func (r *trainRun) cmdStatus() {
-	for _, l := range trainNotes(r.state, r.proj, time.Now()) {
+	for _, l := range trainNotes(r.state, r.proj, r.base, time.Now()) {
 		r.say("%s", l)
 	}
 	for _, e := range r.ejectedRows() {
@@ -652,7 +765,12 @@ func (r *trainRun) cmdStatus() {
 		return
 	}
 	r.say("%s: %s commit(s) over %s, tip %s", r.t, n, r.base, r.short(r.tref))
+	listed := map[string]bool{} // a task added again is one task, at its newest merge
 	for _, t := range r.trainTasks() {
+		if _, task := r.taskOf(t[1]); task && listed[t[1]] {
+			continue
+		}
+		listed[t[1]] = true
 		r.printf("    %s\n", t[1])
 	}
 	if !r.has("refs/heads/"+r.base, r.tref) {
@@ -832,6 +950,8 @@ func trainCopyP(src, dst string) error {
 }
 
 func (r *trainRun) cmdPush() {
+	r.auto = r.getenv(trainAutoEnv) != ""
+	os.Unsetenv(trainAutoEnv) // the suite this push runs must not inherit it
 	if _, ok := r.tip(r.tref); !ok {
 		r.refuse("there is no %s — hw train add %s <task> first", r.t, r.proj)
 	}
@@ -839,8 +959,7 @@ func (r *trainRun) cmdPush() {
 		r.refuse("the %s train is being pushed by pid %s — run again when it finishes", r.t, pid)
 	}
 	for {
-		r.pushOnce()
-		if r.cold || !r.drains() {
+		if !r.pushOnce() || r.cold || !r.drains() {
 			return
 		}
 	}
@@ -868,8 +987,9 @@ func (r *trainRun) drains() bool {
 	return true
 }
 
-// pushOnce is one push under the push lock, which it releases when main has moved (and then closes what the landing merged).
-func (r *trainRun) pushOnce() {
+// pushOnce is one push under the push lock, which it releases when main has moved (and then closes what the landing merged); false
+// when a hold stopped it before a suite.
+func (r *trainRun) pushOnce() (landed bool) {
 	r.lock()
 	r.syncBase()
 	r.unlock()
@@ -888,6 +1008,11 @@ func (r *trainRun) pushOnce() {
 	// retried is the push's one extra suite run: the commit whose moved main, or whose red with every task green alone, spent it.
 	var firstRed []string // the reached jobs of the red that spent it
 	for retried := ""; ; {
+		c = r.cut(c) // every way c changes (start, eject, retake) hands over a train tip
+		if r.stopped(c) {
+			r.event("push-end", "", c, "held") // a revived dead push ends here: its story and its .repush mark with it
+			return false
+		}
 		if _, err := os.Stat(w + "/.git"); err == nil {
 			res := extRun(extCall{Name: "git", Args: []string{"-C", w, "checkout", "-q", "--detach", "-f", c}, KeepErr: true})
 			r.writeErr(res)
@@ -936,7 +1061,7 @@ func (r *trainRun) pushOnce() {
 				}
 			}
 			if !r.takeOff(c, off) {
-				r.refuseHeld(c, "VERIFY FAILED on %s — %s did not move", r.short(c), r.base)
+				r.hold(c, " tree="+r.gv("rev-parse", c+"^{tree}"), fmt.Sprintf("VERIFY FAILED on %s — %s did not move", r.short(c), r.base))
 			}
 			if r.gv("rev-list", "--count", r.base+".."+r.tref) == "0" {
 				r.refuse("VERIFY FAILED on %s and every task on %s reached a red job: all are off the train, %s did not move", r.short(c), r.t, r.base)
@@ -978,7 +1103,9 @@ func (r *trainRun) pushOnce() {
 	r.advance(h, c, tool)
 	r.settle(c)
 	r.event("land", "", c)
-	os.Remove(r.held) // a green push, whoever started it, ends the hold
+	if h, held := readTrainHold(r.held); held && !(r.auto && h.manual) { // a green push ends the hold, not a person's one it was not typed over
+		os.Remove(r.held)
+	}
 	os.Remove(r.failed)
 	hooks := r.co + "/setup/install/install-hooks.sh"
 	if st, err := os.Stat(hooks); err == nil && st.Mode().IsRegular() {
@@ -987,9 +1114,10 @@ func (r *trainRun) pushOnce() {
 		}
 	}
 	r.say("%s advanced %s -> %s", r.base, r.short(h), r.short(c))
-	r.pushRemotes()
+	r.say("%s landed locally, not published: git push <remote> %s", r.base, r.base)
 	r.release() // the landing is done; the closes below take their time and need no lock
 	r.closeMerged(merged)
+	return true
 }
 
 // settle restarts the train at the landed commit when the train holds nothing the landing lacks (a landing that is not the train's own
@@ -1226,32 +1354,6 @@ func (r *trainRun) taskOf(label string) (string, bool) {
 	return strings.CutPrefix(label, pre)
 }
 
-// trainRemotePushTimeout bounds each remote push: pushRemotes runs under the train lock. A var for the tests.
-var trainRemotePushTimeout = 2 * time.Minute
-
-// pushRemotes publishes the landed base to every remote, one line each. A remote that refuses is named with git's reason and
-// the next one is still pushed: main has already moved, so a failure here never holds the train.
-func (r *trainRun) pushRemotes() {
-	for _, rem := range strings.Fields(r.gv("remote")) {
-		res := r.gWithin(trainRemotePushTimeout, "push", rem, r.base)
-		if res.TimedOut {
-			r.say("WARNING: push to %s timed out after %s — run: git -C %s push %s %s", rem, trainRemotePushTimeout, r.co, rem, r.base)
-			continue
-		}
-		if res.RC == 0 {
-			r.say("pushed %s %s", rem, r.base)
-			continue
-		}
-		var why []string // git's reason, without its closing «failed to push some refs» boilerplate
-		for _, ln := range strings.Split(res.Err+res.Out, "\n") {
-			if ln = strings.TrimSpace(ln); ln != "" && !strings.HasPrefix(ln, "error: failed to push") {
-				why = append(why, ln)
-			}
-		}
-		r.say("WARNING: push to %s failed (%s) — run: git -C %s push %s %s", rem, strings.Join(why, " / "), r.co, rem, r.base)
-	}
-}
-
 // closeMerged is what `hw done` does for every task the landed train merged and for each of its reviews still open: the pane
 // of a build dispatched --keep-pane outlives its merge otherwise. It reuses `hw done` itself; a close that fails is a warning
 // naming the command to run, never a failed train (main has already moved).
@@ -1350,7 +1452,7 @@ func (r *trainRun) runSuite(w, c, base string) (rc int, early []trainHit) {
 	cmd.Env = append(os.Environ(), env...)
 	cmd.Stdout, cmd.Stderr, cmd.Stdin = r.out, r.err, r.stdin
 	if r.cold {
-		return exitStatus(cmd.Run()), nil
+		return exitStatus(r.runStartedSuite(cmd)), nil
 	}
 	return r.watchSuite(cmd, w, c)
 }

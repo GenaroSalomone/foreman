@@ -29,9 +29,9 @@ type doneRun struct {
 	wtEngine        // the verdict on the task's worktree: the one `hw reap` decides with
 	root     string // _brain_root
 
-	dropDB, force, blocked, keepPreview bool
-	keepFor, keepWhy, verifySkip        string
-	acceptReview                        string // --accept-review: a brainer's reason to merge without an approved review
+	dropDB, force, blocked bool
+	verifySkip             string
+	acceptReview           string // --accept-review: a brainer's reason to merge without an approved review
 
 	t0, verifySecs int64
 	closeResult    string // _HERDR_CLOSE_RESULT
@@ -88,7 +88,7 @@ func (a *app) cmdDone() int {
 	d := a.newDoneRun()
 	args := a.args
 	if len(args) < 2 { // # MUTATION-ANCHOR: 861-G01
-		a.die("usage: hw done <lane> <task> [--drop-db] [--force] [--accept-review <why>] [--keep-preview [<duration>] --why <reason>]")
+		a.die("usage: hw done <lane> <task> [--drop-db] [--force] [--accept-review <why>]")
 	}
 	dp, dt := args[0], args[1]
 	args = args[2:]
@@ -104,18 +104,9 @@ func (a *app) cmdDone() int {
 			d.blocked = true
 			args = args[1:]
 		case "--keep-preview":
-			d.keepPreview = true
-			args = args[1:]
-			if len(args) > 0 && args[0] != "" && !strings.HasPrefix(args[0], "--") {
-				d.keepFor = args[0]
-				args = args[1:]
-			}
+			a.die("hw done --keep-preview was removed in 2.0 — use: hw done without it (--keep-pane --why \"<who>\" at dispatch keeps the executor)")
 		case "--why":
-			if len(args) < 2 {
-				a.die(args[0] + " needs a value")
-			}
-			d.keepWhy = args[1]
-			args = args[2:]
+			a.die("hw done --why was removed in 2.0 — use: nothing, it only labelled --keep-preview")
 		case "--accept-review":
 			if len(args) < 2 || strings.TrimSpace(args[1]) == "" {
 				a.die("--accept-review needs a reason: --accept-review \"<why this merge needs no approved review>\"")
@@ -126,19 +117,7 @@ func (a *app) cmdDone() int {
 			d.acceptReview = args[1]
 			args = args[2:]
 		default:
-			a.die("unknown option: " + args[0] + " (hw done takes --drop-db, --force, --blocked, --accept-review <why>, --keep-preview [<duration>], --why <reason>)")
-		}
-	}
-	if d.keepPreview {
-		if d.dropDB { // # MUTATION-ANCHOR: 861-G02
-			a.die("--drop-db and --keep-preview contradict each other: the preview reads that database. Pick one.")
-		}
-		if d.keepWhy == "" { // # MUTATION-ANCHOR: 861-G03
-			op := a.getenv("HW_OPERATOR")
-			if op == "" {
-				op = d.x.operator
-			}
-			a.die("--keep-preview needs --why \"<what is still going to look at this>\" — e.g. --why \"opus judge, then " + op + " approves the exact preview\". A retained preview with no stated reader is the thing this flag exists to stop.")
+			a.die("unknown option: " + args[0] + " (hw done takes --drop-db, --force, --blocked, --accept-review <why>)")
 		}
 	}
 	if d.blocked {
@@ -285,7 +264,17 @@ func (d *doneRun) run(proj, task string) int {
 		}
 	}
 	inc := d.checkOwnedIncarnation(owner, a.getenv(outboxCloseIncarnationEnv))
-	checkOutboxTask := func() {
+	seq := "" // the task this close was started for
+	if rundir != "" {
+		seq = doneCurrentTask(rundir)
+	}
+	checkSameTask := func() {
+		// `hw next` may have re-tasked the pane while this close verified
+		if rundir != "" {
+			if now := doneCurrentTask(rundir); doneAtoi(now) > doneAtoi(seq) {
+				d.refuseClose("nothing was closed or removed: " + proj + ":" + task + " was given task " + now + " after this close of task " + seq + " began")
+			}
+		}
 		if expected := a.getenv("HW_OUTBOX_CLOSE_STATE"); expected != "" {
 			want, err := os.Stat(expected)
 			current := d.newestRundir(proj, task)
@@ -295,7 +284,7 @@ func (d *doneRun) run(proj, task string) int {
 			}
 		}
 	}
-	checkOutboxTask()
+	checkSameTask()
 	if d.alreadyClosed(rundir, wt) {
 		d.outboxCloseReceipt("closed")
 		a.info(proj + ":" + task + " is already closed (its own done-invoker ran `hw done`; " + wt + " holds no checkout) — nothing to verify, nothing to merge")
@@ -308,34 +297,25 @@ func (d *doneRun) run(proj, task string) int {
 	if pi != nil && a.getenv("HW_OUTBOX_CLOSE_STATE") != "" {
 		recheck := pi.recheck
 		pi.recheck = func() {
-			checkOutboxTask()
+			checkSameTask()
 			recheck()
 		}
 	}
 	_, _, _, onHC := hcRunRecord(rundir)
 	guardHC := false
-	if onHC && !d.force && !d.keepPreview {
+	if onHC && !d.force {
 		vendor, _ := doneReceiptLast(rundir+"/receipt.jsonl", "session_vendor")
 		guardHC = vendor == "pi"
 	}
 	// what can still refuse the close runs before anything is written: a refusal after the ledger says "closed" (and `reopened` is
 	// gone) leaves a live pane the hook no longer tells the brainer about
 	d.brainLeakAtClose(proj, wt, branch)
-	if d.keepPreview {
-		d.leaseSeconds(d.keepFor)
-	}
-	verify := func() {
-		v0 := doneNow()
-		d.verifyAtClose(d.newestRundir(proj, task), wt, proj, task)
-		d.verifySecs = doneNow() - v0
-	}
-	if pi != nil || guardHC {
-		verify()
-		if pi != nil {
-			pi.recheck()
-		} else {
-			checkOutboxTask()
-		}
+	v0 := doneNow()
+	d.verifyAtClose(d.newestRundir(proj, task), wt, proj, task, branch)
+	d.verifySecs = doneNow() - v0
+	checkSameTask() // asked again before anything is written or closed
+	if pi != nil {
+		pi.recheck()
 	}
 	if owner != nil {
 		unlock, err := owner.Lock()
@@ -344,7 +324,7 @@ func (d *doneRun) run(proj, task string) int {
 		}
 		defer unlock()
 		d.checkOwnedIncarnation(owner, inc)
-		checkOutboxTask()
+		checkSameTask()
 		if pi != nil {
 			pi.recheck()
 		}
@@ -368,9 +348,6 @@ func (d *doneRun) run(proj, task string) int {
 		a.info("run was reopened by hw revive; closing it clears that marker")
 	}
 
-	if pi == nil {
-		verify()
-	}
 	if rundir != "" && endBlockedWait(doneTaskDir(rundir)) {
 		a.info("it had reported BLOCKED and was waiting for a ruling; closing it ends the wait")
 	}
@@ -381,9 +358,6 @@ func (d *doneRun) run(proj, task string) int {
 	if tab == "" && !onHC {
 		out, _ := doneTool("", nil, "herdr", "tab", "list")
 		tab = doneJqSelectFirst(out, "tabs", proj+":"+task, "tab_id")
-	}
-	if d.keepPreview {
-		return d.keepLease(proj, task, tab)
 	}
 	if note := d.reviveLine(proj, task, rundir); note != "" {
 		a.info(note) // # MUTATION-ANCHOR: 861-G06
@@ -607,8 +581,8 @@ func (d *doneRun) run(proj, task string) int {
 		case "locked":
 			a.printf("      %sSomebody holds it; unlock it once nobody does, then `hw reap %s`.%s\n", a.cDim, proj, a.c0)
 		case "leased":
-			a.printf("      %sSomebody is still going to look at this preview. `hw preview` shows who and until when;%s\n", a.cDim, a.c0)
-			a.printf("      %s`hw preview release %s <task>` ends it early.%s\n", a.cDim, proj, a.c0)
+			a.printf("      %sSomebody is still going to look at this preview. <run dir>/lease says who and until when;%s\n", a.cDim, a.c0)
+			a.printf("      %sdeleting that file ends it early.%s\n", a.cDim, a.c0)
 		}
 		a.printf("      %sSurvey every worktree the same way: hw reap %s%s\n\n", a.cDim, proj, a.c0)
 	}
@@ -631,7 +605,7 @@ func (d *doneRun) took() {
 // reopened by `hw revive` (and no newer report followed the close), and its worktree is no checkout any more (no .git: a reaped worktree leaves `.hw/`). Then a second
 // `hw done` would verify and `git status` the PARENT repo (measured 2026-11-09). Any other state is closed the long way.
 func (d *doneRun) alreadyClosed(rundir, wt string) bool {
-	if rundir == "" || d.force || d.keepPreview || d.dropDB {
+	if rundir == "" || d.force || d.dropDB {
 		return false
 	}
 	dir := doneTaskDir(rundir)
@@ -850,7 +824,7 @@ func cancelLeaseTimers(rundir string) (cancelled []int) {
 	if pid, err := strconv.Atoi(t3LeaseField(rundir, "scheduler_pid")); err == nil && pid > 1 {
 		pids[pid] = true
 	}
-	if out, err := exec.Command("pgrep", "-f", "chaining-lease-expire.*"+regexp.QuoteMeta(rundir)+" ").Output(); err == nil {
+	if out, err := exec.Command("pgrep", "-f", "chaining-lease[- ]expire.*"+regexp.QuoteMeta(rundir)+" ").Output(); err == nil {
 		for _, f := range strings.Fields(string(out)) {
 			if pid, err := strconv.Atoi(f); err == nil && pid > 1 {
 				pids[pid] = true
@@ -859,7 +833,7 @@ func cancelLeaseTimers(rundir string) (cancelled []int) {
 	}
 	for pid := range pids {
 		cmdline, _ := exec.Command("ps", "-o", "command=", "-p", strconv.Itoa(pid)).Output()
-		if !strings.Contains(string(cmdline), "chaining-lease-expire") {
+		if !(strings.Contains(string(cmdline), "chaining-lease expire") || strings.Contains(string(cmdline), "chaining-lease-expire")) {
 			continue
 		}
 		exec.Command("pkill", "-P", strconv.Itoa(pid)).Run() // the sleep: killing bash alone orphans it

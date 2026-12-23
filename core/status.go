@@ -729,7 +729,7 @@ func placementGone(here bool, ownTab, ownWs, ownHC string) string {
 	case ownWs != "":
 		return "workspace " + ownWs + " closed"
 	case here:
-		return "pane gone (--here)"
+		return "pane gone (--placement here)"
 	}
 	return "its placement record is gone, so what closed is not recorded"
 }
@@ -852,7 +852,7 @@ func (s *statusRun) reportTasks(out *bufio.Writer) (map[string]bool, []*orphanRe
 		pl("  " + c.dim + "·" + c.z + " no work directories, no worktrees, no task panes")
 	}
 	limits := map[string]bool{}
-	suppressed := 0
+	suppressed, closedDone := 0, 0
 	var orphans []*orphanRec
 	var cleanupBacklog []*cleanupRec
 	inScope := func(k string) bool { return s.project == "" || strings.HasPrefix(k, s.project+":") }
@@ -1000,11 +1000,11 @@ func (s *statusRun) reportTasks(out *bufio.Writer) (map[string]bool, []*orphanRe
 				case ownTab != "":
 					detail += " (tab " + ownTab + " in the lane's space — a tab has no workspace of its own, by design)"
 				case hereRun:
-					detail += " (--here: no space of its own, by design)"
+					detail += " (--placement here: no space of its own, by design)"
 				case runMode == "tab":
 					detail += " (a tab in the lane's space, not a workspace of its own)"
 				default:
-					detail += " (no workspace of its own, and no --here record either)"
+					detail += " (no workspace of its own, and no --placement here record either)"
 				}
 			}
 			notes = append(notes, detail)
@@ -1020,8 +1020,13 @@ func (s *statusRun) reportTasks(out *bufio.Writer) (map[string]bool, []*orphanRe
 			if len(dead) > 0 {
 				notes = append(notes, "another pane in "+ws+" exited: "+strings.Join(dead, ", "))
 			}
-			if pyTruthy(tok["ask_seq"]) {
-				notes = append(notes, pyStrip("ask "+pyStr(tok["ask_seq"])+" "+s.strOr(tok["ask_state"], "")))
+			// the hold, not the ask_seq token: the token outlives an answered ask
+			waiting, askNote := "", ""
+			if newest != nil && a != nil {
+				waiting, askNote = s.holdOf(newest, pyStr(a["pane_id"]), s.strOr(tok["ask_seq"], ""))
+			}
+			if askNote != "" {
+				notes = append(notes, askNote)
 			}
 			if a != nil {
 				if cr, in := ctxByPane[pyStr(a["pane_id"])]; in {
@@ -1086,6 +1091,9 @@ func (s *statusRun) reportTasks(out *bufio.Writer) (map[string]bool, []*orphanRe
 					} else {
 						mark, state, tint = "!", "done-NOT-delivered", c.warn
 					}
+				} else if reportUnconfirmed(newest) {
+					mark, state, tint = "!", "reported-UNCONFIRMED", c.warn
+					notes = append(notes, unconfirmedNote)
 				} else {
 					mark, state, tint = "✓", "reported-done", c.ok
 					if chain != nil && chain.live {
@@ -1152,6 +1160,16 @@ func (s *statusRun) reportTasks(out *bufio.Writer) (map[string]bool, []*orphanRe
 					notes = append(notes, ns...)
 				}
 			}
+			// a resumed or reopened run that is idle and waits reads its wait, as the cockpit does; its note stays
+			wait := waiting
+			if wait == "" && eqStr(tok["turn_state"], "ended_awaiting_child") && pyTruthy(tok["children_running"]) {
+				wait = "working"
+			}
+			if wait != "" && a != nil && (state == "resumed" || state == "reopened") {
+				if st := s.strOr(a["agent_status"], ""); st == "idle" || st == "done" {
+					state = "idle"
+				}
+			}
 			if state == "idle" && newest != nil && newest.stalledSince != 0 { // MUTATION-ANCHOR: s6-st-working (a working pane is never STALLED: a long turn is work, t4d2)
 				mark, state, tint = "!", "STALLED since "+time.Unix(int64(newest.stalledSince), 0).Format("15:04"), c.warn
 				notes = append(notes, "its last turn ended legally (a background child, a reply to its ask, a human-boundary) and no new turn came in "+itoa(int(math.Floor((statusNow(s.getenv)-newest.stalledSince)/60)))+" min (the brainer was alerted once by bin/stall-watch; HW_STALL_MIN changes the threshold)")
@@ -1166,6 +1184,14 @@ func (s *statusRun) reportTasks(out *bufio.Writer) (map[string]bool, []*orphanRe
 					notes = append(notes, lastToolCall(newest.dir, s.getenv("HOME"), s.getenv("CLAUDE_CONFIG_DIR"))+" — `"+paneReadCmd(aPane())+"` shows its screen, `hw log "+keyArg+"` what was said")
 					limits["stale"] = true
 				}
+			}
+			// after STALLED: a stall during a wait stays visible. The order of the two is the cockpit's: an ask before a child
+			switch {
+			case state != "idle" || wait == "":
+			case wait == "working":
+				state = wait
+			default:
+				mark, state, tint = "!", wait, c.warn
 			}
 		} else if wsTruthy && len(dead) > 0 { // # MUTATION-ANCHOR: 826-G10
 			mark, state, tint = "✗", "DIED", c.err
@@ -1184,6 +1210,10 @@ func (s *statusRun) reportTasks(out *bufio.Writer) (map[string]bool, []*orphanRe
 		} else if doneTok || doneDisk {
 			mark, state, tint = "✓", "done", c.ok
 			notes = append(notes, "reported done, "+placementGone(hereRun, ownTab, ownWs, ownHC))
+			if reportUnconfirmed(newest) {
+				mark, state, tint = "!", "reported-UNCONFIRMED", c.warn
+				notes = append(notes, unconfirmedNote)
+			}
 		} else if orph != nil {
 			mark, state, tint = "!", "finished, unreported", c.warn
 			notes = append(notes, "its "+placementGone(hereRun, ownTab, ownWs, ownHC)+" and no turn since — see `finished, never reported` below")
@@ -1223,7 +1253,7 @@ func (s *statusRun) reportTasks(out *bufio.Writer) (map[string]bool, []*orphanRe
 				notes = append(notes, "the pane_exited backlog is per session, so it holds nothing about this task")
 				limits["session"] = true
 			case hereRun:
-				notes = append(notes, "a --here run, so it never had a space of its own — and no live pane is in its work directory")
+				notes = append(notes, "a --placement here run, so it never had a space of its own — and no live pane is in its work directory")
 				notes = append(notes, "it ended without reporting: no done marker, and nothing left to ask")
 			default:
 				what := "space"
@@ -1241,6 +1271,13 @@ func (s *statusRun) reportTasks(out *bufio.Writer) (map[string]bool, []*orphanRe
 
 		if state == "no information" && !s.all { // # MUTATION-ANCHOR: 826-G16
 			suppressed++
+			continue
+		}
+		// reported and closed: counted, unless something in it still asks for a person
+		blockedClosed := newest != nil && pyIsFile(filepath.Join(taskStateDir(newest.dir), "blocked-closed"))
+		asks := newest.blockedTruthy() || blockedClosed || (newest != nil && !newest.done) || (chain != nil && chain.expired && !leaseCleaned(chain))
+		if state == "done" && !asks && !s.all {
+			closedDone++
 			continue
 		}
 		counts := []string{s.shape(t.project, t.workdir)}
@@ -1262,6 +1299,9 @@ func (s *statusRun) reportTasks(out *bufio.Writer) (map[string]bool, []*orphanRe
 	if suppressed > 0 {
 		pl("  " + c.dim + "·" + c.z + " " + itoa(suppressed) + " older task(s) with no information, hidden — run " + c.dim + "hw status --all" + c.z + " for them")
 	}
+	if closedDone > 0 {
+		pl("  " + c.dim + "·" + c.z + " " + itoa(closedDone) + " reported and closed task(s), hidden — run " + c.dim + "hw status --all" + c.z + " for them")
+	}
 	return limits, orphans, cleanupBacklog
 }
 
@@ -1277,6 +1317,66 @@ func leaseVal(l *leaseInfo, k, def string) string {
 		return v
 	}
 	return def
+}
+
+const unconfirmedNote = "its report was not confirmed delivered — it may be with the brainer; the outbox flush settles it"
+
+func reportUnconfirmed(newest *runRec) bool {
+	return newest != nil && doneFirstKey(filepath.Join(taskStateDir(newest.dir), "done"), "state") == "uncertain"
+}
+
+var reHoldID = regexp.MustCompile(`^(.*?)(?::t[0-9]+)?:(ask|challenge|secret):([1-9][0-9]*):reply$`)
+
+// holdOf is what the holds of the run's current task say: the state of an idle row ("" when no hold is valid for this pane, by the
+// same validator and the same pick as the turn end) and the note naming the newest ask still owed, delivered or not.
+func (s *statusRun) holdOf(newest *runRec, pane, askSeq string) (waiting, note string) {
+	dir := taskStateDir(newest.dir)
+	files, _ := filepath.Glob(brEscapeGlob(dir) + "/pending-reply-*")
+	var latest time.Time
+	for _, f := range files {
+		body, _ := readText(f)
+		facts := map[string]string{}
+		for _, l := range strings.Split(body, "\n") {
+			k, v, _ := strings.Cut(l, "=")
+			facts[k] = v
+		}
+		m := reHoldID.FindStringSubmatch(facts["logical_id"])
+		st, err := os.Stat(f)
+		if m == nil || m[1] != newest.name || err != nil || st.ModTime().Before(latest) {
+			continue
+		}
+		latest = st.ModTime()
+		seq := m[3] + "/3"
+		if strings.HasPrefix(askSeq, m[3]+"/") {
+			seq = askSeq
+		}
+		state := "undelivered"
+		if facts["state"] == "delivered" {
+			state = "delivered"
+		}
+		note = m[2] + " " + seq + " " + state
+	}
+	if len(files) == 0 {
+		return "", note
+	}
+	bin := filepath.Join((&t3{app: s.app}).binDir(), "holdfacts")
+	vendor := s.rd.envField(newest.dir, "HW_EXECUTOR_VENDOR")
+	hold := pendingReply(dir, func(f string) bool {
+		return exec.Command(bin, "check", f, "--run", newest.name, "--pane", pane, "--vendor", vendor).Run() == nil
+	})
+	switch intent, _, _ := strings.Cut(hold, "\t"); intent {
+	case "answer":
+		waiting = "waiting-answer"
+	case "ruling":
+		waiting = "waiting-ruling"
+	}
+	return waiting, note
+}
+
+// leaseCleaned: the lease's cleanup proved the pane is gone, so an expired one asks nothing any more.
+func leaseCleaned(l *leaseInfo) bool {
+	v := leaseVal(l, "cleanup", "")
+	return v == paneClosed || v == paneNotOwned
 }
 
 // ── the sections after the table ─────────────────────────────────────────────

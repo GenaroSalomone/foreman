@@ -456,7 +456,7 @@ func (a *app) hwBin() string { return filepath.Join(a.binDir(), "hw") }
 
 // waitMonitorOne is _wait_monitor_one: one target in the monitor tab, its own process.
 func (a *app) waitMonitorOne(pane, waitMS string) int {
-	cmd := exec.Command(a.hwBin(), "wait-one", pane, "--timeout-ms", waitMS)
+	cmd := exec.Command(a.hwBin(), "_wait-one", pane, "--timeout-ms", waitMS)
 	cmd.Stdout, cmd.Stderr = a.out, a.err
 	return exitStatus(cmd.Run())
 }
@@ -464,7 +464,7 @@ func (a *app) waitMonitorOne(pane, waitMS string) int {
 func (a *app) cmdWaitMonitor() int {
 	waitMS := ""
 	var panes []string
-	usage := "usage: hw wait-monitor --timeout-ms <ms> <pane> [pane ...]"
+	usage := "usage: hw _wait-monitor --timeout-ms <ms> <pane> [pane ...]"
 	args := a.args
 	for len(args) > 0 {
 		switch {
@@ -573,7 +573,7 @@ func (a *app) cmdWait() int {
 	if dry {
 		rc := 0
 		for _, p := range panes {
-			cmd := exec.Command(a.hwBin(), "wait-one", p, "--timeout-ms", waitMS, "--dry-run")
+			cmd := exec.Command(a.hwBin(), "_wait-one", p, "--timeout-ms", waitMS, "--dry-run")
 			cmd.Stdout, cmd.Stderr = a.out, a.err
 			if c := exitStatus(cmd.Run()); c != 0 {
 				rc = c
@@ -606,7 +606,7 @@ func (a *app) cmdWait() int {
 	if tab == "" || monitor == "" {
 		a.die("Herdr created no usable monitor tab/pane: " + head3(raw))
 	}
-	command := bashQ(a.hwBin()) + " wait-monitor --timeout-ms " + bashQ(waitMS)
+	command := bashQ(a.hwBin()) + " _wait-monitor --timeout-ms " + bashQ(waitMS)
 	for _, p := range panes {
 		command += " " + bashQ(p)
 	}
@@ -638,7 +638,7 @@ func (a *app) waitMonitorHC(panes []string, waitMS string) int {
 		"--name", "wait-" + itoa(os.Getpid()), "--cwd", cwd, "--label", "hw_wait=1", "--",
 		"env", "-u", "HERDR_ENV", "-u", "HERDR_PANE_ID", "-u", "HERDR_SOCKET_PATH", "-u", "HERDR_TAB_ID", "-u", "HERDR_WORKSPACE_ID", "-u", "HW_INVOKER_PANE",
 		"HW_WAIT_MONITOR_KEEP_S=" + keepS,
-		hcPathWord(a.binDir(), a.getenv("PATH")), a.hwBin(), "wait-monitor", "--timeout-ms", waitMS}
+		hcPathWord(a.binDir(), a.getenv("PATH")), a.hwBin(), "_wait-monitor", "--timeout-ms", waitMS}
 	raw, ok := hcOut(10*time.Second, append(args, panes...)...)
 	v, _ := bjParse(brTrimNL(raw))
 	m, _ := v.(jmap)

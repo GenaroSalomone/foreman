@@ -332,6 +332,7 @@ func TestHwSecretSessionFileShapes(t *testing.T) {
 
 func TestHwSecretSessionMode(t *testing.T) {
 	h := newHsT(t)
+	h.w.in = strings.NewReader("MASTER-STUB-PW\n")
 	h.mustRC(0, "unlock")
 	st, err := os.Stat(h.sessionPath())
 	if err != nil {
@@ -365,6 +366,7 @@ func TestHwSecretUnlockFlags(t *testing.T) {
 		}
 	}
 	h := newHsT(t)
+	h.w.in = strings.NewReader("MASTER-STUB-PW\n")
 	h.mustRC(0, "unlock", "--hours", "1")
 	b, _ := os.ReadFile(h.sessionPath())
 	exp, _ := strconv.ParseInt(strings.TrimPrefix(strings.SplitN(string(b), "\n", 2)[0], "expires="), 10, 64)
@@ -474,7 +476,7 @@ func TestHwSecretAutoFailureStatus(t *testing.T) {
 	if !strings.HasPrefix(string(b), "failed ") || !strings.Contains(string(b), "secret-unlock --setup") {
 		t.Fatalf("the failure left no readable status naming --setup: %q", b)
 	}
-	if ents, _ := os.ReadDir(filepath.Join(h.home, ".cache", "hw")); len(ents) != 4 { // the status file, bw-unlock.log, and the alert (vault-alert-state, vault-alerts.log)
+	if ents, _ := os.ReadDir(filepath.Join(h.home, ".cache", "hw")); len(ents) != 5 { // bw.lock, the status file, bw-unlock.log, and the alert (vault-alert-state, vault-alerts.log)
 		t.Fatalf("a failed --auto left more than the status file, the log and the alert: %v", ents)
 	}
 	if !strings.Contains(h.err.String(), "secret-unlock --auto failed: no hw-bw-master item in the Keychain (secret-unlock --setup, once)") {

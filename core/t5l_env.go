@@ -351,7 +351,7 @@ func (l *lch) ensureArtifactsDir(wt string) {
 // claudeSessionEnvPrepText is the line typed into the pane's shell (here and by revive, t4_revive_start.go): the env of a
 // claude hw launches, then fn (hw: the explorer's function) when there is one.
 func claudeSessionEnvPrepText(fn string) string {
-	prep := "unset CLAUDE_CODE_CHILD_SESSION" // # MUTATION-ANCHOR: 863-G14
+	prep := "unset CLAUDE_CODE_CHILD_SESSION " + compactWindowEnv // # MUTATION-ANCHOR: 863-G14
 	prep += "; export CLAUDE_CODE_FORCE_SESSION_PERSISTENCE=1"
 	prep += "; export CLAUDE_CODE_BASH_EDIT_DIFF=0"
 	if fn != "" { // # MUTATION-ANCHOR: 1007-G03

@@ -20,9 +20,8 @@ import (
 )
 
 type lrcState struct {
-	hwEngramSession        string // HW_ENGRAM_SESSION: the id _engram_register_session registered ("" when none); _brief_preamble reads it
-	ledgerBriefCommit      string // LEDGER_BRIEF_COMMIT: the commit _ledger_commit_brief made or found for the brief
-	staleHooksAllowedFiles string // STALE_HOOKS_ALLOWED_FILES: set by _refuse_if_stale_hooks for a caller that persists it itself
+	hwEngramSession   string // HW_ENGRAM_SESSION: the id _engram_register_session registered ("" when none); _brief_preamble reads it
+	ledgerBriefCommit string // LEDGER_BRIEF_COMMIT: the commit _ledger_commit_brief made or found for the brief
 }
 
 // lrcNow is `date -u`; a variable so a test owns the clock.
@@ -1011,10 +1010,9 @@ func lrcReadTab3(line string) (f, cmd, bin string) {
 
 // refuseIfStaleHooks is _refuse_if_stale_hooks: where a worktree is about to be handed to a live agent (new,
 // reused as a directory, or reused as a pane via `hw next`), refuse when its VERSIONED hook settings invoke a
-// binary hw cannot find. --allow-stale-hooks launches anyway, loudly, and records it. $2 is the main checkout (for
-// the remedy text), $3 the base ref or "". Dies unless allowed.
+// binary hw cannot find. $2 is the main checkout (for
+// the remedy text), $3 the base ref or "". Dies when it does.
 func (l *lch) refuseIfStaleHooks(wt, main, base string) {
-	l.staleHooksAllowedFiles = ""
 	report := l.staleHookReport(wt)
 	if report == "" { // # MUTATION-ANCHOR: 847-A2-27
 		return
@@ -1036,25 +1034,14 @@ func (l *lch) refuseIfStaleHooks(wt, main, base string) {
 	}
 	sort.Strings(files)
 	fl := strings.Join(files, " ")
-	if l.allowStaleHooks { // # MUTATION-ANCHOR: 847-A2-28
-		l.warn("STALE HOOKS in " + wt + " — launching anyway (--allow-stale-hooks): " + fl)
-		for _, r := range rows {
-			l.warn("  " + r[0] + ": '" + r[1] + "' -> '" + r[2] + "' not found")
-		}
-		// Set for the CALLER to persist: on the `hw next` route $WT/$HW_RUN are gone, so it writes its own.
-		l.staleHooksAllowedFiles = fl
-		l.receipt("stale_hooks_allowed", fl, "--allow-stale-hooks")
-		return
-	}
 	l.warn("this worktree's VERSIONED hook settings invoke a binary hw cannot find on this machine:")
 	for _, r := range rows {
 		l.warn("  " + r[0] + ": '" + r[1] + "' -> '" + r[2] + "' not found")
 	}
-	tail := " Override with --allow-stale-hooks if you must launch onto it anyway (recorded in the receipt)."
 	head := "refusing to hand a brief to " + wt + ": its versioned hook settings (" + fl + ") invoke a binary that is not on PATH — see above."
 	// NOT A GIT WORKTREE AT ALL — the setup lane's plain directories: the git remedies below do not hold there.
 	if _, err := os.Stat(wt + "/.git"); err != nil { // # MUTATION-ANCHOR: 847-A2-29
-		l.die(head + " " + wt + " is not a git worktree (no .git), so there is no branch to merge and nothing to remove with `git worktree remove`. Fix the file(s) directly, or dispatch under a task name with no existing directory so hw builds a real worktree." + tail)
+		l.die(head + " " + wt + " is not a git worktree (no .git), so there is no branch to merge and nothing to remove with `git worktree remove`. Fix the file(s) directly, or dispatch under a task name with no existing directory so hw builds a real worktree.")
 	}
 	bo, _ := l.git(false, wt, "symbolic-ref", "--short", "HEAD")
 	branch := bashSub(bo)
@@ -1064,11 +1051,11 @@ func (l *lch) refuseIfStaleHooks(wt, main, base string) {
 		l.launchRollback(main)
 		switch {
 		case l.launchBranchCreated:
-			l.die(head + " This worktree and its branch were both created by THIS launch and have just been rolled back — there is nothing left to clean up. Dispatch again: hw builds a fresh worktree off the base, since none exists at that path any more." + tail)
+			l.die(head + " This worktree and its branch were both created by THIS launch and have just been rolled back — there is nothing left to clean up. Dispatch again: hw builds a fresh worktree off the base, since none exists at that path any more.")
 		case branch != "":
-			l.die(head + " This launch's worktree has just been rolled back, but its branch (" + branch + ") existed BEFORE this launch and was left alone — the next dispatch will re-add a worktree on that same stale branch and hit this same refusal again. Delete it first: git -C '" + main + "' branch -D '" + branch + "' — then dispatch again for a fresh worktree off the base. Or keep that branch's work: check it out somewhere else and merge the base into it before you delete anything here." + tail)
+			l.die(head + " This launch's worktree has just been rolled back, but its branch (" + branch + ") existed BEFORE this launch and was left alone — the next dispatch will re-add a worktree on that same stale branch and hit this same refusal again. Delete it first: git -C '" + main + "' branch -D '" + branch + "' — then dispatch again for a fresh worktree off the base. Or keep that branch's work: check it out somewhere else and merge the base into it before you delete anything here.")
 		default:
-			l.die(head + " This launch's worktree has just been rolled back; its branch name could not be read. Dispatch again, or inspect " + main + "'s branches by hand if one was left behind." + tail)
+			l.die(head + " This launch's worktree has just been rolled back; its branch name could not be read. Dispatch again, or inspect " + main + "'s branches by hand if one was left behind.")
 		}
 	}
 	// THE ORDINARY CASE: $wt is an OLD worktree that THIS launch only found and reused.
@@ -1087,5 +1074,5 @@ func (l *lch) refuseIfStaleHooks(wt, main, base string) {
 	default:
 		fixFresh = "remove the worktree AND its branch — both, or the next dispatch reuses the branch and hits this same refusal again — then dispatch again so hw builds a fresh worktree off the base"
 	}
-	l.die(head + " This branch predates the cleanup that dropped it. Fix: " + fixMerge + " — brings the base's current settings into this branch. Or start over: " + fixFresh + "." + tail)
+	l.die(head + " This branch predates the cleanup that dropped it. Fix: " + fixMerge + " — brings the base's current settings into this branch. Or start over: " + fixFresh + ".")
 }

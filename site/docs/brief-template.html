@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="foreman-source" content="docs/BRIEF-TEMPLATE.md sha256:81a27927ec294349ee45f9d8d6a35125bc23e55c59007841279ebac1ecf5fdac">
+<meta name="foreman-source" content="docs/BRIEF-TEMPLATE.md sha256:e54d489682afea7c76c6829a2a185092103e5f8f6b35d3215f6f7e3f27c24d42">
 <title>BRIEF-TEMPLATE — foreman</title>
 <link rel="canonical" href="https://foremanhq.genarosalomone.workers.dev/docs/brief-template.html">
 <link rel="icon" href="../favicon.svg" type="image/svg+xml">
@@ -25,35 +25,36 @@
 <article>
 <p>The template as it ships in <code>docs/BRIEF-TEMPLATE.md</code>. Copy it whole.</p><div><button class="copy" type="button" data-copy-from="raw">Copy</button></div><pre class="raw" id="raw" tabindex="0" aria-label="docs/BRIEF-TEMPLATE.md"><code class="language-md">---
 # A value is bare: hw reads everything after `key:` (no inline comments). Rare keys
-# (release, rehearsal-of, skills, requires-agents, plugins, boundary, placement,
-# worktree, database, invoker) and what each key does: `hw help flags`.
+# (release, rehearsal-of, requires-agents, boundary) and what each key does: `hw help flags`.
 # kind: build | explore | audit | review | design
 kind: build
-# asked: build | investigate
-asked: build
 requested_by: "&lt;who, date: «the request, quoted»&gt;"
 # simplest: a kind: build is refused without it. `as ordered` (the request names the solution), or
-# `&lt;the change&gt; — rejected: &lt;a simpler option&gt; (&lt;why&gt;)[, &lt;another&gt; (&lt;why&gt;)]`
+# `&lt;the change&gt; — rejected: &lt;a simpler option&gt; (&lt;why&gt;)`; any wording that names what was rejected
+# It answers for everything already added on that subject, not only for this change.
 simplest: &lt;the change&gt; — rejected: &lt;a simpler option&gt; (&lt;why&gt;)
 # kills: a setup build is refused without it (other lanes: leave it out). One of
 # `product: &lt;lane and its request&gt;`, `feature: &lt;who asked, when, their words&gt;`, `red: &lt;the red, the landing it blocks&gt;`
 # kills: &lt;product|feature|red&gt;: &lt;what&gt;
-# base: any task whose result is measured
-base: main
+# asked: only when `kind` does not say it (build → build; explore, audit → investigate). An explore that builds writes
+# `asked: build`, or it gets no worktree.
+# base: only when it is not the lane's default. agent: never; the model: decides it.
 # model: the model hw launches when --model is not typed (a lane floor or --model still decides)
 model: &lt;alias&gt;
 effort: &lt;level&gt;
 # Only when they apply:
-# review: none (+ review-skip: &lt;why&gt;; absent = the independent review)
-# review: [tests, qa] (qa: the reviewer runs the lane's qa-tester at 375 and 1440; a UI diff gets it added to any list; only `review: none` turns it off)
+# review: none (builds only, + review-skip: &lt;why&gt;; absent = the independent review; ignored on a fix round)
+# review: [qa] (the reviewer runs the lane's qa-tester at 375 and 1440; a UI diff gets it added to any list; only `review: none` turns it off.
+# `tests` is in every build's review: don't write it)
 # decision: &lt;what is undecided&gt; (design, or opus/fable outside a build)
 # requires: browser, subagents, repo, database
-# authorizes: &lt;destination&gt; :: &lt;operation&gt; :: &lt;handle|none&gt;
+# authorizes: &lt;destination&gt; :: &lt;operation&gt; :: &lt;handle|none&gt; (one line per entry, or a YAML list of them)
 # secrets: [&lt;Bitwarden item&gt;]
 # round_of: &lt;parent task&gt; (a fix round dispatched as its own task: hw review re-checks only the delta)
 ---
 
 # &lt;task-name&gt;
+&lt;!-- No Report section: the hw prompt already says how to report. Write one only to ask for a specific datum. --&gt;
 
 ## Goal
 &lt;One sentence: what is true when this is done that is not true now.&gt;
@@ -82,9 +83,10 @@ Direct the executor to record round notes and responses in commits or `review.md
 ```
 &lt;the command hw pins at dispatch and runs itself in `hw done`&gt;
 ```
-&lt;The fence is hw's, run at close, and a setup build needs one. The executor does not run it: for a change that reaches the whole fast gate it exits 75 and nothing runs. The executor runs the touched subjects (`bash setup/tests/&lt;n&gt;.sh`) plus a focused `go test -run` for the Go it touched.&gt;
+&lt;The fence is hw's, run at close, and a setup build needs one. The executor does not run it: for a change that reaches the whole fast gate it exits 75 and nothing runs. The executor runs the subject it wrote or changed (`bash setup/tests/&lt;n&gt;.sh`, OLD/NEW and its mutant) plus a focused `go test -run` for the Go it touched, and commits with `setup/commit-tree`, which runs the touched subjects of 20 s or less. The rest is the train's.&gt;
 &lt;A rule that only breaks on real data: a check that runs on that data. A deployed build: a
 string only the new build carries. A target that may be unreachable: report the measurement and stop.&gt;
+&lt;Say when to stop: stop when the verification passes, or after two attempts that did not improve it, and report what you saw.&gt;
 
 ## Mechanism
 &lt;Only when the work goes through a tool, MCP, skill, host or credential:&gt;

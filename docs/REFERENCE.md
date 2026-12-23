@@ -2,7 +2,7 @@
 
 Every command, flag, brief field, lane setting, environment variable and exit code, in one place. The [README](../README.md) is the tour, [TUTORIAL.md](TUTORIAL.md) walks one task, [HOW-TO.md](HOW-TO.md) reaches one goal at a time and [CONCEPTS.md](CONCEPTS.md) says what the words mean; this is the lookup. The blocks under *Commands* and *Internal* are generated from the help (`hw help <topic>`, `<tool> --help`) and a test keeps them equal to it.
 
-Jump to: [Commands](#commands) · [Brief fields](#brief-fields) · [Lane settings](#customizing-a-lane-projectsjson) · [Environment variables](#environment-variables) · [An executor's environment](#an-executors-environment) · [Files](#files) · [The cockpit](#the-cockpit) · [Tools](#tools-foreman-works-with) · [What 1.0 promises](#what-10-promises) · [Source layout](#source-layout-for-contributors).
+Jump to: [Commands](#commands) · [Brief fields](#brief-fields) · [Lane settings](#customizing-a-lane-projectsjson) · [Environment variables](#environment-variables) · [An executor's environment](#an-executors-environment) · [Files](#files) · [The cockpit](#the-cockpit) · [Tools](#tools-foreman-works-with) · [What 2.x promises](#what-2x-promises) · [Source layout](#source-layout-for-contributors).
 
 ## Commands
 
@@ -45,9 +45,7 @@ PLACEMENT AND ISOLATION ARE TWO SEPARATE THINGS
 
                     --worktree new        --worktree none
     project-tab     the default task      a browser audit / review
-    here            side-by-side+isolated --here (splits your pane)
-
-    --tab/--space/--here still work: --here IS --placement here --worktree none.
+    here            side-by-side+isolated --placement here (splits your pane)
 
 YOUR LANES
     demo    notes
@@ -75,23 +73,20 @@ FLAGS
                        short form. Creates nothing either way.
     --agent <name>     claude | pi | antigravity. Defaults per lane; see above.
                        antigravity runs on the herdr app only.
+                       (experimental) --agent antigravity: it works as before
+                       and may change or leave in a minor version.
     --model <m>        claude: an alias (opus, sonnet, haiku, fable) or claude-*.
                        antigravity: a gemini-* slug of `agy models` (default
                        is the cheapest it lists); the slug's suffix is its level.
-    --model-why <s>    name the OPEN DECISION this task has to work out. The
-                       manifest suggests sonnet by default and opus only where
-                       one is declared, and prints the model beside the
-                       suggestion so a deviation is visible before you press
-                       enter. It never changes the model. Opus or fable on
+    A brief's `decision: <what is undecided>` names the OPEN DECISION a task has
+                       to work out. The manifest suggests sonnet by default and
+                       opus only where one is declared, and prints the model
+                       beside the suggestion so a deviation is visible before you
+                       press enter. It never changes the model. Opus or fable on
                        explore, audit or design with no decision named is
                        refused (review is exempt; a model hw cannot rank is
                        not top model tier): the axis is UNCERTAINTY, not importance,
-                       and `kind: audit` alone does not buy opus. The same
-                       declaration lives in a brief as `decision: <what is
-                       undecided>`; this flag wins over it.
-    --requested-by <s> the request this dispatch answers, in the asker's words.
-                       Same as `requested_by:` in a brief, and wins over it.
-                       Required or warned per lane (projects.json).
+                       and `kind: audit` alone does not buy opus.
     --effort <e>       how hard the vendor should think, in that vendor's own
                        form: claude and antigravity --effort, pi --thinking.
                        Levels: low|medium|high|xhigh|max, plus off|minimal for
@@ -100,13 +95,6 @@ FLAGS
                        A level travels only here, in the same words on every
                        vendor: a `:<level>` written inside a model id is
                        refused, naming the --effort to use instead.
-    --subagent-model <m> inherit | haiku|sonnet|opus|fable | claude-*. The model
-                       a Claude executor's subagents run on when they name
-                       none (CLAUDE_CODE_SUBAGENT_MODEL). Lane default:
-                       `subagent_model` in projects.json, `inherit` when absent.
-                       An agent that pins its own `model:` keeps it. Claude
-                       Code only: pi and antigravity are NOT APPLIED. A live
-                       pane keeps the one it launched with.
     --no-db            do not provision a database. Lanes that provision one:
                        none.
     --dev-server       also start the dev server of a lane where it is opt-in,
@@ -123,9 +111,6 @@ FLAGS
                         A dispatched fix round (round_of:, or base: task/<parent>)
                         closes it early, with the parent family's reported panes.
     --dry-run          print the dispatch, create nothing.
-    --allow-stale-hooks launch even though the worktree's versioned hook settings
-                       (.claude/settings*.json)
-                       invoke a binary not on PATH — recorded in the receipt
     --fresh            build a fresh executor even when a reusable one is live
                        (contaminated context, another vendor/model, deliberate
                        concurrent work — recorded in the manifest)
@@ -140,6 +125,10 @@ BRIEF KEYS (front-matter; docs/BRIEF-TEMPLATE.md lists the ones in use, this is 
     requested_by: "<who, date: the request, quoted>"  and  asked: investigate|build
                        what was asked for. hw refuses a dispatch without it where the lane
                        requires one and warns elsewhere; `investigate` does not implement.
+                       asked: absent is derived from kind (build: build; explore, audit:
+                       investigate, so no worktree). An explore that builds writes asked: build.
+    simplest: as ordered | <any text naming what was rejected>
+                       a kind: build is refused without it, or with a <…> placeholder.
     kills: product|feature|red: <what>
                        setup builds only, refused without it: the product-lane request, the
                        operator-asked feature or the landing-blocking red this build ends.
@@ -153,17 +142,16 @@ BRIEF KEYS (front-matter; docs/BRIEF-TEMPLATE.md lists the ones in use, this is 
                        what the task NEEDS. hw warns, never refuses, when the target may
                        not have it: it knows the vendor, not what the session can reach.
     authorizes: <destination> :: <operation> :: <handle|none>
-                       a remote operation the operator authorized, one entry per line (a `;`
-                       does not separate entries). A Bitwarden item is not a handle: it goes
+                       a remote operation the operator authorized, one entry per line or
+                       as a YAML list (a `;` does not separate entries); an entry that
+                       cannot be read is refused. A Bitwarden item is not a handle: it goes
                        in `secrets:`.
     secrets: [<item>, …]  Bitwarden items (folder `agents`) the task needs, by name, never a
                        value; hw checks each is there before building. The executor reaches
                        one only as `hw secret run <item> --as VAR -- <cmd>`.
-    placement: project-tab|legacy-space|here   worktree: new|none   database: own|main
-                       the dispatch fields as checks (the flags still choose).
-    invoker: <pane>    the brainer pane that must receive the report.
     review-skip: <why> with `review: none`: the one opt-out of a build's independent
-                       review; the reason lands in the manifest.
+                       review; the reason lands in the manifest. On a fix round `none` is
+                       ignored with a warning.
     release: prod      a brief that writes prod data or deploys to prod. REQUIRES
                        env-from: and env-to: (app uuids), env-diff: {NAME: needed|not-needed}
                        (one ruling per name that differs, no more), screens: [<name>, …]
@@ -181,22 +169,20 @@ BRIEF KEYS (front-matter; docs/BRIEF-TEMPLATE.md lists the ones in use, this is 
                        "(brief)"); a lane floor or --model still decides, and a
                        disagreement is refused before anything is built.
     effort: <level>    the same, for --effort: the same levels per vendor and
-                       the same refusal words. A brief that declares neither
+                       the same refusal words (`hw next` only warns on another level: the
+                       session keeps it; another model: is refused). A brief that declares neither
                        model: nor effort: gets one warning naming both.
     requires-agents: [primary:|subagent:]<name>[, …]
                        agents the task cannot do without. hw refuses the
                        dispatch when the executor cannot reach one from its
                        work directory, instead of warning.
-    skills: [<name>, …]  skills the task needs: each must resolve for the executor
-                       (worktree .claude/skills/<name>/SKILL.md, after replication, or the
-                       account's user-level skills dir) or hw refuses the dispatch.
-    review: judgment-day|plugins|none
+    review: judgment-day|none|[<plugin>, …]
                        the review, in every lane. A build owes
                        the independent review for every value, absent too
                        (`hw review`; the builder runs no Judgment Day):
-                       judgment-day has the reviewer run Judgment Day; plugins
-                       and list items add the plugins: review skills to the
-                       review tier; none opts out only with a review-skip:
+                       judgment-day has the reviewer run Judgment Day; list
+                       items add review plugins (thermo, ponytail, pstack,
+                       tests) to the review tier; none opts out only with a review-skip:
                        line. Other kinds owe none: absent = no review. Another
                        value refuses the dispatch; `rdd`
                        was removed (use judgment-day).
@@ -213,22 +199,11 @@ BRIEF KEYS (front-matter; docs/BRIEF-TEMPLATE.md lists the ones in use, this is 
                        every reviewer of its builds; to change one build's
                        review after dispatch, edit its brief's review: list
                        before `hw review`, never a ruling to the builder.
-    plugins: [<name>, …]  installed review plugins (thermo, ponytail, pstack)
-                       loaded into THIS executor only. They are an optional
-                       install step, off by default (setup/vendor/plugins/install
-                       or install.sh --with-review-plugins, into <brain>/plugins).
-                       claude: one --plugin-dir each, hooks running natively in
-                       that session (writes redirected to $HW_ARTIFACTS/plugin-state);
-                       pi: one -e <plugin dir> each (skills and extension);
-                       A name that is not installed refuses the dispatch before anything is built,
-                       naming the command that installs them.
-                       `webguide` (Chrome's modern web guidance) is guidance loaded at build time, not a
-                       review piece: name it here on a brief that touches UI, never in `review:`.
     boundary: <what must never cross>
                        a build is not accepted as done without
                        $HW_ARTIFACTS/design-judgment.md naming it and ending
                        JUDGMENT: APPROVED (Judgment Day's design mode).
-    decision: <what is undecided>   as --model-why.
+    decision: <what is undecided>   the open decision a task works out (--model).
     after: [<task>, …] the tasks of this lane the brief waits for. Before anything
                        is built hw checks each is reported (done-invoker) and
                        its branch is an ancestor of the base (a branch already
@@ -251,7 +226,7 @@ OTHER COMMANDS
                                     {"level":"ok|warn|block","rules":[...]}. The rules are
                                     account-override, cut-running and dep-floor. Exits 0
                                     whatever the level; only a malformed call exits 1.
-    hw review <lane> <task> [--dry-run] [--here] [--no-report] [--auto] [--at <sha>]
+    hw review <lane> <task> [--dry-run] [--no-report] [--auto] [--at <sha>]
               [--model <m>] [--effort <e>] [--lift-cap "<why>"] [--wait[=MIN]]
                                     the independent review of a build's branch tip.
                                     done-invoker sends no review again for code already read
@@ -298,17 +273,7 @@ OTHER COMMANDS
         command prints BEFORE the close, not after it. After the close it reaps
         its own task exactly as `hw reap --apply` would: merged, clean and
         unoccupied, its outputs archived and its database dumped first.
-    hw done <lane> <task> --keep-preview [<duration>] --why "<who still reads it>"
-        Releases the AGENT and keeps the preview: tab, dev server, ports and
-        database survive, under a lease that expires (default 4h, max 24h).
-        For the gap between "implementation finished" and "the audit or the
-        human has looked at it" — the gap that otherwise costs a whole idle
-        executor per preview.
 
-    hw preview                          what is being held, by whom, until when
-    hw preview release <lane> <task> end a lease early
-                                    close the tab, free the DB and ports.
-                                    Removes no worktree and deletes no branch.
     hw ruling <pane> "<correction>" [--dry-run]
         Queue a correction for an executor that is STILL WORKING. Every
         queued one (up to 5 undelivered) is delivered at that executor's next
@@ -328,7 +293,8 @@ OTHER COMMANDS
         hand-written `channel-send`, opens no task: the counter does not move, and
         the executor's next report is refused ("already notified") until it runs
         `done-invoker --retask`, which files the work as a duplicate.
-        Flags may appear before or after the task text.
+        Flags may appear before or after the task text. A text that is one brief's
+        name uses <lane>/briefs/<name>.md of the pane's lane.
                                      hand the NEXT task to an executor already alive
 ```
 <!-- END GENERATED -->
@@ -350,10 +316,10 @@ RECOVERY AND CLEANUP
                                     Closes a --blocked executor left unanswered past
                                     HW_BLOCKED_WAIT_HOURS (default 24).
     hw sweep [--apply]              close tabs of runs that REPORTED, only hw's own
-    hw worktrees [<lane>] [--migrate]
-                                    worktrees outside their repo's canonical root
 ```
 <!-- END GENERATED -->
+
+`hw train push` verifies and lands at most the 3 oldest tasks on the train, then takes the next ones in the same run until the train is empty (`--cold`, the release's suite, takes them all). A push that fails holds the train (`<lane>.held`). A hold stops only the pushes nobody typed (auto-land, the revival of a dead push): after a red that ejected nobody it names the tree that went red, and those pushes skip that tree alone, so an add or a moved base that changes what would be verified pushes again. A hold for any other failure, or one a person wrote into the file, stops them all until a green push clears it or the file is removed; a person's hold is removed only by a push you type or by hand. `hw train push` typed by hand works on a held train.
 
 `hw train push` on a red suite ejects. It matches the red jobs to the jobs each task's diff reaches, runs those jobs again on the base plus each such task alone, and takes off the train only the tasks that are red alone, or carry one that is. A job that is red on the base alone ejects nobody. If every reaching task is green alone (an interaction or a flake), all of them are ejected. It verifies the rest again and lands it. `hw train status` lists each ejected task (when, commit, red jobs) until `hw train add <lane> <task>` puts it back. When the red reaches no task (a flake, the base's own red), cannot be pinned to one, or a live `add` holds the train, nothing is taken off and the push holds. Each push stands on the verdict of the one before it and runs only what its own diff reaches; `HW_VERDICT_MAX_CHAIN` caps that chain (see [Environment variables](#environment-variables)), and a cold run restarts it.
 
@@ -447,22 +413,6 @@ ADVANCED
                        with --ignore-load. A dry run does not wait. Run it with
                        run_in_background: a foreground hw --wait holds your turn.
 
-  THE BRIEF AND THE DISPATCH LEDGER
-    --no-brief         launch with no brief on purpose (without it a missing brief
-                       dies, naming the path it looked for and the nearest names);
-                       a brief that IS found is still used
-    hw ledger [<lane>] [--brief <path>|--task <t>] [--state <s>] [--json]
-                       each brief as never-dispatched, in-progress or done, from
-                       $WORK/.hw-ledger/<lane>.jsonl plus the run's done marker
-    hw briefs archive <lane> [--apply]
-                       move the lane's finished briefs to briefs/archive/<yyyy-mm>/
-                       (plan only without --apply); an archived task does not launch
-    hw briefs restore <lane> <task> | unarchive <lane> --manifest <file>
-                       the way back, one brief or a whole manifest
-
-  KEYCHAIN HANDLES
-    --no-handle-check  skip the keychain-handle preflight
-    hw handle <handle>...           does a keychain handle resolve?
 
   BITWARDEN SECRETS (brief frontmatter  secrets: [item, ...] — items of the folder agents)
     hw secret run <item>[.<field>] --as VAR [--item <item> --as VAR ...] -- <cmd...>
@@ -518,14 +468,14 @@ LANES (projects.json)
 hw help epic — work that needs more than one executor (read before the first brief)
 
     Each phase is its own task, brief, branch and pull request; the briefs and
-    `after:` are the plan (no `epic:` key, no plan file). Source after each rule.
+    `after:` are the plan (there is no plan file). Source after each rule.
 
     Phase A owns the one migration and the shared types, and runs serially first.
     Later phases run in parallel only on disjoint paths, declared in each brief.
     Each later phase says `after: [<A>]`; it takes the lane's base once A merged.
         (hw help flags: `after:`, `--base`)
     One pull request and one independent review per phase.
-    A money or concurrency phase declares `review: [judgment-day, tests]`.
+    A money or concurrency phase declares `review: [judgment-day]`.
         (hw help flags: `review:`)
     Recommended last: a `kind: review` task with `after:` on every phase, running
     e2e and QA on the integrated tree; a phase review sees only its own diff.
@@ -703,9 +653,6 @@ These are listed so that a name in a log can be looked up. Running them by hand 
 INTERNAL: CALLED BY HOOKS AND TOOLS, NOT BY YOU
     Hooks, invokers and executors call these. A person has no need to type one.
 
-    hw cockpit-state [--once|--loop N]
-                                    write the file the brainer's cockpit panel reads
-                                    (`brain` keeps it fresh; the invokers refresh it on events)
     hw output tree <path>...        executor declaration of repository-tree output
     hw output none | outside <ref>  executor declaration of no-tree / external output
     hw stage                        brainer check: which executor declared each staged path
@@ -753,22 +700,19 @@ usage: channel-send [--require admitted|processed] [--id logical-id] [--allow-tu
 
 Deliver one message with the requested receiver-owned receipt, or use Herdr's gate.
 
---queue: to a WORKING hw executor (claude), do not wait for its idle (up to 540 s): the message is written into its run
-directory and returns at once, exit 0 saying QUEUED. The executor's Stop hook hands it over at its next turn end, or its
-done-invoker if it reports first: the boundary the gate waits for, never mid-turn, once. Exit 0 is "queued", not
-"delivered"; the line says where it sits (pending-ruling.<n>, ruling-delivered.<n> once it landed). Any other target (idle,
-not an hw executor) is sent as usual. For a message that changes the task use `hw ruling` / `hw next`.
+A PLAIN MESSAGE NEVER WAITS: it ends delivered, stored where the receiver's own hook hands it over, or in an error.
+  - receiver idle: sent.
+  - mid-turn, not an hw executor (a brainer): sent at once, with the proof --report gives (short lock, no idle wait).
+  - claude executor mid-turn: QUEUED in its run directory, exit 0 (pending-ruling.<n>, ruling-delivered.<n> once it
+    landed); its Stop hook hands it over at the next turn end, or its done-invoker if it reports first. For a message that
+    changes the task use `hw ruling` / `hw next`. --queue is accepted and means the same.
+  - pi or antigravity executor mid-run, or an executor waiting on a background child: sent at once.
+  - blocked on a permission, question or auth prompt: exit 1, nothing typed.
+--wait (hw next, the brief delivery, a resumed ruling), --ruling, --reply-hold, --id, --allow-turn-ended and
+--require processed keep the idle gate; --report never waits.
+Exception: the `claude` vendor to a session in a herdr pane still waits for its idle; name the pane on the herdr route.
 
-A PLAIN MESSAGE TO A RECEIVER THAT IS WORKING DOES NOT BLOCK YOU, to any receiver (a brainer, an executor, a pi pane): a
-detached copy of this command waits for the receiver's idle (up to 540 s) and delivers then, with the proof an inline send
-gives, and this call returns at once with exit 0 saying QUEUED. Exit 0 there is "handed over", not "delivered": the line
-names the outcome file (hw-send-<epoch>-<pid>.out under HW_LOCK_DIR, TMPDIR or /tmp), whose last line is
-`OUTCOME exit=<n>` with the table below (0 delivered, 1 NOT DELIVERED — it never idled in 540 s, 4, 5). An idle receiver is
-sent to inline, as before. --wait keeps the old behaviour for the caller that needs the proof in its own exit code (hw next,
-the brief delivery and a resumed ruling pass it); --report, --ruling, --reply-hold, --id, --allow-turn-ended and
---require processed never detach.
-
-EXIT CODES, because callers branch on them (inline, or in the outcome file for a detached send):
+EXIT CODES, because callers branch on them:
   0  delivered (and processed, if --require processed)
   1  NOT delivered — nothing landed, nothing was lost, retry is free
   4  delivered and provably in the receiver's session; its TURN failed.
@@ -801,7 +745,7 @@ stdin the same way.
 
 ## Brief fields
 
-A brief is a Markdown file whose front matter (the lines between the two `---`) declares what the task is. [BRIEF-TEMPLATE.md](BRIEF-TEMPLATE.md) is the skeleton to copy; this table is every key `hw` reads. A value is trimmed and unquoted, and an inline `# comment` is not stripped. A key `hw` does not know is warned about at dispatch and ignored by `hw next`. `hw next` reads fewer keys than a dispatch: it has no `after`, `top_tier_why`, `release`, `env-from`, `env-to`, `env-diff`, `screens`, `qa` or `rehearsal-of`.
+A brief is a Markdown file whose front matter (the lines between the two `---`) declares what the task is. [BRIEF-TEMPLATE.md](BRIEF-TEMPLATE.md) is the skeleton to copy; this table is every key `hw` reads. A value is trimmed and unquoted, and an inline `# comment` is not stripped. A key `hw` does not know is warned about at dispatch and ignored by `hw next`. A key 2.0 retired is warned about in one line (`delivery`, `sandbox`, `sdd`, `deployed_check`, `epic`) or refused, naming its replacement (`placement`, `database`, `invoker`, `worktree`, `plugins`, `skills`). `hw next` reads fewer keys than a dispatch: it has no `after`, `top_tier_why`, `release`, `env-from`, `env-to`, `env-diff`, `screens`, `qa` or `rehearsal-of`.
 
 | Key | Values | What `hw` does with it | If absent |
 |---|---|---|---|
@@ -813,15 +757,9 @@ A brief is a Markdown file whose front matter (the lines between the two `---`) 
 | `model` | a model id or alias | A check on the model `hw` resolved, never a source; an effort suffix is refused. | No check |
 | `effort` | an effort level | The level `hw` launches when `--effort` is not typed (shown as `(brief)`); a `--effort` that differs is refused before anything is built. | No check |
 | `agent` | `claude`, `pi`, `antigravity` | A check on the agent `hw` resolved. | No check |
-| `placement` | `project-tab`, `legacy-space`, `here` | A check on the placement `hw` resolved. | No check |
-| `worktree` | `new`, `none` | A check on whether the task gets a worktree. | No check |
-| `database` | `own`, `main` | A check on which database the task gets. | No check |
-| `invoker` | `pane` | A check on where the report is addressed. | No check |
 | `requires` | a comma list: `browser`, `subagents`, `repo`, `database`, `claude-in-chrome` | What the task needs. `hw` warns when the launch lacks it and never refuses. | None |
 | `requires-agents` | a list of `[primary:\|subagent:]<name>` | Agents the task must be able to reach, such as `subagent:cheap-explorer`. The dispatch is refused when the executor cannot reach one. | None |
-| `skills` | a list of names | Skills the executor must find. A name that does not resolve refuses the dispatch. | None |
-| `plugins` | a list of names | Load installed review plugins (an optional install step, off by default: `install.sh --with-review-plugins`) into that executor only: Claude Code gets one `--plugin-dir` each, pi one `-e <plugin dir>` each. Nothing is installed globally; what a hook writes goes to `$HW_ARTIFACTS/plugin-state`, never `~/.claude` or `~/.pi`. A name that is not installed refuses the dispatch, naming the command that installs it. | None |
-| `review` | `judgment-day`, `plugins`, `none`, or a list that may also hold `qa` | What the task's review is. A `kind: build` (or no kind) owes the independent review for every value, the key absent included: when it reports done, `hw review <lane> <task>` dispatches a fresh claude opus reviewer on its head, at the [review tier](CONCEPTS.md#review-tier) its code-only lines set (0 lines none, 1-400 thermo and test-review, more adds ponytail-review and two pstack principles). `judgment-day` (or a list naming it) adds Judgment Day, run by the reviewer; a list's plugin items, or `plugins`, add the brief's review pieces to those of its review tier; `qa` is refused when the lane has no `qa-tester`. The one opt-out is `review: none` with a `review-skip:` line (a bare `none` still owes the review and warns for one release). The builder runs no Judgment Day: it closes with its own tests and, on claude, `/simplify`. `hw done` offers the merge only for an approved review at the branch head, an opt-out, or a brainer's `--accept-review "<why>"`. A task of another kind owes no review, and a declared `judgment-day` or `plugins` still orders its close. Any other value refuses the dispatch; `rdd` was removed (use `judgment-day`). The dry run prints it in a `review` line and the run's receipt records it. | A build owes the review; another kind owes none |
+| `review` | `judgment-day`, `none`, or a list of plugins that may also hold `qa` | What the task's review is. A `kind: build` (or no kind) owes the independent review for every value, the key absent included: when it reports done, `hw review <lane> <task>` dispatches a fresh claude opus reviewer on its head, at the [review tier](CONCEPTS.md#review-tier) its code-only lines set (0 lines none, 1-400 thermo and test-review, more adds ponytail-review and two pstack principles). `judgment-day` (or a list naming it) adds Judgment Day, run by the reviewer; a list's plugin items add review pieces to those of its review tier; `qa` is refused when the lane has no `qa-tester`. The one opt-out is `review: none` with a `review-skip:` line (a bare `none` still owes the review and warns for one release). The builder runs no Judgment Day: it closes with its own tests and, on claude, `/simplify`. `hw done` offers the merge only for an approved review at the branch head, an opt-out, or a brainer's `--accept-review "<why>"`. A task of another kind owes no review, and a declared `judgment-day` or list still orders its close. Any other value refuses the dispatch; `rdd` was removed (use `judgment-day`). The dry run prints it in a `review` line and the run's receipt records it. | A build owes the review; another kind owes none |
 | `review-skip` | a reason | Records the opt-out. It counts only beside `review: none`. | A bare `none` warns |
 | `review_of` | a task name | Marks the brief of a review run, which is never merged. | None |
 | `round_of` | the parent task | Marks a fix round: `hw review` then checks only the delta. `review: none` is refused on a fix round. | Inferred from `base: task/<parent>` |
@@ -834,9 +772,6 @@ A brief is a Markdown file whose front matter (the lines between the two `---`) 
 | `release` | `prod` | Declares a production release. It then needs `env-from`, `env-to`, `env-diff`, `screens` and `qa`, or the dispatch is refused. `hw next` refuses a release brief. | None |
 | `env-from`, `env-to`, `env-diff`, `screens`, `qa` | per release | What the release checks read. | None |
 | `rehearsal-of` | a release task | Marks a rehearsal of that release; refused unless the environments match. | None |
-| `deployed_check` | `required` | Read as a reason to gate the close by `hw next` and the delivered prompt; a dispatch warns and ignores it. | None |
-| `sandbox` | `false` | `true` is refused: the sandbox was removed. | None |
-| `delivery`, `sdd` | any | Ignored. `sdd` was removed and warns. | None |
 
 ## Customizing a lane (`projects.json`)
 
@@ -862,7 +797,7 @@ name and `{task}` the task name.
 | `model_floor` | object | `tier` (`haiku`, `sonnet` or `opus`) is the lowest Claude model tier `hw` launches without `--below-floor-why`; `accepts` lists off-ladder model ids the lane admits. | no floor |
 | `model_pins` | object | Maps an alias (`haiku`, `sonnet`, `opus`, `fable`) to the full `claude-*` id `hw` passes in its place. | the alias as typed |
 | `mcp` | object | Which of the declared `tool_sources` a lane keeps, each `read` (its executors load it, its tools that message or call a person denied), `send` (loaded, those tools callable) or `brainer` (kept for the brainer only). An executor loads no source the lane does not name. A brainer is affected only by plugins: one the lane does not name is hidden from it (`--settings enabledPlugins`). Naming a source `tool_sources` does not declare fails the load. | none: no executor loads any; the brainer's plugins hidden |
-| `subagent_model` | string | The model a Claude Code executor's subagents run on when they name none: `inherit`, an alias (`haiku`, `sonnet`, `opus`, `fable`) or a `claude-*` id. `hw` exports it as `CLAUDE_CODE_SUBAGENT_MODEL`, to Claude Code only (the manifest says `NOT APPLIED` for the others); `--subagent-model` overrides it per dispatch. An agent that pins its own `model:` keeps it. | `inherit` |
+| `subagent_model` | string | The model a Claude Code executor's subagents run on when they name none: `inherit`, an alias (`haiku`, `sonnet`, `opus`, `fable`) or a `claude-*` id. `hw` exports it as `CLAUDE_CODE_SUBAGENT_MODEL`, to Claude Code only (the manifest says `NOT APPLIED` for the others); An agent that pins its own `model:` keeps it. | `inherit` |
 | `pi_subagent_models` | object | A pi executor's profile: `haiku`, `sonnet` and `opus` map a Claude agent's `model:` to `{model: a pi provider/id, thinking: a pi level}`, and an entry keyed by an agent's name outranks what its file says (`default` is not a key: `subagent_model` decides it, and `model: inherit` takes no thinking). Explore agents read cheap at off/low, build and review agents run strong at medium/high; the receipt's `pi_specialists` row names what each runs. | the pi roster's model tiers in `core/t6_pi.go` |
 | `pi_profile` | string | Lane opt-in for fresh executors: `personal` defaults to Pi and OpenAI. Explore uses GPT-6 Luna (low), routine build uses GPT-6.1 Terra (medium), and design, audit and review use GPT-6.2 Sol (medium). Native and translated subagents use the same profile via private launch settings, without changing their tools. An explicit model must be in the profile; there is no automatic provider fallback. This does not switch an existing session or select the brainer's agent. Independent reviews on personal Pi lanes use Pi by default. | omitted |
 | `turn_close` | string | Opt-in for a Pi brainer launched with `--agent pi`, with `account` and `pi_profile` both `personal`. `observe` shows unresolved work; `enforce` can also prompt a continuation or wake a live idle session, with separate limits of two continuations and two wakes per new input. See [personal Pi continuity](HOW-TO.md#use-continuity-in-a-personal-pi-brainer). | omitted |
@@ -881,7 +816,7 @@ name and `{task}` the task name.
 | `review_seed` | string | A shell command run in a reviewer's worktree (a `kind: review` brief) right after the lane provisions its database, so the reviewer's QA finds data. Builders are never seeded; `--no-db` skips it; a failure is printed and the review goes on. Only a lane with `db.provisioned` runs it. | none |
 | `review_qa` | `staging` | For a lane whose `qa-tester` runs only on staging (refuses localhost): its reviews get no `qa` piece, and `done-invoker` never owes the `qa-tester` call; a `qa` named in a brief's `review:` list is refused. | none: the UI default applies |
 | `ui_paths` | list | What this lane's diffs call UI: a `dir/` prefix, a base-name glob (`*.tsx`) or a whole-path glob. A build whose code files touch it gets the reviewer's `qa` (the lane's `qa-tester` on its dev server) by default (added to an explicit `review:` list too), when the lane has both and the brief's `review:` is not `none`. | none: nothing is UI |
-| `migrations` | string | A path glob (`drizzle/*`) naming the lane's migrations. A brief that declares `epic: <name>` and names a path it owns is refused while another live phase of the same epic names one too (`--ignore-after --why` overrides). | none: no check |
+| `migrations` | string | Retired in 2.0; accepted and ignored. | none |
 | `checkout` | path | The lane's repository checkout. | none: no checkout |
 | `checkout_var` | string | An upper-case environment variable that overrides `checkout` when set. | none |
 | `base` | string | The branch a task's worktree is built from, and the base a review is measured against. | none |
@@ -910,7 +845,7 @@ written: brain is `root`/brain, work `root`/work, the archive `root`/archive), `
 `orgs` (each organisation's directory, where its lanes' product checkouts
 live), `lanes` (required),
 `operator` (the person messages tell an agent to leave a decision to),
-`survey_order` (the order `hw reap` and `hw worktrees` walk the lanes),
+`survey_order` (the order `hw reap` walks the lanes),
 `tool_sources` (the plugins and MCP servers a lane's `mcp` line can name),
 `retention` (how long `hw reap` keeps the artifacts of a task that reported and
 its backups: `artifact_retention_days`, 14, and `backup_retention_days`, 60;
@@ -937,6 +872,7 @@ The variables a person may set, for `hw`, `brain`, the invokers and the tools be
 | `HW_PROJECTS_JSON` | The lane table to read, instead of the brain's `projects.json`. | `<brain>/projects.json` |
 | `HW_CORE` | The `hw-core` binary the `bin/` shims run. | the `hw-core` beside `hw` in an installed brain, else `core/dist/<os>-<arch>/hw-core` |
 | `HW_INVOKERS` | The binary `ask-invoker` and `done-invoker` run. | `core/dist/<os>-<arch>/invokers` |
+| `CLAUDE_CODE_AUTO_COMPACT_WINDOW` | The context size, in tokens, at which a Claude brainer compacts. Export it before `brain` to change it. Executors and reviewers never get it: they follow your account's `autoCompactWindow`. | `300000` for brainers |
 | `FOREMAN_COCKPIT` | `0` opens the brainer without the cockpit, like `brain <lane> --no-cockpit`. | on |
 | `HW_PERMISSIONS` | `ask` or `skip`: the permission mode agents start in. The order is the flag, this variable, the machine file `~/.config/hw/permissions`, then the default. | `skip` |
 | `HW_OPERATOR` | The person messages tell an agent to leave a decision to. | the table's `operator`, else "the operator" |
@@ -984,7 +920,7 @@ The variables a person may set, for `hw`, `brain`, the invokers and the tools be
 | `HW_BW_BIN` | The Bitwarden `bw` command. | `bw` on `PATH`, else `~/.npm-global/bin/bw` |
 | `HW_BW_UNLOCK_TIMEOUT` | How long `hw secret` waits for a vault unlock, from 1 to 600. | `120` seconds |
 | `HW_SECRET_DIR` | Where `hw secret` keeps its state. | `~/.cache/hw` |
-| `HW_NO_KEYCHAIN` | `1` turns off Keychain handles (`hw handle`). | off |
+| `HW_NO_KEYCHAIN` | `1` turns off Keychain handles. | off |
 | `HW_VAULT_ALERT_TO` | The lane that gets the alert when the vault is locked. | `setup` |
 | `HW_HEAVY_DIR` | Where `setup/heavy` keeps its queue and logs. | `~/.cache/hw` |
 | `HW_HEAVY_SLOTS` | How many heavy runs go at once. | `3` |
@@ -1032,7 +968,7 @@ What `hw` puts in the environment of every executor it launches, so a command in
 | `ENGRAM_PROJECT` | The lane's memory label. |
 | `CLAUDE_CONFIG_DIR` | The lane's Claude Code account, when the lane names one; unset otherwise. |
 | `CLAUDE_CODE_DISABLE_AUTO_MEMORY` | `1` on a Claude Code executor: its contract is its brief and its lane's `CLAUDE.md`, not its own memory. |
-| `CLAUDE_CODE_SUBAGENT_MODEL` | The model its subagents run on (the lane's `subagent_model` or `--subagent-model`), on Claude Code only and not when it is `inherit`. |
+| `CLAUDE_CODE_SUBAGENT_MODEL` | The model its subagents run on (the lane's `subagent_model`), on Claude Code only and not when it is `inherit`. |
 
 The `bin/docker` shim, first on an executor's `PATH`, adds one label, `hw.run=$HW_RUN`, to what the executor creates with `docker run`, `docker create`, `docker volume create` and `docker network create`. `hw done` and `hw reap` read that label to remove the task's containers, volumes and networks when it closes. It refuses nothing and changes no other command, and `docker compose` is not labelled: compose labels its own containers.
 
@@ -1047,7 +983,24 @@ What `install.sh` puts where is the table in [INSTALL.md](INSTALL.md#what-it-ins
 | `<work>/<lane>/<task>/.hw/<run>/` | The run directory: its environment (`env`), receipt, transcript log and done marker. It lives in the task's work directory. |
 | `<brain>/<lane>/ledger.md` | The brainer's ledger: the orders in force, the items owed and the facts handed over, kept by `ledger`. The brainer's session start puts it back into context. |
 
+## Compaction
+
+Every Claude brainer and executor carries a `PreCompact` hook in the `--settings` file foreman writes at launch, revive included, so no lane registers anything. Its stdout is the standing instructions of the summary, for a manual `/compact` and an automatic one:
+
+| Session | Text |
+|---|---|
+| brainer | `<brain>/lib/compact/brainer.md` |
+| executor | `<brain>/lib/compact/executor.md` |
+
+Edit the file and the next compaction reads it. Text typed after `/compact` also applies and wins. A file that cannot be read adds nothing and never blocks the compaction. A session already open gets the hook when it is next launched.
+
+pi and Antigravity brainers and executors do not get these instructions.
+
 ## The cockpit
+
+In the herdr app the same state is the right column of three layouts, which `install.sh` adds: **C** (`foreman`), **D** (`foreman-d`) and
+**G** (`foreman-g`). Click `C D G` above the column to switch ([herdr-app](../herdr-app/README.md)). The rest of this section is the
+Claude Code cockpit.
 
 A brainer opened by `brain` runs with a cockpit mod: a card per executor, and a
 band above the prompt that totals them and names the one that needs you (an
@@ -1113,21 +1066,22 @@ Each has code here that installs, pins, launches or reads it. A version is a flo
 | [ponytail](https://github.com/DietrichGebert/ponytail) | Review piece: lean-code skills, with hooks and a pi extension. | optional | `2961b52` |
 | [pstack](https://github.com/michael-denyer/pstack-claude) | Review piece: skills, agents and hooks, with a pi extension. | optional | `94f5ce9` |
 | `tests` | foreman's own review piece for the tests a change ships; its rubric is from [superpowers](https://github.com/obra/superpowers). | optional | `22f0b46` |
-| [webguide](https://github.com/GoogleChrome/modern-web-guidance) | Chrome's Modern Web Guidance, loaded with `plugins: [webguide]` on a brief that touches UI. | optional | `4dd9683` |
+| [webguide](https://github.com/GoogleChrome/modern-web-guidance) | Chrome's Modern Web Guidance, vendored; a brief names its SKILL.md in its text. | optional | `4dd9683` |
 
-The five plugins load into one executor, from pinned copies a brain vendors (`install.sh --with-review-plugins`; the export ships none).
+A brain vendors these from pinned copies (`install.sh --with-review-plugins`; the export ships none). A review piece loads into the executor whose brief names it in `review:`. The others, `webguide` and `qa-planner` (test plans and manual cases), are not loaded by any key: a brief that wants one names the path of its SKILL.md in its text (`plugins/webguide/skills/modern-web-guidance/SKILL.md`, `plugins/qa-planner/skills/qa-test-planner/SKILL.md`).
 
-## What 1.0 promises
+## What 2.x promises
 
 From `1.0.0` the interface is stable and [SemVer](https://semver.org) counts it: a
 change that breaks a working setup takes a new major version, a new flag, field or
-subcommand a minor, and a fix a patch. The promise covers:
+subcommand a minor, and a fix a patch. Verbs, flags and brief keys that `hw help` marks `(experimental)` are
+outside the promise. It covers:
 
 - `hw` and `brain`: their subcommands and flags, and what each one does;
 - the invokers (`ask-invoker`, `done-invoker`) and `channel-send`: their arguments and exit codes;
 - the brief format: its front matter keys and the values `hw` accepts;
 - the install: `install.sh`, the `foreman-setup` command Homebrew links, and the layout it produces;
-- the herdr app: its cockpit mod, and the `hc` backend (herdr-core's command line) it runs on.
+- the herdr app: its cockpit mod, its layouts and the other mods, and the `hc` backend (herdr-core's command line) it runs on.
 
 **Claude Code and pi are the agents the promise is made for.**
 

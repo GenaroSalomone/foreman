@@ -176,9 +176,6 @@ func (d *dsp) agyBuildArgs(perm string) {
 	if d.vdBriefKind() == "review" {
 		d.die("--agent antigravity cannot run a kind: review brief: no reader proves from an agy transcript that a review skill ran, so its gates could not close. Dispatch it with --agent claude. NOTHING was built.")
 	}
-	if p := pluginsOfValue(d.briefDecl("plugins")); len(p) > 0 {
-		d.die("--agent antigravity cannot load the brief's plugins: (" + strings.Join(p, ", ") + "): agy has no per-session plugin flag hw has proved, and no reader proves their skills ran. Drop plugins: or use --agent claude. NOTHING was built.")
-	}
 	if perm == "skip" {
 		d.agentArgs = "--dangerously-skip-permissions"
 	}
@@ -366,9 +363,9 @@ func (l *lch) agyPrepare(cwd string) bool {
 	}
 	// THE LANE'S SPECIALISTS, SKILLS AND THE CHEAP EXPLORER, as the plugin's own agents/ and skills/ (agy reads no .claude/agents and
 	// no .claude/skills, MEASURED 1.5.20/1.5.25: only a plugin's). The worktree's .claude (a repo-less lane has the brain's linked there
-	// at launch) and the brief's `skills:` become the plugin's; the explorer is hw's own role file.
+	// at launch) become the plugin's; the explorer is hw's own role file.
 	agents := agyAgentFiles(filepath.Join(cwd, ".claude", "agents"))
-	skills := agySkillFiles(append(agySkillsIn(filepath.Join(cwd, ".claude", "skills")), l.briefSkills()...))
+	skills := agySkillFiles(agySkillsIn(filepath.Join(cwd, ".claude", "skills")))
 	extras := append(append(agents, skills...), agyExplorerFile(l.explorer())...)
 	for _, f := range extras {
 		if !put(plug+"/"+f.name, f.body) {
@@ -380,7 +377,7 @@ func (l *lch) agyPrepare(cwd string) bool {
 	if !putJSON(cwd+"/.agents/plugins.json", map[string]any{"entries": []any{map[string]string{"path": l.agyRunDir()}}}) {
 		return false
 	}
-	l.receipt("agy_plugin", plug, "hooks.json, rules/ ("+strconv.Itoa(n)+" files from the CLAUDE.md chain), agents/ ("+strconv.Itoa(nAgents)+" specialists of .claude/agents, "+strconv.Itoa(nSkills)+" skills of .claude/skills and the brief's skills:, and the cheap explorer when its role file reads) — loaded through "+cwd+"/.agents/plugins.json")
+	l.receipt("agy_plugin", plug, "hooks.json, rules/ ("+strconv.Itoa(n)+" files from the CLAUDE.md chain), agents/ ("+strconv.Itoa(nAgents)+" specialists of .claude/agents, "+strconv.Itoa(nSkills)+" skills of .claude/skills, and the cheap explorer when its role file reads) — loaded through "+cwd+"/.agents/plugins.json")
 	l.agyExclude(cwd)
 	return true
 }
@@ -471,27 +468,6 @@ func agyExplorerFile(x explorerSrc) []agyRuleFile {
 	}
 	data, _ := os.ReadFile(x.roleFile())
 	return []agyRuleFile{{"agents/" + explorerName + ".md", []byte(agyAgentFile(explorerName, string(data)))}}
-}
-
-// briefSkills are the skills a brief's `skills:` names, resolved where the executor would find them (its work dir, the lane's
-// checkout, the account's user-level skills): a Claude executor loads them from there, an agy one from its plugin. A revive carries
-// no brief and so none.
-func (d *dsp) briefSkills() []agySkill {
-	if d.brief == "" {
-		return nil
-	}
-	var out []agySkill
-	for _, l := range strings.Split(brBriefDeclares(d.brief), "\n") {
-		if f := strings.SplitN(l, "\t", 2); f[0] == "skills" && len(f) == 2 {
-			names, _ := parseSecretsValue(f[1])
-			for _, n := range names {
-				if p, ok := d.skillSource(n); ok {
-					out = append(out, agySkill{n, filepath.Dir(p)})
-				}
-			}
-		}
-	}
-	return out
 }
 
 var agyFmKey = regexp.MustCompile(`^([A-Za-z_-]+):`)

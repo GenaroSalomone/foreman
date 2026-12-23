@@ -105,20 +105,17 @@ func (a *app) cmdStatusFull() int {
 	escalated := a.startJob(one, nil, (*app).reviewEscalatedQuiet)
 	owed := a.startJob(one, nil, func(b *app) int { return b.reviewOwedQuiet(project) })
 	outbox := a.startJob(one, nil, func(b *app) int { return b.outboxQuiet(project) })
-	worktrees := a.startJob(one, []string{"--quiet"}, (*app).cmdWorktrees)
+	worktrees := a.startJob(one, nil, (*app).strayWorktrees)
 	agentTools := a.startJob(one, nil, func(b *app) int { return b.agentToolsQuiet(project) })
 	throughput := a.startJob(one, nil, (*app).throughputQuiet)
 	trains := a.startJob(one, nil, func(b *app) int { return b.trainsQuiet(project) })
-	var tabs, hygiene, rules, decisions, docker, briefs *heldJob
+	var tabs, hygiene, rules, decisions, docker *heldJob
 	if project == "" {
 		tabs = a.startJob(one, nil, (*app).tabsQuiet)
 		hygiene = a.startJob(one, nil, (*app).hygieneQuiet)
 		rules = a.startJob(one, nil, (*app).rulesQuiet)
 		decisions = a.startJob(one, nil, (*app).decisionsQuiet)
 		docker = a.startJob(one, nil, (*app).dockerOrphansQuiet)
-	}
-	if project != "" {
-		briefs = a.startJob(one, nil, func(b *app) int { return b.briefsQuiet(project) })
 	}
 	rc, orphans := a.statusTable(project, all)
 	if rc != 0 {
@@ -138,10 +135,8 @@ func (a *app) cmdStatusFull() int {
 			}
 		}
 	} else {
-		for _, j := range []*heldJob{worktrees, briefs} {
-			if rc := a.replay(j); rc != 0 {
-				return rc
-			}
+		if rc := a.replay(worktrees); rc != 0 {
+			return rc
 		}
 		a.info("scoped to " + project + " — `hw status` with no lane adds the cross-lane checks")
 	}

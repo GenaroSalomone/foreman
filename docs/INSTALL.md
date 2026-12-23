@@ -308,14 +308,13 @@ How a build's review works: [CONCEPTS.md](CONCEPTS.md#why-every-build-is-reviewe
 
 ### Review plugins
 
-A brief can load third-party code-quality plugins into one executor with `plugins:` (how: [HOW-TO.md](HOW-TO.md#use-review-plugins-on-one-executor)).
+A brief can load third-party code-quality plugins into one executor with `review: [thermo, …]` (how: [HOW-TO.md](HOW-TO.md#use-review-plugins-on-one-executor)).
 
 **Installing them is an optional step, off by default.** The plugins are pinned copies (the upstream sha, a sha256
 manifest and the license are in each, checked offline). Installing them only copies them, after checking
-every file against its manifest, into `<brain>/plugins/`, where a brief that declares `plugins:` can
+every file against its manifest, into `<brain>/plugins/`, where a brief whose `review:` names one can
 find them; nothing is written to `~/.claude` or `~/.pi` and nothing becomes active by itself. Without
-the step, a brief with `plugins:` is refused before anything is built, and the refusal names the
-command that installs them and lists what is installed.
+the step, the review runs without them and says which are missing.
 
 ```bash
 ./install.sh --brain ~/brain --with-review-plugins         # a new or existing brain (also: init --with-review-plugins)
@@ -363,18 +362,18 @@ The session token and the master password are readable by your own processes ([L
 
 | Where | What |
 |---|---|
-| `~/brain/bin`, `lib/hw`, `layouts`, `lanes/git-worktree.sh`, `setup/guards`, `cockpit` | the mechanism, copied from this checkout; refreshed on every run. `bin/hw` loads its modules from `lib/hw` (`reap`, `status`, `done`, `next`, `ledger`) and stops naming one that is missing |
+| `~/brain/bin`, `lib/hw`, `layouts`, `lanes/git-worktree.sh`, `setup/guards`, `cockpit` | the mechanism, copied from this checkout; refreshed on every run. `lib/hw` holds the version floors the installer checks |
 | `~/brain/core/dist/<os>-<arch>/hw-core` | the Go binary that runs `hw`, `brain`, `channel-send` and the invokers, the release's prebuilt, or built from this checkout with Go 1.22 or newer (required: with neither the installer refuses) |
 | `~/.config/hw/impl` | never written: Go needs no file (`$XDG_CONFIG_HOME` and `HW_IMPL_FILE` are honoured). An install that builds a core removes the byte-identical `default=bash` file an older `--no-core` install wrote; any other file is left as it is (a `bash` line in it is not read) |
 | `~/brain/projects.json`, `guards.json` | your lanes and what the guards protect; created, then only added to |
 | `~/brain/<lane>/` | `CLAUDE.md`, `decisions.md`, `briefs/`, and `.claude/` with the read-only guard |
 | `~/work/<lane>/<task>` | each task's git worktree: beside the brain, never inside it (the brain guard would refuse every command an executor ran there), and outside your repo. Set by `"work"` in `projects.json` |
 | `~/.config/hw/permissions` | only with `--permissions` or an answer in a terminal: `ask` or `skip` (see Permissions above) |
-| `~/work/.hw-ledger/<lane>.jsonl` | the dispatch ledger `hw ledger` reads: one line per real dispatch (brief and its sha, run, account, model, effort, agent, base, pane). Outside every worktree, so `hw reap` never removes it; `HW_LEDGER_DIR` moves it |
-| `~/brain/<lane>/briefs/archive/<yyyy-mm>/` | what `hw briefs archive --apply` moves a finished brief into, with a `MANIFEST.tsv` (path, blob, reason) that `hw briefs unarchive` reads. Inside the brain, committed; `hw <lane> <task>` refuses an archived task instead of launching it with no brief |
+| `~/work/.hw-ledger/<lane>.jsonl` | the dispatch ledger `hw status` reads: one line per real dispatch (brief and its sha, run, account, model, effort, agent, base, pane). Outside every worktree, so `hw reap` never removes it; `HW_LEDGER_DIR` moves it |
+| `~/brain/<lane>/briefs/archive/<yyyy-mm>/` | where you `mv` a finished brief. Inside the brain (commit it if your brain is a repository); `hw <lane> <task>` refuses an archived task instead of launching it with no brief |
 | `~/archive/<lane>/<task>/` | what `hw reap --apply` and `hw done` keep of a merged task before removing its worktree: its `.artifacts`, `qa-report`, `test-results`, `playwright-report`, and a `pg_dump -Fc` of its database on a lane with `db.provisioned`. Beside `"work"`; `HW_ARCHIVE_ROOT` moves it |
 | `~/.local/bin` | links: `hw`, `brain`, `done-invoker`, `ask-invoker`, `channel-send` and `decisions` |
-| `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR`) | one Stop hook, merged; the previous file is kept as `settings.json.bak-brain-install` |
+| `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR`) | three hooks (`Stop`, `StopFailure`, `PostToolUse`), merged; the previous file is kept as `settings.json.bak-brain-install` |
 | `~/.claude/skills/judgment-day/`, `~/.claude/agents/jd-*.md` | only with `--with-judgment-day` (see Judgment Day above) |
 
 Nothing is written inside your repository. If something already exists and
@@ -399,7 +398,7 @@ upgrades with `foreman-setup upgrade --brain ~/brain`, and the `FOREMAN_SH_*` va
 are now `FOREMAN_*` (the three a 0.9.x installer hands to the new one are still read).
 The formula also links `foreman-sh`, only so that a 0.9.x install's own `foreman-sh upgrade`
 completes; it is deprecated, like the name.
-The [1.0 promise](REFERENCE.md#what-10-promises) covers this install.
+The [2.x promise](REFERENCE.md#what-2x-promises) covers this install.
 
 `upgrade` reads what a lane declares from `projects.json`, so your hand edits there
 win. `hw status` tells you when a newer release exists (once a day, silent offline).

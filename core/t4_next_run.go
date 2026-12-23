@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"hwcore/internal/mux"
 )
@@ -188,6 +189,7 @@ func (a *app) nextDeliver(s *nextState, nextSeq string) int {
 		}
 		os.Remove(filepath.Join(s.rundir, "clock-due"))
 	}
+	clearReport := a.holdReport(s.pane)
 	bin := a.nextBinDir()
 	cmd := exec.Command(bin+"/channel-send", "--wait", s.route, s.target, s.endpoint, msg)
 	if ticket != nil {
@@ -245,6 +247,7 @@ func (a *app) nextDeliver(s *nextState, nextSeq string) int {
 		}
 		a.die("delivery to " + s.pane + " failed via " + s.route + " (exit " + itoa(sendRC) + "). The task counter was NOT advanced, so the executor is still on task " + s.seq + " and its next done-invoker still refers to the task it actually ran. The pane is untouched and still usable — a failed delivery is not a reason to close an executor; fix the transport and retry.")
 	}
+	clearReport()
 
 	if seconds != "" {
 		by := a.nextEnvOr("HERDR_PANE_ID", "unknown")
@@ -365,6 +368,33 @@ func (a *app) nextReportEvidence(pane, rundir string) string {
 		return "token " + tok + " " + st
 	}
 	return "none"
+}
+
+// holdReport notes the report on pane BEFORE a send that opens its task again, and returns what takes its done_* labels
+// off once the send landed: six readers trust them with no done marker on disk, so the new work read as finished. A report
+// filed while the send waited has another done_at and stays. A failed clear only warns: the dispatch already happened.
+func (a *app) holdReport(pane string) (clear func()) {
+	info := a.nextAgentGet(pane)
+	read, before := info != "", tokenOf(info, "done_at") // not info: the send below can last a turn
+	return func() {
+		failed := !read
+		if before != "" {
+			if now := a.nextAgentGet(pane); now == "" {
+				failed = true
+			} else if tokenOf(now, "done_at") == before {
+				if a.nextHC(pane) {
+					failed = hcExec(10*time.Second, []string{"label", pane, "hw_done_status=", "hw_done_state=", "hw_done_at="}).RC != 0
+				} else { // herdr drops a null token whichever source wrote it (measured on herdr 0.9.5)
+					_, rc := a.nextRPC("call", "pane.report_metadata",
+						`{"pane_id":`+strconv.Quote(pane)+`,"source":"hw:retask","tokens":{"done_status":null,"done_state":null,"done_at":null}}`)
+					failed = rc != 0
+				}
+			}
+		}
+		if failed {
+			a.warn("could not clear the done_* labels of the earlier report on " + pane + ": it may still read as finished")
+		}
+	}
 }
 
 // nextReportEvidenceExplain is _report_evidence_explain.
@@ -566,9 +596,8 @@ for path in sys.argv[2:]:
 `
 
 // nextRefuseIfStaleHooks is _refuse_if_stale_hooks for `hw next` (no main checkout, no base, and nothing this
-// route created to roll back): "" when the worktree's hook settings are sound, the files' list when
-// --allow-stale-hooks lets it through; it dies otherwise.
-func (a *app) nextRefuseIfStaleHooks(wt string, allow bool) string {
+// route created to roll back): it returns when the worktree's hook settings are sound and dies otherwise.
+func (a *app) nextRefuseIfStaleHooks(wt string) {
 	var files []string
 	for _, f := range []string{wt + "/.claude/settings.json", wt + "/.claude/settings.local.json"} {
 		if isFile(f) {
@@ -576,7 +605,7 @@ func (a *app) nextRefuseIfStaleHooks(wt string, allow bool) string {
 		}
 	}
 	if len(files) == 0 {
-		return ""
+		return
 	}
 	cmd := exec.Command("python3", append([]string{"-", wt}, files...)...)
 	cmd.Stdin = strings.NewReader(nextStaleHookScript)
@@ -588,7 +617,7 @@ func (a *app) nextRefuseIfStaleHooks(wt string, allow bool) string {
 	}
 	report := bashSub(out.String())
 	if report == "" {
-		return ""
+		return
 	}
 	lines := strings.Split(report, "\n")
 	var fs []string
@@ -606,20 +635,14 @@ func (a *app) nextRefuseIfStaleHooks(wt string, allow bool) string {
 			a.warn("  " + f[0] + ": '" + f[1] + "' -> '" + f[2] + "' not found")
 		}
 	}
-	if allow || a.getenv("ALLOW_STALE_HOOKS") == "1" { // # MUTATION-ANCHOR: 862-G29
-		a.warn("STALE HOOKS in " + wt + " — launching anyway (--allow-stale-hooks): " + list)
-		each()
-		return list
-	}
 	a.warn("this worktree's VERSIONED hook settings invoke a binary hw cannot find on this machine:")
 	each()
 	if _, err := os.Stat(wt + "/.git"); err != nil {
-		a.die("refusing to hand a brief to " + wt + ": its versioned hook settings (" + list + ") invoke a binary that is not on PATH — see above. " + wt + " is not a git worktree (no .git), so there is no branch to merge and nothing to remove with `git worktree remove`. Fix the file(s) directly, or dispatch under a task name with no existing directory so hw builds a real worktree. Override with --allow-stale-hooks if you must launch onto it anyway (recorded in the receipt).")
+		a.die("refusing to hand a brief to " + wt + ": its versioned hook settings (" + list + ") invoke a binary that is not on PATH — see above. " + wt + " is not a git worktree (no .git), so there is no branch to merge and nothing to remove with `git worktree remove`. Fix the file(s) directly, or dispatch under a task name with no existing directory so hw builds a real worktree.")
 	}
 	branch, _ := nextGitOut(wt, "symbolic-ref", "--short", "HEAD")
 	_ = branch
-	a.die("refusing to hand a brief to " + wt + ": its versioned hook settings (" + list + ") invoke a binary that is not on PATH — see above. This branch predates the cleanup that dropped it. Fix: git -C '" + wt + "' merge <this lane's base branch> — brings the base's current settings into this branch. Or start over: remove the worktree AND its branch — both, or the next dispatch reuses the branch and hits this same refusal again — then dispatch again so hw builds a fresh worktree off the base. Override with --allow-stale-hooks if you must launch onto it anyway (recorded in the receipt).")
-	return ""
+	a.die("refusing to hand a brief to " + wt + ": its versioned hook settings (" + list + ") invoke a binary that is not on PATH — see above. This branch predates the cleanup that dropped it. Fix: git -C '" + wt + "' merge <this lane's base branch> — brings the base's current settings into this branch. Or start over: remove the worktree AND its branch — both, or the next dispatch reuses the branch and hits this same refusal again — then dispatch again so hw builds a fresh worktree off the base.")
 }
 
 // ── the ledger (lib/hw/ledger.sh) ───────────────────────────────────────────

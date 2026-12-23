@@ -60,7 +60,12 @@ func doneRunGate(dir string, secs int64, cmd string, env []string) (string, int)
 		return syscall.Kill(-pgid, syscall.SIGKILL)
 	}
 	c.WaitDelay = 2 * time.Second // a survivor holding the output pipe must not hold hw done
-	err := c.Run()
+	err := c.Start()
+	if err == nil {
+		release := doneWatch(c.Process.Pid)
+		err = c.Wait()
+		release()
+	}
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return bashSub(buf.String() + "\nhw done: the verification outlived its " + strconv.FormatInt(secs, 10) + " s ceiling (HW_VERIFY_TIMEOUT_SECONDS): its process group and every descendant were killed\n" + doneCeilingWaited(cmd, buf.String())), 124
 	}
@@ -69,6 +74,35 @@ func doneRunGate(dir string, secs int64, cmd string, env []string) (string, int)
 		rc = c.ProcessState.ExitCode()
 	}
 	return bashSub(buf.String()), rc
+}
+
+// doneWatchScript waits on a pipe only hw done writes to. A word means the run ended on its own; end of file means hw done died
+// first (a signal, a SIGKILL, a crash), and then the run goes with it: every descendant of $1, then its group — what c.Cancel above does
+// at the ceiling, here in shell because it has to outlive hw done.
+const doneWatchScript = `read -r _ && exit 0
+tree() { local k; for k in $(pgrep -P "$1"); do tree "$k"; done; echo "$1"; }
+kill -KILL $(tree "$1") 2>/dev/null
+kill -KILL -- "-$1" 2>/dev/null`
+
+// doneWatch starts the watcher of the run led by pid, in its own group so that what kills hw done's group spares it. The returned
+// func dismisses it. A watcher that cannot start leaves the run as unwatched as before, never unrun.
+func doneWatch(pid int) (release func()) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		return func() {}
+	}
+	defer r.Close()
+	wc := exec.Command("bash", "-c", doneWatchScript, "hw-watch", strconv.Itoa(pid))
+	wc.Stdin, wc.SysProcAttr = r, &syscall.SysProcAttr{Setpgid: true}
+	if wc.Start() != nil {
+		w.Close()
+		return func() {}
+	}
+	return func() {
+		w.WriteString("done\n")
+		w.Close()
+		wc.Wait()
+	}
 }
 
 // doneCeilingWaited says what the killed command was doing, so a timeout reads as the work it was and not as a hang: the command,

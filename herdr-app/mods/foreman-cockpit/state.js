@@ -2,7 +2,8 @@
 // the app, so it runs under plain node against the contract's own table,
 // cockpit/fixtures/index.json (state.test.mjs). A field it does not know is
 // ignored; a field it reads that is missing or mistyped makes the file dead —
-// except the two an older writer may omit (subagents, rules.no_progress_after_ms).
+// except the ones an older writer may omit (subagents, rules.no_progress_after_ms).
+import { modelLabel } from "./label.js";
 
 // The contract's two ages (x-state-classes): older than the first the file is
 // stale, older than the second it is dead and its rows are not drawn.
@@ -78,16 +79,9 @@ export function dur(ms) {
   return `${Math.floor(h / 24)}d${h % 24}h`;
 }
 
-// Tokens the way the statusline writes them: 900, 237.5k, 1.2M.
+// Tokens the way the task's second line writes them: 900, 158k, 1.2M.
 function tokensText(n) {
-  const f = (x, u) => `${x.toFixed(1).replace(/\.0$/, "")}${u}`;
-  return n >= 1000000 ? f(n / 1000000, "M") : n >= 1000 ? f(n / 1000, "k") : `${n}`;
-}
-
-// A percent only when the window is known; the tokens alone when it is not; n/a when nothing is.
-export function ctxMeta(c) {
-  if (c.tokens === null) return "ctx n/a";
-  return c.pct === null ? `ctx ${tokensText(c.tokens)}` : `ctx ${Math.round(c.pct)}%`;
+  return n >= 1000000 ? `${(n / 1000000).toFixed(1).replace(/\.0$/, "")}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : `${n}`;
 }
 
 function okSub(x) {
@@ -166,11 +160,11 @@ export function classify(state, now, unread = false) {
   return { cls: "fresh", age, rows: state.rows };
 }
 
-// The status at a row's top right: the state and how long it has held it. The
-// mod draws its colored dot beside it, so the text carries no glyph.
+// The status at a row's top right: how long it has held its state. The mark beside it already says working (`20m · turn 4m`);
+// any other state keeps its word.
 export function statusText(r, now) {
   if (r.attention === "working") {
-    return `working ${dur(now - r.dispatched_at)}${r.turn_started_at === null ? "" : ` · turn ${dur(now - r.turn_started_at)}`}`;
+    return `${dur(now - r.dispatched_at)}${r.turn_started_at === null ? "" : ` · turn ${dur(now - r.turn_started_at)}`}`;
   }
   const label = r.attention === "report" ? "reported" : r.attention;
   const since = r.report !== null ? r.report.at : r.attention_since;
@@ -233,19 +227,24 @@ export function inTab(states, lanes, tab) {
   });
 }
 
-// Vendor, model, effort and context on one line; an unknown field is left out, not drawn as a dash.
+export const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+
+// A task's second line: `Sonnet 5.6 · medium · 158k · 2 commits`. The vendor only when it is not Claude; an unknown field is left out.
 export function metaText(r) {
-  return [r.vendor, modelOf(r), r.effort, ctxMeta(r.ctx)]
+  return [r.vendor === "claude" ? null : r.vendor, modelLabel(modelOf(r)), r.effort, r.ctx.tokens === null ? "ctx n/a" : tokensText(r.ctx.tokens),
+    !r.commits ? null : plural(r.commits.count, "commit")]
     .filter((x) => x !== null && x !== undefined && x !== "").join(" · ");
 }
 
-// How far the task has come: its commits over its base, the suite running for it, the children it waits on.
+// What the second line rounds off, for its tooltip: the model's id, the context percent and the age of the last commit.
+export function metaDetail(r, now) {
+  return [modelOf(r), r.ctx.pct === null ? null : `context ${Math.round(r.ctx.pct)}%`,
+    r.commits?.last_at ? `last commit ${dur(now - r.commits.last_at)} ago` : null].filter((x) => x !== null).join(" · ");
+}
+
+// What else runs for the task, on a line of its own when there is any: the suite, the children it waits on.
 export function progressText(r, now) {
   const parts = [];
-  if (r.commits !== null) {
-    parts.push(`${r.commits.count} commit${r.commits.count === 1 ? "" : "s"}`);
-    if (r.commits.last_at !== null) parts.push(`last ${dur(now - r.commits.last_at)} ago`);
-  }
   if (r.gate !== null) parts.push(`gate ${cut(r.gate.what, 40)}${r.gate.since === null ? "" : ` ${dur(now - r.gate.since)}`}`);
   if (r.children_running !== null) parts.push(`children: ${r.children_running}`);
   return parts.length === 0 ? null : cut(parts.join(" · "), 200);
@@ -272,19 +271,11 @@ export function attentionParts(r, now, thresholdMs) {
   return parts;
 }
 
-// `subagents: 1 running · 8 done`, or null when the row has none.
-export function subagentsSummary(subs) {
-  if (subs.length === 0) return null;
-  const n = (s) => subs.filter((x) => x.state === s).length;
-  return `subagents: ${[[n("running"), "running"], [n("done"), "done"], [n("stale"), "stale"]]
-    .filter(([c]) => c > 0)
-    .map(([c, l]) => `${c} ${l}`)
-    .join(" · ")}`;
-}
-
-export function subagentLine(x, now) {
-  const when = x.state === "running" ? dur(now - x.started_ms) : x.state === "done" ? "done" : `stale ${dur(now - x.last_ms)}`;
-  return cut(`↳ ${x.type} · ${modelOf(x) ?? "—"} · ${x.description} · ${when}`, 200);
+// A subagent's line: what it does (its type when it has no description), then its model and, until it is done, its age or its silence.
+export function subagentParts(x, now) {
+  const when = x.state === "running" ? dur(now - x.started_ms) : x.state === "stale" ? `stale ${dur(now - x.last_ms)}` : null;
+  return { title: cut(x.description, 120) || cut(x.type, 60), side: [modelLabel(modelOf(x)), when].filter((p) => p !== null).join(" · "),
+    hint: [cut(x.type, 60), modelOf(x)].filter(Boolean).join(" · ") };
 }
 
 // ---- the attention queue, the context meter and the state filter ----
@@ -413,7 +404,8 @@ export function ctxLevel(pct) {
 }
 
 // The filter's choices and what each keeps. `done`: a report that finished (a blocked one needs you).
-export const FILTERS = [{ id: "all", label: "all" }, { id: "needs", label: "needs you" }, { id: "working", label: "working" }, { id: "done", label: "done" }];
+export const FILTERS = [{ id: "all", label: "all" }, { id: "needs", label: "needs you", none: "Nothing needs you." },
+  { id: "working", label: "working", none: "Nothing working." }, { id: "done", label: "done", none: "Nothing done." }];
 export const filterId = (x) => (FILTERS.some((f) => f.id === x) ? x : "all");
 export function keeps(filter, r) {
   switch (filterId(filter)) {

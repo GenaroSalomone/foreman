@@ -562,6 +562,7 @@ func (c *chanSend) prepareAssignmentOutcome() {
 		return
 	}
 	id := workIdentity{g("HW_RUN"), current, c.assignmentDir, assignmentAddress(g), c.tgt, g("HW_TASK")}
+	followWorkOwner(brain, lane, c.assignmentDir, current, id.Pane, id.Owner, g)
 	owns, answered := assignmentPaneOwns(g, id.Pane, id.Run, id.Owner)
 	if !owns && (!answered || !obligationEnabled(brain, lane) || !workReportPaneOwns(brain, lane, id, g)) {
 		c.assignmentNoAnswer = c.assignmentDirect && !answered

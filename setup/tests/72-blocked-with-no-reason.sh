@@ -80,7 +80,7 @@ chmod +x "$TMP/bin/curl"
 export WITNESS_SLICE_MS=200 WITNESS_INTERVAL_S=0 WITNESS_SAMPLES=2
 
 hw_wait() {
-  "$BIN/hw" wait-one "$@" 2>&1 | sed 's/\x1b\[[0-9;]*m//g'
+  "$BIN/hw" _wait-one "$@" 2>&1 | sed 's/\x1b\[[0-9;]*m//g'
 }
 hw_next() {
   # This subject exercises stale lifecycle tokens, not inherited framework
@@ -106,14 +106,14 @@ DONE_STUCK_BLOCKED_REPORT='{"blocked_reason":"stuck","blocked_scope":"root","don
 # ── hw next (real, non-dry): delivered completion opens the gate ───────────
 # `done_status=blocked` (a task that reported --blocked) counts too — this is
 # STILL a finished executor, and the stale lifecycle token cannot veto reuse.
-out="$(W_TOKENS="$DONE_STUCK_BLOCKED_REPORT" W_STATUS=blocked hw_next wX:p1 --wait-ms 1000 "next task")" || true
+out="$(W_TOKENS="$DONE_STUCK_BLOCKED_REPORT" W_STATUS=blocked HW_NEXT_WAIT_MS=1000 hw_next wX:p1 "next task")" || true
 expect_says "hw next: a done_status=blocked (reported --blocked) executor opens the gate" \
   "ignoring its stale blocked/stuck lifecycle token" "$out"
 expect_says "hw next: a reported-blocked executor is actually dispatched" \
   "task 2 dispatched" "$out"
 expect_silent "hw next: and is not sent to hw unstick either" "in-place recovery is available" "$out"
 
-out="$(W_TOKENS="$DONE_STUCK" W_STATUS=blocked hw_next wX:p1 --wait-ms 1000 "next task")" || true
+out="$(W_TOKENS="$DONE_STUCK" W_STATUS=blocked HW_NEXT_WAIT_MS=1000 hw_next wX:p1 "next task")" || true
 expect_says "hw next: a blocked/stuck pane that already reported is reused, not merely diagnosed" \
   "ignoring its stale blocked/stuck lifecycle token" "$out"
 expect_says "hw next: and advances the next task again" "task 3 dispatched" "$out"

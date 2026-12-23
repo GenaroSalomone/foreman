@@ -1,34 +1,35 @@
 ---
 # A value is bare: hw reads everything after `key:` (no inline comments). Rare keys
-# (release, rehearsal-of, skills, requires-agents, plugins, boundary, placement,
-# worktree, database, invoker) and what each key does: `hw help flags`.
+# (release, rehearsal-of, requires-agents, boundary) and what each key does: `hw help flags`.
 # kind: build | explore | audit | review | design
 kind: build
-# asked: build | investigate
-asked: build
 requested_by: "<who, date: «the request, quoted»>"
 # simplest: a kind: build is refused without it. `as ordered` (the request names the solution), or
-# `<the change> — rejected: <a simpler option> (<why>)[, <another> (<why>)]`
+# `<the change> — rejected: <a simpler option> (<why>)`; any wording that names what was rejected
+# It answers for everything already added on that subject, not only for this change.
 simplest: <the change> — rejected: <a simpler option> (<why>)
 # kills: a setup build is refused without it (other lanes: leave it out). One of
 # `product: <lane and its request>`, `feature: <who asked, when, their words>`, `red: <the red, the landing it blocks>`
 # kills: <product|feature|red>: <what>
-# base: any task whose result is measured
-base: main
+# asked: only when `kind` does not say it (build → build; explore, audit → investigate). An explore that builds writes
+# `asked: build`, or it gets no worktree.
+# base: only when it is not the lane's default. agent: never; the model: decides it.
 # model: the model hw launches when --model is not typed (a lane floor or --model still decides)
 model: <alias>
 effort: <level>
 # Only when they apply:
-# review: none (+ review-skip: <why>; absent = the independent review)
-# review: [tests, qa] (qa: the reviewer runs the lane's qa-tester at 375 and 1440; a UI diff gets it added to any list; only `review: none` turns it off)
+# review: none (builds only, + review-skip: <why>; absent = the independent review; ignored on a fix round)
+# review: [qa] (the reviewer runs the lane's qa-tester at 375 and 1440; a UI diff gets it added to any list; only `review: none` turns it off.
+# `tests` is in every build's review: don't write it)
 # decision: <what is undecided> (design, or opus/fable outside a build)
 # requires: browser, subagents, repo, database
-# authorizes: <destination> :: <operation> :: <handle|none>
+# authorizes: <destination> :: <operation> :: <handle|none> (one line per entry, or a YAML list of them)
 # secrets: [<Bitwarden item>]
 # round_of: <parent task> (a fix round dispatched as its own task: hw review re-checks only the delta)
 ---
 
 # <task-name>
+<!-- No Report section: the hw prompt already says how to report. Write one only to ask for a specific datum. -->
 
 ## Goal
 <One sentence: what is true when this is done that is not true now.>
@@ -57,9 +58,10 @@ Direct the executor to record round notes and responses in commits or `review.md
 ```
 <the command hw pins at dispatch and runs itself in `hw done`>
 ```
-<The fence is hw's, run at close, and a setup build needs one. The executor does not run it: for a change that reaches the whole fast gate it exits 75 and nothing runs. The executor runs the touched subjects (`bash setup/tests/<n>.sh`) plus a focused `go test -run` for the Go it touched.>
+<The fence is hw's, run at close, and a setup build needs one. The executor does not run it: for a change that reaches the whole fast gate it exits 75 and nothing runs. The executor runs the subject it wrote or changed (`bash setup/tests/<n>.sh`, OLD/NEW and its mutant) plus a focused `go test -run` for the Go it touched, and commits with `setup/commit-tree`, which runs the touched subjects of 20 s or less. The rest is the train's.>
 <A rule that only breaks on real data: a check that runs on that data. A deployed build: a
 string only the new build carries. A target that may be unreachable: report the measurement and stop.>
+<Say when to stop: stop when the verification passes, or after two attempts that did not improve it, and report what you saw.>
 
 ## Mechanism
 <Only when the work goes through a tool, MCP, skill, host or credential:>

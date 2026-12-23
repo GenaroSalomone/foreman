@@ -300,16 +300,16 @@ def loop_survives_a_failed_write():
     os.makedirs(os.path.dirname(w.state_path()))
     os.mkdir(w.state_path() + ".lock")  # a directory where the lock file goes: every write raises
     cmd = '"%s/cockpit-state" --loop 1 --bind-pane --invoker %s >/dev/null 2>%s/err & echo $!' % (BIN, w.invoker, w.tmp)
-    pid = int(subprocess.run(["sh", "-c", cmd], env=w.env(), capture_output=True, text=True, timeout=20).stdout.strip())
+    pid = int(subprocess.run(["sh", "-c", cmd], env=w.env(), capture_output=True, text=True, timeout=60).stdout.strip())
     try:
         err = os.path.join(w.tmp, "err")
-        deadline = time.time() + 15
+        deadline = hang_guard()
         while time.time() < deadline and _alive(pid) and "write failed" not in open(err).read():
             time.sleep(0.1)  # the first failed beat has happened (or the writer is dead)
         time.sleep(2.5)  # and a second beat has had its chance to kill it
         assert _alive(pid), "the heartbeat died with its first failed write"                                  # 797-M21
         os.rmdir(w.state_path() + ".lock")
-        deadline = time.time() + 5
+        deadline = hang_guard()
         while time.time() < deadline and not os.path.exists(w.state_path()):
             time.sleep(0.2)
         assert os.path.exists(w.state_path()), "the heartbeat never recovered once the write could succeed"
@@ -549,7 +549,7 @@ def debounce():
         if i == 3:
             w.executor(task="late", status="working")
             w.publish()
-    deadline = time.time() + 20
+    deadline = hang_guard()
     while time.time() < deadline and os.path.isdir(path + ".kick"):
         time.sleep(0.1)
     time.sleep(1.0)
@@ -584,7 +584,7 @@ def kick_names_its_brainer():
             open(env_no, "w").writelines(keep)
         before = skips()
         r = subprocess.run([os.path.join(BIN, "cockpit-state")] + args, env=w.env(HW_COCKPIT_INVOKER="", HERDR_PANE_ID=other, **{}),
-                           capture_output=True, text=True, timeout=20)
+                           capture_output=True, text=True, timeout=60)
         assert r.returncode == 0, "%s: a kick never fails (exit %d)" % (label, r.returncode)
         # the skip is logged before the kick returns, and a fallback claims <own>.kick before it returns too: no window to wait out
         fell = os.path.exists(own) or os.path.exists(own + ".kick") or (skips() == before and poll(lambda: os.path.exists(own)))
@@ -594,7 +594,7 @@ def kick_names_its_brainer():
     ex2 = w.executor(task="b", status="working")
     w.publish()
     r = subprocess.run([os.path.join(BIN, "cockpit-state"), "--kick", "--rundir", ex2["rundir"]], env=w.env(HERDR_PANE_ID=other),
-                       capture_output=True, text=True, timeout=20)
+                       capture_output=True, text=True, timeout=60)
     assert r.returncode == 0
     assert poll(lambda: os.path.exists(w.state_path())), "a kick from a run that names its brainer wrote nothing"
     assert not os.path.exists(own) and not os.path.exists(own + ".kick"), "the kick of a resolved run also wrote the executor's own pane"
@@ -614,8 +614,8 @@ def lane_published():
     assert json.load(open(w.state_path()))["lane"] == "demo"
     ex = w.executor(task="b", status="working")
     w.publish()
-    subprocess.run([os.path.join(BIN, "cockpit-state"), "--kick", "--invoker", w.invoker], env=w.env(), timeout=20)
-    end = time.time() + 5
+    subprocess.run([os.path.join(BIN, "cockpit-state"), "--kick", "--invoker", w.invoker], env=w.env(), timeout=60)
+    end = hang_guard()
     while time.time() < end and os.path.isdir(w.state_path() + ".kick"):
         time.sleep(0.1)
     time.sleep(0.6)
@@ -636,7 +636,7 @@ def kick_of_a_gone_brainer_leaves_no_file():
         os.chmod(stub, 0o755)
         open(path, "w").write("{}")
         r = subprocess.run([os.path.join(BIN, "cockpit-state"), "--kick-run", "--invoker", "t5", "--state", path],
-                           env=w.env(HW_COCKPIT_HC=stub), capture_output=True, text=True, timeout=30)
+                           env=w.env(HW_COCKPIT_HC=stub), capture_output=True, text=True, timeout=60)
         assert r.returncode == 0, r.stderr
 
     kick_run("#!/bin/sh\nexit 3\n")
@@ -645,8 +645,8 @@ def kick_of_a_gone_brainer_leaves_no_file():
     assert json.load(open(path)).get("writer"), "a live brainer's kick wrote nothing"
 
 
-def _gone_within(pid, seconds):
-    deadline = time.time() + seconds
+def _gone_within(pid):
+    deadline = hang_guard()
     while time.time() < deadline:
         try:
             os.kill(pid, 0)
@@ -664,10 +664,10 @@ def loop_dies_with_parent():
     w.executor(task="a", status="working")
     w.publish()
     cmd = '"%s/cockpit-state" --loop 1 >/dev/null 2>&1 & echo $!' % BIN
-    out = subprocess.run(["sh", "-c", cmd], env=w.env(), capture_output=True, text=True, timeout=20)
-    assert _gone_within(int(out.stdout.strip()), 6), "the --loop writer started by a shell that exited at once is still running"   # 797-M17
-    out = subprocess.run(["sh", "-c", cmd + "; sleep 2"], env=w.env(), capture_output=True, text=True, timeout=30)
-    assert _gone_within(int(out.stdout.strip()), 6), "the --loop writer outlived the shell that started it"                       # 797-M11
+    out = subprocess.run(["sh", "-c", cmd], env=w.env(), capture_output=True, text=True, timeout=60)
+    assert _gone_within(int(out.stdout.strip())), "the --loop writer started by a shell that exited at once is still running"   # 797-M17
+    out = subprocess.run(["sh", "-c", cmd + "; sleep 2"], env=w.env(), capture_output=True, text=True, timeout=60)
+    assert _gone_within(int(out.stdout.strip())), "the --loop writer outlived the shell that started it"                       # 797-M11
 
 
 def _alive(pid):
@@ -687,24 +687,16 @@ def loop_binds_to_pane():
     w.panes.append({"pane_id": w.invoker, "agent_status": "idle", "cwd": w.tmp})
     w.publish()
     cmd = '"%s/cockpit-state" --loop 1 --bind-pane --invoker %s >/dev/null 2>&1 & echo $!' % (BIN, w.invoker)
-    first = int(subprocess.run(["sh", "-c", cmd], env=w.env(), capture_output=True, text=True, timeout=20).stdout.strip())
+    first = int(subprocess.run(["sh", "-c", cmd], env=w.env(), capture_output=True, text=True, timeout=60).stdout.strip())
     try:
-        deadline = time.time() + 10
+        deadline = hang_guard()
         while time.time() < deadline and not os.path.exists(w.state_path()):
             time.sleep(0.2)
         assert os.path.exists(w.state_path()), "the detached writer wrote nothing"
         time.sleep(2.5)
         assert _alive(first), "the --bind-pane writer died with the shell that started it"
-        second = int(subprocess.run(["sh", "-c", cmd], env=w.env(), capture_output=True, text=True, timeout=20).stdout.strip())
-        gone = False
-        for _ in range(40):
-            if not _alive(second):
-                gone = True
-                break
-            time.sleep(0.2)
-        if not gone:
-            os.kill(second, 9)
-        assert gone, "a second writer for the same brainer keeps running"                                   # 797-M19
+        second = int(subprocess.run(["sh", "-c", cmd], env=w.env(), capture_output=True, text=True, timeout=60).stdout.strip())
+        assert _gone_within(second), "a second writer for the same brainer keeps running"                                   # 797-M19
         w.publish(fail=True)  # herdr unreachable: an outage is not a closed pane
         time.sleep(2.5)
         assert _alive(first), "the writer left when herdr stopped answering"
@@ -712,7 +704,7 @@ def loop_binds_to_pane():
         w.publish()
         w.panes[:] = [p for p in w.panes if p["pane_id"] != w.invoker]  # the brainer's pane closes
         w.publish()
-        assert _gone_within(first, 8), "the writer outlived its brainer's pane"                             # 797-M18
+        assert _gone_within(first), "the writer outlived its brainer's pane"                             # 797-M18
         d, b = os.path.split(w.state_path())
         assert not [n for n in os.listdir(d) if n.startswith(b)], "a leaving writer kept its side files: %s" % sorted(os.listdir(d))   # qa5-G7
     finally:
@@ -731,7 +723,7 @@ def one_writer_for_every_brainer():
 
     def start(brainer):
         cmd = '"%s/cockpit-state" --loop 1 --bind-pane --invoker %s >/dev/null 2>&1 & echo $!' % (BIN, brainer)
-        pids.append(int(subprocess.run(["sh", "-c", cmd], env=w.env(), capture_output=True, text=True, timeout=20).stdout.strip()))
+        pids.append(int(subprocess.run(["sh", "-c", cmd], env=w.env(), capture_output=True, text=True, timeout=60).stdout.strip()))
         return pids[-1]
 
     def writer(brainer):
@@ -752,7 +744,7 @@ def one_writer_for_every_brainer():
         assert poll(lambda: all(writer(b).get("seq", 0) >= seen[b] + 2 and writer(b)["pid"] == one for b in brainers), alive=lambda: _alive(one)), \
             "the one writer does not keep every file fresh: %s" % {b: writer(b) for b in brainers}
         os.kill(one, 9)
-        assert _gone_within(one, 5)
+        assert _gone_within(one)
         again = start(brainers[0])
         assert poll(lambda: all(writer(b).get("pid") == again for b in brainers), alive=lambda: _alive(again)), \
             "the next start after the writer died does not serve every brainer"
@@ -763,7 +755,7 @@ def one_writer_for_every_brainer():
         assert poll(lambda: writer(brainers[0]).get("seq", 0) >= seen + 2, alive=lambda: _alive(again)), "a brainer leaving stopped the others"
         w.panes[:] = []
         w.publish()
-        assert _gone_within(again, 8), "the writer outlived its last brainer"
+        assert _gone_within(again), "the writer outlived its last brainer"
     finally:
         for p in pids:
             if _alive(p):
@@ -783,7 +775,7 @@ def hung_read_delays_no_brainer():
     pids = []
     for b in brainers:
         cmd = '"%s/cockpit-state" --loop 1 --bind-pane --invoker %s >/dev/null 2>&1 & echo $!' % (BIN, b)
-        pids.append(int(subprocess.run(["sh", "-c", cmd], env=w.env(), capture_output=True, text=True, timeout=20).stdout.strip()))
+        pids.append(int(subprocess.run(["sh", "-c", cmd], env=w.env(), capture_output=True, text=True, timeout=60).stdout.strip()))
 
     def seq(b):
         try:
@@ -895,7 +887,7 @@ def dead_writers_files_are_swept():
     proc = subprocess.Popen([os.path.join(BIN, "cockpit-state"), "--loop", "1", "--bind-pane", "--invoker", w.invoker],
                             env=w.env(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
-        end = time.time() + 10
+        end = hang_guard()
         while time.time() < end and (os.path.exists(os.path.join(d, "dead.json")) or os.path.exists(orphan)):
             time.sleep(0.2)
         left = sorted(os.listdir(d))

@@ -23,6 +23,11 @@
 _DEPS_DIR="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DEPS_CONF="${HW_DEPS_CONF:-$_DEPS_DIR/deps.conf}"
 
+# git's identity, asked and said the same way by `init` and install.sh --check: an executor's commit fails without it.
+GIT_IDENTITY_FIX="git config --global user.name 'Your Name' && git config --global user.email you@example.com"
+GIT_IDENTITY_WARNING="git has no user.name/user.email — an executor's commit fails without them. Set them: $GIT_IDENTITY_FIX"
+git_identity_missing() { [ -z "$(git config --global --get user.name)" ] || [ -z "$(git config --global --get user.email)" ]; }
+
 deps_names() {
   local n rest
   [ -r "$DEPS_CONF" ] || return 1

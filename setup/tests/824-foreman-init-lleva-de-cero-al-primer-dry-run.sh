@@ -36,7 +36,8 @@
 #   M05 the Command Line Tools line dropped — a machine missing only git is not told xcode-select;
 #   M06 the copyable brew line printed for what Homebrew cannot install (only git missing);
 #   M07 the in-run Homebrew offer fired for what Homebrew cannot install (only git missing);
-#   M08 install.sh's NOTE lines (hw runs in bash: no Go) are not passed on.
+#   M08 install.sh's NOTE lines (hw runs in bash: no Go) are not passed on;
+#   M09 the dry run without --no-report — init typed in a herdr terminal fails.
 #
 # Run alone:  bash setup/tests/824-foreman-init-lleva-de-cero-al-primer-dry-run.sh
 . "$(dirname "${BASH_SOURCE[0]}")/_common.sh"
@@ -54,6 +55,7 @@ case "$1 $2" in
   "integration install")
     [ -d "$HOME/.claude" ] || { echo "no ~/.claude" >&2; exit 1; }
     : > "$HOME/.herdr-claude-integrated"; echo "$*" >> "$STUB_LOGS/herdr-install"; exit 0 ;;
+  "pane list") [ -z "${STUB_PANES:-}" ] || echo "$STUB_PANES" ;;
 esac
 exit 0
 STUB
@@ -200,6 +202,13 @@ case "$out" in *"init: done"*) ;; *) fail "the first run does not say it changed
 [ ! -e "$HOME/work/demo/hello" ] || fail "the dry run created a worktree"
 pass "init --yes builds the brain, the demo lane on a toy repository and the sample brief, and ends with a dry-run dispatch that succeeds; first run and PATH are named as the person's"
 
+# 4a. typed in a herdr terminal: that pane is live and is not the demo brainer, and the dry run must not take it for one
+PANES='{"result":{"panes":[{"pane_id":"p1","label":"","cwd":"/elsewhere"}]}}'
+rc=0; out="$(HERDR_PANE_ID=p1 STUB_PANES="$PANES" init --yes)" || rc=$?
+[ "$rc" = 0 ] || fail "4a: init typed in a herdr terminal must exit 0 (got $rc): $out"
+case "$out" in *"ok    dry run: hw demo hello"*) ;; *) fail "4a: the dry-run dispatch did not end ok in a herdr terminal: $out" ;; esac
+pass "4a: init typed in a herdr terminal ends its dry-run dispatch ok"
+
 # 4b. no Go toolchain: install.sh REFUSES (go-060 S2: hw-core is required) before writing anything, and init, which keeps install.sh's
 # output to itself, must show it — the person has to read "MISSING go >= 1.22 … https://go.dev/dl", not a bare exit status.
 NOGO="$TMP/farm-nogo"; mkdir -p "$NOGO"
@@ -283,6 +292,10 @@ if [ -d "$ROOT/core" ] && [ -f "$ROOT/setup/build-core" ]; then
   saw_mutant "M08 install.sh's NOTE not passed on" "$m8" "NOTE-GONE"
 fi
 
+# M09 — the dry run asked to report to the caller's terminal: 4a exited 0
+rm -f "$MUT/scripts/init.sh"; cp "$ROOT/scripts/init.sh" "$MUT/scripts/init.sh"; mutate_anchor 824-M09 "$MUT/scripts/init.sh" '  dispatch() { (cd "$BRAIN/$LANE" && PATH="$BIN:$PATH" "$HW" "$LANE" "$SAMPLE_TASK" --brief "$BRIEF" --dry-run </dev/null 2>&1) | strip_ansi; }'
+saw_mutant "M09 the caller's pane kept in the dry run" "$(HERDR_PANE_ID=p1 STUB_PANES="$PANES" minit --yes)" "but it is not the demo brainer"
+
 # ── 6. what the person edited is left alone; another lane needs its repository ─
 printf 'my own brief\n' > "$BRIEF"
 out="$(init --yes)" || true
@@ -298,4 +311,4 @@ rc=0; out="$(init --yes --lane myapp --repo "$HOME/myapp-repo")" || rc=$?
 case "$out" in *"dispatch myapp:hello"*) ;; *) fail "the sample brief does not dispatch on lane myapp: $out" ;; esac
 pass "a lane other than demo needs --repo, and with one it is built and its sample brief dispatches"
 
-printf 'coverage - 824: 11 live claims, 8 mutants (8 must be named)\n'
+printf 'coverage - 824: 12 live claims, 9 mutants (9 must be named)\n'

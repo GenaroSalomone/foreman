@@ -3,7 +3,8 @@
 
     verdict-cache dir                        where the verdicts live
     verdict-cache key  <job>                 the key of a job (`176-x.sh`, `go-test-core.sh:t4-1`, `go-test-core.sh:+a,b`), or `never`
-    verdict-cache stamp <subject>            the digest a subject's row is measured at: its file plus every library it visibly sources
+    verdict-cache stamp <subject> [read...]  the digest a subject's row is measured at (see below); [read...]: the paths it read, else its row's
+    verdict-cache restamp                    once, after the stamp changed: rows fresh under the whole-file stamp get the new one, stale ones stay
     verdict-cache stale                      the measured subjects whose row went stale (their stamp moved), one per line
     verdict-cache plan <jobs-file> <outdir>  the runner's one call: for every `idx<TAB>kind<TAB>path<TAB>arg` line print
                                              `idx<TAB>hit|miss|never<TAB>key`, and write a hit's stored log to <outdir>/<idx>.out
@@ -28,7 +29,10 @@ today's behaviour, never a smaller one.
 
 A ROW GOES STALE. Each `SUBJECT<TAB><name><TAB><stamp>` row carries the stamp it was measured at: sha256 over the subject's file and every
 library it visibly sources (`. "$(dirname "${BASH_SOURCE[0]}")/_common.sh"`, `. "$ROOT/…"`, `. "$HERE/…"`, followed through the libraries
-themselves). When the stamp no longer matches, the subject or a library may read a path its row does not list: it is keyed to the WHOLE tree
+themselves). Of setup/tests/_common.sh it takes only the top-level code and the functions the subject can reach (named by it, by
+another reached function, by a helper it names or by any script it read); a file that does not split, a name built at run time, or a
+read script that cannot be parsed, counts whole.
+When the stamp no longer matches, the subject or a library may read a path its row does not list: it is keyed to the WHOLE tree
 like an unmeasured one, never to its old read set (a row with no stamp is stale too). `stale` names them for the batch gate to re-measure.
 
 ONLY GREENS ARE STORED, AND ATOMICALLY (decided 2026-09-09: no cache keyed by commit, validated by the file existing, or written with `>`).
@@ -221,6 +225,316 @@ def env_knobs():
     return "\n".join("%s=%s" % (k, v) for k, v in sorted(os.environ.items()) if ENV_ALLOW.match(k))
 
 
+# ── _common.sh, by function (the stamp below and verdict-incremental's plan both ask here) ──
+
+SUBJECT_PATH = re.compile(r"^setup/tests/[0-9]+-[^/]*\.sh$")
+COMMON_SH = "setup/tests/_common.sh"
+FN_OPEN = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)[ \t]*\(\)[ \t]*\{")
+
+# A heredoc redirection: `<<EOF`, `<<-EOF`, `<<"EOF"`, `<<'EOF'`. `<<<` is a herestring, not a body.
+HEREDOC = re.compile(r"<<(?!<)(?P<dash>-?)[ \t]*(?P<q>['\"]?)(?P<delim>[A-Za-z_][A-Za-z0-9_]*)(?P=q)")
+
+
+def shell_lex(text):
+    """-> (offsets, plain, certain), one entry per line: where a comment starts on it, or None; and whether the line starts in
+    plain code (not in a string, a heredoc body, a substitution or a continuation).
+
+    A marker is a declaration only inside a comment, and `# MUTATION-ANCHOR:` is also TEXT: inside a quoted
+    string, inside a heredoc body, or on a line a backslash continues. Stripping it there would trust a change
+    that moved a subject's answer (L18). So this reads the shell that carries it — `$( )` and `${ }` inside a
+    double-quoted string included, where quoting restarts — and where it is not certain it answers None, which
+    the caller compares as it is: a real change stays a real change, at most paying a full run, never the
+    other direction. A file whose quoting does not close is one this lexer does not trust at all."""
+    out, plain = [], []
+    lex = ShellLexer()
+    heredocs = []         # [(delimiter, strips_tabs)] opened on a line already read
+    continuation = False  # the line before ended in an unquoted backslash: this one continues it
+    for line in text.split("\n"):
+        plain.append(not heredocs and lex.kind == "N" and not continuation)
+        if heredocs:  # a body: not code, and a marker here is text the subject prints or writes
+            delim, tabs = heredocs[0]
+            if (line.lstrip("\t") if tabs else line) == delim:
+                heredocs.pop(0)
+            out.append(None)
+            continue
+        # A continuation line carries on one logical line: a `#` on it starts a comment only when the word
+        # before the backslash ended, which is not worth guessing. Report None and keep reading the quoting.
+        at = lex.feed(line, allow_comment=not continuation)
+        heredocs.extend(lex.heredocs)
+        lex.heredocs = []
+        out.append(at)
+        continuation = (lex.in_code() and at is None
+                        and (len(line) - len(line.rstrip("\\"))) % 2 == 1)
+    # quoting that never closed, or a `<<` it cannot read
+    return out, plain, lex.in_code() and not heredocs and not lex.unsure
+
+
+class ShellLexer:
+    """Enough of the shell's quoting to say, per line, where a comment starts.
+
+    Frames: `"` strings, `'` strings, `$( )`, `${ }` and backticks. Inside `"$( … )"` quoting restarts, which
+    is what a `. "$(…)"`-style body needs read correctly; elsewhere the frame is just restored."""
+
+    def __init__(self):
+        self.frames = []   # what to return to: ("DQ",), ("SQ",), ("SUB", depth), ("BRACE", depth), ("TICK",)
+        self.kind = "N"    # N | SQ | DQ | SUB | BRACE | TICK
+        self.depth = 0
+        self.heredocs = []
+        self.unsure = False  # a `<<` this lexer cannot read: `<<\EOF`, `<<'A-B'`, `$((1<<2))`
+
+    def in_code(self):
+        return self.kind in ("N", "SUB", "BRACE", "TICK")
+
+    def _push(self, kind, depth=0):
+        self.frames.append((self.kind, self.depth))
+        self.kind, self.depth = kind, depth
+
+    def _pop(self):
+        self.kind, self.depth = self.frames.pop()
+
+    def feed(self, line, allow_comment=True):
+        """Scan one line; -> the comment's offset, or None."""
+        i, n = 0, len(line)
+        while i < n:
+            c = line[i]
+            if self.kind == "SQ":
+                if c == "'":
+                    self._pop()
+                i += 1
+                continue
+            if self.kind == "DQ":
+                if c == "\\":
+                    i += 2
+                    continue
+                if c == '"':
+                    self._pop()
+                    i += 1
+                    continue
+                if c == "$" and line.startswith("$(", i):
+                    self._push("SUB", 1)
+                    i += 2
+                    continue
+                if c == "$" and line.startswith("${", i):
+                    self._push("BRACE", 1)
+                    i += 2
+                    continue
+                if c == "`":
+                    self._push("TICK")
+                i += 1
+                continue
+            # a code frame: N, SUB, BRACE or TICK
+            if c == "\\":
+                i += 2
+                continue
+            if c == "'":
+                self._push("SQ")
+                i += 1
+                continue
+            if c == '"':
+                self._push("DQ")
+                i += 1
+                continue
+            if c == "<" and line.startswith("<<<", i):  # a herestring, not a body
+                i += 3
+                continue
+            if c == "<" and line.startswith("<<", i):
+                m = HEREDOC.match(line, i)
+                if not m:
+                    self.unsure = True
+                if m:
+                    self.heredocs.append((m.group("delim"), m.group("dash") == "-"))
+                    i = m.end()
+                    continue
+            if self.kind in ("SUB", "BRACE"):
+                if c in "({":
+                    self.depth += 1
+                elif c in ")}":
+                    self.depth -= 1
+                    if self.depth == 0:
+                        self._pop()
+                i += 1
+                continue
+            if self.kind == "TICK":
+                if c == "`":
+                    self._pop()
+                i += 1
+                continue
+            if c == "$" and line.startswith("$(", i):
+                self._push("SUB", 1)
+                i += 2
+                continue
+            if c == "$" and line.startswith("${", i):
+                self._push("BRACE", 1)
+                i += 2
+                continue
+            if c == "`":
+                self._push("TICK")
+                i += 1
+                continue
+            if allow_comment and c == "#" and (i == 0 or line[i - 1] in " \t;&|(){}`"):
+                return i
+            i += 1
+        return None
+
+
+def trim(code):
+    """<code> without trailing blanks, except after a backslash: there they tell an escaped blank from a continued line."""
+    t = code.rstrip(" \t")
+    return code if t.endswith("\\") else t
+
+
+def split_common(text):
+    """-> (top level: everything outside a function, comments and blank lines dropped; {function: its text}), or None when it
+    cannot be split for certain. A function is `name() {` to the column-0 `}`, or a one-liner `name() { ...; }`; any other shape
+    stays top level, where a change is a full run."""
+    offsets, plain, certain = shell_lex(text)
+    if not certain:
+        return None
+    lines = text.split("\n")
+    top, funcs, name = [], {}, None
+    for i, (line, at) in enumerate(zip(lines, offsets)):
+        code = trim(line if at is None else line[:at])
+        if name:
+            funcs[name] += line + "\n"
+            if plain[i] and line.startswith("}"):
+                if code != "}":
+                    return None  # `} >x`: where it ends is not certain
+                name = None
+            continue
+        if plain[i]:
+            if not code.strip():
+                continue
+            m = FN_OPEN.match(code)
+            if m:
+                opens = m.end() == len(code)
+                closers = re.findall(r"[;&][ \t]*\}", code)
+                one_line = (len(closers) == 1 and code.endswith(closers[0])
+                            and (i + 1 == len(lines) or plain[i + 1]))
+                if opens or one_line:
+                    funcs[m.group(1)] = funcs.get(m.group(1), "") + line + "\n"
+                    name = m.group(1) if opens else None
+                    continue
+            line = code
+        top.append(line)
+    return None if name else ("\n".join(top), funcs)
+
+
+def uncommented(text):
+    return re.sub(r"(?m)^\s*#.*$", "", text)
+
+
+def text_of(rel, root=None):
+    try:
+        return open(os.path.join(root or ROOT, rel), encoding="utf-8", errors="replace").read()
+    except OSError:
+        return ""
+
+
+def head_of(rel, root):
+    try:
+        with open(os.path.join(root, rel), "rb") as fh:
+            return fh.read(2)
+    except OSError:
+        return b""
+
+
+SCRIPT_SUFFIXES = (".sh", ".bash", ".py")
+
+
+def script_code(rel, sourced_lib=False):
+    """the code of a read that is a script (by name, `#!` or being sourced), "" for any other file, None for one that cannot be parsed"""
+    k = ("code", ROOT, rel, sourced_lib)
+    if k not in _memo:
+        script = sourced_lib or rel.endswith(SCRIPT_SUFFIXES) or head_of(rel, ROOT) == b"#!"
+        text = text_of(rel) if script else ""
+        first = text.split("\n", 1)[0] if text.startswith("#!") else ""
+        out = ""
+        if script and (rel.endswith(".py") or "python" in first):
+            try:
+                compile(text, rel, "exec", dont_inherit=True)
+                out = uncommented(text)
+            except (SyntaxError, ValueError):
+                out = None
+        elif script:
+            out = uncommented(text) if (not first or re.search(r"sh\b", first)) and shell_lex(text)[2] else None  # MUTATION-ANCHOR: 1110-M09
+        _memo[k] = out
+    return _memo[k]
+
+
+def helper_texts(root):
+    """{path: code} of the files beside the subjects that are neither one of them nor _common.sh"""
+    k = ("helpers", root)
+    if k not in _memo:
+        out = {}
+        for d, _dirs, files in os.walk(os.path.join(root, "setup", "tests")):
+            for f in files:
+                rel = os.path.relpath(os.path.join(d, f), root)
+                if rel == COMMON_SH or SUBJECT_PATH.match(rel):
+                    continue
+                if f.endswith(SCRIPT_SUFFIXES) or head_of(rel, root) == b"#!":
+                    out[rel] = uncommented(text_of(rel, root))
+        _memo[k] = out
+    return _memo[k]
+
+
+# a command whose name is put together at run time (`check_$x`, `${x}_check`, `eval`), or a walk over the defined functions
+COMMAND_AT = r"(?:^|[;&|({!]|\$\(|\b(?:then|do|else|if|while|until)[ \t])[ \t]*[\"']?"
+BUILT_HEAD = re.compile(COMMAND_AT + r"([A-Za-z_][A-Za-z0-9_]*_)\$[{A-Za-z_0-9]", re.M)
+BUILT_TAIL = re.compile(COMMAND_AT + r"\$(?:\{[^}\n]*\}|[0-9@])(_[A-Za-z0-9_]+)", re.M)
+TAILED = re.compile(r"\$(?:\{[^}\n]*\}|[0-9@])_")
+# every function listed, none named: `declare -F | ...`, `compgen -A function`
+ENUMERATES = re.compile(r"\b(?:declare|typeset)[ \t]+-[fF](?=[ \t]*(?:$|[|;)>&]))|\bcompgen[ \t]+-A[ \t]+function\b", re.M)
+WORD = re.compile(r"[\w-]+")
+
+
+def built_name(text, funcs):
+    """does <text> run one of <funcs> under a name it does not spell out?"""
+    if ("declare" in text or "typeset" in text or "compgen" in text) and ENUMERATES.search(text):
+        return True
+    heads = BUILT_HEAD.findall(text) if "_$" in text else []   # both patterns need an expansion glued to a `_`
+    tails = BUILT_TAIL.findall(text) if TAILED.search(text) else []
+    return any(f.startswith(h) for h in heads for f in funcs) or any(f.endswith(t) for t in tails for f in funcs)
+
+
+def names_of(text, bodies, helpers):
+    """(what <text> names: functions of <bodies>, helper basenames), or None when it builds a name at run time"""
+    if built_name(text, bodies):
+        return None  # MUTATION-ANCHOR: 1110-M07
+    bases = {os.path.basename(h) for h in helpers}
+    return (bodies.keys() & set(WORD.findall(text)),
+            {h for h in bases if h in text and re.search(r"(?<![\w-])%s(?![\w-])" % re.escape(h), text)})
+
+
+def reach(seeds, bodies, helpers, edges):
+    """the functions of <bodies> and the helper basenames that the <seeds> texts name, directly or through one another;
+    None when a text on the way cannot be decided. <edges> keeps names_of per text, for one <bodies> and <helpers>"""
+    texts_of = {}
+    for h, text in helpers.items():
+        texts_of.setdefault(os.path.basename(h), []).append(text)
+    seen_funcs, seen_helpers, todo = set(), set(), list(seeds)
+    while todo:
+        text = todo.pop()
+        if text is None:
+            return None
+        if text not in edges:
+            edges[text] = names_of(text, bodies, helpers)
+        if edges[text] is None:
+            return None
+        funcs, files = edges[text]
+        for f in funcs - seen_funcs:
+            seen_funcs.add(f)
+            todo.append(bodies[f])  # MUTATION-ANCHOR: 1110-M02
+        for h in files - seen_helpers:
+            seen_helpers.add(h)
+            todo += texts_of[h]  # MUTATION-ANCHOR: 1110-M03
+    return seen_funcs | seen_helpers
+
+
+def hits(reached, words):
+    """does what was reached touch one of the changed <words>? undecided reach does"""
+    return reached is None or bool(reached & words)
+
+
 # ── a subject's reads (setup/suite-data/subject-deps.txt) ───────────────────────────────
 
 SOURCES = re.compile(r'^\s*(?:\.|source)\s+"?(\$\(dirname "(?:\$\{BASH_SOURCE\[0\]\}|\$0)"\)|\$ROOT|\$HERE)/([^"\s;)]+)')
@@ -231,11 +545,7 @@ def sources_of(f):
     k = ("src", f)
     if k not in _memo:
         out = []
-        try:
-            text = open(os.path.join(ROOT, f), errors="replace").read()
-        except OSError:
-            text = ""
-        for line in text.splitlines():
+        for line in text_of(f).splitlines():
             m = SOURCES.match(line)
             if m and "$" not in m.group(2):
                 base = "" if m.group(1) == "$ROOT" else os.path.dirname(f)
@@ -244,18 +554,92 @@ def sources_of(f):
     return _memo[k]
 
 
-def stamp(rel):
-    """what a subject's row is measured at: the bytes of the subject and of every library it sources, followed through them"""
-    seen, todo = set(), [rel]
-    while todo:
-        f = todo.pop()
-        if f not in seen:
-            seen.add(f)
-            todo += sources_of(f)
+def sourced(rel):
+    """the subject and every library it sources, followed through them"""
+    if ("sourced", rel) not in _memo:
+        seen, todo = set(), [rel]
+        while todo:
+            f = todo.pop()
+            if f not in seen:
+                seen.add(f)
+                todo += sources_of(f)
+        _memo["sourced", rel] = sorted(seen)
+    return _memo["sourced", rel]
+
+
+def subject_seeds(rel, reads):
+    """the texts a subject's reach starts from: its own, every library it sources and every script it read, wherever it lives (another
+    subject it runs, a library under setup/fixtures), bar _common.sh; a None among them is one that cannot be parsed"""
+    libs = set(sourced(rel))
+    paths = set(libs)
+    paths |= set(reads)  # MUTATION-ANCHOR: 1110-M10
+    return [script_code(p, p in libs) for p in sorted(paths - {COMMON_SH})]
+
+
+def common_parts(rel, reads):
+    """what of _common.sh a subject (its sourced <files>, the paths it <reads>) can reach, or None for the whole file"""
+    if "split" not in _memo:
+        split = _memo["split"] = split_common(text_of(COMMON_SH))
+        _memo["bodies"] = ({f: uncommented(t) for f, t in split[1].items()} if split else {}), {}
+    if _memo["split"] is None:
+        return None  # MUTATION-ANCHOR: 1110-M05
+    top, funcs = _memo["split"]
+    helpers = helper_texts(ROOT)
+    bodies, edges = _memo["bodies"]
+    reached = reach([top] + subject_seeds(rel, reads), bodies, helpers, edges)
+    if reached is None:
+        return None
+    said = [top]  # MUTATION-ANCHOR: 1110-M01
+    said += ["%s\0%s" % (f, funcs[f]) for f in sorted(reached & funcs.keys())]  # MUTATION-ANCHOR: 1110-M06
+    return said  # MUTATION-ANCHOR: 1110-M04
+
+
+def stamp(rel, reads=None):
+    """what a subject's row is measured at: the bytes of the subject and of every library it sources, but of _common.sh only its
+    top-level code and the functions the subject can reach (the whole file when that cannot be decided)"""
+    if reads is None:
+        reads = parse_subject_deps()[1].get(os.path.basename(rel), set())
+    files = sourced(rel)
     h = hashlib.sha256()
-    for f in sorted(seen):
+    for f in files:
+        parts = common_parts(rel, reads) if f == COMMON_SH else None
+        if parts is None:
+            add(h, f, file_digest(f))
+        else:
+            add(h, f, "by-function", *parts)
+    return h.hexdigest()
+
+
+def whole_stamp(rel):
+    """the stamp before 2026-12-22, over every sourced file whole: what `restamp` converts from"""
+    h = hashlib.sha256()
+    for f in sourced(rel):
         add(h, f, file_digest(f))
     return h.hexdigest()
+
+
+def restamp():
+    """rewrite in place every row that is fresh under whole_stamp with stamp(); a row stale under it is left as it is -> rows converted"""
+    measured = parse_subject_deps()[0]
+    path = os.path.join(ROOT, DEPS_SUBJECT)
+    lines = open(path).read().split("\n")
+    n = 0
+    for i, line in enumerate(lines):
+        f = line.split("\t")
+        if f[0] != "SUBJECT" or len(f) < 3:
+            continue
+        rel = "setup/tests/" + f[1]
+        if not os.path.isfile(os.path.join(ROOT, rel)) or measured[f[1]] != whole_stamp(rel):
+            continue  # MUTATION-ANCHOR: 1110-M08
+        new = stamp(rel)
+        if new != f[2]:
+            lines[i] = "SUBJECT\t%s\t%s" % (f[1], new)
+            n += 1
+    if n:
+        with open(path + ".tmp", "w") as fh:
+            fh.write("\n".join(lines))
+        os.replace(path + ".tmp", path)
+    return n
 
 
 def row_state(name, rel):
@@ -607,8 +991,11 @@ def main(argv):
             sys.stderr.write("verdict-cache: %s\n" % note)
         print(k)
         return 0
-    if cmd == "stamp" and len(a) == 1:
-        print(stamp(job_from_name(a[0])[1]))
+    if cmd == "stamp" and a:
+        print(stamp(job_from_name(a[0])[1], set(a[1:]) or None))
+        return 0
+    if cmd == "restamp" and not a:
+        print("verdict-cache: %d rows converted in %s" % (restamp(), DEPS_SUBJECT))
         return 0
     if cmd == "stale" and not a:
         for n in sorted(parse_subject_deps()[0]):

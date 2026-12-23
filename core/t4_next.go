@@ -21,7 +21,7 @@ import (
 // nextState is cmd_next's locals, and the globals its helpers set.
 type nextState struct {
 	pane, brief, text, waitMS string
-	force, dry, allowStale                      bool
+	force, dry                bool
 
 	info, cwd, vendor, status string
 	rundir, wtdir             string
@@ -101,13 +101,12 @@ loop:
 			s.dry = true
 			args = args[1:]
 		case w == "--wait-ms":
-			s.waitMS = needVal()
+			a.die("hw next --wait-ms was removed in 2.0 — use: HW_NEXT_WAIT_MS=<ms>")
 		case w == "--sdd":
 			needVal()
 			a.warn(sddRemoved("hw next --sdd"))
 		case w == "--allow-stale-hooks":
-			s.allowStale = true
-			args = args[1:]
+			a.die("hw next --allow-stale-hooks was removed in 2.0 — use: git merge <this lane's base branch> in the worktree, then run hw next again")
 		case w == "--":
 			if len(args) > 1 {
 				addText(strings.Join(args[1:], " "))
@@ -121,8 +120,29 @@ loop:
 		}
 	}
 
-	if s.brief == "" && a.nextNamesABrief(s.text) { // `hw next t2xx <task>`: the brief's name where its --brief <path> goes
-		a.die(nextPaneMistake)
+	s.info = a.nextAgentGet(s.pane)
+	if s.info == "" {
+		a.die(a.nextMissingPaneMessage(s.pane))
+	}
+	s.cwd = jqRawOr(s.info, "", "result", "agent", "cwd")
+	s.vendor = jqRawOr(s.info, "", "result", "agent", "agent")
+	s.status = jqRawOr(s.info, "", "result", "agent", "agent_status")
+	if s.cwd == "" {
+		a.die("herdr reports no cwd for " + s.pane + ", so hw cannot find its run directory")
+	}
+	rundir, found := nextRunDir(s.cwd)
+	if !found {
+		a.die("no hw run directory at or above " + s.cwd + " — that pane was not launched by hw, so it has no task state to advance")
+	}
+	s.rundir = rundir
+
+	if s.brief == "" && a.nextNamesABrief(s.text) { // `hw next t2xx <task>`: that task's brief in the pane's lane
+		lane, _ := a.nextRunEnv(s.rundir, "HW_PROJECT", true)
+		own := a.c.brain + "/" + lane + "/briefs/" + s.text + ".md"
+		if lane == "" || !isFile(own) {
+			a.die(nextPaneMistake)
+		}
+		s.brief, s.text = own, ""
 	}
 	if s.brief != "" {
 		if s.text != "" {
@@ -150,28 +170,12 @@ loop:
 	s.requestedBy, s.authorizes = requested, entries
 	// THE REVIEW THE NEW BRIEF CHOSE is checked here too, before anything is sent: a bad value, or `plugins` with
 	// nothing to name, refuses the re-task exactly as the launch does.
+	a.nextRoundGate(s.brief, s.rundir)
 	if s.brief != "" {
 		a.nextReviewGate(s.brief)
-		a.nextSddGate(s.brief) // # MUTATION-ANCHOR: 862-G31
+		a.nextRetiredKeys(s.brief) // # MUTATION-ANCHOR: 862-G31
 	}
 
-	s.info = a.nextAgentGet(s.pane)
-	if s.info == "" {
-		a.die(a.nextMissingPaneMessage(s.pane))
-	}
-	s.cwd = jqRawOr(s.info, "", "result", "agent", "cwd")
-	s.vendor = jqRawOr(s.info, "", "result", "agent", "agent")
-	s.status = jqRawOr(s.info, "", "result", "agent", "agent_status")
-	if s.cwd == "" {
-		a.die("herdr reports no cwd for " + s.pane + ", so hw cannot find its run directory")
-	}
-	rundir, found := nextRunDir(s.cwd)
-	if !found {
-		a.die("no hw run directory at or above " + s.cwd + " — that pane was not launched by hw, so it has no task state to advance")
-	}
-	s.rundir = rundir
-
-	a.nextRoundGate(s.brief, s.rundir)
 	a.nextSetupIntake(s.brief, s.rundir, s.dry)
 	s.reopenedMarker = nextReopenedMarker(s.rundir)
 	s.reopened = isFile(s.reopenedMarker) // hw revive takes the done marker away with the reopen, so the marker alone says it
@@ -180,9 +184,7 @@ loop:
 	if !isDir(s.wtdir) {
 		s.wtdir = s.cwd
 	}
-	if files := a.nextRefuseIfStaleHooks(s.wtdir, s.allowStale); files != "" {
-		a.receiptInto(s.rundir, "stale_hooks_allowed", files, "--allow-stale-hooks (hw next)")
-	}
+	a.nextRefuseIfStaleHooks(s.wtdir)
 	// The model check of `hw next`, and the same ONE effort check the dispatch runs (t5_vendor_agent.go
 	// modelEffortSuffixRefusal): a pane launched with a level inside its model id had that level dropped, and re-tasking
 	// it would carry the loss forward in silence. A dispatch no longer produces such a model, so this only ever speaks
@@ -207,7 +209,7 @@ loop:
 		}
 	}
 	if s.waitMS == "" || strings.Trim(s.waitMS, "0123456789") != "" {
-		a.die("--wait-ms/HW_NEXT_WAIT_MS must be a positive integer in milliseconds (got: " + s.waitMS + ")")
+		a.die("HW_NEXT_WAIT_MS must be a positive integer in milliseconds (got: " + s.waitMS + ")")
 	}
 	waitMS, _ := nextArith(s.waitMS)
 

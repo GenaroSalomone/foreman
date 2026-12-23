@@ -114,7 +114,7 @@ def tracking(root):
 # neither of which weakens what the verdict certifies (the private candidate, hashed as copied):
 #   * a change confined to LANE DOCUMENTATION THE SUITE DOES NOT READ is tolerated — the rule is
 #     setup/hooks/suite-trigger-pattern.sh `docs_only_path`, the one pre-push already accepts a
-#     tree by (a lane's briefs/, decisions/, and decisions.md, never setup's decisions.md). A
+#     tree by (a lane's briefs/, decisions/, decisions.md, ledger.md and drafts/*.md, never setup's last four). A
 #     decisions.md counts only while its header (subject 113 reads it) is the one the candidate
 #     holds, and only when it was neither created nor deleted;
 #   * anything else is retried, CAPTURE_ATTEMPTS times with a short backoff, then refused naming
@@ -243,6 +243,38 @@ def snapshot_parent():
     return root
 
 
+def alive(pids):
+    out = subprocess.run(['ps', '-o', 'stat=', '-p', ','.join(map(str, pids))], stdout=subprocess.PIPE, universal_newlines=True).stdout
+    return any(not s.startswith('Z') for s in out.split())
+
+
+def send(pids, *signals):
+    for pid in pids:
+        for signum in signals:
+            try:
+                os.kill(pid, signum)
+            except OSError:
+                pass
+
+
+def end_tree(root, grace=10):
+    if not hasattr(signal, 'SIGKILL'):  # Windows: no process tree to walk
+        return send([root], signal.SIGTERM)
+    out = subprocess.run(['ps', '-A', '-o', 'pid=,ppid='], stdout=subprocess.PIPE, universal_newlines=True).stdout
+    kids = {}
+    for line in out.splitlines():
+        pid, ppid = map(int, line.split())
+        kids.setdefault(ppid, []).append(pid)
+    pids = [root]
+    for pid in pids:  # grows as it is walked
+        pids.extend(kids.get(pid, []))
+    send(pids, signal.SIGTERM, signal.SIGCONT)
+    deadline = time.monotonic() + grace
+    while alive(pids) and time.monotonic() < deadline:
+        time.sleep(0.1)
+    send(pids, signal.SIGKILL)
+
+
 def main():
     root = Path(sys.argv[1]).resolve()
     with tempfile.TemporaryDirectory(prefix='hw-source-', dir=snapshot_parent()) as temporary:
@@ -297,14 +329,13 @@ def main():
         # on the signal: the runner ends (rc 143), its output is drained, the verdict is settled as
         # not green and the candidate is checked, as for any other failed run.
         child = []
-        def forward(signum, _frame):
+        # THE WHOLE TREE, not the runner alone: bash holds a trap until its foreground command ends, and a job is in a group of
+        # its own. TERM and CONT all of it, wait, KILL what is left.
+        def forward(_signum, _frame):
             if child and child[0].poll() is None:
-                try:
-                    child[0].send_signal(signum)
-                except OSError:
-                    pass
+                end_tree(child[0].pid)  # MUTATION-ANCHOR: 1520-SNAP
         # Windows Python has no SIGHUP: install the handlers for the signals this platform has.
-        for signum in [getattr(signal, n) for n in ('SIGTERM', 'SIGHUP') if hasattr(signal, n)]:  # MUTATION-ANCHOR: 881-M01
+        for signum in [getattr(signal, n) for n in ('SIGTERM', 'SIGHUP', 'SIGINT') if hasattr(signal, n)]:  # MUTATION-ANCHOR: 881-M01
             signal.signal(signum, forward)  # MUTATION-ANCHOR-END: 881-M01
         proc = subprocess.Popen(['bash', str(candidate / 'setup/test-hw')],
                                 cwd=candidate, env=env, stdout=subprocess.PIPE)

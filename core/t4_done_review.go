@@ -111,10 +111,7 @@ func (d *doneRun) reviewGate(proj, task, main, wt, branch, rundir, accept string
 		g.deny = "NOT MERGEABLE: " + branch + " does not resolve in " + main
 		return g
 	}
-	runDir := a.reviewRunDir(wt)
-	if runDir == "" {
-		runDir = strings.TrimSuffix(rundir, "/")
-	}
+	runDir := a.reviewRunDirOr(wt, rundir)
 	brief := a.reviewBuildBrief(proj, task)
 
 	// C2: a review run's own branch is never offered for merge, whatever its diff
@@ -147,7 +144,7 @@ func (d *doneRun) reviewGate(proj, task, main, wt, branch, rundir, accept string
 	switch {
 	case !owed:
 		g.allow = true
-	case reviewSkipOf(brief) != "":
+	case reviewSkipOf(brief) != "" && len(receiptValues(runDir, "review_run")) == 0: // a reviewed run is a fix round: no opt-out
 		g.allow = true
 		g.notes = append(g.notes, "review: none — review-skip recorded in "+brief+": "+reviewSkipOf(brief))
 	case d.reviewVerdictCheck(&g, proj, task, main, head, base, runDir, measured) == "":
@@ -193,10 +190,58 @@ func (d *doneRun) reviewGate(proj, task, main, wt, branch, rundir, accept string
 
 // reviewSkipOf is the brief's `review-skip:` reason when its `review:` is exactly `none` (the one recorded opt-out), else "".
 func reviewSkipOf(brief string) string {
-	if brief == "" || reviewRawOf(nextFmValue("review", brief)) != "none" {
+	if brief == "" || reviewRawOf(briefReview(brief)) != "none" {
 		return ""
 	}
 	return strings.TrimSpace(nextFmValue("review-skip", brief))
+}
+
+// reviewRunDirOr is the run whose receipt records the task's review: the worktree's, else the run being closed.
+func (a *app) reviewRunDirOr(wt, rundir string) string {
+	if r := a.reviewRunDir(wt); r != "" {
+		return r
+	}
+	return strings.TrimSuffix(rundir, "/")
+}
+
+// runReview is what the review of a run left: the reviewer task and the first line of its review.md. rtask is "" when no review was
+// dispatched, read is false when there is no review.md, ok is false when its first line is no verdict.
+type runReview struct {
+	rtask, art, verdict, sha string
+	read, ok                 bool
+}
+
+func (a *app) runReviewOf(proj, runDir string) (r runReview) {
+	if runDir == "" {
+		return r
+	}
+	if run, _ := doneReceiptLast(runDir+"/receipt.jsonl", "review_run"); run == "" {
+		return r
+	}
+	r.rtask = reviewerTaskOf(runDir)
+	r.art = a.reviewerArtifactsOf(proj, r.rtask)
+	raw, err := os.ReadFile(r.art + "/review.md")
+	if err != nil {
+		return r
+	}
+	r.read = true
+	r.verdict, r.sha, r.ok = reviewVerdictOf(string(raw))
+	return r
+}
+
+// approvedHead names the review that stands in for the close's own verification: the reviewer task whose review.md approves exactly
+// head. "" for every other case — no review, an approve of an ancestor, changes-needed, `review: none`, or a HEAD that is not the
+// task branch's tip.
+func (d *doneRun) approvedHead(rundir, wd, proj, task, branch, head string) string {
+	r := d.app.runReviewOf(proj, d.app.reviewRunDirOr(wd, rundir))
+	if !r.ok || r.verdict != "approve" || !reviewSameSHA(r.sha, head) || reviewSkipOf(d.app.reviewBuildBrief(proj, task)) != "" {
+		return ""
+	}
+	tip, rc := doneGit(wd, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch+"^{commit}")
+	if rc != 0 || bashSub(tip) != head { // git is asked only once a review approves: a close with none runs what it ran before
+		return ""
+	}
+	return r.rtask
 }
 
 // reviewVerdictCheck reads the reviewer's review.md and returns "" when it approves the head, else fills g.deny/g.why and says why. The
@@ -209,21 +254,14 @@ func (d *doneRun) reviewVerdictCheck(g *mergeGate, proj, task, main, head, base,
 		g.why = []string{why + " (owed: " + measured + ")"}
 		return why
 	}
-	run := ""
-	if runDir != "" {
-		run, _ = doneReceiptLast(runDir+"/receipt.jsonl", "review_run")
-	}
-	if run == "" {
+	r := a.runReviewOf(proj, runDir)
+	rtask, art, verdict, sha := r.rtask, r.art, r.verdict, r.sha
+	switch {
+	case rtask == "":
 		return deny("none", "—", "no review was dispatched: `hw review` never recorded a review_run for "+proj+":"+task+" (it failed, or was never run)")
-	}
-	rtask := reviewerTaskOf(runDir)
-	art := a.reviewerArtifactsOf(proj, rtask)
-	raw, err := os.ReadFile(art + "/review.md")
-	if err != nil {
+	case !r.read:
 		return deny("none", "—", "the review run "+rtask+" has left no review.md (looked in "+art+")")
-	}
-	verdict, sha, ok := reviewVerdictOf(string(raw))
-	if !ok {
+	case !r.ok:
 		return deny("unreadable", "—", art+"/review.md does not start with `verdict: approve|changes-needed  head: <sha>`")
 	}
 	if verdict == "approve" {

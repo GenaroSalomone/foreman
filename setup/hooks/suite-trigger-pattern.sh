@@ -56,12 +56,12 @@ docs_only_init() { # <toplevel>
   if [ -z "$lanes" ] || grep -vqE '^[a-z][a-z0-9-]*$' <<<"$lanes"; then
     DOCS_ONLY_PATTERN='^/'   # no lane: no pushed path starts with /
   else
-    DOCS_ONLY_PATTERN="^($(printf '%s\n' "$lanes" | paste -sd'|' -))/(briefs/.+|decisions\.md|decisions/.+)\$"
+    DOCS_ONLY_PATTERN="^($(printf '%s\n' "$lanes" | paste -sd'|' -))/(briefs/.+|decisions\.md|decisions/.+|ledger\.md|drafts/.+\.md)\$"
   fi
 }
 docs_only_path() { # <path> → 0 when the path is lane documentation the suite does not read
   case "$1" in
-    setup/decisions.md|setup/decisions/*) return 1 ;;
+    setup/decisions.md|setup/decisions/*|setup/ledger.md|setup/drafts/*) return 1 ;;
   esac
   grep -qE "$SUITE_TRIGGER_PATTERN" <<<"$1" && return 1
   grep -qE "$DOCS_ONLY_PATTERN" <<<"$1"

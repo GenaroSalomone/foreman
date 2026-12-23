@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -87,7 +89,7 @@ func (r *trainRun) reviveDeadPush() {
 	mark.Close()
 	logf, _ := os.OpenFile(r.state+"/"+r.proj+".repush.log", os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o666)
 	cmd := exec.Command(exe, "train", "push", r.proj)
-	cmd.Stdout, cmd.Stderr, cmd.Env = logf, logf, os.Environ()
+	cmd.Stdout, cmd.Stderr, cmd.Env = logf, logf, append(os.Environ(), trainAutoEnv+"=1")
 	if err := csSpawn(cmd); err != nil {
 		os.Remove(r.repush)
 		r.say("WARNING: could not re-run the dead push %s: %v", r.short(sha), err)
@@ -96,16 +98,69 @@ func (r *trainRun) reviveDeadPush() {
 	r.say("push %s died with no verdict: `hw train push %s` started again (once; its output: %s.repush.log)", r.short(sha), r.proj, r.proj)
 }
 
-// trainNotes are the lines naming a train's held, failed or dead state, without any prefix, in that order.
-func trainNotes(state, proj string, now time.Time) []string {
-	var out []string
-	if b, err := os.ReadFile(state + "/" + proj + ".held"); err == nil {
-		ts := strings.Fields(string(b) + " ?")[0]
-		age := ""
-		if t, err := time.Parse(time.RFC3339, ts); err == nil {
-			age = " (" + trainAge(now.Sub(t)) + " ago)"
+// strandedAfter and strandedUntil bound the age of a `try` with no `add` that is named: younger is an add still running
+// (its golden check can take minutes), older is history.
+const (
+	strandedAfter = 10 * time.Minute
+	strandedUntil = 7 * 24 * time.Hour
+)
+
+// strandedAdds names each approved build whose last `hw train add` never reached its `add` event and whose commit is on
+// neither the train nor base: it may have landed another way (a hand merge, another task's add). state is <git common dir>/hw-train.
+func strandedAdds(state, proj, base string, now time.Time) []string {
+	raw, err := os.ReadFile(state + "/" + proj + ".events")
+	if err != nil {
+		return nil
+	}
+	tries := map[string][]string{}
+	for _, l := range strings.Split(string(raw), "\n") {
+		f := strings.Fields(l) // <ts> <verb> <task> <sha>
+		if len(f) < 4 {
+			continue
 		}
-		out = append(out, fmt.Sprintf("HELD since %s%s — a push ended red; auto-land adds without pushing until a green `hw train push %s`", ts, age, proj))
+		switch f[1] {
+		case "try":
+			tries[f[2]] = f
+		case "add":
+			delete(tries, f[2])
+		}
+	}
+	var tasks, out []string
+	for task := range tries {
+		tasks = append(tasks, task)
+	}
+	sort.Strings(tasks)
+	landed := func(sha string) bool {
+		for _, ref := range []string{"refs/heads/train-" + proj, base} {
+			if extRun(extCall{Name: "git", Args: []string{"--git-dir", filepath.Dir(state), "merge-base", "--is-ancestor", sha, ref}}).RC == 0 {
+				return true
+			}
+		}
+		return false
+	}
+	for _, task := range tasks {
+		f := tries[task]
+		t, err := time.Parse(time.RFC3339, f[0])
+		if age := now.Sub(t); err == nil && age >= strandedAfter && age <= strandedUntil && !landed(f[3]) {
+			out = append(out, fmt.Sprintf("APPROVED, NOT ON TRAIN %s@%.7s (%s ago) — run `hw train add %s %s`", task, f[3], trainAge(age), proj, task))
+		}
+	}
+	return out
+}
+
+// trainNotes are the lines naming a train's held, failed, dead or stranded state, without any prefix, in that order.
+func trainNotes(state, proj, base string, now time.Time) []string {
+	var out []string
+	if h, held := readTrainHold(state + "/" + proj + ".held"); held {
+		since := fmt.Sprintf("HELD since %s (%s ago)", h.at.UTC().Format(time.RFC3339), trainAge(now.Sub(h.at)))
+		switch {
+		case h.manual:
+			out = append(out, fmt.Sprintf("MANUAL HOLD, %s old — auto-land adds without pushing until %s/%s.held is removed", trainAge(now.Sub(h.at)), state, proj))
+		case h.tree != "":
+			out = append(out, fmt.Sprintf("%s — a push ended red; auto-land does not push that same tree again (a green `hw train push %s` clears it)", since, proj))
+		default:
+			out = append(out, fmt.Sprintf("%s — a push ended red; auto-land adds without pushing until a green `hw train push %s`", since, proj))
+		}
 	}
 	if b, err := os.ReadFile(state + "/" + proj + ".failed"); err == nil {
 		if f := strings.SplitN(strings.TrimSpace(string(b)), " ", 3); len(f) == 3 { // <ts> <rc> <log>
@@ -126,7 +181,38 @@ func trainNotes(state, proj string, now time.Time) []string {
 		}
 		out = append(out, fmt.Sprintf("push %s started %s died, no verdict (%s ago) — %s", short, at.Local().Format("15:04"), trainAge(now.Sub(at)), next))
 	}
-	return out
+	return append(out, strandedAdds(state, proj, base, now)...)
+}
+
+// trainHold is <lane>.held. A push writes "<RFC3339> <commit> [tree=<tree>] <why>"; anything else a person wrote (manual), and its
+// time is the file's.
+type trainHold struct {
+	at     time.Time
+	tree   string // the tree that went red, empty when the hold stops every tree
+	manual bool
+}
+
+func readTrainHold(path string) (h trainHold, held bool) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return h, false
+	}
+	f := strings.Fields(string(b))
+	if len(f) >= 2 && len(f[1]) == 40 {
+		if h.at, err = time.Parse(time.RFC3339, f[0]); err == nil {
+			if len(f) > 2 {
+				if t, ok := strings.CutPrefix(f[2], "tree="); ok {
+					h.tree = t
+				}
+			}
+			return h, true
+		}
+	}
+	h.manual = true
+	if st, err := os.Stat(path); err == nil {
+		h.at = st.ModTime()
+	}
+	return h, true
 }
 
 // trainAge is a duration as a person reads it on a status line: 35m, 9h12m, 2d3h.
@@ -139,6 +225,11 @@ func trainAge(d time.Duration) string {
 		return fmt.Sprintf("%dh%02dm", m/60, m%60)
 	}
 	return fmt.Sprintf("%dd%dh", m/(24*60), m%(24*60)/60)
+}
+
+// trainBase is the ref a lane's train lands on.
+func (a *app) trainBase(lane string) string {
+	return a.c.t.get(lane, "base_ref_prefix") + a.c.t.get(lane, "base")
 }
 
 // trainsQuiet is `hw status`'s line per train lane (a lane whose checkout is brain) with such a line; silent otherwise.
@@ -156,7 +247,7 @@ func (a *app) trainsQuiet(only string) int {
 		if co == "" || trainPhys(co) != trainPhys(a.c.brain) {
 			continue
 		}
-		for _, l := range trainNotes(gd+"/hw-train", lane, time.Now()) {
+		for _, l := range trainNotes(gd+"/hw-train", lane, a.trainBase(lane), time.Now()) {
 			if first {
 				a.printf("\n")
 				first = false

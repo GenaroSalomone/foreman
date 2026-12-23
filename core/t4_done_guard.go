@@ -2,10 +2,9 @@ package main
 
 // `hw done`'s in-use guard (_done_in_use_guard, lib/hw/done.sh) with what it reads — _report_evidence and its
 // explanation (bin/hw), hw-actions' done_reasons (bin/hw-actions, ported here: the same text, the same
-// stranded verdict) — and the preview lease `--keep-preview` writes (_lease_seconds, _lease_write).
+// stranded verdict).
 
 import (
-	"fmt"
 	"io"
 	"net"
 	"os"
@@ -454,82 +453,4 @@ func (d *doneRun) inUseGuard(proj, task, rundir string) *piCloseCheck {
 	}
 	d.refuseClose("nothing was closed. Establish who owns that pane — look at it — and then either let it finish, or close it deliberately with: hw done " + proj + " " + task + " --force")
 	return nil
-}
-
-// ── the preview lease ───────────────────────────────────────────────────────
-
-const doneLeaseMaxH = 24
-
-// leaseSeconds is _lease_seconds: 90m | 2h | 4 (hours) → seconds; empty is 4h.
-func (d *doneRun) leaseSeconds(v string) int64 {
-	orig := v
-	if v == "" {
-		v = "4h"
-	}
-	n, u := v, int64(3600)
-	switch {
-	case strings.HasSuffix(v, "h"):
-		n = strings.TrimSuffix(v, "h")
-	case strings.HasSuffix(v, "m"):
-		n, u = strings.TrimSuffix(v, "m"), 60
-	}
-	if !doneAllDigits(n) {
-		d.die("--keep-preview takes a duration like 90m, 4h or a bare number of hours (got: " + orig + ")")
-	}
-	if doneAtoi(n) <= 0 {
-		d.die("--keep-preview needs a duration greater than zero")
-	}
-	secs := doneAtoi(n) * u
-	if secs > doneLeaseMaxH*3600 { // # MUTATION-ANCHOR: 861-G20
-		d.die(fmt.Sprintf("a preview lease may not exceed %dh (asked for %s). A preview nobody has looked at in a day is not being kept, it is being forgotten.", doneLeaseMaxH, orig))
-	}
-	return secs
-}
-
-// keepLease is the `--keep-preview` close: the agent pane goes, the tab, ports and database stay, under a lease.
-func (d *doneRun) keepLease(proj, task, tab string) int {
-	a := d.app
-	leaseRun := d.newestRundir(proj, task)
-	if leaseRun == "" {
-		a.die("no hw run directory for " + proj + ":" + task + ", so there is nothing to write a lease against.")
-	}
-	secs := d.leaseSeconds(d.keepFor)
-	agentPane, rc := doneReceiptLast(leaseRun+"/receipt.jsonl", "pane")
-	if rc != 0 {
-		panic(exitNow{rc}) // jq … | tail -1 under pipefail, unguarded: a run with no receipt ends hw done there
-	}
-	until := doneNow() + secs
-	by := a.getenv("HERDR_PANE_ID")
-	if by == "" {
-		by = "unknown"
-	}
-	untilH, ok := doneDate("-r", strconv.FormatInt(until, 10), "+%Y-%m-%dT%H:%M:%S%z")
-	if !ok { // GNU date reads -r as a file: the epoch goes through -d @N there
-		untilH, ok = doneDate("-d", "@"+strconv.FormatInt(until, 10), "+%Y-%m-%dT%H:%M:%S%z")
-	}
-	if !ok {
-		untilH = strconv.FormatInt(until, 10)
-	}
-	at, _ := doneDate("-u", "+%Y-%m-%dT%H:%M:%SZ")
-	body := "until=" + strconv.FormatInt(until, 10) + "\nuntil_h=" + untilH + "\nwhy=" + d.keepWhy + "\nby=" + by + "\nat=" + at + "\n"
-	if err := os.WriteFile(leaseRun+"/lease", []byte(body), 0o666); err != nil { // # MUTATION-ANCHOR: 861-G21
-		a.err.Write([]byte("hw: line 1: " + leaseRun + "/lease: " + err.Error() + "\n"))
-		panic(exitNow{1})
-	}
-	if agentPane != "" {
-		if !d.closeObject("pane", agentPane, "agent pane "+agentPane+" closed — the executor is released", "agent pane "+agentPane+" is already gone") {
-			return 1 // lease written, so the worktree stays protected while the pane close is retried
-		}
-	} else {
-		a.warn("no pane receipt for this run, so the agent pane could not be identified; nothing was closed")
-	}
-	a.ok("preview LEASED until " + doneFirstKey(leaseRun+"/lease", "until_h") + " — tab " + tab + ", database and ports kept")
-	a.info("why: " + d.keepWhy)
-	if p := a.getenv("HW_PORT_WEB"); p != "" {
-		a.info("preview: http://127.0.0.1:" + p)
-	}
-	a.info("release it with: hw preview release " + proj + " " + task + "   (then hw done " + proj + " " + task + " --drop-db)")
-	a.info("hw reap will refuse this worktree while the lease holds, and hw status shows it expiring")
-	d.took()
-	return 0
 }

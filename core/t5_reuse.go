@@ -40,11 +40,11 @@ func (d *dsp) leaseSeconds(arg string) string {
 		n, u = v, 3600
 	}
 	if n == "" || strings.Trim(n, "0123456789") != "" {
-		d.die("--keep-preview takes a duration like 90m, 4h or a bare number of hours (got: " + arg + ")") // # MUTATION-ANCHOR: 844-R05
+		d.die("--keep-pane takes a duration like 90m, 4h or a bare number of hours (got: " + arg + ")") // # MUTATION-ANCHOR: 844-R05
 	}
 	nv, err := strconv.ParseInt(n, 10, 64)
 	if err != nil || nv <= 0 { // # MUTATION-ANCHOR: 844-R06
-		d.die("--keep-preview needs a duration greater than zero") // # MUTATION-ANCHOR: 844-R07
+		d.die("--keep-pane needs a duration greater than zero") // # MUTATION-ANCHOR: 844-R07
 	}
 	// $(( n * u )): a leading zero reads as octal, and a digit that is not one ends hw
 	if len(n) > 1 && n[0] == '0' { // # MUTATION-ANCHOR: 844-R08
@@ -56,7 +56,7 @@ func (d *dsp) leaseSeconds(arg string) string {
 	}
 	secs := nv * u
 	if secs > int64(rtLeaseMaxH)*3600 { // # MUTATION-ANCHOR: 844-R10
-		d.die("a preview lease may not exceed " + strconv.Itoa(rtLeaseMaxH) + "h (asked for " + arg + "). A preview nobody has looked at in a day is not being kept, it is being forgotten.") // # MUTATION-ANCHOR: 844-R11
+		d.die("a --keep-pane lease may not exceed " + strconv.Itoa(rtLeaseMaxH) + "h (asked for " + arg + "). A pane nobody has looked at in a day is not being kept, it is being forgotten.") // # MUTATION-ANCHOR: 844-R11
 	}
 	return strconv.FormatInt(secs, 10)
 }
@@ -554,13 +554,13 @@ func (d *dsp) reuseAccountFieldLine() string {
 // its run env, and "could not be measured" when nobody opened that env (never asserted as inherit).
 func (d *dsp) reuseSubagentModelFieldLine() string {
 	if !d.reuseAccountMeasured { // # MUTATION-ANCHOR: 844-232-M11
-		return "the REUSED session's own subagent model could not be measured — " + d.reuseAccountAbsenceReason() + " — --subagent-model cannot change a live session"
+		return "the REUSED session's own subagent model could not be measured — " + d.reuseAccountAbsenceReason() + " — subagent_model cannot change a live session"
 	}
 	base := path.Base(d.reuseRundir)
 	if v, _ := d.runEnvValue(d.reuseRundir, "CLAUDE_CODE_SUBAGENT_MODEL"); v != "" { // # MUTATION-ANCHOR: 844-232-M12
-		return "the REUSED session's own: CLAUDE_CODE_SUBAGENT_MODEL=" + v + " (read from " + base + "/env) — --subagent-model cannot change a live session"
+		return "the REUSED session's own: CLAUDE_CODE_SUBAGENT_MODEL=" + v + " (read from " + base + "/env) — subagent_model cannot change a live session"
 	}
-	return "the REUSED session's own: no CLAUDE_CODE_SUBAGENT_MODEL in " + base + "/env, so its subagents inherit the executor's model — --subagent-model cannot change a live session"
+	return "the REUSED session's own: no CLAUDE_CODE_SUBAGENT_MODEL in " + base + "/env, so its subagents inherit the executor's model — subagent_model cannot change a live session"
 }
 
 // reuseExplorerFieldLine is `_reuse_explorer_field_line`: the live session's own explorer, read from its receipt.
@@ -631,9 +631,6 @@ func (d *dsp) reuseRoute() {
 		args = append(args, "--brief", d.brief)
 	} else {
 		args = append(args, d.task)
-	}
-	if d.allowStaleHooks {
-		args = append(args, "--allow-stale-hooks")
 	}
 	if d.dispatchDry {
 		args = append(args, "--dry-run")

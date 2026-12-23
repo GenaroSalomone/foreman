@@ -113,17 +113,6 @@ func reviewPluginsOfList(raw string) []string {
 	return out
 }
 
-// pluginsWithReview is the brief's `plugins:` plus the plugin items of its `review:` list, once each, `plugins:` first.
-func pluginsWithReview(declared []string, reviewRaw string) []string {
-	out := append([]string{}, declared...)
-	for _, n := range reviewPluginsOfList(reviewRaw) {
-		if !has(declared, n) { // # MUTATION-ANCHOR: 1150-G10
-			out = append(out, n)
-		}
-	}
-	return out
-}
-
 // reviewModeOf is _brief_review_mode: the mode, or the raw value and false when it is not one hw knows.
 func reviewModeOf(raw string) (string, bool) {
 	if items, isList := reviewListOf(raw); isList {
@@ -222,9 +211,9 @@ func reviewAgentsClause(plugins []string) string {
 }
 
 // reviewGateOf is _review_gate over what the brief says: it dies (die is the caller's) on a value that is not
-// one of the three (the retired `rdd` among them: it names judgment-day), and refuses `plugins` with no plugin to name. The mode returned
+// one of the three (the retired `rdd` among them: it names judgment-day), and the scalar `plugins`, whose key is retired. The mode returned
 // is the one the brief chose.
-func reviewGateOf(raw string, plugins []string, die func(string)) string {
+func reviewGateOf(raw string, die func(string)) string {
 	mode, ok := reviewModeOf(raw)
 	if !ok {
 		items, isList := reviewListOf(raw)
@@ -233,11 +222,11 @@ func reviewGateOf(raw string, plugins []string, die func(string)) string {
 		} else if isList {
 			die("the brief declares review: " + mode + " — a list takes judgment-day and plugins with a review skill (thermo, ponytail, pstack, tests). NOTHING was built.")
 		} else {
-			die("the brief declares review: " + mode + " — it takes judgment-day, plugins or none. NOTHING was built.")
+			die("the brief declares review: " + mode + " — it takes judgment-day, none or a list such as [thermo, ponytail]. NOTHING was built.")
 		}
 	}
-	if mode == "plugins" && raw == "plugins" && len(reviewSkillsOf(plugins)) == 0 { // a list's items are checked above; [qa] alone loads no plugin
-		die("the brief declares review: plugins, but its plugins: names no plugin with a review skill (thermo, ponytail, pstack, tests). NOTHING was built.")
+	if raw == "plugins" {
+		die("the brief declares review: plugins, which named the plugins: key retired in 2.0: write review: [thermo, …], naming the plugins it takes (thermo, ponytail, pstack, tests). NOTHING was built.")
 	}
 	return mode
 }
@@ -299,7 +288,7 @@ func reviewDesignEnd(mode string) string {
 // ── the dispatch (dsp, and lch which embeds it) ─────────────────────────────
 
 // reviewRaw is the brief's review value as _brief_review_mode reads it.
-func (d *dsp) reviewRaw() string { return reviewRawOf(nextFmValue("review", d.brief)) }
+func (d *dsp) reviewRaw() string { return reviewRawOf(briefReview(d.brief)) }
 
 // briefReviewMode is _brief_review_mode over $BRIEF.
 func (d *dsp) briefReviewMode() (string, bool) { return reviewModeOf(d.reviewRaw()) }
@@ -315,7 +304,7 @@ func (d *dsp) reviewMode() string {
 
 // reviewGate is _review_gate: raised where the contract is checked, before anything is built.
 func (d *dsp) reviewGate() {
-	mode := reviewGateOf(d.reviewRaw(), d.pluginsDeclared(), d.die)
+	mode := reviewGateOf(d.reviewRaw(), d.die)
 	k := d.briefKindForClose()
 	if reviewBareNone(k == "" || k == "build", d.reviewDeclared(), mode, nextFmValue("review-skip", d.brief)) {
 		d.warn(reviewBareNoneWarning)
@@ -325,8 +314,8 @@ func (d *dsp) reviewGate() {
 			d.die("the brief declares review: " + raw + ", but lane " + d.proj + " has " + miss + ": qa runs the lane's qa-tester against its dev server and is never skipped. Drop qa from the list, or give the lane what it lacks. NOTHING was built.")
 		}
 	}
-	if parent := d.roundOf(); parent != "" && d.reviewRaw() == "none" {
-		d.die(roundNoneRefusal("round_of: "+parent) + " NOTHING was built.")
+	if parent := d.roundOf(); parent != "" && reviewRawOf(nextFmValue("review", d.brief)) == "none" {
+		d.warn(roundNoneWarning("round_of: " + parent))
 	}
 }
 
@@ -364,16 +353,16 @@ func reviewTaskBase(base string) string {
 }
 
 // reviewDeclared is _review_declared: only when the brief DECLARES review:, like plugins.
-func (d *dsp) reviewDeclared() bool { return nextFmValue("review", d.brief) != "" }
+func (d *dsp) reviewDeclared() bool { return briefReview(d.brief) != "" }
 
 // reviewIndependentEffect is the words after the mode for a build that owes the independent review: what the builder does, what
 // the reviewer adds for what the brief declared.
-func reviewIndependentEffect(raw, mode string, declaredPlugins, laneDefault []string) string {
+func reviewIndependentEffect(raw, mode string, laneDefault []string) string {
 	e := "an independent review after the report (hw review <lane> <task>); the builder closes with /simplify on claude and runs no Judgment Day and no review skill"
 	if mode == "judgment-day" {
 		e += "; the reviewer runs Judgment Day (high risk, declared)"
 	}
-	if extra := reviewExtraPlugins(raw, declaredPlugins); len(extra) > 0 {
+	if extra := reviewExtraPlugins(raw); len(extra) > 0 {
 		e += "; the review tier adds " + strings.Join(extra, ", ")
 	}
 	if len(laneDefault) > 0 {
@@ -391,7 +380,7 @@ func (d *dsp) reviewLines() string {
 		if d.reviewDeclared() {
 			src = "brief review:"
 		}
-		return "\n  review      independent  (" + src + ") — " + reviewIndependentEffect(d.reviewRaw(), mode, d.declaredPlugins(), d.c.t.reviewLaneDefault(d.proj))
+		return "\n  review      independent  (" + src + ") — " + reviewIndependentEffect(d.reviewRaw(), mode, d.c.t.reviewLaneDefault(d.proj))
 	}
 	if !d.reviewDeclared() || !ok {
 		return ""
@@ -399,8 +388,6 @@ func (d *dsp) reviewLines() string {
 	return "\n  review      " + mode + "  (brief review:) — " + reviewEffectOf(mode, d.pluginsDeclared())
 }
 
-// declaredPlugins is the brief's `plugins:` alone, without the plugin items of its review: list.
-func (d *dsp) declaredPlugins() []string { return pluginsOfValue(d.briefDecl("plugins")) }
 
 // reviewReceipt is _review_receipt <run dir> [<key>].
 func (l *lch) reviewReceipt(dir, key string) {
@@ -416,7 +403,7 @@ func (l *lch) reviewReceipt(dir, key string) {
 	}
 	src := reviewReceiptSource(l.brief, mode, l.pluginsDeclared())
 	if l.independentReview() {
-		src = "brief frontmatter review: in " + orDefaultStr(l.brief, "<no brief>") + " — " + reviewIndependentEffect(l.reviewRaw(), mode, l.declaredPlugins(), l.c.t.reviewLaneDefault(l.proj))
+		src = "brief frontmatter review: in " + orDefaultStr(l.brief, "<no brief>") + " — " + reviewIndependentEffect(l.reviewRaw(), mode, l.c.t.reviewLaneDefault(l.proj))
 	}
 	l.receiptInto(dir, key, mode, src)
 }
@@ -441,18 +428,8 @@ func reviewBareNone(build, declared bool, mode, skip string) bool {
 
 const reviewBareNoneWarning = "the brief declares review: none with no review-skip: line. On a build that no longer opts out: the independent review is still owed. Add  review-skip: <why>  to the frontmatter to opt out (a bare none is refused from the release after this one)."
 
-// reviewExtraPlugins is what a build's `review:` adds to the reviewer's tier (S4): a list's items (plugins, and comment-sicko), `plugins` (scalar) = the
-// brief's `plugins:` that carry a review piece. judgment-day adds Judgment Day, not a plugin (the plan reads the mode).
-func reviewExtraPlugins(raw string, declared []string) []string {
-	if raw == "plugins" {
-		var out []string
-		for _, n := range declared {
-			if reviewSkillsOfPlugin(n) != nil {
-				out = append(out, n)
-			}
-		}
-		return out
-	}
+// reviewExtraPlugins is what a build's `review:` adds to the reviewer's tier (S4): a list's items (plugins, and comment-sicko), judgment-day adds Judgment Day, not a plugin (the plan reads the mode).
+func reviewExtraPlugins(raw string) []string {
 	return reviewItemsOfList(raw)
 }
 

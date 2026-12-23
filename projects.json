@@ -10,7 +10,7 @@
     "checkout_var override), {lane} the lane name, {task} the task name.",
     "",
     "Order: `lanes` is the order hw names lanes in (its messages, `hw reports`).",
-    "`survey_order` is the order surveys walk them (`hw reap`, `hw worktrees`,",
+    "`survey_order` is the order surveys walk them (`hw reap`, `hw status`,",
     "the invoker roots); a lane missing from it is walked last, in `lanes` order.",
     "",
     "`build` names the file, relative to this one, that hw sources to build a",

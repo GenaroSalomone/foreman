@@ -1,8 +1,8 @@
 package main
 
-// Train T4: the large writers — done, next, revive, preview, reap --apply and
+// Train T4: the large writers — done, next, revive, reap --apply and
 // sweep --apply. Each is a port of the bash it names (lib/hw/done.sh,
-// lib/hw/next.sh, lib/hw/reap.sh, cmd_revive, cmd_preview, cmd_sweep in bin/hw),
+// lib/hw/next.sh, lib/hw/reap.sh, cmd_revive, cmd_sweep in bin/hw),
 // byte for byte, and each lives in its own t4_<verb>.go.
 //
 // What they share with bash is the commands they run — git, herdr, psql — and
@@ -19,7 +19,7 @@ package main
 // t4Verbs are the verbs of this train; the value is whether an executor may run
 // it (always false here: bin/hw's _executor_refuse gate lives in bash, and the
 // shim sends every executor-role call to bash so the refusal text stays bash's).
-var t4Verbs = map[string]bool{"done": false, "next": false, "revive": false, "preview": false, "reap": false, "sweep": false}
+var t4Verbs = map[string]bool{"done": false, "next": false, "revive": false, "reap": false, "sweep": false}
 
 func isT4Verb(v string) bool { _, ok := t4Verbs[v]; return ok }
 
@@ -31,8 +31,6 @@ func (a *app) cmdT4(verb string) int {
 		return a.cmdNext()
 	case "revive":
 		return a.cmdRevive()
-	case "preview":
-		return a.cmdPreview()
 	}
 	return 64
 }

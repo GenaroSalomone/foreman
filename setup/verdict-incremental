@@ -12,14 +12,14 @@ cached for the old tree stops applying, and fixing ONE test paid the WHOLE suite
 again. A full run already knows, per job, what passed and what failed; a fix
 that touches three files cannot have turned a subject that never names them.
 
-THE RECORD. A FULL run (every job, `HW_TEST_ONLY` unset) leaves
+THE RECORD. EVERY run, full or incremental, green or red, leaves
 `<common-dir>/hw-push-verified/<tree>.subjects` whether it was green or red:
 the tree, the commit, and one `ok|red` row per job, as setup/test-hw judged it
 (`HW_TEST_RESULTS`). The name is not 40 hex, so every reader of that directory
 that looks for a tree verdict skips it (pre-push, bin/hw, release/cut).
 
 THE PLAN. For HEAD's tree T2 it picks the recorded full run T1 whose tree differs
-least, and reruns ONLY:
+least (never T2's own incremental record, whose red jobs are rerun too), and reruns ONLY:
 
   · the jobs red in T1;
   · what setup/gate-select says the changed paths reach — the fast subjects,
@@ -32,14 +32,15 @@ least, and reruns ONLY:
   · any job T1 never ran (a new subject);
   · of the in-process suite (setup/go-test-core.sh), only the partitions the fast gate's own map says the diff
     reaches, the ones red in T1 and the ones T1 never ran (`go-test-core.sh:<partition>` lines of the job list,
-    `go-test-core.sh:-` for none); every other partition keeps the row it had. Without that map it queues them all.
+    `go-test-core.sh:-` for none); every other partition keeps the row it had. Without that map it queues them all. The release cut's partitions
+    (`go-test-core.sh --release`) are never queued: no gate runs them.
 
 If all of them pass, verify-for-push caches a FULL verdict for T2 that names T1
 (`base_tree=`, `incremental=1`, `chain_depth=`) AND leaves T2's own record, so the
 next tree can start from T2 instead of paying a new full run (2026-10-14: every
 merge after the brainer's full run forced another 2h30 once the diff to that run
 passed the caps that existed then: they are gone, see below). A record is either a
-real full run (depth 0) or a green incremental one whose rows are its base's, overlaid by the jobs it re-ran
+real full run (depth 0) or an incremental one whose rows are its base's, overlaid by the jobs it re-ran
 (`kind=incremental`, `base_tree=`, `root_tree=` the real full run, `chain_depth=`
 hops from it). THE CHAIN IS CAPPED at HW_VERDICT_MAX_CHAIN hops (3): a hop onto an
 incremental verdict compounds gate-select's one blind spot (a path built at
@@ -109,6 +110,19 @@ import tokenize
 sys.dont_write_bytecode = True
 MAX_CHAIN = int(os.environ.get("HW_VERDICT_MAX_CHAIN", "3"))
 HEX40 = re.compile(r"^[0-9a-f]{40}$")
+
+
+def load_cache(path, name):
+    """setup/verdict-cache as a module: the one place that splits _common.sh and says what a text reaches in it."""
+    spec = importlib.util.spec_from_loader(name, importlib.machinery.SourceFileLoader(name, path))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+VC = load_cache(os.path.join(os.path.dirname(os.path.realpath(__file__)), "verdict-cache"), "vi_shell")
+SUBJECT_PATH, COMMON_SH, shell_lex, trim, split_common, uncommented = (
+    VC.SUBJECT_PATH, VC.COMMON_SH, VC.shell_lex, VC.trim, VC.split_common, VC.uncommented)
 GUARD_JOBS = ("test-deny-repo-writes.mjs", "test-deny-repo-writes-filesystem.mjs",
               "mutate-deny-repo-writes.sh")
 # Named by the brief, in case the runner's own text stops naming them. NOT setup/release/cut: the runner
@@ -125,7 +139,6 @@ CHECKS_PY = re.compile(r"^setup/tests/_[A-Za-z0-9_]+_checks\.py$")
 # Data under setup/tests that subjects and Go partitions read and nothing loads as code (2026-12-07: three merge gates ran the whole suite,
 # 6018 s and 2840 s, for a fixtures/ro/helpers.sh and a golden edit that subject-deps.txt says 12 and 9 subjects read).
 DATA_DIRS = ("setup/tests/fixtures/", "setup/tests/contract-hw/")
-SUBJECT_PATH = re.compile(r"^setup/tests/[0-9]+-[^/]*\.sh$")
 # Runner files that decide neither how a job of the full gate runs nor how it is judged (read off setup/test-hw, 2026-12-12: a
 # setup/heavy change paid a 654-job full run). A change to one reruns what reads it; gate-select is asked for it as for any path.
 VERDICT_NEUTRAL = (
@@ -139,8 +152,6 @@ VERDICT_NEUTRAL = (
 )
 # Runner machinery gate-select answers `all` for: scoped here instead, so its `all` line is not asked for.
 GO_CORE = "setup/go-test-core.sh"  # runs the Go partitions, no bash subject
-COMMON_SH = "setup/tests/_common.sh"
-FN_OPEN = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)[ \t]*\(\)[ \t]*\{")
 
 
 def git(root, *args, check=True):
@@ -214,156 +225,10 @@ ANCHOR_TAIL = re.compile(r"(?:[ \t]*#[ \t]*MUTATION-ANCHOR(?:-END)?:[ \t]*[A-Za-
 ANCHOR_JOB = "540-las-anclas-de-mutacion-existen.sh"
 
 
-# A heredoc redirection: `<<EOF`, `<<-EOF`, `<<"EOF"`, `<<'EOF'`. `<<<` is a herestring, not a body.
-HEREDOC = re.compile(r"<<(?!<)(?P<dash>-?)[ \t]*(?P<q>['\"]?)(?P<delim>[A-Za-z_][A-Za-z0-9_]*)(?P=q)")
-
-
 def comment_offsets(text):
     """One entry per line: where a shell COMMENT starts on it, or None."""
     offsets, _plain, certain = shell_lex(text)
     return offsets if certain else [None] * len(offsets)  # not certain: compared as it is
-
-
-def shell_lex(text):
-    """-> (offsets, plain, certain), one entry per line: where a comment starts on it, or None; and whether the line starts in
-    plain code (not in a string, a heredoc body, a substitution or a continuation).
-
-    A marker is a declaration only inside a comment, and `# MUTATION-ANCHOR:` is also TEXT: inside a quoted
-    string, inside a heredoc body, or on a line a backslash continues. Stripping it there would trust a change
-    that moved a subject's answer (L18). So this reads the shell that carries it — `$( )` and `${ }` inside a
-    double-quoted string included, where quoting restarts — and where it is not certain it answers None, which
-    the caller compares as it is: a real change stays a real change, at most paying a full run, never the
-    other direction. A file whose quoting does not close is one this lexer does not trust at all."""
-    out, plain = [], []
-    lex = ShellLexer()
-    heredocs = []         # [(delimiter, strips_tabs)] opened on a line already read
-    continuation = False  # the line before ended in an unquoted backslash: this one continues it
-    for line in text.split("\n"):
-        plain.append(not heredocs and lex.kind == "N" and not continuation)
-        if heredocs:  # a body: not code, and a marker here is text the subject prints or writes
-            delim, tabs = heredocs[0]
-            if (line.lstrip("\t") if tabs else line) == delim:
-                heredocs.pop(0)
-            out.append(None)
-            continue
-        # A continuation line carries on one logical line: a `#` on it starts a comment only when the word
-        # before the backslash ended, which is not worth guessing. Report None and keep reading the quoting.
-        at = lex.feed(line, allow_comment=not continuation)
-        heredocs.extend(lex.heredocs)
-        lex.heredocs = []
-        out.append(at)
-        continuation = (lex.in_code() and at is None
-                        and (len(line) - len(line.rstrip("\\"))) % 2 == 1)
-    # quoting that never closed, or a `<<` it cannot read
-    return out, plain, lex.in_code() and not heredocs and not lex.unsure
-
-
-class ShellLexer:
-    """Enough of the shell's quoting to say, per line, where a comment starts.
-
-    Frames: `"` strings, `'` strings, `$( )`, `${ }` and backticks. Inside `"$( … )"` quoting restarts, which
-    is what a `. "$(…)"`-style body needs read correctly; elsewhere the frame is just restored."""
-
-    def __init__(self):
-        self.frames = []   # what to return to: ("DQ",), ("SQ",), ("SUB", depth), ("BRACE", depth), ("TICK",)
-        self.kind = "N"    # N | SQ | DQ | SUB | BRACE | TICK
-        self.depth = 0
-        self.heredocs = []
-        self.unsure = False  # a `<<` this lexer cannot read: `<<\EOF`, `<<'A-B'`, `$((1<<2))`
-
-    def in_code(self):
-        return self.kind in ("N", "SUB", "BRACE", "TICK")
-
-    def _push(self, kind, depth=0):
-        self.frames.append((self.kind, self.depth))
-        self.kind, self.depth = kind, depth
-
-    def _pop(self):
-        self.kind, self.depth = self.frames.pop()
-
-    def feed(self, line, allow_comment=True):
-        """Scan one line; -> the comment's offset, or None."""
-        i, n = 0, len(line)
-        while i < n:
-            c = line[i]
-            if self.kind == "SQ":
-                if c == "'":
-                    self._pop()
-                i += 1
-                continue
-            if self.kind == "DQ":
-                if c == "\\":
-                    i += 2
-                    continue
-                if c == '"':
-                    self._pop()
-                    i += 1
-                    continue
-                if c == "$" and line.startswith("$(", i):
-                    self._push("SUB", 1)
-                    i += 2
-                    continue
-                if c == "$" and line.startswith("${", i):
-                    self._push("BRACE", 1)
-                    i += 2
-                    continue
-                if c == "`":
-                    self._push("TICK")
-                i += 1
-                continue
-            # a code frame: N, SUB, BRACE or TICK
-            if c == "\\":
-                i += 2
-                continue
-            if c == "'":
-                self._push("SQ")
-                i += 1
-                continue
-            if c == '"':
-                self._push("DQ")
-                i += 1
-                continue
-            if c == "<" and line.startswith("<<<", i):  # a herestring, not a body
-                i += 3
-                continue
-            if c == "<" and line.startswith("<<", i):
-                m = HEREDOC.match(line, i)
-                if not m:
-                    self.unsure = True
-                if m:
-                    self.heredocs.append((m.group("delim"), m.group("dash") == "-"))
-                    i = m.end()
-                    continue
-            if self.kind in ("SUB", "BRACE"):
-                if c in "({":
-                    self.depth += 1
-                elif c in ")}":
-                    self.depth -= 1
-                    if self.depth == 0:
-                        self._pop()
-                i += 1
-                continue
-            if self.kind == "TICK":
-                if c == "`":
-                    self._pop()
-                i += 1
-                continue
-            if c == "$" and line.startswith("$(", i):
-                self._push("SUB", 1)
-                i += 2
-                continue
-            if c == "$" and line.startswith("${", i):
-                self._push("BRACE", 1)
-                i += 2
-                continue
-            if c == "`":
-                self._push("TICK")
-                i += 1
-                continue
-            if allow_comment and c == "#" and (i == 0 or line[i - 1] in " \t;&|(){}`"):
-                return i
-            i += 1
-        return None
 
 
 def python_comment_offsets(text):
@@ -381,12 +246,6 @@ def python_comment_offsets(text):
     except (tokenize.TokenError, IndentationError, SyntaxError):
         return [None] * len(lines), False
     return out, True
-
-
-def trim(code):
-    """<code> without trailing blanks, except after a backslash: there they tell an escaped blank from a continued line."""
-    t = code.rstrip(" \t")
-    return code if t.endswith("\\") else t
 
 
 def without_anchor_markers(text, lang="shell"):
@@ -469,10 +328,8 @@ def subject_deps(root):
     path = os.path.join(root, "setup", "verdict-cache")
     if not os.path.isfile(path):
         return None
-    spec = importlib.util.spec_from_loader("vi_verdict_cache", importlib.machinery.SourceFileLoader("vi_verdict_cache", path))
-    vc = importlib.util.module_from_spec(spec)
     try:
-        spec.loader.exec_module(vc)
+        vc = load_cache(path, "vi_verdict_cache")
     except Exception:
         return None
     reads = vc.parse_subject_deps()[1]
@@ -515,50 +372,6 @@ def subject_readers(root, paths, tests, dirs=()):
 
 # ── _common.sh, by function ──────────────────────────────────────────────────
 
-def split_common(text):
-    """-> (top level: everything outside a function, comments and blank lines dropped; {function: its text}), or None when it
-    cannot be split for certain. A function is `name() {` to the column-0 `}`, or a one-liner `name() { ...; }`; any other shape
-    stays top level, where a change is a full run."""
-    offsets, plain, certain = shell_lex(text)
-    if not certain:
-        return None
-    lines = text.split("\n")
-    top, funcs, name = [], {}, None
-    for i, (line, at) in enumerate(zip(lines, offsets)):
-        code = trim(line if at is None else line[:at])
-        if name:
-            funcs[name] += line + "\n"
-            if plain[i] and line.startswith("}"):
-                if code != "}":
-                    return None  # `} >x`: where it ends is not certain
-                name = None
-            continue
-        if plain[i]:
-            if not code.strip():
-                continue
-            m = FN_OPEN.match(code)
-            if m:
-                opens = m.end() == len(code)
-                closers = re.findall(r"[;&][ \t]*\}", code)
-                one_line = (len(closers) == 1 and code.endswith(closers[0])
-                            and (i + 1 == len(lines) or plain[i + 1]))
-                if opens or one_line:
-                    funcs[m.group(1)] = funcs.get(m.group(1), "") + line + "\n"
-                    name = m.group(1) if opens else None
-                    continue
-            line = code
-        top.append(line)
-    return None if name else ("\n".join(top), funcs)
-
-
-def uncommented(text):
-    return re.sub(r"(?m)^\s*#.*$", "", text)
-
-
-def names_any(text, words):
-    return any(w in text and re.search(r"(?<![\w-])%s(?![\w-])" % re.escape(w), text) for w in words)
-
-
 def common_reach(root, base, tree, tests):
     """{subject: why} for a _common.sh change that only moved functions, or None when it can move any verdict."""
     docs, marks = [], []
@@ -575,32 +388,22 @@ def common_reach(root, base, tree, tests):
         return {}
     said = ", ".join(sorted(words))
     bodies = {f: uncommented(old.get(f, "") + new.get(f, "")) for f in set(old) | set(new)}
-    helpers = {}  # the code beside the subjects that is neither one of them nor _common.sh
-    for d, _dirs, files in os.walk(os.path.join(root, "setup", "tests")):
-        for f in files:
-            rel = os.path.relpath(os.path.join(d, f), root)
-            if rel == COMMON_SH or SUBJECT_PATH.match(rel):
-                continue
-            text = read(os.path.join(root, rel))
-            if f.endswith((".sh", ".bash", ".py")) or text.startswith("#!"):
-                helpers[rel] = uncommented(text)
-    reached = set()  # helper files
-    while True:
-        more = {f for f, body in bodies.items() if f not in words and names_any(body, words)}
-        found = {h for h, text in helpers.items() if h not in reached and names_any(text, words)}
-        if not more and not found:
-            break
-        reached |= found
-        words |= more | {os.path.basename(h) for h in found}
-    if names_any(top, words):
+    helpers = VC.helper_texts(root)
+    edges = {}
+    if VC.hits(VC.reach([top], bodies, helpers, edges), words):
         return None  # every subject runs it as it sources the file
-    deps = subject_deps(root) if reached else (None, {})
-    if deps is None:
-        return None
-    reads = deps[1]
+    deps = subject_deps(root)
+    reads = deps[1] if deps else {}
+    if deps is None and any(VC.hits(VC.reach([t], bodies, helpers, edges), words) for t in helpers.values()):
+        return None  # a helper reaches it and nothing says who reads the helper
     why = "_common.sh: only functions changed (%s), and it reaches one" % said
-    return {n: why for n in tests
-            if reads.get(n, set()) & reached or names_any(uncommented(read(os.path.join(root, "setup", "tests", n))), words)}
+    VC.ROOT = os.path.realpath(root)  # the seeds are read from the planned checkout
+    out = {}
+    for n in tests:
+        seeds = VC.subject_seeds("setup/tests/" + n, reads.get(n, ()))
+        if VC.hits(VC.reach(seeds, bodies, helpers, edges), words):
+            out[n] = why
+    return out
 
 
 # ── records ──────────────────────────────────────────────────────────────────
@@ -631,7 +434,7 @@ def record_depth(h):
 
 
 def usable_base(path, tree_from_name, chain=False, platform=""):
-    """A record a plan may start from: a real full run, and with chain=True also a green incremental one
+    """A record a plan may start from: a real full run, and with chain=True also an incremental one
     still under the hop cap (a new run off it would be at most MAX_CHAIN hops from the full run).
     platform="linux" asks for a record the Linux suite wrote (`<tree>.linux.subjects`, `platform=linux`): rows of jobs as
     that platform judged them are never a base for the other one."""
@@ -680,7 +483,7 @@ def cmd_record(root, results, rc, elapsed, tree=None, commit=None, base_tree=Non
             print("verdict-incremental: --tree and --commit go together and are 40-hex — no record written", file=sys.stderr)
             return 1
         r = git(root, "rev-parse", "--verify", "-q", commit + "^{tree}", check=False)
-        if r.returncode != 0 or r.stdout.strip() != tree:
+        if r.returncode != 0 or r.stdout.strip() != tree:  # MUTATION-ANCHOR: 820-M16
             print("verdict-incremental: commit %s is not tree %s — no record written" % (commit[:9], tree[:9]), file=sys.stderr)
             return 1
     else:
@@ -711,10 +514,10 @@ def cmd_record(root, results, rc, elapsed, tree=None, commit=None, base_tree=Non
         print("verdict-incremental: a Linux record is a full run's — no incremental one is written", file=sys.stderr)
         return 1
     if base_tree:
-        # AN INCREMENTAL RUN'S RECORD: only a GREEN one is a base (a red leaves nothing to stand on), made of
-        # its base's rows with the jobs this run re-ran written over them.
-        if int(rc) != 0 or reds or runner_red:
-            print("verdict-incremental: a red incremental run is no base — no record written", file=sys.stderr)
+        # AN INCREMENTAL RUN'S RECORD, GREEN OR RED, made of its base's rows with the jobs this run re-ran written
+        # over them: a red row is always re-run by the plan that starts from it. A red no job owns (the witness) is not a base.
+        if runner_red:  # MUTATION-ANCHOR: 820-M14
+            print("verdict-incremental: a red that belongs to no job is no base — no record written", file=sys.stderr)
             return 1
         if base_tree == tree:  # MUTATION-ANCHOR: 820-M10
             # A red full run re-run on the SAME tree is its own nearest base: its record is the real full run
@@ -729,8 +532,9 @@ def cmd_record(root, results, rc, elapsed, tree=None, commit=None, base_tree=Non
         for r in rows:
             merged[r[0]] = (r[1], r[2])
         rows = [[n, k, st] for n, (k, st) in sorted(merged.items())]
+        reds = sum(1 for r in rows if r[2] == "red")
         depth = record_depth(brec["head"]) + 1
-        kind = "incremental"
+        kind = "incremental"  # MUTATION-ANCHOR: 820-M15
         extra = ["base_tree=" + base_tree, "root_tree=" + (brec["head"].get("root_tree") or base_tree),
                  "chain_depth=%d" % depth]
     head = ["kind=" + kind, "impl=go", "tree=" + tree, "commit=" + commit,
@@ -839,6 +643,11 @@ def retired_subjects(root, tests):
     return {x for x in tests if any(fnmatch.fnmatchcase(x, g) for g in globs)}
 
 
+def go_core(root, *args):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    return subprocess.run(["bash", os.path.join(root, GO_CORE), *args], capture_output=True, text=True, cwd=root, env=env)
+
+
 def go_partitions(root, changed, rows):
     """-> ({partition: why} to run, [every partition]) for the in-process suite (setup/go-test-core.sh), or (None, [])
     when it cannot say, which leaves the whole suite queued as before.
@@ -849,8 +658,7 @@ def go_partitions(root, changed, rows):
     script = os.path.join(root, "setup", "go-test-core.sh")
     if not os.path.isfile(script) or not os.path.isfile(os.path.join(root, "core", "go.mod")):
         return None, []
-    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-    r = subprocess.run(["bash", script, "--list"], capture_output=True, text=True, cwd=root, env=env)
+    r = go_core(root, "--list")
     names = [l.split("\t")[0] for l in r.stdout.split("\n") if l.strip()]
     if r.returncode != 0 or not names:
         return None, []
@@ -858,7 +666,7 @@ def go_partitions(root, changed, rows):
         fh.write("\n".join(changed) + "\n")
         name = fh.name
     try:
-        a = subprocess.run(["bash", script, "--affected", name], capture_output=True, text=True, cwd=root, env=env)
+        a = go_core(root, "--affected", name)
     finally:
         os.unlink(name)
     if a.returncode != 0:
@@ -948,7 +756,7 @@ def select_jobs(root, base, tree, changed, tests, shared, rows):
         add(ANCHOR_JOB, "a runner file changed only by anchor markers (%s): 540 checks them" % ", ".join(sorted(marked)))  # MUTATION-ANCHOR: 820-M06
 
     for name, (_k, st) in sorted((rows or {}).items()):  # rows=None: no record (reach), nothing red or never run in it
-        if st == "red":
+        if st == "red":  # MUTATION-ANCHOR: 820-M13
             add(name, "red in the recorded run %s" % base[:9])
     try:
         # gate-select reads a runner path as `all` (the whole fast gate): a marker-only one is no change to it.
@@ -1018,6 +826,9 @@ def cmd_plan(root, full, out, expect_tree=None, platform="", only_base=None):
     best = None
     skipped = []
     suffix = (".%s" % platform if platform else "") + ".subjects"
+    # What was red on THIS tree runs again whichever base is chosen, even when its own record qualifies as none (the hop cap).
+    own = parse_record(os.path.join(d, tree + suffix))
+    own_reds = [n for n, (_k, st) in own["rows"].items() if st == "red"] if own else []
     for fn in sorted(os.listdir(d)) if os.path.isdir(d) else []:
         if not fn.endswith(suffix):
             continue
@@ -1030,6 +841,10 @@ def cmd_plan(root, full, out, expect_tree=None, platform="", only_base=None):
         rec, why = usable_base(os.path.join(d, fn), base, chain=not platform, platform=platform)  # MUTATION-ANCHOR: 820-M09
         if rec is None:
             skipped.append("%s (%s)" % (base[:9], why))
+            continue
+        # A red incremental run of THIS tree is no base of its own re-run: the verdict would name itself and the green
+        # record could not replace the red one.
+        if base == tree and rec["head"].get("kind") != "full":  # MUTATION-ANCHOR: 820-M17
             continue
         if git(root, "cat-file", "-e", base + "^{tree}", check=False).returncode != 0:
             skipped.append("%s (tree is not in this repository)" % base[:9])
@@ -1055,16 +870,22 @@ def cmd_plan(root, full, out, expect_tree=None, platform="", only_base=None):
     _, base, rec, changed, dist = best  # MUTATION-ANCHOR: 820-M11
     if dist is None:
         return fallback("the recorded run %s names a commit this repository does not have, so its distance is unknown" % base[:9])
-    run, go_sel, go_all, why = select_jobs(root, base, tree, changed, tests, shared, rec["rows"])
+    rows = dict(rec["rows"])
+    rows.update((n, ("", "red")) for n in own_reds)  # MUTATION-ANCHOR: 820-M18
+    run, go_sel, go_all, why = select_jobs(root, base, tree, changed, tests, shared, rows)
     if why:
         return fallback(why)
     total = len(set(tests) | set(GUARD_JOBS))
     if not run and not go_sel:
         return fallback("nothing selected — refusing an empty run")
+    if go_sel:  # no gate runs a release partition (setup/test-hw drops `--release`), so none ever has a row to keep
+        release = go_core(root, "--release").stdout.split()
+        go_sel = {n: w for n, w in go_sel.items() if n not in release}  # MUTATION-ANCHOR: 1090-M06
 
     parts = " partitions=%d of %d" % (len(go_sel), len(go_all)) if go_sel is not None else ""
-    print("incremental base_tree=%s base_commit=%s files=%d commits=%d jobs=%d of %d%s chain_depth=%d"
-          % (base, rec["head"].get("commit", ""), len(changed), dist, len(run), total, parts, record_depth(rec["head"]) + 1))
+    base_reds = sum(1 for _k, st in rec["rows"].values() if st == "red")
+    print("incremental base_tree=%s base_commit=%s files=%d commits=%d jobs=%d of %d%s base_reds=%d chain_depth=%d"
+          % (base, rec["head"].get("commit", ""), len(changed), dist, len(run), total, parts, base_reds, record_depth(rec["head"]) + 1))
     for name in sorted(run):
         print("run %s %s" % (name, run[name]))
     lines = sorted(run)

@@ -1,10 +1,10 @@
-# herdr-app: the foreman cockpit in the Herdr app
+# herdr-app: foreman in the Herdr app
 
-This export carries one mod for [the Herdr app](https://herdr.dev): **Cockpit**, `mods/foreman-cockpit/`. It draws the
-same state file the Claude Code cockpit reads (`bin/cockpit-state`, contract in [`cockpit/schema.json`](../cockpit/schema.json)).
-It reads that file and changes nothing in it. It ships no layout, theme or other panel.
+Three layouts for [the Herdr app](https://herdr.dev) (C, D and G), their themes, and the mods they place. The **Cockpit**
+mod, `mods/foreman-cockpit/`, draws the same state file the Claude Code cockpit reads (`bin/cockpit-state`, contract in
+[`cockpit/schema.json`](../cockpit/schema.json)). It reads that file and changes nothing in it.
 
-## What it gives
+## What the cockpit gives
 
 - One section per live brainer, named by its lane, with a card per executor: task, status and how long it has held it,
   vendor, model and effort, context percentage, commits, and what waits on the brainer (an ask, a challenge, a blocked
@@ -18,34 +18,17 @@ It reads that file and changes nothing in it. It ships no layout, theme or other
 
 ## Install
 
-`install.sh` does not install it. From your brain (the folder you gave `--brain`; `~/brain` below):
+`install.sh` does it when the app is installed (`~/.config/herdr-app` exists): it writes the layouts with your folders,
+copies the themes and links the mods into your brain. A layout, theme or mod you already have with other content is
+kept and named. If you installed the app afterwards, run `install.sh --brain ~/brain` again.
 
-```sh
-mkdir -p ~/.config/herdr-app/mods
-ln -sfn ~/brain/herdr-app/mods/foreman-cockpit ~/.config/herdr-app/mods/foreman-cockpit
-herdr-app check ~/.config/herdr-app/mods/foreman-cockpit   # must pass
-```
-
-The mod has `"place": "none"`: it appears only where a layout puts it. Copy a layout from `~/.config/herdr-app/layouts/`
-and add this block where you want the cockpit:
-
-```json
-{ "mod": "foreman-cockpit", "props": { "dir": "~/work/.cockpit", "verbs": "~/brain/cockpit/verbs.txt" } }
-```
-
-`dir` is the `.cockpit` folder of your work root (`bin/cockpit-state --print-path` prints one writer's file inside it);
-without `verbs` the rows have no buttons. Then `herdr-app do layout.switch '{"name":"<your layout>"}'`, or
-`cmd-shift-l` to cycle. If a layout breaks the window, `ctrl-alt-shift-escape` restores `main`.
+Switch with the `C D G` labels above the right column, or `herdr-app do layout.switch '{"name":"foreman-d"}'`
+(`foreman` is C, `foreman-g` is G). If a layout breaks the window, `ctrl-alt-shift-escape` restores `main`.
 
 ## Update
 
-`foreman-setup upgrade --brain ~/brain` refreshes the brain; the symlink points into it, so the app shows the new mod
-on its own (the app reloads mods live).
+`foreman-setup upgrade --brain ~/brain` refreshes the brain, the mods with it, and every layout and theme you did not edit.
 
 ## Remove
 
-```sh
-rm ~/.config/herdr-app/mods/foreman-cockpit
-```
-
-and delete the block from your layout. Nothing else was written outside the brain.
+Delete `foreman*` from `~/.config/herdr-app/layouts`, the three themes, and the `foreman-*` links in `mods`.

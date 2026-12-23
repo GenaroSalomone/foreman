@@ -97,18 +97,18 @@ for (const [title, want] of [
 checks += 1;
 // An unknown effort is left out, not drawn as a dash.
 const meta = metaText({ vendor: "claude", model: "claude-sonnet-5-5", effort: null, ctx: { tokens: 1000, pct: 34 }, agent_status: "working" });
-if (meta !== "claude · claude-sonnet-5-5 · ctx 34%") fail("metaText", meta, "claude · claude-sonnet-5-5 · ctx 34%");
+if (meta !== "Sonnet 5.5 · 1k") fail("metaText", meta, "Sonnet 5.5 · 1k");
 
 checks += 1;
-// An unknown agent status is not a meta field: the card read "ctx 16% · unknown" (the CLI card drops it too).
+// An unknown agent status is not a meta field: the card once read "ctx 16% · unknown" (the CLI card drops it too).
 const idle = { vendor: "claude", model: "claude-sonnet-5-5", effort: null, ctx: { tokens: 1000, pct: 16 }, agent_status: "unknown" };
-if (metaText(idle) !== "claude · claude-sonnet-5-5 · ctx 16%") fail("metaText(agent_status unknown)", metaText(idle), "claude · claude-sonnet-5-5 · ctx 16%");
+if (metaText(idle) !== "Sonnet 5.5 · 1k") fail("metaText(agent_status unknown)", metaText(idle), "Sonnet 5.5 · 1k");
 
 checks += 5;
 // No model to draw: hw's null (none read) and its "n/a — …" sentence (no reader) both leave the field out, never the words.
 const lost = { vendor: "pi", model: "n/a — hw has no model reader", effort: null, ctx: { tokens: 1000, pct: 34 }, agent_status: "working" };
 if (modelOf(lost) !== null) fail("modelOf(n/a sentence)", modelOf(lost), null);
-if (metaText(lost) !== "pi · ctx 34%") fail("metaText(n/a sentence)", metaText(lost), "pi · ctx 34%");
+if (metaText(lost) !== "pi · 1k") fail("metaText(n/a sentence)", metaText(lost), "pi · 1k");
 if (modelOf({ model: null }) !== null) fail("modelOf(null)", modelOf({ model: null }), null);
 for (const id of ["claude-sonnet-5-5", "openai/gpt-5.6-sol"]) if (modelOf({ model: id }) !== id) fail(`modelOf(${id})`, modelOf({ model: id }), id);
 

@@ -160,6 +160,7 @@ func (h *stopHook) postTool(stateDir string) {
 		}
 	}
 	t.retireAnsweredHolds(mkTaskDir(stateDir), h.input) // a prompt that answered a hold started this turn: the first tool call is the first boundary
+	t.withdrawHeld(stateDir)
 	msg, sentNames := "", []string(nil)
 	if pending := t3QueuePending(stateDir); len(pending) > 0 { // every tool call of every executor pays this and the hold check: a stat and a readdir each when there is nothing
 		// a message queued with `channel-send --queue` waits for the turn end: only the rulings are claimed here

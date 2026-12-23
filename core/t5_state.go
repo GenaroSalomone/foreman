@@ -64,7 +64,6 @@ type dsp struct {
 	// flags
 	brief, briefText                          string
 	workSelection                             string
-	noBrief                                   bool
 	wantDB                                    bool
 	here                                      bool
 	hereSrc                                   string
@@ -79,11 +78,9 @@ type dsp struct {
 	wtExplicit                                bool
 	dbSrc                                     string
 	tab                                       bool
-	tabExplicit, spaceExplicit                bool
+	spaceExplicit                             bool
 	dispatchDry                               bool
 	dispatchFull                              bool // --dry-run=full: the dry run prints the whole manifest, not the short form
-	checkHandles                              bool
-	allowStaleHooks                           bool
 	checkReuse                                bool
 	freshSource                               string
 	baseOverride, baseSrc                     string

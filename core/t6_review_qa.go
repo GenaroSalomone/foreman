@@ -26,19 +26,13 @@ The cases, from the build brief:
 {{qa_cases}}`
 
 // reviewQAGate refuses a reviewer whose list has qa but who would get no dev server, naming what is missing: every path to a
-// reviewer (the tab, --here, done-invoker's auto-dispatch) is `hw review`, so this one check covers them all. --here gets none
+// reviewer (the tab, done-invoker's auto-dispatch) is `hw review`, so this one check covers them all.
 // even in a lane that has one: it exits before a dev server would start (t5_manifest.go).
-func (a *app) reviewQAGate(p *reviewPlan, here bool) {
+func (a *app) reviewQAGate(p *reviewPlan) {
 	if !has(p.list, reviewQAItem) {
 		return
 	}
 	miss := a.c.reviewQAMissing(p.lane)
-	if here && a.c.devServerMode(p.lane) != "" { // otherwise reviewQAMissing named it
-		if miss != "" {
-			miss += " and "
-		}
-		miss += "no dev server (--here starts none: dispatch the reviewer without --here)"
-	}
 	if miss != "" {
 		a.die("hw review: the reviewer's list has qa, which runs the lane's qa-tester against the dev server hw starts on the reviewer's worktree, but lane " + p.lane + " has " + miss + ". NOTHING was dispatched.")
 	}

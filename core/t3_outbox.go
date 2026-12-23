@@ -223,7 +223,9 @@ func (t *t3) outboxFlushOne(m, proj, to string, closeBy time.Time) (fails int) {
 		t.warn("a ruling for " + p + ":" + task + " left an unresolved claim; settlement held")
 		return 1
 	}
-	if !outboxCurrent(state, envelope) {
+	// A report hw next left behind that never landed is still owed to its brainer, once. It settles and closes nothing.
+	moved := outboxMoved(state)
+	if !outboxLatest(state, envelope) || (moved && (st == "landed" || closeOnly || st == "confirmed")) {
 		t.outboxRetire(key, m)
 		t.printf("  %s:%s  retired superseded envelope %s without settling it\n", p, task, envelope)
 		return 0
@@ -235,6 +237,7 @@ func (t *t3) outboxFlushOne(m, proj, to string, closeBy time.Time) (fails int) {
 	run, seq, approval, reservationReport := t.outboxAssignmentReport(state, m, p, status)
 	confirmed := reservationReport && invokers.HasAssignmentReport(t.c.brain, p, envelope)
 	landed := st == "landed" || closeOnly || st == "confirmed" || confirmed
+	lost := false
 	offer := key + ".offer"
 	pid, _ := strconv.Atoi(t3OutboxField(m, "pid"))
 	senderAlive := pid > 0 && t3PidAlive(pid)
@@ -246,13 +249,39 @@ func (t *t3) outboxFlushOne(m, proj, to string, closeBy time.Time) (fails int) {
 			t.printf("  %s:%s  %s  not landed yet — NOT redelivered: %s\n", p, task, status, why)
 			return
 		}
-		landed = verdict == "landed"
+		landed, lost = verdict == "landed", verdict == "lost"
 	}
 	if senderAlive && !closeOnly { // # MUTATION-ANCHOR: 841-O02
 		t.printf("  %s:%s  still being sent by done-invoker (pid %d) — left alone\n", p, task, pid)
 		return
 	}
-	msg := "[redelivered from the outbox: the pane this report was first sent to was gone or unreachable]\n" + mkReadSub(key+".msg")
+	if lost {
+		why, err := t.outboxSettled(state, p, key+".msg")
+		if err != nil {
+			t.warn("could not read whether " + p + ":" + task + " is already settled (" + err.Error() + "): redelivering it as before")
+		}
+		if why != "" {
+			// Its text outlives the entry where a delivered report's does: the run's transcript.
+			t.transcriptAppend(state, "RETIRED", envelope, mkReadSub(key+".msg"))
+			if !strings.Contains(mkReadSub(t3RunDir(state)+"/transcript.log"), "  RETIRED  envelope="+envelope+"\n") {
+				t.warn("could not keep the text of " + envelope + " in the run's transcript; left in the outbox")
+				return 1
+			}
+			t.outboxRetire(key, m)
+			t.printf("  %s:%s  retired %s without sending it: %s\n", p, task, envelope, why)
+			return 0
+		}
+	}
+	// The envelope's sender is whoever ran the flush, so the text names who wrote it and when.
+	written := ""
+	if info, err := os.Stat(key + ".msg"); err == nil {
+		written = " on " + info.ModTime().Format("2006-01-02")
+	}
+	if moved {
+		_, seq := t3StateRunSeq(state)
+		written += ", for task " + seq + " of its run (hw next has since moved on)"
+	}
+	msg := "[redelivered from the outbox: written by " + p + ":" + task + written + "; the pane it was first sent to was gone or unreachable]\n" + mkReadSub(key+".msg")
 	rc, delivered, uncertain := 0, landed, false
 	if !landed {
 		cmd := exec.Command(t.binDir()+"/channel-send", "--report", vendor, to, "-", msg)
@@ -268,6 +297,7 @@ func (t *t3) outboxFlushOne(m, proj, to string, closeBy time.Time) (fails int) {
 	case delivered:
 		if !outboxCurrent(state, envelope) { // the task may have advanced while the transport waited
 			t.outboxRetire(key, m)
+			t.printf("  %s:%s  %s delivered; its task is no longer current — nothing settled\n", p, task, envelope)
 			return 0
 		}
 		// Commit receipt and close intent in the replay record first. A crash before handing off
@@ -370,24 +400,65 @@ func (t *t3) outboxFlushOne(m, proj, to string, closeBy time.Time) (fails int) {
 }
 
 func (t *t3) outboxAssignmentReport(state, meta, project, status string) (run, seq, approval string, eligible bool) {
-	run, seq = t3RunDir(state), "1"
-	if state != run {
-		seq = strings.TrimPrefix(filepath.Base(state), "t")
-	}
+	run, seq = t3StateRunSeq(state)
 	approval = t3OutboxField(meta, "review_approval")
 	eligible = status == "done" && t.c.t.get(project, "turn_close") == "enforce" &&
 		(approval != "" || invokers.NoReviewReceipt(filepath.Join(run, "receipt.jsonl"), seq))
 	return
 }
 
+// outboxSettled says why nothing is owed on the report `msg` of the task in `state`, "" when it is not known to be settled: its run
+// was closed, or the work ledger had its attempt resolved, AFTER the report was written. A revived run keeps both and writes a newer
+// report under the same run and task. An error is a source that could not be read.
+func (t *t3) outboxSettled(state, lane, msg string) (why string, unread error) {
+	report, err := os.Stat(msg)
+	if err != nil {
+		return "", err
+	}
+	for _, mark := range []string{"closed-ok", "closed-by-hand"} { // closed-unreported is a closed-by-hand with no report
+		if info, err := os.Stat(state + "/" + mark); err == nil {
+			if info.ModTime().After(report.ModTime()) {
+				return "its run is closed (" + mark + ")", nil
+			}
+		} else if !os.IsNotExist(err) {
+			unread = err
+		}
+	}
+	run, seq := t3StateRunSeq(state)
+	book, err := readWorkBook(t.c.brain, lane)
+	if os.IsNotExist(err) {
+		return "", unread // a lane with no work ledger
+	} else if err != nil {
+		return "", err
+	}
+	id := "attempt/" + filepath.Base(run) + "-t" + seq
+	if s := book.Steps[id]; s != nil && s.State == workResolved && s.Resolution != nil && s.Resolution.At != nil && s.Resolution.At.After(report.ModTime()) {
+		return "the work ledger has " + id + " resolved", nil
+	}
+	return "", unread
+}
+
+// t3StateRunSeq splits a task state dir into its run dir and task sequence.
+func t3StateRunSeq(state string) (run, seq string) {
+	if run = t3RunDir(state); run == state {
+		return run, "1"
+	}
+	return run, strings.TrimPrefix(filepath.Base(state), "t")
+}
+
 // outboxCurrent checks the task and ruling generation encoded by done-invoker, as
 // well as the exact envelope of any pending marker. Legacy entries without a
 // generation-qualified envelope still use the task directory and marker checks.
 func outboxCurrent(state, envelope string) bool {
+	return !outboxMoved(state) && outboxLatest(state, envelope)
+}
+
+// outboxMoved says hw next has taken the run past the task in `state`.
+func outboxMoved(state string) bool { return mkTaskDir(t3RunDir(state)) != state }
+
+// outboxLatest says no later report of the SAME task replaced this envelope, wherever the run's counter is.
+func outboxLatest(state, envelope string) bool {
 	run := t3RunDir(state)
-	if mkTaskDir(run) != state {
-		return false
-	}
 	if strings.HasPrefix(envelope, filepath.Base(run)+":") && envelope != outboxGeneration(state) {
 		return false
 	}
@@ -414,6 +485,10 @@ func outboxGeneration(state string) string {
 }
 
 func (t *t3) outboxSettleLocal(state, status, envelope, project, task, turn string, meta ...string) error {
+	if len(meta) == 1 {
+		dir, seq := t3StateRunSeq(state)
+		followWorkOwner(t.c.brain, project, dir, seq, t3OutboxField(meta[0], "work_pane"), t3OutboxField(meta[0], "work_owner"), t.getenv)
+	}
 	if err := confirmPendingWorkReport(t.c.brain, project, state, status, envelope, meta...); err != nil {
 		return err // retry this local projection, not the delivered message
 	}
@@ -666,7 +741,7 @@ func (t *t3) outboxLease(state, proj, task string) bool {
 	if workdir == "" {
 		workdir = filepath.Dir(filepath.Dir(rundir)) // <workdir>/.hw/<run>
 	}
-	cmd := exec.Command(t.binDir()+"/hw", "chaining-lease-start")
+	cmd := exec.Command(t.binDir()+"/hw", "chaining-lease", "start")
 	cmd.Env = append(os.Environ(), "HW_WORKDIR="+workdir, "HW_RUN="+filepath.Base(rundir),
 		"HW_CHAINING_LEASE_SECONDS="+secs, "HW_CHAINING_LEASE_REASON="+val("HW_CHAINING_LEASE_REASON"), "HW_CHAINING_LEASE_HOLDER="+val("HW_CHAINING_LEASE_HOLDER"))
 	if out, err := cmd.CombinedOutput(); err != nil {

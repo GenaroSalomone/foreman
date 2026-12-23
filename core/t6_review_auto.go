@@ -45,7 +45,7 @@ func reviewSensitiveIn(files []string) string {
 //
 // A past head (--at) is a benchmark and is never skipped.
 func (a *app) reviewAutoSkip(p *reviewPlan) string {
-	if p.at {
+	if p.at || (p.delta != nil && p.delta.unrecorded) { // no receipt links that verdict, so nothing can be carried: a reviewer is owed
 		return ""
 	}
 	d, _ := a.reviewPriorOf(p.lane, p.wt) // no earlier review: an empty verdict

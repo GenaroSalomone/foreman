@@ -1,6 +1,6 @@
-# foreman 1.8.0-rc.1
+# foreman 2.0.0
 
-foreman 1.8.0-rc.1 is about continuity: a brainer keeps its agreed work moving across turns, restarts and delivery failures, on Pi and on Claude Code, and finished agents close on their own.
+foreman 2.0.0 is smaller and steadier: 48 of 172 verbs, flags and brief keys are gone, and a message between agents ends delivered, queued, reported as unconfirmed, or in an error. Read [UPGRADE-2.0](UPGRADE-2.0.md) before you upgrade, and close or finish running tasks first. It also brings what [1.8.0-rc.1](https://github.com/GenaroSalomone/foreman/blob/main/CHANGELOG.md#180-rc1--2026-12-22) previewed; 1.7.0 was the last stable. One goal was missed: over the ten builds measured before this release, the median time from an approved review to main was 2.66 h, above the 2.5 h limit set for it.
 
 ```sh
 foreman-setup upgrade --brain DIR
@@ -8,101 +8,140 @@ foreman-setup upgrade --brain DIR
 
 ## Highlights
 
-- **An autonomous loop you can read.** `ledger work` keeps goals, their steps and what proves each one done. Only authenticated evidence completes a step, and a step that becomes ready is due until it is dispatched, decided or revoked. [CONCEPTS](CONCEPTS.md#the-autonomous-loop) explains each concept with the problem it solves.
-- **Nothing waits for you unless it is yours.** Pi's turn end, its idle wake and the Claude Stop hook read the same work query. A retry that produces nothing slows down, and you see one notice when your authority is the only thing missing.
-- **A report is never lost quietly.** Delivery is proven from the receiver's own record, an uncertain delivery settles by itself, and a retry does not send the same report twice.
-- **Finished agents close.** A Pi executor closes after its report even when the brainer was busy, and a fix round closes the agents it replaces. `hw revive` reopens them.
-- **DeepSeek on Pi.** A personal Pi executor brief can ask for `opencode-go/deepseek-v4.1-flash`. The defaults do not change.
-- **The model in the sidebar.** The sidebar names the Claude model each agent is really running.
+- **Removed.** Verbs such as `hw wait-one`, `wait-monitor`, `cockpit-state`, `preview`, `worktrees`, `ledger`, `briefs` and `handle`; flags such as `--tab`, `--space`, `--here`, `--no-brief` and `--keep-preview`; brief keys such as `plugins:`, `skills:` and `placement:`. [UPGRADE-2.0](UPGRADE-2.0.md) lists each with its replacement.
+- **Less to learn.** Every removed verb and flag fails and names its replacement. What stays is a promise: it changes only in a major version, except what the help marks `(experimental)`. Antigravity (`--agent antigravity`) is experimental: it works as before and may change or leave in a minor version.
+- **Messages say what happened.** `channel-send` to a busy brainer now sends at once instead of queueing until it is idle.
+- **Compaction keeps the work.** A Claude brainer keeps orders, running work and next steps when its context is compacted, and compacts at 300k tokens. Executors get compaction instructions of their own.
+- **Three layouts in the app.** The installer adds layouts C, D and G with their themes, and keeps files of yours. [Watch the 29-second tour](https://github.com/GenaroSalomone/foreman/releases/download/v2.0.0/foreman-2.0.mp4).
+- **Briefs refuse less.** A YAML list in `authorizes:` is read, and `simplest:` accepts any phrasing that contains the word `rejected`.
+
+## Upgrade notes
+
+- `hw done --keep-preview`: run `hw done` without it; dispatch with `--keep-pane --why "<who>"` to keep the executor. `--why` has no replacement: it only labelled that lease.
+- `hw next --wait-ms <ms>`: set `HW_NEXT_WAIT_MS=<ms>`.
+- `hw next --allow-stale-hooks`: merge the lane's base branch into the worktree, then run `hw next` again.
+- `--tab` / `--space`: `--placement project-tab` / `legacy-space`. `--here`: `--placement here --worktree none`.
+- `--no-brief`: a one-line brief. `--requested-by`: `requested_by:`. `--model-why`: `decision:`.
+- `--subagent-model`: `subagent_model` in `projects.json`. `--allow-stale-hooks`: merge the base branch.
+- `--no-handle-check`: create the handle or item first. `hw review --here`: nothing.
+- `plugins:`: `review: [thermo, …]`. `skills:`: name the skill in the body. `epic:`: `after:`.
+- `placement:` / `database:` / `invoker:` / `worktree:`: `--placement`, `--no-db`, `--report-to`, `--worktree`.
+- `hw wait-one <pane>`, `hw wait-monitor <pane>…`: `hw wait <pane>…`.
+- `hw cockpit-state`: `bin/cockpit-state` in the brain.
+- `hw preview`: close with `hw done` without `--keep-preview`, or keep the executor with `--keep-pane --why "<who>"`. A lease that exists ends at its `until`, or when you delete `<run dir>/lease`.
+- `hw worktrees`: `git worktree list` and `hw reap`; `hw status` still names strays and prints the `git worktree move`.
+- `hw ledger`: `hw status <lane>`.
+- `hw briefs archive|restore`: `mv` (or `git mv`) to and from `<lane>/briefs/archive/<yyyy-mm>/`.
+- `hw handle <handle>`: `hw <lane> <task> --dry-run` names a handle that does not resolve.
+- A chaining lease still counting when you upgrade was scheduled with the old verb: its timer fails and the pane stays open. Close it with `hw done`.
 
 ## What changed
 
-62 changes since 1.7.1.
+72 changes since 1.8.0-rc.1.
 
 ### Added
-- `ledger work` exposes the ready obligations from the durable work book. Dispatch admission, executor return and the brainer's decision are separate; only authenticated evidence matching the goal's criterion completes it.
-- `ledger work migrate` records a justification for each imported row without changing the original assignments or orders. `ledger work rollback-migration` reverses an untouched migration.
-- The docs and site explain the autonomous loop, its concepts, `ledger work` and its limits ([CONCEPTS](CONCEPTS.md#the-autonomous-loop)).
-- Turn-close reserves follow-up work before delivery and preserves it if delivery is refused. A linked dispatch or explicit revocation clears it. Every build brief delivered through `hw next --brief` must declare `next`.
-- Confirmed approval of a build or recorded fix (or completion with `review: none`) makes the follow-up due even after worktree cleanup. Duplicate runs at the approved SHA cannot hide it. Local bookkeeping retries do not resend the report.
+- Compaction of a Claude brainer or executor keeps orders, running work and next steps without being asked; edit `lib/compact/` to change what it keeps ([REFERENCE](REFERENCE.md#compaction)).
+- `hw train status` and `hw status` name an approved build whose `hw train add` never reached the train.
+- `install.sh` and `upgrade` put layouts C, D and G, their themes and mods into the Herdr app. Files of yours are kept.
+- `foreman-setup upgrade` names open tasks and live leases before it writes.
+- `install.sh --check` warns when git has no `user.name` or `user.email`.
 
 ### Changed
 
 <details>
-<summary>11 changes</summary>
+<summary>29 changes</summary>
 
-- Personal Pi brainers run GPT-6.2 Sol at medium thinking, on a fresh start and on a resume; design and audit executors run GPT-6.3 Astra at low thinking.
-- Migrated lanes use one work query for Pi's turn end and idle wake and the Claude Stop hook. Closing declarations and per-input limits no longer decide migrated work; uncertain dispatches keep their exact binding instead of replaying a brief.
-- Pi includes new Stop refusals in resumed escalations and counts only refusals sent to the model. An uncertain `hw next` keeps the report generation without claiming admission.
-- `ledger work` evaluates real reports against goal criteria without guessing a digest. Decisions can wait for a deadline; sterile retries slow down, and the operator sees one notice when authority is the only remaining blocker.
-- A report to a pi brainer is handed to its adapter, which proves it arrived even in the middle of a turn. Reopen open pi brainers and executors to get it (invoker-channel).
-- Personal Pi executor briefs can explicitly request `opencode-go/deepseek-v4.1-flash`. The OpenAI defaults and subagent models are unchanged.
-- Pi brainers and executors show one compact row per tool call, with a short diagnostic for failures. Ctrl+O reveals full results, including images. Launch with `HW_PI_VERBOSE_TRANSCRIPT=1` for the previous view.
-- Brainer footers show the number of open items; `/turn-status` still shows the full diagnostic.
-- Personal Pi brainers show one short Foreman status only when a turn needs attention. `/turn-status` shows the full diagnostic on request. Pi's editor, footer layout, context meter, theme and transcript remain unchanged.
-- `/jobs` uses safe activity titles, clear job states and elapsed time. Details retain the command, original label, timestamps and log; stop still requires confirmation.
-- Keep PR descriptions focused on the change. Fix-round briefs direct review findings, responses, and notes to commits or `review.md` instead.
+- The README is rewritten, and a new guide lists every removed verb, flag and brief key with its replacement ([UPGRADE-2.0](UPGRADE-2.0.md)).
+- A Claude brainer compacts its context at 300k tokens; export `CLAUDE_CODE_AUTO_COMPACT_WINDOW` before `brain` to change it. Executors keep your account setting.
+- `authorizes:` also reads a YAML list, with one parser for dispatch and `hw next`, and refuses unreadable entries. Problem: lists were dropped in silence.
+- `hw next` with another `effort:` warns and goes on; another `model:` is refused. Problem: refusals over a level nothing could change.
+- `review: none` on a fix round is ignored with a warning; the review is still owed. Problem: refusals where `hw` knew the answer.
+- `simplest:` accepts any phrasing that contains the word `rejected`. Problem: refusals over punctuation and wording.
+- `hw next <pane> <task>` uses the lane's brief of that name; prompts name briefs by absolute path. Problem: refusals, and paths executors could not open.
+- Missing `asked:` comes from `kind`; an explore that builds writes `asked: build`. The template drops lines with no effect. Problem: repeated boilerplate.
+- `hw done` does not run the pinned verification when the task branch's tip has an approving review for that exact commit and the worktree is clean; it names the review that stood in.
+- In the app's cockpit a task is two lines without a card, and a running subagent always has its own line.
+- `Give a value` is a key icon that shows while the pointer is on the row, in the same place in the three looks.
+- Account usage is one strip with the highest window of each account; `Vault` sits beside the filters, which show their counts.
+- In the Agents list grouped by space, a brainer's row carries its space's name and its executors hang under it; model and time are a second line.
+- `hw status` counts tasks that are reported and closed in one line instead of listing them; `hw status --all` lists them.
+- A lane's `ledger.md` or `drafts/` moving on the base branch no longer makes `setup/merge-task` or a push ask for a new verification.
+- `hw review` starts Claude reviewers with skill names only and without claude.ai connectors or unused agents, so their first turn is smaller.
+- A `hw review` re-check lists only new blockers and at most three lines for defects a user would meet.
+- Verdict cache: editing a test-library function re-measures only the subjects that can reach it; `verdict-cache restamp` converts an existing table once.
+- `hw train push` lands the base branch locally and pushes no remote; publish it with `git push <remote> main`.
+- After a red incremental run, `setup/verify-for-push` starts the next run from it: it re-runs the red jobs plus what the new diff reaches, and the verdict says it started from a red run. The release cut still refuses it.
+- Measured on a red batch followed by a three-file fix: the plan went from 639 of 642 jobs to 14 jobs plus 33 of 42 Go partitions.
+- `hw` versioning: verbs, flags and brief keys marked `(experimental)` in the help are outside the compatibility promise.
+- A plain `channel-send` never waits for a busy receiver: a brainer takes it at once, a busy claude executor gets it queued, a blocked terminal is an error.
+- Still not immediate: a `claude`-vendor send to a session in a herdr pane waits and then errors, and a busy pi executor without a receipt adapter ends exit 5.
+- `--agent antigravity` is experimental: it works as before and may change or leave in a minor version.
+- The warning for a brief that orders `setup/test-hw` now says the full fast gate is run by the train, not by the brainer.
+- In the app's cockpit, a click on a subagent focuses the terminal of the agent that owns it.
+- In foreman's own repository, after a red train auto-land skips only the tree that went red, and a hand-written hold is reported as manual.
+- Setup executors verify each thing once: the subject they changed and a focused Go test, then `setup/commit-tree`; no more touched-gate line.
+
+</details>
+
+### Removed
+
+<details>
+<summary>11 removals</summary>
+
+- The detached copy that waited 540 s and could drop a message after exit 0 (`hw-send-*.out`).
+- `hw done --keep-preview` and `hw done --why`: the preview lease is no longer written (one written by 1.x is still honoured until it expires).
+- `hw next --wait-ms` and `hw next --allow-stale-hooks`.
+- `hw` dispatch flags `--tab`, `--space`, `--here`, `--no-handle-check`, `--allow-stale-hooks`, `--subagent-model`, `--no-brief`, `--requested-by` and `--model-why`.
+- `hw review --here`.
+- Brief keys `delivery`, `sandbox`, `sdd`, `deployed_check` and `epic`, ignored with one line.
+- Brief keys `placement`, `database`, `invoker`, `worktree`, `plugins` and `skills`, refused with their replacement.
+- The `migrations` lane setting, accepted and ignored.
+- `hw wait-one` and `hw wait-monitor`: `hw wait` calls them internally.
+- `hw cockpit-state`, `hw preview`, `hw worktrees`, `hw ledger`, `hw briefs` and `hw handle`. Each one now fails and names its replacement. With `hw briefs` goes the `N finished briefs` line of `hw status <lane>`, and with `hw worktrees` its `--migrate`.
+- `hw chaining-lease-start`, `-expire` and `-verdict`: one internal verb, `hw chaining-lease <start|expire|verdict>`.
 
 </details>
 
 ### Fixed
 
 <details>
-<summary>46 fixes</summary>
+<summary>27 fixes</summary>
 
-- A task that reports blocked, is ruled on, and reports blocked again without a delivery proof can now finish: the next ruling's report is accepted even if the middle one never settled.
-- A `next:` successor whose brief is `kind: review` launches on the step the build reserved for it, by slug or by `--work-claim`.
-- An approved build with no successor closes with `ledger work decide`; its wake no longer asks to launch the finished build again.
-- A report is recorded even when `hc` takes up to 5 seconds to identify its executor; it used to be dropped after 400 ms. Checks at a turn end keep the short limit.
-- `channel-send --report --outcome` exits 8 and says the report can be sent again when `hc` never identifies its executor; it used to exit 0 with nothing recorded.
-- A timed-out HC launch can recover its exact executor and admission without resending. Confirmed receipts survive book contention, uncertain reports survive until settlement, and the original wake token remains usable until its version or claimant changes.
-- `hw review` no longer redispatches a head with an authenticated return. Fresh Pi on HC proves admission from the launch input receipt for the exact brief, without waiting for a receiver turn.
-- Apply a delivered outbox report before retiring it; retry local projection without resending. Preserve ruling-successor outcomes on the same task and publish `hw next`'s report generation before delivery.
-- Wakes launch the exact claimed step even if goals share a brief. Historical reviews cannot consume build approvals; migration retains confirmed legacy approvals from Owed entries and bound verdicts.
-- Pi retries an interrupted authority notice until display. `ledger work wait` can park a dispatch until a specific local install is recorded, then make it ready without a message.
-- An admitted fix-round dispatch (`round_of:`) closes the parent family's reported panes; `hw revive` reopens them.
-- A review whose report delivery is uncertain still applies its verdict to the build's lease.
-- Personal Pi executors using DeepSeek Flash can delegate to `cheap-explorer` on its configured OpenAI tier without widening the child model allowlist.
-- Pi’s exploration reminder is optional, appears only when a usable explorer is available and the task permits delegation, and tells the executor to keep reading inline if exploration fails.
-- Personal Pi executors no longer abort guarded foreground subagents before their first turn.
-- Removed vertical terminal padding from Foreman looks D and G so the PTY grid fills the pane to within one row, like look C.
-- The sidebar names any Claude model (`claude-opus-5-6` reads `Opus 5.6`), and shows the running model of an app executor whose dispatch never proved admission, read from its current session.
-- The cockpit no longer shows an escalation whose step is already resolved in the migrated obligations book.
-- A pi executor closes by itself after its report, also when the brainer was busy, after a ruling, and when the confirmation comes late. Later input, a queued prompt or a draft still keeps it open.
-- `hw outbox flush` no longer takes a Claude running inside a pi brainer's terminal as proof that the brainer got the report.
-- Pi reports no longer mistake unrelated turns for delivery. Offline fixtures exercise receiver-owned ruling admission and incarnation-bound close recovery.
-- Pi executors show background jobs in the footer and open the same `/jobs` view as personal brainers, so job status and stop controls no longer reach the model.
-- Settle confirmed Claude outbox receipts after both flush contention and sender exit. Close-only retries no longer rewrite settled task state or repeat the report audit.
-- Publish owned reports only after their queue marker is ready, require a Pi receipt adapter before sending, and dispatch the review only after publication.
-- Keep Pi reports filed while a ruling is in flight on the successor envelope, and restore the brainer’s receipt listener when its temporary directory is swept.
-- Owned Pi reports reject non-UTF-8 summaries before queuing, so JSON encoding cannot change a report before the receiver records it.
-- Personal Pi revive restores DeepSeek Flash only for runs originally dispatched with that model, which requires an explicit brief opt-in.
-- Make the tests review rubric discoverable by Pi without changing its review criteria or integrity checks.
-- Pi’s `/jobs` list now shows the same short job ID as its stop confirmation, so jobs with identical titles can be told apart in wide and narrow terminals.
-- A blocked report that the stop hook files while `hw ruling` is being delivered is answered by that ruling, so a Claude executor's final report is accepted again.
-- The marker files of a run are no longer created writable by group and others.
-- Late Pi replies now clear the confirmed ask and its stale turn state without clearing a replacement ask.
-- Reports deferred across Pi settlement now record a fresh input identity only when they enter the session.
-- Pi executors no longer trigger a stall alert while the background shell they are waiting for is still alive, including when it is queued for a test worker. A vanished shell without a follow-up turn still triggers an alert.
-- `channel-send --report` to a Pi executor confirms delivery from the on-disk receipt, even in fresh sessions. Late confirmed answers clear their original reply holds; undelivered offers no longer invalidate close proof.
-- Pi turn close after the bounded attempts sends brain-setup a notification (lane, item, what stays open, that the lane keeps working) with no question or pause; `hw status` no longer lists a delivered notice as waiting on the operator.
-- Pi brainers latch an explicit OK refusal for the whole unsettled run, cleared at final settle or abort; a refused OK is not refused again after a reminder, fresh prompts are guarded, `Checked:` passes, money-expense is not refused.
-- `hw status` counts a live hc terminal address (such as a lane's brainer pane) as live when explaining an orphan, while a finished terminal still reads as gone.
-- Personal Pi brainers revisit each escalated item generation once. If still escalated, Pi shows a closed question and reports it to the setup brainer (except from setup itself). `hw status` shows the item waiting only after delivery.
-- Pi resumes an unrun continuation after restart without repeating its prompt. Setup reports with receipts are not resent. Reports without receipts retry with a visible key, so Claude can recognize a duplicate after an interrupted send.
-- Pi turn close no longer counts a tool response as the end of an escalated continuation. It resumes an interrupted continuation and, after three failed attempts across reopens, stops retrying and sends the existing notice to brain-setup.
-- Enforced `turn_close` lists unacted approvals, including older reviews and `next: none` builds. A delivered follow-up on a linked base or task clears the approval even if it later reports blocked. Otherwise, an authorized revocation is required.
-- Foreman immediately escalates due turn-close work unless its declaration cites a live ledger order containing the matching `hold:<assignment/item>` token. A new order reopens work marked `human`, including after upgrading an older mark.
-- A due wake or reservation can only be cleared by a linked dispatch or a live order containing `revoke:<assignment/item>`. Unreadable ledgers preserve holds and report an unavailable check without escalating.
-- When Pi exhausts its two turn-close continuations, due reservations and approved reviews stay open and appear in the cockpit attention queue. Only a linked admitted dispatch or a referenced revocation clears the escalation.
-- Cutting a release no longer refuses a public `main` that has commits on top of its last release: it lists them and keeps `main` as the parent of the new release commit.
+- The status line context bar measures against your configured auto-compact window, not the model size.
+- A run closed with `hw done --force` before it reported no longer owes an evaluation, so the same brief can be launched again.
+- A verification that `hw done` is running now dies with it, also when `hw done` is killed.
+- `hw next`, and `hw ruling` on a blocked task, take the earlier report's `done_*` labels off the pane, so a re-tasked run no longer reads as finished.
+- `hw status` shows `waiting-answer` / `waiting-ruling`, `working` for a turn awaiting a child, and `reported-UNCONFIRMED`, as the cockpit does; the `ask N/3` note no longer outlives an answered ask.
+- `hw review` no longer re-reads a whole build when its earlier reviewer was reaped or its dispatch never reached the receipt.
+- A launch whose executor is working is no longer reported as not dispatched in a lane with the work book.
+- `hw done` closes and removes nothing when `hw next` gave the pane a newer task while the close was verifying.
+- A report now settles when its brainer was relaunched after the task was dispatched, including one already stuck as done-NOT-delivered.
+- `setup/evals/pipeline-stages` dates a landing when the task's head first reached main: a hand merge is no longer dated at a later train land.
+- A `setup/heavy` inside another runs its command at once under the parent's slot instead of queueing behind it; `heavy.log` records it as `nested:<tag>` with no wall time.
+- `foreman-setup init` typed in a Herdr terminal finishes: its dry-run dispatch no longer takes that terminal for the demo brainer.
+- The first install of the layouts opens the Herdr app on the foreman layout; that includes an upgrade while the app shows its default `main`. Any other layout is kept, and so is `main` if you return to it.
+- `hw retro-done` fails and says it was removed.
+- Refusals and the upgrade guide recommend commands that run as typed.
+- The ledger hook prints at most 9,500 bytes, so it arrives whole. A longer ledger keeps orders, owed items, then facts, newest first, and says how many it left out.
+- `hw outbox flush` retires an uncertain report whose run is closed or whose attempt the work ledger resolved, instead of sending it again; a re-sent report names its author and date.
+- `hw ruling` on a blocked Pi task: an executor that reports again as soon as it gets the ruling is no longer refused its close
+  because of a turn somebody typed while it waited.
+- `hw review` and `hw done` no longer count PRs merged on origin as the build's own when a local-base lane is behind `origin/<base>`.
+- A Claude executor that resumes after holding or a human boundary withdraws that turn state at its first tool call, so a plain `channel-send` queues instead of landing mid-turn.
+- `hw secret` runs one `bw` at a time, so parallel calls can no longer lose the Bitwarden login; a locked vault is unlocked once. A hung `bw` is killed. `secret-unlock` now asks the password itself.
+- `hw train push` counts a task added again once, at its newest merge, so its fix is not left behind for an older commit; `hw train status` lists it once.
+- `hw done` no longer re-runs the pinned verification on a clean squash-merged branch: every path it changed is identical in the base, or its PR merged at this exact head.
+- `hw reap` no longer reads an unmerged rename as squash-merged when the base still holds the old path.
+- An incremental verify plan no longer lists the mutation partitions that only the release cut runs.
+- A stuck report now settles after its brainer was relaunched twice.
+- `hw next` no longer makes a queued or unconfirmed report of the previous task disappear: the outbox still delivers it to the brainer.
 
 </details>
 
-16 internal changes not listed ([compare](https://github.com/GenaroSalomone/foreman/compare/v1.7.1...v1.8.0-rc.1)).
+8 internal changes not listed ([compare](https://github.com/GenaroSalomone/foreman/compare/v1.8.0-rc.1...v2.0.0)).
 
 Every limit: [`KNOWN-LIMITATIONS.md`](https://github.com/GenaroSalomone/foreman/blob/main/docs/KNOWN-LIMITATIONS.md).
 
 ---
 
-[Full changelog](https://github.com/GenaroSalomone/foreman/blob/main/CHANGELOG.md#180-rc1--2026-12-22) · [Compare v1.7.1…v1.8.0-rc.1](https://github.com/GenaroSalomone/foreman/compare/v1.7.1...v1.8.0-rc.1) · [Install and upgrade](https://github.com/GenaroSalomone/foreman/blob/main/docs/INSTALL.md)
+[Full changelog](https://github.com/GenaroSalomone/foreman/blob/main/CHANGELOG.md#200--2026-12-23) · [Compare v1.8.0-rc.1…v2.0.0](https://github.com/GenaroSalomone/foreman/compare/v1.8.0-rc.1...v2.0.0) · [Install and upgrade](https://github.com/GenaroSalomone/foreman/blob/main/docs/INSTALL.md)

@@ -40,9 +40,9 @@ hw myapp first-task --brief ~/brain/myapp/briefs/first-task.md
 
 The dry run prints the whole [dispatch](CONCEPTS.md#dispatch) and creates nothing. Each field says whether it was chosen or defaulted. Read `worktree` and `database` every time: a reused worktree inherits its branch and its uncommitted state.
 
-- Without `--brief`, `hw <lane> <task>` reads `~/brain/<lane>/briefs/<task>.md`. With neither it stops, naming the path it looked for and the nearest brief names. `--no-brief` launches with no contract on purpose and warns that the executor has no verification.
+- Without `--brief`, `hw <lane> <task>` reads `~/brain/<lane>/briefs/<task>.md`. With neither it stops, naming the path it looked for and the nearest brief names. For almost no contract on purpose, write a one-line brief.
 - A brief under `~/brain/<lane>/briefs/` is committed at dispatch when the brain is a git repository on `main` and the brief is untracked or changed. On another branch `hw` warns and leaves it. The installer does not make the brain a git repository.
-- Each real dispatch appends a line to the [dispatch ledger](CONCEPTS.md#dispatch-ledger). `hw ledger <lane>` lists every brief as never dispatched, in progress or done.
+- Each real dispatch appends a line to the [dispatch ledger](CONCEPTS.md#dispatch-ledger). `hw status <lane>` shows the lane.
 - A bare `hw` opens an `fzf` picker over every lane's briefs.
 - `--fresh` builds a new executor even when a reusable one is live (a contaminated context, another model, deliberate concurrent work); the manifest records it. `--report-to <pane>` routes the report to a live pane other than the lane's brainer, on purpose.
 - Outside a herdr pane that `brain` opened, `hw` exits 1 with `HW_INVOKER_PANE UNRESOLVED`, because an executor launched there could not report back. Run the launch from the brainer, or add `--no-report` on purpose.
@@ -56,7 +56,7 @@ You want a browser audit, a review or an investigation: work that only looks.
 hw myapp audit-login --brief ~/brain/myapp/briefs/audit-login.md --worktree none --no-db
 ```
 
-This gives a full tab with no branch, no dependency install and no database ([isolation](CONCEPTS.md#isolation) off). `--here` is `--placement here --worktree none`: it splits your own pane instead of opening a tab. Placement and isolation are separate choices; the flags are in [REFERENCE.md](REFERENCE.md#commands).
+This gives a full tab with no branch, no dependency install and no database ([isolation](CONCEPTS.md#isolation) off). `--placement here --worktree none` splits your own pane instead of opening a tab. Placement and isolation are separate choices; the flags are in [REFERENCE.md](REFERENCE.md#commands).
 
 ## Choose the agent, model and effort
 
@@ -70,8 +70,8 @@ hw myapp first-task --brief … --agent pi --model sonnet --effort high
 - `--model` takes an alias (`opus`, `sonnet`, `haiku`, `fable`) or a `claude-*` id. `--effort` takes `low`, `medium`, `high`, `xhigh` or `max`. The brief's `model:` and `effort:` must agree with them.
 - A lane's `model_floor` names the lowest [model tier](CONCEPTS.md#model-tier) it launches. Going below it needs `--below-floor-why "<reason>"`.
 - A `kind: build` task on the top model tier (opus, fable) needs `--top-tier-why "<reason>"`, or a `top_tier_why:` line in the brief.
-- `--model-why "<open decision>"` (or `decision:` in the brief) names what the task has to work out. Opus or fable on explore, audit or design with no decision named is refused.
-- `--subagent-model inherit|haiku|sonnet|opus|fable|claude-*` sets the model of the executor's subagents. It applies to Claude Code only.
+- A `decision:` line in the brief names what the task has to work out. Opus or fable on explore, audit or design with no decision named is refused.
+- `subagent_model` in `projects.json` sets the model of the executor's subagents. It applies to Claude Code only.
 - `--account default|personal` picks the Claude Code [account](CONCEPTS.md#account).
 
 ## Run several tasks in order
@@ -82,15 +82,15 @@ Declare it in the brief: `after: [parse-csv, add-schema]`. Before anything is bu
 
 ## Use review plugins on one executor
 
-A brief can ask for third-party code-quality plugins with `plugins: [thermo, ponytail, pstack]`. `hw` loads them into that executor only: a Claude Code executor gets one `--plugin-dir` per plugin, and a pi executor one `-e <plugin dir>`. Nothing is installed globally, and what a hook writes goes to `$HW_ARTIFACTS/plugin-state`. The run's receipt records the field.
+A brief can ask for third-party code-quality plugins with `review: [thermo, ponytail, pstack]`. The reviewer loads them: a Claude Code executor gets one `--plugin-dir` per plugin, and a pi executor one `-e <plugin dir>`. Nothing is installed globally, and what a hook writes goes to `$HW_ARTIFACTS/plugin-state`. The run's receipt records the field.
 
-When the brief also asks for them in its review (`review: plugins`, or a list of them), each plugin has one focus and every [review piece](CONCEPTS.md#review-piece) runs once:
+Each plugin has one focus and every [review piece](CONCEPTS.md#review-piece) runs once:
 
 - `thermo`: maintainability.
 - `ponytail`: senior review (correct, safe, tested, fast, lean).
 - `pstack`: the diff's security and correctness, what breaks outside the diff, needless comments and workaround code, and maintainability.
 
-A piece two plugins carry runs once, from the first plugin declared. A re-task with `hw next` cannot add plugins to a live executor. Until the plugins are installed, a brief with `plugins:` is refused before anything is built, and the refusal names the command that installs them: see [Review plugins](INSTALL.md#review-plugins).
+A piece two plugins carry runs once, from the first plugin declared. A re-task with `hw next` cannot add plugins to a live executor. Until the plugins are installed, the review runs without them: see [Review plugins](INSTALL.md#review-plugins).
 
 ## Follow what is running
 
@@ -188,7 +188,7 @@ The executor reaches a value only through `hw secret run <item>[.<field>] --as V
 
 A brief names a macOS Keychain item instead of a Bitwarden one.
 
-`hw handle <handle>…` reports whether each [handle](CONCEPTS.md#handle) resolves and never reads its value. `hw` refuses a brief naming a handle that does not resolve; `--no-handle-check` skips that check and says so. On Linux there is no Keychain backend and `hw handle` exits 2 ([L1](KNOWN-LIMITATIONS.md#l1-macos-and-linux-only)).
+A dispatch and its `--dry-run` name a [handle](CONCEPTS.md#handle) that does not resolve and never read its value. `hw` refuses a brief naming one. On Linux there is no Keychain backend and handles are not checked ([L1](KNOWN-LIMITATIONS.md#l1-macos-and-linux-only)).
 
 ## Review a build
 
@@ -201,15 +201,19 @@ hw review myapp first-task
 
 `hw review` starts a fresh reviewer (Claude Code, opus) on the branch tip, and its first line is the [verdict](CONCEPTS.md#verdict). Its [review tier](CONCEPTS.md#review-tier) follows the build's code-only lines. Choose what it adds in the brief:
 
-- `review:` takes `judgment-day`, `plugins`, a list such as `[tests, qa]`, or `none`. The key absent still owes the review. `qa` has the reviewer run the lane's `qa-tester` at 375 and 1440 pixels.
+- `review:` takes `judgment-day`, a list such as `[tests, qa]`, or `none`. The key absent still owes the review. `qa` has the reviewer run the lane's `qa-tester` at 375 and 1440 pixels.
 - The one opt-out is `review: none` with a `review-skip: <why>` line. The reason lands in the manifest.
 - A brief that declares `boundary:` is not accepted as done without an APPROVED design judgment, which needs [Judgment Day](INSTALL.md#judgment-day). To use it, ask a session for "judgment day" over a diff.
 - A lane's `review_default` adds [review pieces](CONCEPTS.md#review-piece) to every build's reviewer. To change one build's review after dispatch, edit its brief's `review:` before `hw review`.
 
+A Claude reviewer starts lighter than a builder: skills are listed by name only, and it has no claude.ai connectors, no ponytail session mode and only the agents a review launches. It keeps the Judgment Day judges only when the review declares `judgment-day`.
+
+A re-check reports only new blockers, plus at most three lines for defects a user would meet. It does not open the earlier `should` and `follow-up` rows. It starts from the last judged head, also when that dispatch never reached the build's receipt or the reviewer was reaped.
+
 Flags of `hw review`:
 - `--at <sha>` reviews a past head. The build's receipt is not touched, so it never satisfies `hw done`'s merge gate.
 - `--model <m>`, `--effort <e>` and `--account <name>` override the reviewer's defaults.
-- `--here` and `--no-report` place and route it as they do for a dispatch.
+- `--no-report` routes it as it does for a dispatch.
 - A build gets at most three reviews: the first and two fix rounds. A third `changes-needed` dispatches no fix: `hw status` lists it as ESCALATED with its open blockers until you rule: land as is with follow-ups (`hw done --accept-review`), or a fix that names one cause, whose review takes `--lift-cap "<the cause>"`.
 - On a train lane the suite runs on the build's head while it is reviewed, so an approve whose tree it verified lands with no second suite.
 
@@ -225,8 +229,7 @@ hw done myapp first-task
 
 `hw done` runs the brief's verification and closes the pane. It refuses a task that never reported, a pane that is still working, or one where turns ended after the report; `--force` is the only exit. It waits up to 60 seconds (`HW_DONE_TURN_WAIT`) for the report's own turn to end. A merged, clean task is then reaped as `hw reap --apply` would, with its outputs archived and its database dumped first.
 
-- `--drop-db` drops the task's database. It cannot be combined with `--keep-preview`, which needs that database.
-- `--keep-preview [<duration>] --why "<who still reads it>"` releases the agent and keeps the [preview](CONCEPTS.md#preview): tab, dev server, ports and database, under a lease that expires (4 hours by default, 24 at most). `hw preview` lists what is held, by whom and until when; `hw preview release <lane> <task>` ends a lease early, and removes no worktree and deletes no branch.
+- `--drop-db` drops the task's database.
 
 Merging is yours. When `hw done` prints «Merge it», merge the branch the way you merge anything.
 
@@ -255,8 +258,8 @@ hw reap myapp --apply    # removes it
 [Reaping](CONCEPTS.md#reap) removes only what is provably safe: merged, clean and unoccupied. It archives `.artifacts` and `qa-report` to `archive/<lane>/<task>/` beside the work directory, and dumps a provisioned database, before it removes anything. Occupied work, and dirty or unmerged work of a task that has not reported, is never removed.
 
 - `hw sweep [--apply]` closes the tabs of runs that reported. It removes no files.
-- `hw worktrees [<lane>] [--migrate]` lists worktrees outside their repository's canonical root, and moves them.
-- `hw briefs archive <lane> [--apply]` moves a lane's finished briefs to `briefs/archive/<yyyy-mm>/`. An archived task does not launch. `hw briefs restore <lane> <task>` and `hw briefs unarchive <lane> --manifest <file>` undo it.
+- `hw status` names worktrees outside their repository's canonical root; move one with `git worktree move`.
+- To archive a finished brief, `mv` it (`git mv` if your brain is a repository) to `briefs/archive/<yyyy-mm>/`. An archived task does not launch; move it back to restore it.
 - `hw status` starts a reap in the background, once a day, for a lane over its worktree threshold.
 
 ## Reopen brainers
@@ -304,7 +307,7 @@ ledger show                  # numbered across the three sections
 ledger done 2                # remove entry 2
 ```
 
-The [brainer's ledger](CONCEPTS.md#brainers-ledger) is `<brain>/<lane>/ledger.md`. A SessionStart hook puts it back into the brainer's context at start, resume and compaction. An order is standing unless `--expires` is given. An owed item needs a `task:<name>` token or `--expires`: `hw train push` removes the items of the tasks it lands, and `show` marks an expired one `EXPIRED`. A write that would pass 4096 bytes is refused: finish an item with `done` first.
+The [brainer's ledger](CONCEPTS.md#brainers-ledger) is `<brain>/<lane>/ledger.md`. A SessionStart hook puts it back into the brainer's context at start, resume and compaction. An order is standing unless `--expires` is given. An owed item needs a `task:<name>` token or `--expires`: `hw train push` removes the items of the tasks it lands, and `show` marks an expired one `EXPIRED`. A write past 4096 bytes warns, and one past 32768 is refused. The hook prints at most 9500 bytes: past that it leaves out the oldest facts, then owed items, then orders, and says how many first. Finish an item with `done`.
 
 ## Keep the memory honest
 
@@ -360,9 +363,9 @@ Put it in the lane's `brief_note`: `hw` appends it to the preamble of every prom
 A lane's executors default to Claude Code. To use another agent:
 
 - pi: `hw <lane> <task> --brief <path> --agent pi`, or `"vendor": "pi"` on the lane. foreman does not install it: run `herdr integration install pi`.
-- Antigravity CLI: `--agent antigravity`, per dispatch. It runs on the herdr app only.
+- Antigravity CLI: `--agent antigravity`, per dispatch. It runs on the herdr app only. Antigravity (`--agent antigravity`) is experimental: it works as before and may change or leave in a minor version.
 
-Both have limits that Claude Code does not. The Antigravity executor is not at full parity ([L4](KNOWN-LIMITATIONS.md#l4-an-antigravity-cli-executor-is-not-at-full-parity)): it refuses `kind: review` briefs and a brief's own `plugins:`, and a review of its build runs on Claude Code.
+Both have limits that Claude Code does not. The Antigravity executor is not at full parity ([L4](KNOWN-LIMITATIONS.md#l4-an-antigravity-cli-executor-is-not-at-full-parity)): it refuses `kind: review` briefs, and a review of its build runs on Claude Code.
 
 ## Use continuity in a personal Pi brainer
 
@@ -431,6 +434,6 @@ If it falls short, give a `Successor` instead.
 
 foreman also runs from [herdr's desktop app](https://herdr.dev), beside the terminal UI. In a terminal the app opened, `brain <lane>` opens the lane's brainer there and `hw` launches its executors in app terminals of their own. A report, an ask, a ruling, `hw next`, `hw done` and `hw revive` go through the same commands as in the terminal UI. A report sent while the brainer is closed arrives when it reopens.
 
-This export carries the cockpit mod only, which draws the cockpit inside the app ([`herdr-app/`](../herdr-app/README.md) says how to install it and put it in a layout). Without the app, `brain <lane>` opens the brainer in a herdr pane. The app route does not do `--here`, `brain --in-pane` or `hw revive` of an agent other than Claude: use a herdr pane for those.
+With the app installed, `install.sh` adds the layouts C, D and G, whose cockpit draws your executors inside it ([`herdr-app/`](../herdr-app/README.md)). Without the app, `brain <lane>` opens the brainer in a herdr pane. The app route does not do `--placement here`, `brain --in-pane` or `hw revive` of an agent other than Claude: use a herdr pane for those.
 
 To upgrade foreman itself, see [Upgrading](INSTALL.md#upgrading): it is installation, not a how-to.

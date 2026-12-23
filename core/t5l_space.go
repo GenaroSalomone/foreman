@@ -890,7 +890,7 @@ func (l *lch) runHere(cwd string) {
 	}
 	herdrPane := l.env("HERDR_PANE_ID")
 	if herdrPane == "" { // # MUTATION-ANCHOR: 847-B1-17
-		l.die("--here needs to run inside a herdr pane (HERDR_PANE_ID is unset)")
+		l.die("--placement here needs to run inside a herdr pane (HERDR_PANE_ID is unset)")
 	}
 
 	l.exportHwEnv(cwd)

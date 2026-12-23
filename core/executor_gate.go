@@ -2,9 +2,9 @@ package main
 
 // An executor does not have the brainer's verbs: the gate of bin/hw's main (`_HW_CALLER_EXECUTOR`, `_executor_refuse`,
 // bin/hw:13347-13400), in Go. `hw` exports HW_TASK and HW_RUN into every executor, so their presence is the caller's
-// role. What an executor runs: done on its OWN task (done-invoker), executor-turn-end, receipt, status, handle, suite,
+// role. What an executor runs: done on its OWN task (done-invoker), executor-turn-end, receipt, status, suite,
 // human-boundary, review-range/-delta, output, help, and the rest of the list below. What it does not: another task's
-// done, next, ruling, reap/sweep --apply, preview, revive, a dispatch, and the operator's
+// done, next, ruling, reap/sweep --apply, revive, a dispatch, and the operator's
 // HW_DONE_ALLOW_BRAIN_LEAK exit. An `env -u HW_TASK -u HW_RUN` gets past THIS check by design (not a sandbox); the brain
 // guard still refuses that spelling. The brainer path sets neither variable.
 //
@@ -16,11 +16,11 @@ import "strings"
 
 // executorAllowed is the `-*|help|status|…` arm of the gate: the words an executor may run.
 var executorAllowed = map[string]bool{
-	"help": true, "status": true, "receipt": true, "handle": true, "secret": true, "preflight": true, "suite": true, // # MUTATION-ANCHOR: 826-G30
+	"help": true, "status": true, "receipt": true, "secret": true, "preflight": true, "suite": true, // # MUTATION-ANCHOR: 826-G30
 	"human-boundary": true, "review-range": true, "review-delta": true, "output": true, "executor-turn-end": true,
-	"ruling-receive":       true, // private, ownership and Pi parent PID are checked by the handler before any write
-	"chaining-lease-start": true, "chaining-lease-expire": true, "chaining-lease-verdict": true, "docker-hold": true, "reports": true, "stage": true, "worktrees": true,
-	"shadow": true, "wait": true, "wait-one": true, "wait-monitor": true,
+	"ruling-receive": true, // private, ownership and Pi parent PID are checked by the handler before any write
+	"chaining-lease": true, "docker-hold": true, "reports": true, "stage": true,
+	"shadow": true, "wait": true, "_wait-one": true, "_wait-monitor": true,
 }
 
 // callerIsExecutor is `{ [ -z "$HW_TASK" ] && [ -z "$HW_RUN" ]; } || executor`.
@@ -78,7 +78,7 @@ func (a *app) executorGate(argv []string) {
 	// refused and the executor got past the gate with `env -u HW_TASK` — five calls for a report it was owed (measured
 	// 2026-11-04). It is the DISPATCH arm only: a brainer verb that merely tolerates the flag still changes state, and
 	// `--dry-run` was not a validation — `hw sweep --apply --dry-run` closed other runs and `hw preview release <proj>
-	// <task> --dry-run` removed another run's lease (Judgment Day, 2026-11-05). So every named verb's refusal stays.
+	// <task> --dry-run` (a 1.x verb) removed another run's lease (Judgment Day, 2026-11-05). So every named verb's refusal stays.
 	dryRun := false
 	for _, x := range argv {
 		if x == "--dry-run" || x == "--dry-run=full" {
@@ -101,12 +101,6 @@ func (a *app) executorGate(argv []string) {
 		if hasApply() {
 			a.executorRefuse("sweep --apply", "does not close other runs")
 		}
-	case "briefs":
-		if len(argv) > 1 && (argv[1] == "archive" || argv[1] == "restore" || argv[1] == "unarchive") {
-			a.executorRefuse("briefs "+argv[1], "does not move the brain's briefs")
-		}
-	case "preview":
-		a.executorRefuse("preview", "does not keep or release another run's preview")
 	case "revive":
 		a.executorRefuse("revive", "does not reopen another run's pane")
 	case "train":

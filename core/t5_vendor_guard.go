@@ -259,8 +259,8 @@ func brainerHiddenPlugins(sources []vdMCPSource, keep []string) []string {
 
 // executorSettings is the JSON of a claude executor's one `--settings` file, the declared tool sources gated by the lane's `mcp`
 // object: {"<source>": "read"} loads it with the outward tools denied, "send" leaves them callable, "brainer" keeps it for the
-// brainer alone. Absent, or "brainer", an executor does not load it.
-func executorSettings(sources []vdMCPSource, exclude string, lane *jval) string {
+// brainer alone. Absent, or "brainer", an executor does not load it. reviewerJD is claudeSettings'.
+func executorSettings(compact string, sources []vdMCPSource, exclude string, lane *jval, reviewerJD ...bool) string {
 	var hide, deny []string
 	var denied []map[string]string
 	for _, t := range sources {
@@ -279,13 +279,29 @@ func executorSettings(sources []vdMCPSource, exclude string, lane *jval) string 
 			deny = append(deny, t.outward...)
 		}
 	}
-	return claudeSettings(exclude, hide, denied, deny)
+	return claudeSettings(compact, exclude, hide, denied, deny, reviewerJD...)
+}
+
+// compactFile is the standing instructions file of a session's compaction summary for a role ("brainer" or "executor"): text a
+// person edits.
+func compactFile(brain, role string) string { return brain + "/lib/compact/" + role + ".md" }
+
+// compactHooks registers the PreCompact hook: Claude Code takes the stdout of one that exits 0 as the instructions of the
+// summary, manual and auto, and `/compact <text>` still counts. A file that cannot be read says nothing and never blocks.
+func compactHooks(file string) map[string]any {
+	cmd := map[string]any{"type": "command", "command": "cat " + shq(file) + " 2>/dev/null || true", "timeout": 5}
+	return map[string]any{"PreCompact": []any{map[string]any{"hooks": []any{cmd}}}}
 }
 
 // claudeSettings is the JSON of a claude executor's or brainer's one `--settings` file: the last `--settings` on a line wins,
 // they do not merge (measured), so the listings left out (and the plugins in hide), the brainer rules excluded (exclude, "" for
 // none) and the denied servers and tools travel in the same file.
-func claudeSettings(exclude string, hide []string, denied []map[string]string, deny []string) string {
+//
+// reviewerJD is given for a reviewer only, true when its review declares judgment-day, and takes out what a reviewer never uses.
+// MEASURED 2026-12-22 (`claude -p`, haiku, the pstack and ponytail plugins): the skill descriptions were ~8k tokens of the first
+// turn (a reviewer is told each skill by name, and skillOverrides does not reach a plugin's skills), the claude.ai connectors ~6k
+// (no reviewer called one), and ponytail's session-start mode text ~1.3k (the reviewer runs ponytail-review, a skill, not the mode).
+func claudeSettings(compact, exclude string, hide []string, denied []map[string]string, deny []string, reviewerJD ...bool) string {
 	plugins := map[string]bool{}
 	for _, p := range append(slices.Clone(vdHiddenPlugins), hide...) {
 		plugins[p] = false
@@ -294,7 +310,18 @@ func claudeSettings(exclude string, hide []string, denied []map[string]string, d
 	for _, s := range vdHiddenSkills {
 		skills["anthropic-skills:"+s] = "off"
 	}
-	m := map[string]any{"enabledPlugins": plugins, "skillOverrides": skills}
+	m := map[string]any{"enabledPlugins": plugins, "skillOverrides": skills, "hooks": compactHooks(compact)}
+	if len(reviewerJD) > 0 {
+		m["skillListingMaxDescChars"] = 1
+		m["env"] = map[string]string{"ENABLE_CLAUDEAI_MCP_SERVERS": "false", "PONYTAIL_DEFAULT_MODE": "off"}
+		dead := vdReviewerDeadAgents
+		if !reviewerJD[0] {
+			dead = slices.Concat(dead, vdJudges)
+		}
+		for _, n := range dead {
+			deny = append(deny, "Agent("+n+")")
+		}
+	}
 	if len(denied) > 0 {
 		m["deniedMcpServers"] = denied
 	}
@@ -307,6 +334,16 @@ func claudeSettings(exclude string, hide []string, denied []map[string]string, d
 	b, _ := json.Marshal(m)
 	return string(b)
 }
+
+// vdReviewerDeadAgents are the agent listings no reviewer launched in 818 reviewer transcripts, the review brief and the shared
+// rules do not name, and a reviewer (which changes nothing) has no use for. The judges go too when the review does not declare
+// judgment-day. What a reviewer does use stays: the explorers, general-purpose, the lane specialists, comment-sicko.
+var vdReviewerDeadAgents = []string{"Plan", "claude", "claude-code-guide", "statusline-setup", "jd-fix-agent",
+	"pstack:effort-low", "pstack:effort-medium", "pstack:effort-high", "pstack:effort-xhigh", "pstack:effort-max",
+	"pstack:poteto-agent", "pstack:poteto-agent-low", "pstack:poteto-agent-medium", "pstack:poteto-agent-high", "pstack:poteto-agent-xhigh", "pstack:poteto-agent-max",
+	"pstack:thermo-nuclear-review-subagent", "pstack:thermo-nuclear-code-quality-review-subagent"}
+
+var vdJudges = []string{"jd-judge-a", "jd-judge-b"}
 
 // executorSettingsFile is where a run keeps it: the JSON would take ~700 B of a launch line, which a tty holds 1024 B of
 // (piPluginsLineCheck), so the line carries the path and the file is written at launch (settingsArm).
@@ -329,7 +366,11 @@ func (d *dsp) settingsArgs() {
 		d.warn("the executor's settings file cannot be passed as one word (" + file + " has whitespace): this executor starts with every skill listed")
 		return
 	}
-	d.settingsFile, d.settingsDoc = file, executorSettings(d.c.t.sources, exclude, lane)
+	var reviewerJD []bool
+	if d.independentReviewer() != "" {
+		reviewerJD = []bool{d.reviewMode() == "judgment-day"}
+	}
+	d.settingsFile, d.settingsDoc = file, executorSettings(compactFile(d.c.brain, "executor"), d.c.t.sources, exclude, lane, reviewerJD...)
 	d.agentArgs = vdJoinArg(d.agentArgs, "--settings "+file)
 	if exclude != "" {
 		d.info("brainer rules left out of this worktree's context: " + exclude)

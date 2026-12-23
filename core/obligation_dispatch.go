@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"hwcore/internal/lifecycle"
+	"hwcore/internal/mux"
 	"hwcore/invokers"
 )
 
@@ -207,7 +209,39 @@ func (b *obligationBook) reconcileProofs(brain, lane string) bool {
 			changed = true // flag only this attempt; unrelated work can proceed
 		}
 	}
+	changed = b.dropClosedByHand() || changed
 	return b.reconcileReportedReviews(brain, lane) || changed
+}
+
+func (a *workAttempt) closedByHandMark() string {
+	return filepath.Join(workReportState(a.Identity), "closed-by-hand")
+}
+
+// Known limit: a run closed by force and then revived owes no evaluation until it reports.
+func (a *workAttempt) droppedByClose(s *workStep) bool {
+	return s.Resolution != nil && s.Resolution.Result == "dropped" && s.Resolution.Evidence == a.closedByHandMark()
+}
+
+// A run its brainer closed by hand before it reported owes no evaluation:
+// `hw done` marks that task, and closed-ok says its pane did close.
+func (b *obligationBook) dropClosedByHand() bool {
+	changed := false
+	for key, a := range b.Attempts {
+		s := b.Steps[a.Evaluation]
+		if s == nil || s.Kind != workEvaluate || s.State != workPending || s.Attempt != key || !filepath.IsAbs(a.Identity.Dir) ||
+			a.Delivery == nil || a.Delivery.Kind != "admitted" || a.Report != nil || a.PendingReport != nil || len(a.InheritedReports) > 0 {
+			continue
+		}
+		mark := a.closedByHandMark()
+		body, ok := readText(mark)
+		if !ok || !strings.Contains(body, "reported=no\n") || !isFile(filepath.Join(filepath.Dir(mark), "closed-ok")) {
+			continue
+		}
+		s.resolve("dropped", mark)
+		b.ensureDecision(s.Goal)
+		changed = true
+	}
+	return changed
 }
 
 func workReviewRound(lane, task, of string) bool {
@@ -576,6 +610,58 @@ func (a *workAttempt) reportAdmission(pane string) workProof {
 		Receipt: workDelivery{"admitted", "authenticated report from the reserved attempt: " + a.Report.Digest}}
 }
 
+// followWorkOwner re-points an attempt recorded under a relaunched brainer's old address at owner, the address its
+// executor now reports to (followBrainer's proof: the old terminal is gone, owner is a live brainer of this lane). The
+// executor terminal's hw_invoker label moves with it, first, so a failed relabel leaves both for the next try. An owner
+// that was itself relaunched since (an outbox entry's) is still what the attempt records, and the label goes to the one
+// live brainer. Anything unproved changes nothing, and the exact owner checks refuse as before.
+func followWorkOwner(brain, lane, dir, seq, pane, owner string, g func(string) string) {
+	b, err := readWorkBook(brain, lane)
+	if err != nil {
+		return
+	}
+	key := filepath.Base(dir) + "/" + seq
+	a := b.Attempts[key]
+	if a == nil || a.Identity.Dir != dir || a.Identity.Owner == owner || a.Identity.Pane != "" && a.Identity.Pane != pane ||
+		!mux.IsHCAddress(g, a.Identity.Owner) {
+		return
+	}
+	if _, other := hcRunCore(dir, hcCoreID(g)); other {
+		return
+	}
+	old := a.Identity.Owner
+	hc := func(args ...string) (string, bool) { return hcOut(hcReadTimeout, args...) }
+	brainers, _ := invokers.LaneBrainers(hc, filepath.Join(brain, lane), old)
+	live := owner
+	if !slices.Contains(brainers, owner) {
+		if len(brainers) != 1 {
+			return
+		}
+		if _, gone := invokers.LaneBrainers(hc, filepath.Join(brain, lane), owner); !gone {
+			return
+		}
+		live = brainers[0]
+	}
+	raw, ok := hcOut(hcReadTimeout, "get", pane, "--json")
+	m, valid := bjParseMap(raw, ok)
+	if !valid || bjRaw(bjGet(m, "labels", "hw_run")) != a.Identity.Run {
+		return
+	}
+	if bjRaw(bjGet(m, "labels", "hw_invoker")) == old {
+		if _, ok := hcOut(hcReadTimeout, "label", pane, "hw_invoker="+live); !ok {
+			return
+		}
+	}
+	_ = obligationTxn(brain, lane, func(b *obligationBook) (bool, error) {
+		cur := b.Attempts[key]
+		if cur == nil || cur.Identity.Owner != old {
+			return false, nil
+		}
+		cur.Identity.Owner = owner
+		return true, nil
+	})
+}
+
 func workReportState(id workIdentity) string {
 	if id.Seq == "1" {
 		return id.Dir
@@ -692,11 +778,7 @@ func confirmPendingWorkReport(brain, lane, state, status, envelope string, outbo
 	if envelope == "" || !obligationEnabled(brain, lane) {
 		return nil
 	}
-	dir := t3RunDir(state)
-	seq := "1"
-	if dir != state {
-		seq = strings.TrimPrefix(filepath.Base(state), "t")
-	}
+	dir, seq := t3StateRunSeq(state)
 	return obligationTxn(brain, lane, func(b *obligationBook) (bool, error) {
 		a := b.Attempts[filepath.Base(dir)+"/"+seq]
 		if a == nil || a.Identity.Dir != dir || assignmentGeneration(dir) != seq {

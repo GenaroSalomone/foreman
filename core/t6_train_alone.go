@@ -167,7 +167,7 @@ func (r *trainRun) runAlone(runs []*trainAlone, beside bool) {
 		run.dir = fmt.Sprintf("%s/%s-alone-%d", r.state, r.proj, i)
 		run.log = run.dir + ".log"
 		if cmd := r.aloneCmd(run, beside); cmd != nil {
-			run.red, run.why = trainRunJobs(cmd, run)
+			run.red, run.why = r.trainRunJobs(cmd, run)
 		}
 		r.g("worktree", "remove", "--force", run.dir)
 	}
@@ -230,14 +230,14 @@ func (r *trainRun) aloneCmd(run *trainAlone, beside bool) *exec.Cmd {
 }
 
 // trainRunJobs runs cmd into run.log and reads the runner's per-job results: the red ones of run.jobs, or why there is no verdict.
-func trainRunJobs(cmd *exec.Cmd, run *trainAlone) (red []string, why string) {
+func (r *trainRun) trainRunJobs(cmd *exec.Cmd, run *trainAlone) (red []string, why string) {
 	log, err := os.Create(run.log)
 	if err != nil {
 		return nil, err.Error()
 	}
 	defer log.Close()
 	cmd.Stdout, cmd.Stderr = log, log
-	rc := exitStatus(cmd.Run())
+	rc := exitStatus(r.runStartedSuite(cmd))
 	if rc == 0 {
 		return nil, ""
 	}

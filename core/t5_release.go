@@ -126,7 +126,7 @@ func (d *dsp) ledgerDir() string {
 
 // qaState is the ledger's state for the QA task: never-dispatched, in-progress, done, or "" when it names nothing.
 func (d *dsp) qaState(lane, task string) string {
-	rows := ledgerCollect(pyRealpath(d.c.brain), d.ledgerDir(), []string{lane}, "", task, "")
+	rows := ledgerCollect(pyRealpath(d.c.brain), d.ledgerDir(), []string{lane}, task, "")
 	if len(rows) == 0 {
 		return ""
 	}
@@ -155,6 +155,7 @@ func (d *dsp) dispatchQA() {
 	args := d.qaArgs(lane, task)
 	cmd := exec.Command(d.c.brain+"/bin/hw", args...)
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
+	cmd.Env = d.qaEnv()
 	if err := cmd.Run(); err != nil {
 		d.warn("the release launched but its QA (hw " + lane + " " + task + ") did not: " + err.Error() + ". The release cannot close until that QA reports done — dispatch it by hand.")
 		return
@@ -176,7 +177,12 @@ func (d *dsp) noteQACarry(rest []string) {
 	}
 }
 
-// qaArgs is the argument list of the QA's `hw`: lane, task, the release's carried flags, then --here and --requested-by as before.
+// qaEnv is the QA child's environment: the release's request goes with it, as the QA's brief need not repeat it.
+func (d *dsp) qaEnv() []string {
+	return append(os.Environ(), "HW_QA_REQUESTED_BY="+d.requestedBy)
+}
+
+// qaArgs is the argument list of the QA's `hw`: lane, task, the release's carried flags, then --placement here as before (the request travels in the environment, qaEnv).
 // A flag whose key the QA brief declares with a different value is not carried: that declaration is the QA's own, and its
 // contract check holds it. Without this the QA of a release run with --base main resolved the lane's base and was refused
 // by the brief's own `base: main` (measured 2026-11-10).
@@ -200,10 +206,7 @@ func (d *dsp) qaArgs(lane, task string) []string {
 		}
 	}
 	if d.here {
-		args = append(args, "--here")
-	}
-	if d.requestedBy != "" {
-		args = append(args, "--requested-by", d.requestedBy)
+		args = append(args, "--placement", "here")
 	}
 	return args
 }

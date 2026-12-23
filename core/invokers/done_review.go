@@ -361,6 +361,6 @@ func (c *Ctx) oweInLedger(lane, row string) {
 // or shortens (changes-needed) the default lease of the build it judged. hw's own warning is the whole outcome: a report is never refused for it.
 func (c *Ctx) leaseByVerdict(hwBin, reviewOf, status string) {
 	if status == "done" && reviewOf != "" {
-		c.run(runOpts{stdin: c.Stdin, stdout: c.Stdout, stderr: c.Stderr}, hwBin, "chaining-lease-verdict", c.runDir())
+		c.run(runOpts{stdin: c.Stdin, stdout: c.Stdout, stderr: c.Stderr}, hwBin, "chaining-lease", "verdict", c.runDir())
 	}
 }

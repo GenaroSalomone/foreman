@@ -36,12 +36,15 @@
 # sent TERM, then KILL after HW_HEAVY_SHORT_GRACE (5 s), and setup/heavy says so and re-runs the same command ONCE in a normal slot (heavy.log tags that line
 # `requeue:<tag>`), exiting with that run's code; HW_HEAVY_SHORT_NO_REQUEUE=1 keeps the 124. A short job that fails any other way is not re-run. heavy.log tags its line
 # `short:<tag>`. Only a job that really is short belongs there: anything that can pass 120 s takes a slot.
-# Every command setup/heavy runs sees HW_HEAVY_RUNNING=1, so a script that opts into the short lane on its own
-# (setup/build-core) does not queue a second time when it is already inside a slot or a short job.
+# A HEAVY RUN INSIDE ANOTHER RUNS AT ONCE. Every command setup/heavy runs sees HW_HEAVY_RUNNING=1, and a setup/heavy that sees it
+# (any form: plain, --short, --when-idle, --quiet) `exec`s <cmd> under its parent's slot: no lock, no queue place, no cap, no wait, so
+# the command's exit code, output and signals are its own. It says so on stderr and leaves `<now> <now> 0 - load1=-/- nested:<tag> <cmd>`
+# in heavy.log: the parent's line counts the time. Before, an inner run queued behind the slot its own parent held and neither ended
+# (2026-12-22: slot 3 held 62 min, 6 setup jobs behind it). The outer run's argv alone decides cold, pause and verdict.
 #
 # THE COLD GATE RUNS ALONE. A job running `verify-for-push` (with or without --full: the train's cold retake is the same gate, incremental) with HW_TEST_NO_CACHE=1 (what it runs, not its tag) marks its lock `cold`;
 # while it lives, every other job (slots 2-3 and the short lane) waits in its queue, naming it (tag, pid, started), and `--status` shows it.
-# A job already running is not killed; a job started by a heavy job (HW_HEAVY_RUNNING) never waits. 12-04: rc.3's cold gate went red at load 43.
+# A job already running is not killed. 12-04: rc.3's cold gate went red at load 43.
 #
 # LANE PRIORITY.
 #   class     setup | product. HW_HEAVY_CLASS=setup|product is a caller's own declaration, cooperative and unverified; else
@@ -62,8 +65,8 @@
 #
 # While it waits it says, once a minute on stderr, who holds each slot (tag, pid, elapsed) and your position.
 # It releases on exit and on INT/TERM and exits with the command's own code (128+N for a signal). It removes only a lock whose
-# owner file names its own pid. On INT/TERM the command's process group is TERMed and CONTinued (a TERM stays pending on a process the
-# memory guard SIGSTOPped), then KILLed after HW_HEAVY_KILL_GRACE (3 s): nothing it started outlives it. When the command
+# owner file names its own pid. On INT/TERM the command's whole tree and process group are TERMed and CONTinued (a TERM stays
+# pending on a process the memory guard SIGSTOPped), then KILLed after HW_HEAVY_KILL_GRACE (10 s): nothing it started outlives it. When the command
 # ends by itself, whatever it left in its group is KILLed too (a leftover the guard stops later would have no one to resume it).
 #
 # A run that cannot make progress says so (2026-10-20: a release cut sat frozen 15 h, SIGSTOPped by the
@@ -86,7 +89,7 @@
 #   `--status` shows `PAUSED (user active) since HH:MM`; the FROZEN alert never fires for a pause this made itself.
 #   time not running (the wait to start, every pause) is written to HW_HEAVY_PAUSE_FILE as `<seconds> <since-epoch or 0>` when that is set:
 #              the release cut's cap does not count it. No ioreg (a Linux host) reads as idle. HW_HEAVY_IOREG names another ioreg.
-#   A heavy run started INSIDE another does not pause by itself: the outer holder governs (it exports HW_HEAVY_WHEN_IDLE_ACTIVE=1 when it does).
+#   A --when-idle run exports HW_HEAVY_WHEN_IDLE_ACTIVE=1, so what it runs can tell that the outer holder pauses it.
 #   HW_HEAVY_WHEN_IDLE=stop YIELDS instead of pausing: once the console is active, the command's tree is TERMed and setup/heavy exits 75,
 #              saying so. A paused run keeps its slot, and its test-hw workers stay busy in the machine's pool (a stopped pid is a live one),
 #              so a full suite paused for a working day blocks every other suite; setup/idle-cold runs the cold full suite this way.
@@ -127,7 +130,7 @@ SQ="$D/heavy.short.queue"
 SL="$D/heavy.short.lock"
 SHORT_CAP=120
 GRACE="${HW_HEAVY_SHORT_GRACE:-5}"
-KILL_GRACE="${HW_HEAVY_KILL_GRACE:-3}"
+KILL_GRACE="${HW_HEAVY_KILL_GRACE:-10}"   # a test runner under the command needs some seconds to end its own jobs
 WHEN_IDLE=0; WHEN_IDLE_STOP=0
 case "${HW_HEAVY_WHEN_IDLE:-0}" in 1) WHEN_IDLE=1 ;; stop) WHEN_IDLE=1; WHEN_IDLE_STOP=1 ;; esac
 IDLE_MIN="${HW_HEAVY_IDLE_MIN:-15}"
@@ -401,8 +404,7 @@ pick_take() {  # the setup callers' short mutex: the reserve is counted and a sl
 }
 pick_drop() { [ "$PICKED" = 1 ] || return 0; rmdir "$PICK" 2>/dev/null || true; PICKED=0; }
 
-# The cold gate runs alone (header): detected by what it runs; a job started by a heavy job (HW_HEAVY_RUNNING) never waits, or its parent
-# would hold a slot for a gate that waits on slots.
+# The cold gate runs alone (header): detected by what it runs.
 is_cold_cmd() { [ "${HW_TEST_NO_CACHE:-}" = 1 ] || return 1; local a; for a in "$@"; do [ "${a##*/}" = verify-for-push ] && return 0; done; return 1; }   # an argv element that IS verify-for-push, not one that mentions it (1469 C05)
 cold_holder() {  # -> "tag pid N started HH:MM" of a live cold-gate holder, nothing when there is none
   local k L
@@ -509,6 +511,12 @@ if [ "$WAIT_IDLE" = 1 ]; then  # a poll of --status, as one blocking call; holde
   exit 0
 fi
 [ $# -gt 0 ] || usage
+if [ "${HW_HEAVY_RUNNING:-}" = 1 ]; then  # MUTATION-ANCHOR: 1042-M01
+  echo "setup/heavy: $TAG is inside a heavy job: running now under its slot (no lock, no queue)" >&2
+  _at="$(date +%Y-%m-%dT%H:%M:%S)"
+  { mkdir -p "$D" && printf '%s %s 0 - load1=-/- nested:%s %s\n' "$_at" "$_at" "$TAG" "$*" >> "$LOG"; } 2>/dev/null || true
+  exec "$@"
+fi
 case "$SLOTS" in ''|*[!0-9]*|0) echo "setup/heavy: HW_HEAVY_SLOTS must be a positive number, not '$SLOTS'" >&2; exit 2 ;; esac
 CLASS="$(lane_class)"
 MYCOLD=0; is_cold_cmd "$@" && MYCOLD=1
@@ -555,9 +563,8 @@ else
 fi
 # ONE HEAVY JOB PER EXECUTOR RUN (2026-11-10: the caps above count setup jobs in aggregate, so one hw run held or queued three at once, one of them
 # a whole `./invokers` package, and four runs froze both slots for 20 min). Inside an executor (HW_TASK, with the run's own HW_WORKDIR/HW_RUN) a
-# second slot job while the same run holds or queues one is refused, exit 75. The short lane is its own lane, and a job started by a heavy job
-# (HW_HEAVY_RUNNING) is that job's own, and so is the re-run of a short job the cap killed (HW_HEAVY_SHORT_REQUEUED).
-if [ "$SHORT" = 0 ] && [ -n "${HW_TASK:-}" ] && [ "${HW_HEAVY_RUNNING:-}" != 1 ] && [ -z "${HW_HEAVY_SHORT_REQUEUED:-}" ] && [ -n "$(run_of_env)" ]; then  # MUTATION-ANCHOR: 1510-M02
+# second slot job while the same run holds or queues one is refused, exit 75. The short lane is its own lane, and so is the re-run of a short job the cap killed (HW_HEAVY_SHORT_REQUEUED).
+if [ "$SHORT" = 0 ] && [ -n "${HW_TASK:-}" ] && [ -z "${HW_HEAVY_SHORT_REQUEUED:-}" ] && [ -n "$(run_of_env)" ]; then  # MUTATION-ANCHOR: 1510-M02
   _mine="$(run_of_env)"; _other=""
   for _k in $(slot_dirs); do  # held
     _l="$(lockdir "$_k")"; read_owner "$_l"
@@ -724,11 +731,14 @@ on_signal() {  # <exit code>
   [ -z "$WD" ] || kill -KILL -- "-$WD" 2>/dev/null
   stop_idle_watch; resume_now
   if [ -n "$CPID" ]; then
-    kill -TERM -- "-$CPID" 2>/dev/null || kill -TERM "$CPID" 2>/dev/null  # MUTATION-ANCHOR: 1040-H05
-    kill -CONT -- "-$CPID" 2>/dev/null || true  # a TERM stays pending on a stopped process
-    n=0
-    while [ "$n" -lt $((KILL_GRACE * 10)) ] && kill -0 "$CPID" 2>/dev/null; do sleep 0.1; n=$((n + 1)); done
-    kill -KILL -- "-$CPID" 2>/dev/null || true  # MUTATION-ANCHOR: 1134-M04
+    # THE WHOLE TREE, AND WAIT FOR ALL OF IT (2026-12-22): a runner under the command keeps its jobs in groups of their own, and
+    # waiting for the command alone KILLed the runner while it was still ending them. Walked before anything dies.
+    local pids; pids="$(tree_pids "$CPID")"  # MUTATION-ANCHOR: 1520-HEAVY
+    kill -TERM -- "-$CPID" $pids 2>/dev/null || true  # MUTATION-ANCHOR: 1040-H05
+    kill -CONT -- "-$CPID" $pids 2>/dev/null || true  # a TERM stays pending on a stopped process
+    n=$((SECONDS + KILL_GRACE)); local csv; csv="$(printf '%s' "${pids:-$CPID}" | tr '\n' ,)"
+    while [ "$SECONDS" -le "$n" ] && ps -o stat= -p "$csv" 2>/dev/null | grep -qv '^ *Z'; do sleep 0.1; done
+    kill -KILL -- "-$CPID" $pids 2>/dev/null || true  # MUTATION-ANCHOR: 1134-M04
     wait "$CPID" 2>/dev/null
   fi
   keep_output
@@ -801,7 +811,7 @@ while :; do
   # head left, and one gate log carried 394 `Broken pipe` lines for 6 filter calls (2026-11-04).
   live="$(live_tickets "$MYQ")"  # MUTATION-ANCHOR: 1040-H01
   if [ "$SHORT" = 1 ]; then head="${live%%$'\n'*}"; else head="$(serve_head "$live")"; fi  # MUTATION-ANCHOR: 1040-H20
-  COLD=""; [ "$MYCOLD" = 1 ] || [ "${HW_HEAVY_RUNNING:-}" = 1 ] || COLD="$(cold_holder)"
+  COLD=""; [ "$MYCOLD" = 1 ] || COLD="$(cold_holder)"
   if [ -n "$COLD" ]; then
     :  # the cold gate holds a slot: nobody else takes one, nor the short lane
   elif [ "$head" = "$MYT" ] && [ "$SHORT" = 1 ]; then
@@ -965,7 +975,6 @@ wait_quiet
 preflight
 proc_preflight
 
-REQ_ENV=(-u HW_HEAVY_RUNNING -u HW_HEAVY_RUN); [ -z "${HW_HEAVY_RUNNING-}" ] || REQ_ENV=(HW_HEAVY_RUNNING="$HW_HEAVY_RUNNING" HW_HEAVY_RUN="${HW_HEAVY_RUN-}")  # what a requeue restores
 export HW_HEAVY_RUNNING=1 HW_HEAVY_RUN="$$"
 [ "$WHEN_IDLE" = 0 ] || export HW_HEAVY_WHEN_IDLE_ACTIVE=1
 # THE VERDICT OF A RUN. `hw done` re-runs the brief's pinned verification, and one that sat 900 s in this queue was cut
@@ -1074,6 +1083,6 @@ release
 # same env, FIFO behind the slot queue; its exit code is ours. Any other non-zero exit is not re-run.
 if [ "${REQUEUE:-0}" = 1 ]; then  # MUTATION-ANCHOR: 1510-M01
   echo "setup/heavy: $TAG was killed at the short cap: re-running it once in a normal slot" >&2
-  exec env "${REQ_ENV[@]}" HW_HEAVY_SHORT_REQUEUED=1 "$0" --tag "$TAG" -- "$@"
+  exec env -u HW_HEAVY_RUNNING -u HW_HEAVY_RUN HW_HEAVY_SHORT_REQUEUED=1 "$0" --tag "$TAG" -- "$@"
 fi
 exit "$rc"  # MUTATION-ANCHOR: 1040-H04

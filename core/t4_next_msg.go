@@ -181,12 +181,6 @@ func (a *app) nextQAOverride(e nextMsgEnv) string {
 	if strings.Contains(","+req+",", ",browser,") || strings.Contains(","+req+",", ",claude-in-chrome,") {
 		why = "requires: " + req
 	}
-	if why == "" {
-		dc := nextFmValue("deployed_check", f)
-		if dc == "required" {
-			why = "deployed_check: required"
-		}
-	}
 	return why
 }
 

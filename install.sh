@@ -25,8 +25,10 @@
 #   <config>/hw/impl         never written (Go is the default); an install that builds a core removes the
 #                            byte-identical `default=bash` file an earlier `--no-core` install wrote
 #   <claude-config>/settings.json
-#                            ONE entry merged in: the Stop hook
-#                            `bash '<brain>/bin/hw-stop-hook.sh' stop`
+#                            THREE hooks merged in, each running `<brain>/bin/hw-stop-hook.sh`:
+#                            Stop, StopFailure and PostToolUse
+#   ~/.config/herdr-app/     only when the Herdr app is installed: the layouts C, D and G, their themes and
+#                            links to foreman's mods; a file of yours with other content is never overwritten
 #   <claude-config>/skills/judgment-day/, <claude-config>/agents/jd-*.md
 #                            ONLY with --with-judgment-day: the review skill and its
 #                            three agents, copied (never over a file of yours)
@@ -146,9 +148,9 @@ usage: install.sh init [--brain DIR] [--lane NAME] [--repo PATH] [--yes] [--dry-
                   Claude Code config (skills/ and agents/); refuses over a file of yours
   --with-review-plugins  also install the pinned review plugins (thermo, ponytail, pstack) into
                   <brain>/plugins, off by default. Installing them only makes them available to a
-                  brief that declares plugins:, each into its own executor; nothing is written to
-                  ~/.claude or ~/.pi and nothing becomes active by itself. Without them a brief with
-                  plugins: is refused, naming this flag. Needs a checkout that carries setup/vendor/plugins
+                  brief that names them in review:, each into its own executor; nothing is written to
+                  ~/.claude or ~/.pi and nothing becomes active by itself. Without them a brief
+                  naming one in review: is refused, naming this flag. Needs a checkout that carries setup/vendor/plugins
   --permissions P skip (recommended, the default) or ask. skip launches Claude Code with
                   --dangerously-skip-permissions; ask leaves its permission prompts on,
                   so an unattended executor waits for a person.
@@ -326,6 +328,48 @@ if not m or not m.group(1).strip(): raise SystemExit(1)
 print(m.group(1).strip())
 PY
 }
+# Open tasks and live leases, named before an upgrade writes: a lease a 1.x timer holds fails after it. Read from the
+# run directories, not from hw: the brain's hw is the version being replaced. It never refuses.
+open_tasks() {  # <brain>
+  python3 - "$1" <<'PY'
+import glob, json, os, sys, time
+brain = sys.argv[1]
+try: table = json.load(open(os.path.join(brain, "projects.json")))
+except Exception: table = {}
+full = lambda p: os.path.expanduser(os.path.expandvars(p))
+def read(p):
+    try: return open(p).read()
+    except OSError: return ""
+def fields(p): return dict(l.split("=", 1) for l in read(p).splitlines() if "=" in l)
+work = table.get("work") or (table.get("root") and table["root"] + "/work")
+work = full(work) if work else os.path.join(os.path.dirname(brain), "work")
+runs = [(os.path.basename(os.path.dirname(os.path.dirname(os.path.dirname(r)))), r) for r in glob.glob(work + "/*/*/.hw/2*")]
+for lane, v in (table.get("lanes") or {}).items():
+    if isinstance(v, dict) and v.get("checkout"):
+        root = full(v.get("worktree_root", "{checkout}/.worktrees").replace("{checkout}", v["checkout"]))
+        if not (root + os.sep).startswith(work + os.sep):
+            runs += [(lane, r) for r in glob.glob(root + "/*/.hw/2*")]
+latest = {}
+for lane, r in sorted(runs, key=lambda x: os.path.basename(x[1])):
+    if os.path.isfile(r + "/receipt.jsonl"):
+        latest[(lane, os.path.basename(os.path.dirname(os.path.dirname(r))))] = r
+found = []
+for (lane, task), r in sorted(latest.items()):
+    seq = "".join(c for c in read(r + "/task") if c.isdigit())
+    tdir = r if seq in ("", "0", "1") else r + "/t" + seq
+    if os.path.exists(tdir + "/closed-ok") or os.path.exists(tdir + "/closed-by-hand"):
+        continue
+    until = ""
+    for f in (fields(r + "/chaining-lease"), fields(r + "/lease")):
+        if f.get("until", "").isdigit() and int(f["until"]) > time.time() and "cleanup" not in f:
+            until = time.strftime("%H:%M", time.localtime(int(f["until"])))
+    if until: found.append("%s %s (lease until %s)" % (lane, task, until))
+    elif not os.path.exists(tdir + "/done"): found.append("%s %s (no report yet)" % (lane, task))
+if found:
+    print("  open       %d task(s): %s" % (len(found), ", ".join(found)))
+    print("             the upgrade goes on; a lease counting now will not close its pane: `hw done <lane> <task>`")
+PY
+}
 do_upgrade() {
   local BR rec cur tag how url tmp lines line rc=0 ver_note cks
   BR="$(abspath "$BRAIN_DIR")"; rec="$BR/$RECORD_REL"
@@ -372,6 +416,7 @@ do_upgrade() {
     tarball) printf '  get it     download %s\n' "$url" ;;
     apply)   printf '  get it     this copy is the target\n' ;;
   esac
+  if [ "$how" = apply ] || [ "$DRY_RUN" = 1 ]; then open_tasks "$BR" || true; fi
   printf '  reinstall  with the recorded flags, once per recorded install:\n'
   while IFS= read -r line; do printf '               install.sh %s\n' "$line"; done <<EOF
 $lines
@@ -593,14 +638,14 @@ jd_report() {
 
 # ── The pinned review plugins: an optional copy into <brain>/plugins, never into an agent's config ──
 # setup/vendor/plugins/install verifies the pinned copies against their sha256 manifests and writes only
-# that directory. hw loads a plugin from there, and only into the executor whose brief declares plugins:.
+# that directory. hw loads a plugin from there, and only into the executor whose brief names it in review:.
 RP_INSTALLER="$SRC/setup/vendor/plugins/install"
 rp_report() {
   if [ ! -f "$RP_INSTALLER" ]; then say "this checkout ships no pinned review plugins (setup/vendor/plugins), so --with-review-plugins is not available"; return 0; fi
   case "$(bash "$RP_INSTALLER" --into "$BRAIN_DIR/plugins" --check)" in
-    installed) ok "the review plugins are installed in $BRAIN_DIR/plugins (loaded only by a brief's plugins:)" ;;
+    installed) ok "the review plugins are installed in $BRAIN_DIR/plugins (loaded only by a brief's review:)" ;;
     partial)   say "the review plugins are only partly installed in $BRAIN_DIR/plugins — $INSTALL_CMD --brain $BRAIN_DIR --with-review-plugins completes them" ;;
-    *)         say "the review plugins are not installed — optional pinned copies of thermo, ponytail and pstack for a brief's plugins:; install with: $INSTALL_CMD --brain $BRAIN_DIR --with-review-plugins" ;;
+    *)         say "the review plugins are not installed — optional pinned copies of thermo, ponytail and pstack for a brief's review:; install with: $INSTALL_CMD --brain $BRAIN_DIR --with-review-plugins" ;;
   esac
 }
 
@@ -709,6 +754,9 @@ need() {  # <command> <why> <how>
 }
 [ "$(uname -s)" = Linux ] && PKG="apt install" || PKG="brew install"
 need git     "worktrees and branches"                "$([ "$(uname -s)" = Linux ] && echo "apt install git" || echo "xcode-select --install")"
+if [ "$CHECK" = 1 ] && git --version >/dev/null 2>&1 && git_identity_missing; then
+  say "WARN  $GIT_IDENTITY_WARNING"; fix_tool "git identity: $GIT_IDENTITY_FIX"
+fi
 need python3 "the guards and the JSON merges"        "$([ "$(uname -s)" = Linux ] && echo "apt install python3" || echo "xcode-select --install")"
 need herdr   "every brainer and executor is a herdr pane" "https://herdr.dev"
 # The agent is a choice among the supported ones (claude, pi, agy), not a dependency: MISSING only when none is on PATH.
@@ -1007,7 +1055,7 @@ if lane and isinstance(gj, dict):
         out["refuse"].append("lane '%s' already exists in %s/guards.json protecting %s, not %s"
                              % (lane, brain, cur.get("repo"), repo))
 
-# The user's Claude Code settings: merge one Stop hook, or refuse naming the clash.
+# The user's Claude Code settings: merge the three hooks, or refuse naming the clash.
 st = load(settings)
 if isinstance(st, dict):
     hooks = st.get("hooks", {})
@@ -1165,8 +1213,12 @@ sync_dir "$SRC/layouts" "$BRAIN/layouts"
 # The cockpit mod: `brain` loads it from here with --plugin-dir, so it is mirrored
 # like bin/ (the installer owns it). A tree that carries no cockpit has none.
 [ ! -d "$SRC/cockpit" ] || { mkdir -p "$BRAIN/cockpit"; sync_dir "$SRC/cockpit" "$BRAIN/cockpit"; }
-# The herdr app's Cockpit mod, mirrored the same way: the export's herdr-app/README.md has the user symlink it from here, so an upgrade updates it.
-[ ! -d "$SRC/herdr-app/mods/foreman-cockpit" ] || { mkdir -p "$BRAIN/herdr-app/mods/foreman-cockpit"; sync_dir "$SRC/herdr-app/mods/foreman-cockpit" "$BRAIN/herdr-app/mods/foreman-cockpit"; }
+# The herdr app's foreman mods, mirrored the same way; then the layouts, themes and mod links go into the app, if there is one.
+for _m in "$SRC"/herdr-app/mods/foreman-*/; do
+  [ -d "$_m" ] || continue
+  _n="$(basename "$_m")"; mkdir -p "$BRAIN/herdr-app/mods/$_n"; sync_dir "${_m%/}" "$BRAIN/herdr-app/mods/$_n"
+done
+[ ! -f "$SRC/scripts/herdr-app.py" ] || python3 "$SRC/scripts/herdr-app.py" "$SRC" "$BRAIN" || die "could not set up the Herdr app's layouts"
 # hw-core: built from this checkout's core/ with the builder that makes the release's own binaries (reproducible, so a
 # second run writes nothing), into core/dist/ — not bin/, which the mirror above owns and empties of anything else. hw
 # finds it there. The switch file is the user's: written only when absent, so a choice already made stays.
@@ -1517,7 +1569,7 @@ if [ -n "$LANE" ]; then
   done
 fi
 
-# ── 5. the user's side: PATH links and one Claude Code Stop hook ────────────
+# ── 5. the user's side: PATH links and the Claude Code hooks ────────────
 printf '\nuser config\n'
 mkdir -p "$BIN_OUT"
 for l in "${LINKS[@]}"; do
@@ -1599,7 +1651,7 @@ fi
 if [ "$WITH_RP" = 1 ]; then  # MUTATION-ANCHOR: 979-I04
   printf '\nReview plugins → %s/plugins\n' "$BRAIN"
   rp_out="$(bash "$RP_INSTALLER" --into "$BRAIN/plugins" 2>&1)" || die "could not install the review plugins: $rp_out"
-  ok "$rp_out (a brief's plugins: loads them into its own executor; nothing is written to ~/.claude or ~/.pi)"
+  ok "$rp_out (a brief's review: loads them into its own executor; nothing is written to ~/.claude or ~/.pi)"
 fi
 
 printf '\ninstalled: %s\n' "$BRAIN"

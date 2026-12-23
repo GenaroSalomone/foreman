@@ -13,7 +13,7 @@ import (
 // runs whether or not the brainer is there: the report is safe by then, and the landing needs nobody. ReviewerGate has already passed in
 // this process (review.md bound to the SHA the reviewer judged, `approve` carrying no blocker row), and `hw train add` asks the `hw done`
 // merge gate again, so a head that moved since is refused there. A red push is `hw train push`'s own hold (`<lane>.held`): the detached
-// copy tells the brainer, or owes it in the lane ledger, and later approvals add without pushing until a green push clears it.
+// copy tells the brainer, or owes it in the lane ledger, and later approvals do not push that same tree again.
 
 // environWithout is the context's environment minus the variables that begin with any of prefixes (`HW_TASK=`): a brainer verb run
 // by hw's own invoker runs without the executor's identity, which bin/hw would otherwise refuse (setup/tests/1338).
@@ -79,10 +79,10 @@ func (c *Ctx) landAfterDelivery(hwBin, reviewOf, artifacts, status string) {
 		c.owe(lane, sprintf("%s: auto-land added %s but could not start its push: run `hw train push %s`", lane, task, lane), sprintf("run hw train push %s (%s is on the train) task:%s", lane, task, task))
 		return
 	}
-	c.printf(c.Stdout, "auto-land: %s:%s is on the %s train; a detached `hw train push %s` lands it (it adds without pushing while the train is held).\n", lane, task, lane, lane)
+	c.printf(c.Stdout, "auto-land: %s:%s is on the %s train; a detached `hw train push %s` lands it (a held train is pushed by it only when the tree changed since the red).\n", lane, task, lane, lane)
 }
 
-// landScript is the detached push: a held train is not pushed; a push that ended red leaves the hold, and the brainer is told, or the
+// landScript is the detached push: `hw train push` itself decides what a hold stops (HW_TRAIN_AUTO); a push that ended red leaves the hold, and the brainer is told, or the
 // lane ledger owes it (a closed brainer reads the ledger at its start). A task the push took off the train (eject) is told and owed the same way. A push that failed leaving no hold writes
 // `<lane>.failed`, a status line, and nobody is owed anything; one already running (it takes this add through its drain) or nothing to push
 // writes nothing.
@@ -93,12 +93,12 @@ if own=$(mktemp -d "$root/hw-land.XXXXXX"); then export TMPDIR="$own"; trap 'rm 
 bt=$(printf '\140')
 state=$(git -C "$brain" rev-parse --path-format=absolute --git-common-dir) || exit 0
 state="$state/hw-train"; mkdir -p "$state"; held="$state/$lane.held"; log="$state/$lane.auto.log"
-if [ -e "$held" ]; then echo "auto-land: $lane is HELD, not pushing" >>"$log"; exit 0; fi
 tell() { "$cs" --report "$route" "$pane" - "$1"; "$ledger" --lane "$lane" add owed "$2"; }   # the brainer now, and the ledger for a closed one
 ev="$state/$lane.events"; n0=0; [ -f "$ev" ] && n0=$(wc -l <"$ev")
 # already on main before the push: it has nothing to push. Asked before: a push that advanced main and then failed is a failure
 empty=; git -C "$brain" merge-base --is-ancestor "train-$lane" HEAD 2>/dev/null && empty=1
-"$hw" train push "$lane" >>"$log" 2>&1; rc=$?
+before=$(cat "$held" 2>/dev/null)   # a hold this push did not write is not its red
+HW_TRAIN_AUTO=1 "$hw" train push "$lane" >>"$log" 2>&1; rc=$?
 # a task a red push took off the train (an eject event, appended by this push): the rest went on, this one goes back to the brainer
 new=""; [ -f "$ev" ] && new=$(tail -n "+$((n0 + 1))" "$ev")
 printf '%s\n' "$new" | awk '$2 == "eject"' | while read -r _ _ t _ jobs _; do
@@ -111,13 +111,13 @@ printf '%s\n' "$new" | awk '$2 == "eject"' | while read -r _ _ t _ jobs _; do
        "$t EJECTED from the $lane train (red $jobs, log $log): fix it, then hw train add $lane $t task:$t"
 done
 [ "$rc" = 0 ] && exit 0
-if [ ! -e "$held" ]; then
+if [ ! -e "$held" ] || [ "$(cat "$held")" = "$before" ]; then
   # a push already running takes this add through its drain, and one with nothing to push lands nothing: neither is a failure
   kill -0 "$(cat "$state/$lane.push.lock/pid" 2>/dev/null)" 2>/dev/null && exit 0
   [ -n "$empty" ] && exit 0
   echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $rc $log" >"$state/$lane.failed"   # the line hw status shows (trainNotes)
   exit 0
 fi
-tell "$lane: auto-land push went RED, main did not move, and the $lane train is HELD (approvals add without pushing). Read $log, fix it, then run ${bt}hw train push $lane${bt}: a green push clears the hold." \
+tell "$lane: auto-land push went RED, main did not move, and the $lane train is HELD (the red is not run again by itself). Read $log, fix it, then run ${bt}hw train push $lane${bt}: a green push clears the hold." \
      "train $lane HELD after a red auto-land push (log $log): fix it, then hw train push $lane task:$task"
 `

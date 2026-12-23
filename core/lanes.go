@@ -51,7 +51,7 @@ var laneFields = []string{"product_repo", "hw_aliases", "brain_aliases", "space"
 	"checkout", "checkout_var", "base", "base_ref_prefix", "branch", "worktree_root", "worktree", "ports",
 	"hint_aliases", "build", "agents_from", "deps", "db", "devserver", "reap", "sweep", "brain_guard", "brief_note", "qa_note",
 	"model_floor", "model_pins", "mcp", "subagent_model", "pi_profile", "turn_close", "pi_subagent_models", "requested_by", "suite_lock", "org",
-	"review_default", "review_post", "review_qa", "review_seed", "review_model", "ui_paths", "migrations", "self", "opencode_config_dir", "qa_target"} // opencode_config_dir: RETIRED (OpenCode left hw), accepted and ignored for one release; bin/project-spaces.sh agrees. qa_target: RETIRED (it is qa_note now), same
+	"review_default", "review_post", "review_qa", "review_seed", "review_model", "ui_paths", "migrations", "self", "opencode_config_dir", "qa_target"} // opencode_config_dir: RETIRED (OpenCode left hw), accepted and ignored for one release; bin/project-spaces.sh agrees. qa_target: RETIRED (it is qa_note now), same. migrations: RETIRED (only the brief key epic: read it)
 
 var laneSub = map[string][]string{
 	"model_floor": {"tier", "accepts"},
@@ -538,7 +538,6 @@ func loadTable(file, home string) (*table, []string) {
 		if m := field(v, "mcp"); m != nil { // the sources the lane names, what brainerHiddenPlugins keeps
 			l.f["mcp"] = strings.Join(sortedKeys(m), ",")
 		}
-		l.f["migrations"] = str("migrations", "")
 		if p := field(v, "product_repo"); p != nil && p.kind == vBool && p.b {
 			l.f["product_repo"] = "1"
 		}

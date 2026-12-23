@@ -46,10 +46,10 @@ func (d *dsp) pluginsInstalled() []string {
 // pluginIsInstalled is _plugin_is_installed.
 func (d *dsp) pluginIsInstalled(n string) bool { return has(d.pluginsInstalled(), n) }
 
-// pluginsDeclared is _plugins_declared: the names the brief's first `plugins:` line holds, in its order, once each.
+// pluginsDeclared is _plugins_declared: the names the brief's `review:` list names, in its order, once each.
 // Brackets and quotes are dropped, then the value splits on spaces, tabs and commas.
 func (d *dsp) pluginsDeclared() []string {
-	return pluginsWithReview(pluginsOfValue(d.briefDecl("plugins")), d.reviewRaw())
+	return reviewPluginsOfList(d.reviewRaw())
 }
 
 // pluginsOfValue is the awk half of _plugins_declared, over the value of the `plugins` declaration.
@@ -83,14 +83,11 @@ func (d *dsp) pluginsDeclaredInstalled() []string {
 	return out
 }
 
-// checkPlugins is _check_plugins: the refusal, before anything is built, naming the command that installs them.
+// checkPlugins refuses, before anything is built, a plugin the review: list names and this brain has not installed: the executor would
+// start without it while the manifest says it was loaded.
 func (d *dsp) checkPlugins() {
-	declared := d.pluginsDeclared()
-	if len(declared) == 0 {
-		return
-	}
 	var bad []string
-	for _, n := range declared {
+	for _, n := range d.pluginsDeclared() {
 		if !d.pluginIsInstalled(n) {
 			bad = append(bad, n)
 		}
@@ -101,12 +98,11 @@ func (d *dsp) checkPlugins() {
 			have = "none"
 		}
 		root := d.vdRoot()
-		d.die("the brief declares plugins: " + strings.Join(bad, ", ") + ", which are not installed here (installed: " + have + "). The pinned review plugins (thermo, ponytail, pstack) are an optional install step, off by default: run 'bash " + root + "/setup/vendor/plugins/install' in a checkout, or 'install.sh --brain " + root + " --with-review-plugins' for an installed brain. NOTHING was built — no worktree, no database, no pane.")
+		d.die("the brief's review: names " + strings.Join(bad, ", ") + ", not installed here (installed: " + have + "). The pinned review plugins (thermo, ponytail, pstack) are an optional install step, off by default: run 'bash " + root + "/setup/vendor/plugins/install' in a checkout, or 'install.sh --brain " + root + " --with-review-plugins' for an installed brain. NOTHING was built — no worktree, no database, no pane.")
 	}
-	if vdSpace(d.pluginsDir()) {
-		d.die("the brief declares plugins:, and they cannot be passed as one word: the checkout path has whitespace (" + d.vdRoot() + "). NOTHING was built.")
+	if len(d.pluginsDeclared()) > 0 && vdSpace(d.pluginsDir()) {
+		d.die("the brief's review: names plugins, and they cannot be passed as one word: the checkout path has whitespace (" + d.vdRoot() + "). NOTHING was built.")
 	}
-	d.brAppendDeclared("plugins")
 }
 
 // pluginsArgs is _plugins_args: claude gets one --plugin-dir per plugin, after the guard's.
@@ -127,14 +123,14 @@ func (d *dsp) pluginsLines() string {
 	}
 	names := strings.Join(declared, ", ")
 	if d.dispatchRoute == "reuse" { // # MUTATION-ANCHOR: 844-P06
-		return "\n  plugins     " + names + "  (brief plugins:) — NOT APPLIED: this dispatch re-tasks the live executor in " + orDefaultStr(d.reusePane, "the reused pane") + ", and a plugin is loaded when a session starts. Add --fresh to launch one that loads them."
+		return "\n  plugins     " + names + "  (brief review:) — NOT APPLIED: this dispatch re-tasks the live executor in " + orDefaultStr(d.reusePane, "the reused pane") + ", and a plugin is loaded when a session starts. Add --fresh to launch one that loads them."
 	}
 	if d.agent == "claude" {
 		var flags []string
 		for _, n := range declared {
 			flags = append(flags, "--plugin-dir "+d.pluginsDir()+"/"+n)
 		}
-		return "\n  plugins     " + names + "  (brief plugins:; installed pinned copies) — " + strings.Join(flags, " ") + ": this session only; the plugins' hooks run natively in it, through hw/hook-env, and what a hook writes goes to $HW_ARTIFACTS/plugin-state, never ~/.claude"
+		return "\n  plugins     " + names + "  (brief review:; installed pinned copies) — " + strings.Join(flags, " ") + ": this session only; the plugins' hooks run natively in it, through hw/hook-env, and what a hook writes goes to $HW_ARTIFACTS/plugin-state, never ~/.claude"
 	}
 	if d.agent == "pi" {
 		var flags []string
@@ -145,9 +141,9 @@ func (d *dsp) pluginsLines() string {
 			}
 			flags = append(flags, "-e "+pl.dir+why)
 		}
-		return "\n  plugins     " + names + "  (brief plugins:; installed pinned copies) — " + strings.Join(flags, " ") + ": this run only (-ns stays); each is loaded as a pi package (its skills and, where it has one, its extension: pi has no Claude hooks, the extension is the equivalent), and what an extension writes goes to $HW_ARTIFACTS/plugin-state, never ~/.pi"
+		return "\n  plugins     " + names + "  (brief review:; installed pinned copies) — " + strings.Join(flags, " ") + ": this run only (-ns stays); each is loaded as a pi package (its skills and, where it has one, its extension: pi has no Claude hooks, the extension is the equivalent), and what an extension writes goes to $HW_ARTIFACTS/plugin-state, never ~/.pi"
 	}
-	return "\n  plugins     " + names + "  (brief plugins:) — NOT APPLIED: this executor is " + d.agent + ", and only claude (--plugin-dir) and pi (-e) load plugins. Its skills are whatever " + d.agent + " finds on its own."
+	return "\n  plugins     " + names + "  (brief review:) — NOT APPLIED: this executor is " + d.agent + ", and only claude (--plugin-dir) and pi (-e) load plugins. Its skills are whatever " + d.agent + " finds on its own."
 }
 
 // pluginsReceiptValue is _plugins_receipt_value.
@@ -161,5 +157,5 @@ func (l *lch) pluginsReceiptValue() string {
 
 // pluginsReceiptSource is _plugins_receipt_source.
 func (l *lch) pluginsReceiptSource() string {
-	return "brief frontmatter plugins: at dispatch; installed pinned copies in " + l.pluginsDir() + " (claude: --plugin-dir, hooks through hw/hook-env; pi: -e)"
+	return "brief frontmatter review: at dispatch; installed pinned copies in " + l.pluginsDir() + " (claude: --plugin-dir, hooks through hw/hook-env; pi: -e)"
 }

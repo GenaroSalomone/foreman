@@ -8,7 +8,7 @@ OTHER COMMANDS
                                     {"level":"ok|warn|block","rules":[...]}. The rules are
                                     account-override, cut-running and dep-floor. Exits 0
                                     whatever the level; only a malformed call exits 1.
-    hw review <lane> <task> [--dry-run] [--here] [--no-report] [--auto] [--at <sha>]
+    hw review <lane> <task> [--dry-run] [--no-report] [--auto] [--at <sha>]
               [--model <m>] [--effort <e>] [--lift-cap "<why>"] [--wait[=MIN]]
                                     the independent review of a build's branch tip.
                                     done-invoker sends no review again for code already read
@@ -55,17 +55,7 @@ OTHER COMMANDS
         command prints BEFORE the close, not after it. After the close it reaps
         its own task exactly as `hw reap --apply` would: merged, clean and
         unoccupied, its outputs archived and its database dumped first.
-    hw done <lane> <task> --keep-preview [<duration>] --why "<who still reads it>"
-        Releases the AGENT and keeps the preview: tab, dev server, ports and
-        database survive, under a lease that expires (default 4h, max 24h).
-        For the gap between "implementation finished" and "the audit or the
-        human has looked at it" — the gap that otherwise costs a whole idle
-        executor per preview.
 
-    hw preview                          what is being held, by whom, until when
-    hw preview release <lane> <task> end a lease early
-                                    close the tab, free the DB and ports.
-                                    Removes no worktree and deletes no branch.
     hw ruling <pane> "<correction>" [--dry-run]
         Queue a correction for an executor that is STILL WORKING. Every
         queued one (up to 5 undelivered) is delivered at that executor's next
@@ -85,6 +75,7 @@ OTHER COMMANDS
         hand-written `channel-send`, opens no task: the counter does not move, and
         the executor's next report is refused ("already notified") until it runs
         `done-invoker --retask`, which files the work as a duplicate.
-        Flags may appear before or after the task text.
+        Flags may appear before or after the task text. A text that is one brief's
+        name uses <lane>/briefs/<name>.md of the pane's lane.
                                      hand the NEXT task to an executor already alive
 

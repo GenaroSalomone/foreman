@@ -1,6 +1,5 @@
 # <PREFIX><TAB><why a leak of it into the suite cannot move a subject>. Read by setup/env-prefix-check (run by setup/tests/1356-*.sh). A prefix that
 # setup/tests/_common.sh sweeps does not belong here (the check says so), and one nothing in bin/ or core/ reads is removed. Reviewed 2026-11-11.
-ALLOW	ALLOW_STALE_HOOKS=1 is an opt-in override of `hw next` that a person types on purpose; no pane or hw exports it
 BRAIN	UNSWEPT ON PURPOSE, A DEBT: BRAIN_ENGRAM_SESSION is a brainer pane's identity (`brain` exports it, the stop hook reads it) and BRAIN_AWAIT_* are knobs. A leak of the session id is the HC_* shape; adding `${!BRAIN_@}` to _common.sh moves every subject's environment, so it waits for a task that runs the whole gate
 BROWSER	BROWSER_CLOSE_AGENT_BROWSER / BROWSER_CLOSE_SLEEP are test seams of bin/browser-close that its subject sets on its own command line; no pane exports them
 CHANNEL	CHANNEL_*_TIMEOUT_MS are channel-send knobs and CHANNEL_TARGET is set by channel-send for its own child process; no pane exports them
