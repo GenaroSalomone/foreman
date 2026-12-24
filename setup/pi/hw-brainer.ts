@@ -13,9 +13,8 @@
 //      THE GUARD TRAVELS WITH THE SUBAGENTS: the root session registers this file as a REQUIRED CHILD EXTENSION of
 //      pi-subagents for every runner, as hw-executor.ts does, and the subagent tool is refused while that registration has not
 //      happened. A child is judged against the brainer's lane (HW_BRAINER_DIR, pinned from the root's cwd), wherever it stands.
-//   2. THE LEDGER. `bin/ledger hook` (the brainer's SessionStart hook, matcher startup|resume|clear|compact) runs at
-//      session_start, whatever the reason — pi 1.7.0 reports a `--session` resume as "startup" (pi-brainer-probe) — and at
-//      session_compact; its text is injected at the next before_agent_start, the pi form of a SessionStart hook's context.
+//   2. THE LEDGER. `bin/ledger hook` supplies the whole ledger at startup, resume and after compaction.
+//      Idle delivery uses before_agent_start; a running session gets a steer before its next model request.
 //   3. THE TURN END. agent_before_settle sends Claude's Stop payload to `bin/hw-stop-hook.sh stop`: with no HW_TASK/HW_RUN it
 //      is core/stop_hook.go's brainer branch, the handback refusal. Its `{"decision":"block"}` becomes one more model request
 //      (`continue: true`) carrying the reason, as hw-executor.ts turns hw's block into one.
@@ -573,24 +572,40 @@ const DELIVERY_DIR = `/tmp/hw-pi-${process.getuid?.() ?? "x"}`;
 
 export function registerDeliveries(pi: any, ensureRoot: (ctx: any) => boolean, deliveryDir = DELIVERY_DIR, tickMs = DOOR_TICK_MS) {
   const G = globalThis as any, TAKEN = Symbol.for("hw.pi.deliveries");
-  const taken: Map<string, string> = (G[TAKEN] ??= new Map()); // id -> the session file that took it, across /new and /resume
+  // id -> what was offered and the session file holding it, across /new and /resume
+  const taken: Map<string, { file: string; text: string }> = (G[TAKEN] ??= new Map());
   const queued = new Set<string>(); // handed to pi and not settled yet
   let door: ReturnType<typeof privateSocket> | undefined, tick: ReturnType<typeof setInterval> | undefined, ctx: any, waiting: Array<{ id: string; socket: Socket }> = [];
   const path = join(deliveryDir, `${process.pid}.sock`);
   const of = (type: string) => ctx.sessionManager.getEntries().filter((e: any) => e?.type === type && e.customType === DELIVERY);
   const show = () => {
     const shown = new Set(of("custom_message").map((e: any) => e.details?.id));
+    const here = ctx.sessionManager.getSessionFile();
     for (const { data } of of("custom")) {
-      if (shown.has(data.id) || queued.has(data.id)) continue;
+      const file = taken.get(data.id)?.file; // another one: carried to a later conversation, which shows it
+      if ((file && file !== here) || shown.has(data.id) || queued.has(data.id)) continue;
       queued.add(data.id);
       pi.sendMessage({ customType: DELIVERY, content: data.text, display: true, details: { id: data.id } }, { triggerTurn: true, deliverAs: "steer" });
+    }
+  };
+  // Accepted is a promise to the sender, who has forgotten the text: what another conversation took and never showed comes here.
+  const read = (file: string, id: string) => {
+    try { return readFileSync(file, "utf8").split("\n").some((l) => l.includes('"custom_message"') && l.includes(`"id":"${id}"`)); } catch { return false; }
+  };
+  const carry = () => {
+    const file = ctx.sessionManager.getSessionFile();
+    for (const [id, t] of taken) {
+      if (!t.text || t.file === file) continue; // # MUTATION-ANCHOR: 1540-M01
+      if (read(t.file, id)) { t.text = ""; continue; } // shown: never read that file for it again
+      if (!of("custom").some((e: any) => e.data?.id === id)) pi.appendEntry(DELIVERY, { id, text: t.text });
+      t.file = file;
     }
   };
   // pi keeps a conversation that has not started only in memory: no answer until the file has the entry. In the file a person's
   // text is an escaped JSON string, so it can never hold this unescaped key.
   const answer = () => {
     waiting = waiting.filter(({ id, socket }) => {
-      try { if (!readFileSync(taken.get(id)!, "utf8").includes(`"data":{"id":"${id}"`)) return true; } catch { return true; }
+      try { if (!readFileSync(taken.get(id)!.file, "utf8").includes(`"data":{"id":"${id}"`)) return true; } catch { return true; }
       socket.end(JSON.stringify({ id, accepted: true }) + "\n");
       return false;
     });
@@ -603,7 +618,7 @@ export function registerDeliveries(pi: any, ensureRoot: (ctx: any) => boolean, d
       id = offer.id;
       if (!taken.has(id)) {
         if (!of("custom").some((e: any) => e.data?.id === id)) pi.appendEntry(DELIVERY, { id, text: offer.text });
-        taken.set(id, ctx.sessionManager.getSessionFile());
+        taken.set(id, { file: ctx.sessionManager.getSessionFile(), text: offer.text });
       }
     } catch (e: any) {
       socket.end(JSON.stringify({ id, refused: String(e?.message ?? e).slice(0, 200) }) + "\n");
@@ -628,6 +643,7 @@ export function registerDeliveries(pi: any, ensureRoot: (ctx: any) => boolean, d
     ctx = c;
     const terminal = process.env.HC_TERMINAL_ID, session = c.sessionManager.getSessionFile?.();
     if (!terminal || !session) return; // nobody can address it, or it keeps no file to prove anything with
+    carry();
     show();
     door = privateSocket(path, (socket) => {
       let text = "", done = false;
@@ -696,11 +712,16 @@ export default function (pi: any) {
 
   let disposeSpecialists: Array<() => void> = [];
   let pendingLedger = "";
-  let lastAssistant = "";
+  let lastAssistant = "", lastStop = "";
   let stopHookActive = false;
   const ledgerFor = (why: string) => {
     const text = ledgerText();
-    if (text) pendingLedger = `[ledger, ${why}]\n${text}`;  // # MUTATION-ANCHOR: 1425-M03
+    pendingLedger = text ? `[ledger, ${why}]\n${text}` : "";  // # MUTATION-ANCHOR: 1425-M03
+  };
+  const takeLedger = () => {
+    const content = pendingLedger;
+    pendingLedger = "";
+    if (content) return { customType: "hw-ledger", content, display: true };
   };
 
   pi.on("session_start", async (event: any, ctx: any) => {
@@ -776,7 +797,14 @@ export default function (pi: any) {
     }
   });
   pi.on("model_select", (_event: any, ctx: any) => { if (ensureRoot(ctx)) publishModel(ctx); });
-  pi.on("session_compact", (_event: any, ctx: any) => { if (ensureRoot(ctx)) ledgerFor("after compaction"); });
+  pi.on("session_compact", (event: any, ctx: any) => {
+    if (!ensureRoot(ctx)) return;
+    ledgerFor("after compaction");
+    // The session still looks busy while compacting a finished answer; a steer would start another request.
+    if (ctx.isIdle() || !(event.willRetry || lastStop === "toolUse")) return;  // # MUTATION-ANCHOR: 1425-M06
+    const message = takeLedger();
+    if (message) return pi.sendMessage(message, { deliverAs: "steer" });  // # MUTATION-ANCHOR: 1425-M05
+  });
   pi.on("session_shutdown", () => {
     if (!isRoot) return;
     // /new and /resume can replace the adapter with a new instance and a different session id.
@@ -790,18 +818,20 @@ export default function (pi: any) {
     G[MCP] = undefined;
   });
   pi.on("before_agent_start", (_event: any, ctx: any) => {
-    if (!ensureRoot(ctx) || !pendingLedger) return;
-    const content = pendingLedger;
-    pendingLedger = "";
-    return { message: { customType: "hw-ledger", content, display: true } };
+    const message = ensureRoot(ctx) && takeLedger();
+    if (message) return { message };
   });
 
   pi.on("message_end", (event: any) => {
     const m = event?.message;
-    if (m?.role === "assistant") { const t = textOf(m).trim(); if (t) lastAssistant = t; }
+    if (m?.role === "assistant") {
+      lastStop = m.stopReason;
+      const t = textOf(m).trim();
+      if (t) lastAssistant = t;
+    }
   });
   pi.on("agent_settled", (_event: any, ctx: any) => {
-    if (ensureRoot(ctx)) { stopHookActive = false; lastAssistant = ""; }
+    if (ensureRoot(ctx)) { stopHookActive = false; lastAssistant = ""; lastStop = ""; }
   });
   pi.on("agent_before_settle", async (event: any, ctx: any) => {
     if (!ensureRoot(ctx)) return;

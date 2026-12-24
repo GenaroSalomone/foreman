@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="foreman-source" content="README.md sha256:613fdadd5783cb6f0780bcce10dfb1d0753712669d2e8475034d5518a1cb82a2">
+<meta name="foreman-source" content="README.md sha256:bd7db4c5691c41f964a7ff0ab05dd13a6a000bb25731513705c6889e0a858c59">
 <title>foreman — foreman</title>
 <link rel="canonical" href="https://foremanhq.genarosalomone.workers.dev/docs/readme.html">
 <link rel="icon" href="../favicon.svg" type="image/svg+xml">
@@ -29,7 +29,8 @@
 <p><img alt="foreman architecture: you talk to a brainer that cannot write to your repository; hw dispatches its briefs to executors in their own worktrees, reports come back through done-invoker and ask-invoker, a fresh reviewer checks each branch, approved work leaves through hw train once its tests pass, engram keeps the memory, and herdr hosts every session" src="../files/docs/foreman-architecture.png"></p>
 <p>foreman runs coding agents on top of <a href="https://herdr.dev">herdr</a> in two roles: a <strong>brainer</strong> that plans and cannot write to your repository, and <strong>executors</strong> that each build one task in a git worktree of their own and report back. You talk to the brainer. Your plans, briefs and decisions live in your <strong>brain</strong>, a directory outside every repository (<code>~/brain</code>). Not related to Ruby's <code>foreman</code>.</p>
 <h2 id="three-layouts">Three layouts</h2>
-<p>The herdr app draws the same window three ways. Click <code>C D G</code> above the right column to switch (<a href="reference.html#the-cockpit">REFERENCE.md</a>). <a href="https://github.com/GenaroSalomone/foreman/releases/download/v2.0.0/foreman-2.0.mp4">Watch the 29-second tour</a>.</p>
+<p>The herdr app draws the same window three ways. Click <code>C D G</code> above the right column to switch (<a href="reference.html#the-cockpit">REFERENCE.md</a>).</p>
+<p><a href="https://github.com/user-attachments/assets/60f93bd3-3383-4327-b81c-92f518fafdd5">https://github.com/user-attachments/assets/60f93bd3-3383-4327-b81c-92f518fafdd5</a></p>
 <p><strong>C</strong> (default): black and white, with one color for what waits on you. Pick it to see at a glance where you are needed.</p>
 <p><img alt="layout C: spaces and agents on the left, the brainer in the middle, the cockpit on the right with one ask to answer" src="../files/docs/foreman-layout-c.png"></p>
 <p><strong>D</strong>: inset panels in a dark gray with softer state colors. Pick it for long sessions.</p>
@@ -94,13 +95,13 @@ foreman-setup init      # builds ~/brain with a demo lane and ends with a dry-ru
 <p>Step by step: <a href="tutorial.html">TUTORIAL.md</a>. On Linux, or to read the installer first, run it from a clone (<code>--check</code> writes nothing and lists what is missing):</p>
 <pre><code class="language-sh">git clone https://github.com/GenaroSalomone/foreman &amp;&amp; cd foreman
 ./install.sh --brain ~/brain --check
-./install.sh --brain ~/brain --lane myapp --repo ~/code/myapp
 export PATH="$HOME/.local/bin:$PATH"   # puts hw and brain on your PATH
 git init ~/code/toy &amp;&amp; echo "toy: a throwaway repository for trying foreman." &gt; ~/code/toy/README.md
 git -C ~/code/toy add README.md &amp;&amp; git -C ~/code/toy commit -m init
 ./install.sh --brain ~/brain --lane demo --repo ~/code/toy
 cp docs/examples/demo/briefs/hello.md ~/brain/demo/briefs/
-hw demo hello --brief ~/brain/demo/briefs/hello.md --dry-run</code></pre>
+hw demo hello --brief ~/brain/demo/briefs/hello.md --dry-run
+./install.sh --brain ~/brain --lane myapp --repo ~/code/myapp   # optional: use an existing Git checkout</code></pre>
 <h2 id="new-in-20">New in 2.0</h2>
 <p>2.0 removes commands, dispatch flags and brief keys that had a replacement or did nothing. A removed verb or flag fails and names what to use; a retired brief key is refused or ignored with one line. Before upgrading, read the <a href="upgrade-2.0.html">upgrade guide</a>.</p>
 <h2 id="learn-more">Learn more</h2>

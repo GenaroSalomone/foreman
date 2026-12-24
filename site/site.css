@@ -104,6 +104,9 @@ figure, pre, h1, h2, p, ul { margin: 0; }
 .map text.ref { font-weight: 400; fill: var(--faint); }
 @media (min-width: 62rem) { .map text { font-size: 13px; } }
 
+.tour { padding-bottom: clamp(3rem, 7vw, 5.5rem); }
+.tour video { display: block; width: 100%; height: auto; border-radius: 10px; background: var(--slab); }
+
 /* the graph: a rail of three lanes beside every step: main, the task this page follows, and one already running */
 .graph { --rail: 3rem; --pad: 3rem; border-top: 1px solid var(--line); }
 @media (min-width: 62rem) { .graph { --rail: 8.5rem; --pad: 4.5rem; } }

@@ -10,8 +10,7 @@
 #     missing prerequisites and, like every `--check`, writes nothing);
 #   - `--no-core` is refused, "removed in 0.6.0", before anything is written; FOREMAN_NO_CORE=1 is no option of a user's but the
 #     seam the suite's own installs use (_common.sh): it builds nothing, says so, and writes nothing;
-#   - a build that FAILS refuses (exit 1, the builder's last lines), and so does a Go that builds for another architecture than
-#     the one bin/hw looks in: both remove the hw-core an earlier install left, which would run against this release's bin/hw;
+#   - a failed build or a build for the wrong architecture refuses before replacing the installed scripts and core;
 #   - with a core and no switch file, a ported verb runs in Go (the default), and HW_IMPL=bash or HW_IMPL_<VERB>=bash no longer goes back:
 #     they are not read: Go still runs, quietly (go-060 S3);
 #   - an install that builds a core removes the `default=bash` file an old `--no-core` install wrote, byte for byte, and no
@@ -214,21 +213,35 @@ STUB_BODY=two inst "$MS" "$HOME/b" >/dev/null || fail "993: the stub reinstall f
 i2="$(ls -i "$CORE" | awk '{print $1}')"
 [ "$(cat "$CORE")" = two ] && [ "$i1" != "$i2" ] || fail "993: a new hw-core was written into the old file (inode $i1 -> $i2, content $(cat "$CORE"))"
 pass "993: a new hw-core replaces the old file instead of being written into it"
+# Observe the real installed hw, not a stub version reply. The target builder
+# alone fails; its copy of bin/hw differs so an early mirror is visible too.
+fresh; fresh_src; inst "$ROOT" "$HOME/b" >/dev/null || fail "993: could not install the working hw"
+hw_version() { env -u HW_CORE "$HOME/b/bin/hw" --version 2>&1; }
+before="$(hw_version)" || fail "993: hw --version failed before the upgrade: $before"
+printf '\n# upgrade candidate\n' >> "$MS/bin/hw"
+upgrade_keeps_hw() {
+  local rc=0 out after status=0
+  out="$(STUB_FAIL=1 FOREMAN_UPGRADE_TARGET=1 "$MS/install.sh" upgrade --brain "$HOME/b" 2>&1)" || rc=$?
+  case "$rc|$out" in 1\|*"hw-core did not build"*"the build broke"*"upgrade: the reinstall failed"*) ;; *) fail "993: did not refuse a failed upgrade with the builder's words: $rc $out" ;; esac
+  after="$(hw_version)" || status=$?
+  printf 'hw --version before: %s; after (rc=%s): %s\n' "$before" "$status" "$after"
+  [ "$status" = 0 ] && [ "$after" = "$before" ] && cmp -s "$ROOT/bin/hw" "$HOME/b/bin/hw"
+}
+upgrade_keeps_hw || fail "993: the failed upgrade changed hw --version or its installed script"
+pass "993: failed upgrade preserved hw --version and the installed hw script"
+mutate_anchor 993-M10 "$MS/install.sh" '    rm -rf "$BRAIN/core/dist"; die "hw-core is required and did not build (the builder output is above)"'
+parses 993-M10
+if upgrade_keeps_hw; then fail "993-M10: deleting the previous core did not turn the upgrade assertion red"; fi
+[ ! -e "$BIN" ] || fail "993-M10: the mutant did not remove the previous core"
+pass "993-M10 went red: hw --version no longer runs after the failed upgrade"
+
 fresh; fresh_src; STUB_BODY=one inst "$MS" "$HOME/b" >/dev/null || fail "993: the stub install failed"
 rc=0; out="$(STUB_DIR=plan9-mips inst "$MS" "$HOME/b")" || rc=$?
 [ "$rc" = 1 ] || fail "993: an install with a Go for another architecture exited $rc, want 1: $out"
 case "$out" in *"builds for plan9-mips"*"where hw looks for hw-core"*"hw-core is required and your Go builds for another architecture"*) ;; *) fail "993: a Go for another architecture was not refused, naming it: $out" ;; esac
-[ ! -e "$HOME/b/core/dist" ] && [ ! -e "$IMPL" ] || fail "993: a hw-core for another architecture was installed, the earlier one kept, or the switch file written"
-case "$out" in *"hw-core of an earlier install is removed"*) ;; *) fail "993: the removal of the earlier hw-core was not said: $out" ;; esac
-pass "993: a Go that builds for another architecture refuses (status 1), installs nothing, says where hw looks, and removes the hw-core of the earlier install"
-# a build that FAILS refuses too, with the builder's words, and leaves no old hw-core to run against this release
-fresh; fresh_src; STUB_BODY=one inst "$MS" "$HOME/b" >/dev/null || fail "993: the stub install failed"
-rc=0; out="$(STUB_FAIL=1 inst "$MS" "$HOME/b")" || rc=$?
-[ "$rc" = 1 ] || fail "993: an install whose build failed exited $rc, want 1: $out"
-case "$out" in *"hw-core did not build"*"the build broke"*"hw-core is required and did not build"*) ;; *) fail "993: a failed build was not refused with the builder's words: $out" ;; esac
-[ ! -e "$HOME/b/core/dist" ] && [ ! -e "$IMPL" ] || fail "993: after a failed build the earlier hw-core is still there, or a switch file was written"
-case "$out" in *"hw-core of an earlier install is removed"*) ;; *) fail "993: the removal of the earlier hw-core was not said: $out" ;; esac
-pass "993: a build that fails refuses (status 1) with the builder's words and removes the hw-core of the earlier install"
+[ "$(cat "$CORE")" = one ] && [ ! -e "$HOME/b/core/dist/plan9-mips" ] && [ ! -e "$IMPL" ] \
+  || fail "993: a wrong-architecture build changed the installed core or switch file"
+pass "993: a Go that builds for another architecture refuses, keeping the installed core"
 
 # a copy that fails stops the install: it is not reported as written, and no switch file follows
 fresh; fresh_src; STUB_BODY=one inst "$MS" "$HOME/b" >/dev/null || fail "993: the stub install failed"

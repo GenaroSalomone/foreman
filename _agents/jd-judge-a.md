@@ -48,10 +48,7 @@ If the first pass finds nothing, return an empty ledger rather than skip it.
 
 **Convergence budget.** Maximum 2 fix rounds. One fix round = `jd-fix-agent` applies fixes for every confirmed open BLOCKER/CRITICAL finding, then a scoped re-judgment verifies the fix delta against the ledger. Anything still open after round 2 is reported as open — the loop never extends.
 
-**Ledger persistence honors the artifact store.**
-- `openspec`: write `openspec/changes/{change-name}/review-ledger.md`.
-- `engram`: upsert topic `review/{target-slug}/ledger`, where `target-slug` = `pr-{number}` when reviewing a PR, else the current branch name kebab-cased, else a kebab-case slug of the user-stated review target.
-- `none`: keep the ledger inline in the response; do not write files or Engram artifacts — the ledger lives only in this conversation, so complete the loop within the session.
+**Ledger persistence is the orchestrator's.** Return your ledger rows inline; you write no file and no engram entry.
 
 **Scoped re-judgment.** Receive ONLY the frozen ledger plus immutable fix delta. Verify ledger resolution and correction regression evidence; do not inspect the full original diff or conduct broad defect discovery. A demonstrated correction-caused defect remains within Judgment Day's bounded re-judgment path and cannot expand scope.
 

@@ -787,7 +787,19 @@ if (mode === "guard") {
   await call("session_start", { type: "session_start", reason: "startup" }, ctx);
   await call("agent_start", { type: "agent_start" }, ctx);
   await call("message_end", { type: "message_end", message: { role: "assistant", stopReason: "error", errorMessage: quota, provider: "opencode-go", model: "deepseek-v4-pro" } }, ctx);
+  // the first report is refused: it stays owed, and the retry timer (captured here) sends it again
+  const retries = [], realTimeout = globalThis.setTimeout;
+  globalThis.setTimeout = (fn, ms, ...a) => ms === 60_000 ? (retries.push(fn), fn) : realTimeout(fn, ms, ...a);
+  const { writeFileSync, rmSync } = await import("node:fs");
+  writeFileSync(`${process.env.STUB_DONE_LOG}.refuse`, "");
   let r = await call("agent_before_settle", { type: "agent_before_settle", outcome: "error", entries: [], continue: false }, ctx);
+  ok(rowsOf().some((x) => x.key === "provider_quota_report" && /^NOT SENT, owed/.test(x.value)) && retries.length === 1,
+     "a refused blocked report is not recorded as ran: it stays owed");
+  rmSync(`${process.env.STUB_DONE_LOG}.refuse`);
+  writeFileSync(process.env.STUB_DONE_LOG, "");
+  retries[0]?.();
+  for (let i = 0; i < 100 && !rowsOf().some((x) => /done-invoker --blocked ran/.test(x.value ?? "")); i++) await new Promise((ok) => realTimeout(ok, 50));
+  ok(retries.length === 1, "an accepted report is owed no longer");
   ok(r === undefined && pi._setModelCalls.length === 0, "a quota error at the boundary switches nothing and ends the run");
   let rows = rowsOf();
   ok(/NOT SWITCHED.*shared dollars/.test(rows.find((x) => x.key === "model_fallback")?.value ?? ""), "...and the receipt says why it did not switch");
@@ -796,7 +808,47 @@ if (mode === "guard") {
   const sent = readFileSync(process.env.STUB_DONE_LOG, "utf8").trim().split("\n");
   ok(sent.length === 1 && /^--blocked Provider quota SPENT.*GoUsageLimitError/.test(sent[0]), "a spent quota runs done-invoker --blocked, once, naming the quota");
   ok(/Branch HEAD [0-9a-f]{7,}; checks\.md 2 pass \/ 0 fail \/ 1 unresolved/.test(sent[0]), "...with the branch HEAD sha and the checks.md counts");
-  ok(/done-invoker --blocked ran/.test(rows.find((x) => x.key === "provider_quota_report")?.value ?? ""), "...and the receipt records that it ran");
+  ok(/done-invoker --blocked ran/.test(rows.filter((x) => x.key === "provider_quota_report").pop()?.value ?? ""), "...and the receipt records that it ran");
+  // The next quota stops, each after a new input. The stub refuses as done-invoker does: exit 1 over a report on file, exit 6 with a ruling.
+  const spend = async () => {
+    await call("input", { type: "input", text: "go on", source: "interactive" }, ctx);
+    await call("agent_start", { type: "agent_start" }, ctx);
+    await call("message_end", { type: "message_end", message: { role: "assistant", stopReason: "error", errorMessage: quota, provider: "opencode-go", model: "deepseek-v4-pro" } }, ctx);
+    await call("agent_before_settle", { type: "agent_before_settle", outcome: "error", entries: [], continue: false }, ctx);
+  };
+  const owedRows = () => rowsOf().filter((x) => /^NOT SENT, owed/.test(x.value)).length;
+  const owed = owedRows();
+  writeFileSync(`${process.env.STUB_DONE_LOG}.refuse`, "");
+  writeFileSync(`${dir}/done`, "");
+  await spend();
+  ok(owedRows() === owed && retries.length === 1, "a report already on file is not owed: no row, no retry");
+  rmSync(`${dir}/done`);
+  const ruling = `RULINGS HELD\n${"use the other table. ".repeat(30)}\nEND OF RULING`;
+  writeFileSync(`${process.env.STUB_DONE_LOG}.ruling`, ruling);
+  const realSend = pi.sendMessage, handed = [];
+  pi.sendMessage = async (m) => { handed.push(m); };
+  await spend();
+  ok(retries.length === 1 && handed.some((m) => m.content === ruling), "a held ruling (exit 6) reaches the session whole and is not resent");
+  pi.sendMessage = realSend;
+  rmSync(`${process.env.STUB_DONE_LOG}.ruling`);
+  // the turn that reads the ruling hits the same quota, with no input in between
+  rmSync(`${process.env.STUB_DONE_LOG}.refuse`);
+  const calls = () => readFileSync(process.env.STUB_DONE_LOG, "utf8").trim().split("\n").length, before = calls();
+  await call("agent_start", { type: "agent_start" }, ctx);
+  await call("message_end", { type: "message_end", message: { role: "assistant", stopReason: "error", errorMessage: quota, provider: "opencode-go", model: "deepseek-v4-pro" } }, ctx);
+  await call("agent_before_settle", { type: "agent_before_settle", outcome: "error", entries: [], continue: false }, ctx);
+  ok(calls() === before + 1, "a quota stop after a handed ruling is reported again");
+  writeFileSync(`${process.env.STUB_DONE_LOG}.refuse`, "");
+  const cleared = [], realClear = globalThis.clearTimeout;
+  globalThis.clearTimeout = (h) => { cleared.push(h); if (!retries.includes(h)) realClear(h); };
+  await spend();
+  const timer = retries[1];
+  cleared.length = 0;
+  await call("input", { type: "input", text: "resume", source: "interactive" }, ctx);
+  ok(!!timer && cleared.includes(timer), "an input clears the retry timer");
+  rmSync(`${process.env.STUB_DONE_LOG}.refuse`);
+  globalThis.setTimeout = realTimeout;
+  globalThis.clearTimeout = realClear;
   await call("agent_start", { type: "agent_start" }, ctx);
   await call("message_end", { type: "message_end", message: { role: "assistant", stopReason: "error", errorMessage: boom, provider: "opencode-go", model: "deepseek-v4-pro" } }, ctx);
   r = await call("agent_before_settle", { type: "agent_before_settle", outcome: "error", entries: [], continue: false }, ctx);

@@ -274,10 +274,15 @@ func dockerHwDir(dir string, roots []string, scratch *regexp.Regexp) bool {
 	return scratch.MatchString(dir)
 }
 
-// dockerRunClosed: c carries the hw.run label of a run that closed (its per-run TMPDIR, made at dispatch and removed with the task,
-// is gone). The proof that c is foreman's, and the only one that lets a reap remove it.
+// dockerRunClosed: c carries the hw.run label of a run that closed: its per-run TMPDIR, made at dispatch and removed with the task,
+// is gone AND its run dir is gone, or its close succeeded (closed-ok) and no revive reopened it: the system's tmp cleaner takes the
+// TMPDIR of open tasks too, and closed-by-hand is written before the close. The proof that c is foreman's, and the only one that lets a reap remove it.
 func (a *app) dockerRunClosed(c dockerCtr) bool {
-	return c.run != "" && !isDir(runTmpDir(a.getenv, c.run))
+	if c.run == "" || isDir(runTmpDir(a.getenv, c.run)) {
+		return false
+	}
+	rd := a.dockerRunDir(c.run)
+	return rd == "" || isFile(doneTaskDir(rd)+"/closed-ok") && !isFile(doneTaskDir(rd)+"/reopened")
 }
 
 // orphanWhy is why nothing will ever collect c, or "": the label of a closed run, or a compose working_dir that is gone from under

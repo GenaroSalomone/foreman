@@ -259,7 +259,7 @@ func brainerHiddenPlugins(sources []vdMCPSource, keep []string) []string {
 
 // executorSettings is the JSON of a claude executor's one `--settings` file, the declared tool sources gated by the lane's `mcp`
 // object: {"<source>": "read"} loads it with the outward tools denied, "send" leaves them callable, "brainer" keeps it for the
-// brainer alone. Absent, or "brainer", an executor does not load it. reviewerJD is claudeSettings'.
+// brainer alone. Absent, or "brainer", an executor does not load it. reviewerJD is claudeDoc's.
 func executorSettings(compact string, sources []vdMCPSource, exclude string, lane *jval, reviewerJD ...bool) string {
 	var hide, deny []string
 	var denied []map[string]string
@@ -279,7 +279,7 @@ func executorSettings(compact string, sources []vdMCPSource, exclude string, lan
 			deny = append(deny, t.outward...)
 		}
 	}
-	return claudeSettings(compact, exclude, hide, denied, deny, reviewerJD...)
+	return settingsJSON(claudeDoc(compact, exclude, hide, denied, deny, reviewerJD...))
 }
 
 // compactFile is the standing instructions file of a session's compaction summary for a role ("brainer" or "executor"): text a
@@ -293,7 +293,58 @@ func compactHooks(file string) map[string]any {
 	return map[string]any{"PreCompact": []any{map[string]any{"hooks": []any{cmd}}}}
 }
 
-// claudeSettings is the JSON of a claude executor's or brainer's one `--settings` file: the last `--settings` on a line wins,
+func settingsJSON(m map[string]any) string {
+	b, _ := json.Marshal(m)
+	return string(b)
+}
+
+// What no claude brainer of any lane used in the 30 days to 2026-12-23 (setup/compactacion-todos-los-brainers), left out of
+// every brainer's first turn. A deny adds up across settings files and a lane cannot undo one, so a thing a single lane used is
+// never here: it is switched off, where unused, in brain/<lane>/.claude/settings.json.
+var brainerDeadConnectors = []string{"Asana", "Box", "Canva", "Claude Data", "Excalidraw", "Figma", "Gmail", "Google Calendar",
+	"Google Docs", "Google Drive", "Google Sheets", "Google Slides", "HubSpot", "Intercom", "Microsoft 365", "monday.com", "Notion",
+	"Ramp", "Slack"}
+
+var brainerDeadEngram = []string{"capture_passive", "compare", "consolidate", "current_project", "doctor", "list_projects", "pin",
+	"review", "save_prompt", "session_end", "session_finalize", "session_start", "suggest_topic_key", "unpin"}
+
+var brainerDeadListings = []string{"EnterPlanMode", "ExitPlanMode", "EnterWorktree", "ExitWorktree", "NotebookEdit", "PublishPlugin",
+	"SavePlugin", "RemoteTrigger", "PushNotification", "McpTaskCheck", "mcp__claude-code-remote", "Agent(statusline-setup)",
+	"Agent(jd-fix-agent)"}
+
+var brainerDeadSkills = []string{"agent-browser", "herdr", "issue-creation", "anthropic-skills:built-in-browser",
+	"anthropic-skills:chrome-browser", "claude-approvals", "code-review", "eval-builder", "fewer-permission-prompts", "init",
+	"keybindings-help", "loop", "plugin-authoring", "run", "schedule", "security-review", "ship", "simplify", "steward",
+	"update-config", "workflow-authoring", "batch", "debug", "deep-research", "design-sync", "doctor", "run-skill-generator",
+	"verify"}
+
+// brainerSettings is a claude brainer's `--settings` file: claudeDoc plus the lists above, the plugins no lane used, and no
+// summary computed ahead of a compaction (it stays queued in the context: 83.6k against 59.7k, measured in diseno.md).
+func brainerSettings(compact string, hide []string) string {
+	deny := slices.Clone(brainerDeadListings)
+	for _, t := range brainerDeadEngram {
+		deny = append(deny, "mcp__engram__mem_"+t)
+	}
+	var denied []map[string]string
+	for _, c := range brainerDeadConnectors {
+		denied = append(denied, map[string]string{"serverName": "claude.ai " + c})
+	}
+	m := claudeDoc(compact, "", append([]string{"engram@engram", "weekly-status@synced"}, hide...), denied, deny)
+	skills := m["skillOverrides"].(map[string]string)
+	delete(skills, "anthropic-skills:docs") // two lanes invoked it; an executor still hides it
+	for _, s := range brainerDeadSkills {
+		skills[s] = "off"
+	}
+	m["precomputeCompactionEnabled"] = false
+	var pages []any
+	for page := 1; page <= 4; page++ {
+		pages = append(pages, map[string]any{"type": "command", "command": `"$CLAUDE_PROJECT_DIR/../bin/ledger" hook ` + strconv.Itoa(page)})
+	}
+	m["hooks"].(map[string]any)["SessionStart"] = []any{map[string]any{"matcher": "startup|resume|clear|compact", "hooks": pages}}
+	return settingsJSON(m)
+}
+
+// claudeDoc is the content of a claude executor's or brainer's one `--settings` file: the last `--settings` on a line wins,
 // they do not merge (measured), so the listings left out (and the plugins in hide), the brainer rules excluded (exclude, "" for
 // none) and the denied servers and tools travel in the same file.
 //
@@ -301,7 +352,7 @@ func compactHooks(file string) map[string]any {
 // MEASURED 2026-12-22 (`claude -p`, haiku, the pstack and ponytail plugins): the skill descriptions were ~8k tokens of the first
 // turn (a reviewer is told each skill by name, and skillOverrides does not reach a plugin's skills), the claude.ai connectors ~6k
 // (no reviewer called one), and ponytail's session-start mode text ~1.3k (the reviewer runs ponytail-review, a skill, not the mode).
-func claudeSettings(compact, exclude string, hide []string, denied []map[string]string, deny []string, reviewerJD ...bool) string {
+func claudeDoc(compact, exclude string, hide []string, denied []map[string]string, deny []string, reviewerJD ...bool) map[string]any {
 	plugins := map[string]bool{}
 	for _, p := range append(slices.Clone(vdHiddenPlugins), hide...) {
 		plugins[p] = false
@@ -331,8 +382,7 @@ func claudeSettings(compact, exclude string, hide []string, denied []map[string]
 	if exclude != "" {
 		m["claudeMdExcludes"] = []string{exclude}
 	}
-	b, _ := json.Marshal(m)
-	return string(b)
+	return m
 }
 
 // vdReviewerDeadAgents are the agent listings no reviewer launched in 818 reviewer transcripts, the review brief and the shared

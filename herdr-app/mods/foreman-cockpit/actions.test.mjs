@@ -39,10 +39,10 @@ await item("rows offer exactly the verbs they can run: ask → Reply, challenge 
   const of = (r) => offers(r, table).map((o) => `${o.label}:${o.verb}`);
   assert.deepEqual(of(ask), ["Reply:reply"]);
   assert.deepEqual(of(challenge), ["Rule:challenge-reply"]);
-  assert.deepEqual(of(report), ["Done:done", "Give a value:secret-give-any"]);
+  assert.deepEqual(of(report), ["Done:done"]);
   assert.deepEqual(of({ ...ask, ask: { ...ask.ask, pending_reply: null } }), [], "no valid hold: no reply button");
-  assert.deepEqual(of({ ...report, actions: { done: false, ruling: false } }), ["Give a value:secret-give-any"], "hw says done would be refused: no Done");
-  assert.deepEqual(of({ ...ask, attention: "working", ask: null, actions: { done: false, ruling: true } }), ["Rule:ruling", "Give a value:secret-give-any"]);
+  assert.deepEqual(of({ ...report, actions: { done: false, ruling: false } }), [], "hw says done would be refused: no Done");
+  assert.deepEqual(of({ ...ask, attention: "working", ask: null, actions: { done: false, ruling: true } }), ["Rule:ruling"]);
   assert.deepEqual(offers(ask, null), [], "no table, no buttons");
   assert.deepEqual(offers(ask, { receipt: table.receipt }), [], "a verb the file does not list is not callable");
 });
@@ -200,7 +200,7 @@ await item("a button state is forgotten when its row is gone (no throw), settled
 });
 
 await item("the Dispatch control is gone: no table beside verbs.txt, no code, and verbs.txt holds its six plus the terminal verbs", () => {
-  assert.deepEqual(Object.keys(table), ["done", "ruling", "reply", "challenge-reply", "receipt", "preflight", "secret-give", "secret-look", "secret-give-any", "vault-put"]);
+  assert.deepEqual(Object.keys(table), ["done", "ruling", "reply", "challenge-reply", "receipt", "preflight", "secret-give", "secret-look", "vault-put"]);
   assert.equal(existsSync(new URL("../../../cockpit/dispatch-verbs.txt", import.meta.url)), false);
   const main = readFileSync(new URL("./main.js", import.meta.url), "utf8");
   assert.doesNotMatch(main, /dispatch-verbs|dispatchBlock|Dispatch…|dverbs/);

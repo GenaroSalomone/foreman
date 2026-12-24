@@ -587,7 +587,8 @@ arrives as its next prompt.
                   your turn. A person gives it with hw secret give; you are woken with "<name> is ready: hw secret run <name>
                   --as … -- <cmd>" (or "<name> was declined"), never with the value. Use it by name with hw secret run.
                   --read only when you must reason over the value: hw secret read <name> then prints it, and it enters
-                  your transcript.
+                  your transcript. In a brainer's lane directory, --secret queues a durable Bitwarden request
+                  for the cockpit's Give button instead (without --read). End your turn there too.
   --help, -h      this text
 
 BUDGETS
@@ -636,7 +637,7 @@ EXIT CODES, because callers branch on them:
     ledger [--lane L] running <task> <pane>           (written by `hw <lane> <task>`, not by hand)
     ledger [--lane L] report <task> done|blocked|closed   (written by done-invoker and `hw done`, not by hand)
     ledger [--lane L] acted <prefix>...                  (written by `hw done` of a build, not by hand)
-    ledger hook                      SessionStart hook: prints the ledger, for a brainer only
+    ledger hook [<page>]             prints the whole ledger, or one Claude SessionStart page, for a brainer only
 
 Exit codes: 0 done, 1 refused (cap, bad number), 64 usage.
 ```
@@ -799,7 +800,7 @@ name and `{task}` the task name.
 | `mcp` | object | Which of the declared `tool_sources` a lane keeps, each `read` (its executors load it, its tools that message or call a person denied), `send` (loaded, those tools callable) or `brainer` (kept for the brainer only). An executor loads no source the lane does not name. A brainer is affected only by plugins: one the lane does not name is hidden from it (`--settings enabledPlugins`). Naming a source `tool_sources` does not declare fails the load. | none: no executor loads any; the brainer's plugins hidden |
 | `subagent_model` | string | The model a Claude Code executor's subagents run on when they name none: `inherit`, an alias (`haiku`, `sonnet`, `opus`, `fable`) or a `claude-*` id. `hw` exports it as `CLAUDE_CODE_SUBAGENT_MODEL`, to Claude Code only (the manifest says `NOT APPLIED` for the others); An agent that pins its own `model:` keeps it. | `inherit` |
 | `pi_subagent_models` | object | A pi executor's profile: `haiku`, `sonnet` and `opus` map a Claude agent's `model:` to `{model: a pi provider/id, thinking: a pi level}`, and an entry keyed by an agent's name outranks what its file says (`default` is not a key: `subagent_model` decides it, and `model: inherit` takes no thinking). Explore agents read cheap at off/low, build and review agents run strong at medium/high; the receipt's `pi_specialists` row names what each runs. | the pi roster's model tiers in `core/t6_pi.go` |
-| `pi_profile` | string | Lane opt-in for fresh executors: `personal` defaults to Pi and OpenAI. Explore uses GPT-6 Luna (low), routine build uses GPT-6.1 Terra (medium), and design, audit and review use GPT-6.2 Sol (medium). Native and translated subagents use the same profile via private launch settings, without changing their tools. An explicit model must be in the profile; there is no automatic provider fallback. This does not switch an existing session or select the brainer's agent. Independent reviews on personal Pi lanes use Pi by default. | omitted |
+| `pi_profile` | string | Lane opt-in for fresh executors: `personal` defaults to Pi and OpenAI when the lane's `account` is not `default`; with `account: default` the lane runs Claude Code by default and a Pi run it asks for still gets this whole profile. Explore uses GPT-6 Luna (low), routine build uses GPT-6.1 Terra (medium), and design, audit and review use GPT-6.2 Sol (medium). Native and translated subagents use the same profile via private launch settings, without changing their tools. An explicit model must be in the profile; there is no automatic provider fallback. This does not switch an existing session or select the brainer's agent. Independent reviews on personal Pi lanes use Pi by default. | omitted |
 | `turn_close` | string | Opt-in for a Pi brainer launched with `--agent pi`, with `account` and `pi_profile` both `personal`. `observe` shows unresolved work; `enforce` can also prompt a continuation or wake a live idle session, with separate limits of two continuations and two wakes per new input. See [personal Pi continuity](HOW-TO.md#use-continuity-in-a-personal-pi-brainer). | omitted |
 | `pi_roster` | string | Global model roster for Pi executors without a lane profile: `go` (opencode-go, paid; the lanes' `pi_subagent_models` apply) or `free` (the free models; Pi for testing only, and the dry run warns so). | `go` |
 | `account` | string | The Claude Code account the lane's sessions run under: `default`, or `personal`, the second account. A Pi brainer uses `personal` as a grant for personal features, not as a Pi login selector. | `default` |
@@ -981,7 +982,7 @@ What `install.sh` puts where is the table in [INSTALL.md](INSTALL.md#what-it-ins
 | Path | What it is |
 |---|---|
 | `<work>/<lane>/<task>/.hw/<run>/` | The run directory: its environment (`env`), receipt, transcript log and done marker. It lives in the task's work directory. |
-| `<brain>/<lane>/ledger.md` | The brainer's ledger: the orders in force, the items owed and the facts handed over, kept by `ledger`. The brainer's session start puts it back into context. |
+| `<brain>/<lane>/ledger.md` | The brainer's ledger: the orders in force, the items owed and the facts handed over, kept by `ledger`. Foreman reloads it at session start, resume and after compaction; a dense Claude ledger that exceeds four pages points to `bin/ledger show`. |
 
 ## Compaction
 

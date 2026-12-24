@@ -3,7 +3,7 @@
 // The same file sits in every foreman-* mod, because the app refuses an import from
 // outside a mod's folder; edit one, copy it to the others — setup/tests/1277 fails
 // while the copies differ.
-import { div } from "gpui-kit";
+import { div, svg } from "gpui-kit";
 import { props, shared } from "herdr";
 import { h_flex, v_flex } from "gpui-base";
 
@@ -52,11 +52,12 @@ export const alarm = (title, detail, t) =>
 // Each look's grammar, from its approved mockup (looks C, D and G in herdr-app/README.md): the
 // layout passes `props.look` to every foreman block. `dock`: the theme color the look's panels
 // sit on. `font`: the mono face for code-like text (G's hover card). Marks: Linear/Zed status
-// circles in D and G, C's square for "waits on you"; color is the theme's status color.
+// circles in D and G, C's square for "waits on you"; color is the theme's status color. Working
+// is the one spinner (`mods/workspace-chrome/spinner.svg`) in every look, at full color.
 export const LOOKS = {
-  c: { id: "c", dock: "chrome", mono: "Geist Mono", marks: { working: "●", idle: "○", waits: "■", blocked: "■" }, pulse: 0.25 },
-  d: { id: "d", dock: "background", mono: "JetBrains Mono", marks: { working: "◐", idle: "○", waits: "●", blocked: "✕" }, pulse: 0.35 },
-  g: { id: "g", dock: "surface", mono: "Lilex", marks: { working: "◐", idle: "○", waits: "●", blocked: "✕" }, pulse: 0.4 },
+  c: { id: "c", dock: "chrome", mono: "Geist Mono", marks: { idle: "○", waits: "■", blocked: "■" } },
+  d: { id: "d", dock: "background", mono: "JetBrains Mono", marks: { idle: "○", waits: "●", blocked: "✕" } },
+  g: { id: "g", dock: "surface", mono: "Lilex", marks: { idle: "○", waits: "●", blocked: "✕" } },
 };
 // A block's own `props.look`, else the shown layout's (`foreman-d`, `foreman-g`; `foreman` is C):
 // a pane header or a viewer pane gets no props from the layout.
@@ -70,10 +71,13 @@ export const kindOf = (attention) =>
     : attention === "ask" || attention === "report" ? "waits" : attention === "working" ? "working" : "idle";
 // The theme color of a kind; `waits` is `done`, the app's own "finished while you weren't looking".
 export const colorOf = (kind, t) => ({ working: t.working, idle: t.idle, waits: t.done, blocked: t.blocked })[kind];
-// The status glyph in its color; working pulses natively (no timer).
+// The status mark: working is the one spinner at full color in every look (no opacity pulse);
+// every other kind is its theme glyph in its theme color.
 export const mark = (look, kind, t, size = TEXT.label) =>
-  div().flex_none().w(14).text_center().text_size(size).text_color(colorOf(kind, t)).child(look.marks[kind])
-    .when(kind === "working", (el) => el.loop("opacity", { from: look.pulse, to: 1, period: 1400 }));
+  kind === "working"
+    ? div().flex_none().w(14).flex().justify_center().text_color(t.working)
+      .child(svg("mods/workspace-chrome/spinner.svg").size(12).text_color(t.working).spin(900))
+    : div().flex_none().w(14).text_center().text_size(size).text_color(colorOf(kind, t)).child(look.marks[kind]);
 
 // A list's group header: D's tinted 34 px band, G's chevron row; C has none (null).
 export const groupHead = (look, t, title, count, right) =>

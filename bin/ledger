@@ -27,7 +27,7 @@
     ledger [--lane L] running <task> <pane>           (written by `hw <lane> <task>`, not by hand)
     ledger [--lane L] report <task> done|blocked|closed   (written by done-invoker and `hw done`, not by hand)
     ledger [--lane L] acted <prefix>...                  (written by `hw done` of a build, not by hand)
-    ledger hook                      SessionStart hook: prints the ledger, for a brainer only
+    ledger hook [<page>]             prints the whole ledger, or one Claude SessionStart page, for a brainer only
 
 WHY A FILE. A brainer's orders in force, items it owes and facts it was handed lived only in a transcript that is
 compacted several times a day (13 of 20 "not in context" operator corrections were state). The file survives
@@ -41,8 +41,7 @@ compaction, and the SessionStart hook (matchers startup|resume|clear|compact) pu
 item outlives its work unnoticed: `landed <task>...` removes (and prints) the Owed lines carrying `task:<task>`, and `show` marks
 one past its expiry EXPIRED (never dropped). `add fact` takes no --expires. `show` numbers the entries across the
 three sections and hides an expired order; `done <n>` removes entry n of that numbering. Every write drops expired
-orders, goes through a temp file and `mv`, and warns on stderr past 4096 bytes (written all the same, the warning says how many bytes the hook re-injects, or
-how many entries it will leave out) and is refused (exit 1, nothing written) only past
+orders, goes through a temp file and `mv`, and warns on stderr past 4096 bytes (written all the same), and is refused (exit 1, nothing written) only past
 32768 unless it shrinks the file (`done` always lands; a refusal names the 3 oldest entries): finish an item with `done` first. A line a person hand-edited in (anything not `- `) is kept verbatim where it was, never dropped, and
 `show` prints it unnumbered. `add` and `done` hold an flock on <lane>/.ledger.lock from load to write, so `hw done` and the
 brainer cannot lose each other's write. `add owed` of an item already in Owed adds nothing. The lane is --lane, else the
@@ -63,12 +62,10 @@ build passes the review names it would get, truncation included: the rule lives 
 review is closed, so they were acted on. Nothing else is touched.
 
 THE HOOK prints for a brainer — neither HW_TASK nor HW_RUN set (core/stop_hook.go asks the same) — and never fails: a hook that crashed would cost the
-session. It does not look at ENGRAM_PROJECT: a lane's brainer carries its lane's label, not `brain`, and the
-settings that register the hook load only from <brain>/<lane>, so an executor is told apart by HW_TASK/HW_RUN alone.
-
-It prints at most 9500 bytes (Claude Code replaces a hook output of about 10 KB or more with a 2 KB preview). A ledger that does not fit is cut to whole
-entries, orders first, then owed, then facts, the newest (last in the file) of each kept, numbered as `show` numbers them; the first lines say how many of
-each were left out. An entry that could not fit even alone is left out and the rest go on. Hand-written lines outside any entry go last.
+session. It does not look at ENGRAM_PROJECT: a lane's brainer carries its lane's label, not `brain`.
+Claude's generated brainer settings request four pages of up to 9500 bytes each; pages may arrive out of order.
+A cut within an entry is marked as a continuation. If more than four pages are needed, page four points to `ledger show`.
+Pi and agy request the full ledger without a page number.
 Exit codes: 0 done, 1 refused (cap, bad number), 64 usage.
 """
 import contextlib
@@ -86,7 +83,6 @@ CAP = 4096  # soft: a write over it succeeds and warns
 # refused (it was 8192 and refused 21% of adds); it only stops a runaway file.
 HARD_CAP = 32768
 HOOK_LIMIT = 9500  # bytes of the hook's whole output; measured: Claude Code cut a 10.0 KB one, delivered a 9.7 KB one whole
-NOUNS = {"order": "orders", "owed": "owed items", "fact": "facts"}
 FACT_DAYS = 7  # a Handed-over fact older than this retires on the next write
 # an entry's own date tail, any section, anchored at the END of the line so text of the user's own (`x (2026-01-01) — y`) is never read
 # as it: (since D), (auto since D), (D), (D; expires: X), then an auto entry's ` — done D|closed D|blocked`. Group 1 the date, 2 the expiry.
@@ -277,13 +273,8 @@ def write(path, lane, sections, now):
         sys.exit("ledger: refused: %s would be %d bytes, over the %d-byte cap; `ledger done <n>` something first. Oldest: %s"
                  % (os.path.basename(path), size, HARD_CAP, " | ".join("%d: %s" % (n, l[2:62]) for _, n, l in oldest)))
     if size > CAP:
-        left = hook_text(sections, lane, now)[1]  # empty when the hook prints it all
-        n = sum(left.values())
-        fate = ("the next session start or compaction will leave out %s (the hook prints at most %d bytes)"
-                % ("%d entries" % n if n else "the hand-written lines", HOOK_LIMIT)
-                if left else "all %d bytes are re-injected at every session start and compaction" % size)
-        print("ledger: warning: %s is %d bytes, %d over the %d-byte soft cap (refused at %d); %s; `bin/ledger done <n>` something"
-              % (os.path.basename(path), size, size - CAP, CAP, HARD_CAP, fate), file=sys.stderr)
+        print("ledger: warning: %s is %d bytes, %d over the %d-byte soft cap (refused at %d); `bin/ledger done <n>` something"
+              % (os.path.basename(path), size, size - CAP, CAP, HARD_CAP), file=sys.stderr)
     tmp = "%s.tmp.%d" % (path, os.getpid())
     try:
         with open(tmp, "w", encoding="utf-8") as f:
@@ -304,61 +295,73 @@ def locked(path):
         yield
 
 
-def layout(some, now):
-    """`rows` as `show` prints them: a heading per section, each entry under its number."""
-    out, shown = [], None
-    for k, l, n in some:
-        if k != shown:
-            out.append("## " + SECTIONS[k])
-            shown = k
-        mark = " — EXPIRED" if k == "owed" and expired(l, now) else ""
-        out.append("%d. %s%s" % (n, l[2:], mark) if n else l)
-    return out
+def layout(sections, now):
+    """The displayed entry blocks: (section, entry number, lines)."""
+    blocks = [(LOOSE, 0, [line]) for line in sections[LOOSE]]
+    for kind, line, number in rows(sections, now):
+        if not number and line[:1].isspace() and blocks and blocks[-1][0] == kind and blocks[-1][1]:
+            blocks[-1][2].append(line)
+        else:
+            mark = " — EXPIRED" if kind == "owed" and expired(line, now) else ""
+            shown = f"{number}. {line[2:]}{mark}" if number else line
+            blocks.append((kind, number, [shown]))
+    return blocks
 
 
 def show(sections, now):
-    return "\n".join(sections[LOOSE] + layout(rows(sections, now), now))
+    out, section = [], None
+    for kind, _, lines in layout(sections, now):
+        if kind != section and kind in SECTIONS:
+            out.append("## " + SECTIONS[kind])
+        out.extend(lines)
+        section = kind
+    return "\n".join(out)
 
 
-def hook_text(sections, lane, now):
-    """-> (what the hook prints, {kind: entries left out}); at most HOOK_LIMIT bytes with print's newline."""
-    head = "LEDGER — what the operator and you agreed in lane %s; it outlives compaction." % lane
+def hook_pages(sections, now, head):
+    # Count the header, separator, footer and print's final newline in each page.
+    budget = HOOK_LIMIT - len(f"{head} (page 99 of 99)\n\n{FOOTER}\n".encode())
+    blocks = layout(sections, now) or [(LOOSE, 0, ["(empty)"])]
+    notice = "{} more page(s); run `bin/ledger show` for the whole ledger."
 
-    def fits(text):
-        return len(text.encode("utf-8")) < HOOK_LIMIT
+    def pack(whole, reserve=0):
+        pages, page, section = [], b"", None
+        for kind, number, lines in blocks:
+            heading = f"## {SECTIONS.get(kind, 'Notes')}\n".encode()
+            rest, continued = ("\n".join(lines) + "\n").encode(), False
+            while rest:
+                limit = budget - (reserve if len(pages) == 3 else 0)
+                prefix = b"" if section == kind else heading
+                if continued:
+                    label = f"Entry {number}" if number else "Line"
+                    prefix += f"[{label} continued]\n".encode()
+                room = limit - len(page) - len(prefix)
+                if page and whole and room < len(rest) <= budget - len(heading):
+                    pages.append(page)
+                    page, section = b"", None
+                    continue
+                # If the slice ends mid-character, carry its original bytes into the next page.
+                part = rest[:max(0, room)].decode("utf-8", errors="ignore").encode()
+                if part:
+                    page += prefix + part
+                    section, rest = kind, rest[len(part):]
+                    continued = True
+                if rest:
+                    pages.append(page)
+                    page, section = b"", None
+        return [*pages, page]
 
-    full = "\n".join((head, show(sections, now) or "(empty)", FOOTER))
-    if fits(full):
-        return full, {}
-    every = rows(sections, now)
-    owner, last = [], dict.fromkeys(SECTIONS, 0)  # per row, the entry it travels with (its indented lines do, as in `visible`); 0 for none
-    for k, line, n in every:
-        last[k] = n or (last[k] if line[:1].isspace() else 0)
-        owner.append(last[k])
-    kind_of = {n: k for k, _, n in every if n}
-    hand_written = bool(sections[LOOSE]) or 0 in owner
-
-    def build(kept, hand):
-        left = {k: sum(1 for n, kind in kind_of.items() if kind == k and n not in kept) for k in SECTIONS}
-        note = "LEDGER INCOMPLETE — left out, oldest first: %s%s.\n`bin/ledger show` has all of it." % (
-            ", ".join("%d %s" % (left[k], NOUNS[k]) for k in SECTIONS),
-            ", and the hand-written lines" if hand_written and not hand else "")
-        some = [r for r, n in zip(every, owner) if n in kept or (hand and not n)]
-        body = (sections[LOOSE] if hand else []) + layout(some, now)
-        return "\n".join([note, head, *body, FOOTER]), left
-
-    kept = set()
-    newest_first = [n for k in SECTIONS for n in reversed(kind_of) if kind_of[n] == k]
-    for n in newest_first:
-        if fits(build(kept | {n}, False)[0]):
-            kept.add(n)
-        elif fits(build({n}, False)[0]):  # no room left: stop here. One that would not fit even alone is skipped instead
-            break
-    with_hand = build(kept, True)
-    return with_hand if fits(with_hand[0]) else build(kept, False)
+    pages = pack(whole=True)
+    if len(pages) > 4:
+        pages = pack(whole=False)
+    if len(pages) > 4:
+        pages = pack(whole=False, reserve=len(notice.format(99).encode()) + 1)
+    return [f"{head} (page {i} of {len(pages)})\n{body.decode()}\n{FOOTER}"
+            + ("\n" + notice.format(len(pages) - 4) if i == 4 and len(pages) > 4 else "")
+            for i, body in enumerate(pages, 1)]
 
 
-def hook():
+def hook(args):
     try:
         env = os.environ
         if env.get("HW_TASK") or env.get("HW_RUN"):
@@ -366,7 +369,15 @@ def hook():
         brain = root()
         lane = lane_here(brain)
         if lane:
-            print(hook_text(load(os.path.join(brain, lane, "ledger.md")), lane, today())[0])
+            sections = load(os.path.join(brain, lane, "ledger.md"))
+            now = today()
+            head = f"LEDGER — what the operator and you agreed in lane {lane}; it outlives compaction."
+            if not args:
+                print(head, show(sections, now) or "(empty)", FOOTER, sep="\n")
+            elif len(args) == 1 and (number := int(args[0])) > 0:
+                pages = hook_pages(sections, now, head)
+                if number <= len(pages):
+                    print(pages[number - 1])
     except Exception:  # noqa: BLE001 — a hook that raises costs the session
         pass
 
@@ -383,7 +394,7 @@ def main(argv):
         print(usage_lines() + "\n\n" + next(l for l in __doc__.splitlines() if l.startswith("Exit codes:")))
         return
     if argv[:1] == ["hook"]:
-        return hook()
+        return hook(argv[1:])
     brain = root()
     lane = lane or lane_here(brain) or brainer_lane(brain)
     if not lane or not os.path.isdir(os.path.join(brain, lane)):

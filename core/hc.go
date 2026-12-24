@@ -161,7 +161,7 @@ func hcFirstArg(fg jmap) string {
 // hcAgentRead is hcAgentGetJSON that also says whether `hc get` ANSWERED: read=false is a call that failed or a reply that is no
 // record of a terminal in a state this code knows (`{}`, an error object, `starting`, `lost`: unknown), read=true with live=false
 // is a terminal the core says is gone: a record with its address and `finished` (hcRecordGone). A caller that acts on "not live"
-// (a restore that replaces the terminal) needs that difference; "unknown" is never "not claude".
+// (one that replaces the terminal) needs that difference; "unknown" is never "not claude".
 func hcAgentRead(id string) (info string, live, read bool) {
 	raw, ok := hcOut(20*time.Second, "get", id, "--json")
 	if !ok {

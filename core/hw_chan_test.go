@@ -7,14 +7,22 @@ package main
 
 import (
 	"encoding/base64"
-	"hwcore/internal/warmexec"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"hwcore/internal/chanidx"
+	"hwcore/internal/warmexec"
 )
+
+func (w *hsWorld) chanIndex(proj, task string) string { return chanidx.Path(w.secretDir(), proj, task) }
+
+func (w *hsWorld) chanSave(proj, task string, es []hsChanEntry) error {
+	return chanidx.Update(w.secretDir(), proj, task, func([]hsChanEntry) ([]hsChanEntry, bool) { return es, true })
+}
 
 const chanSentinel = "CHAN-SENTINEL-Zq9\nsecond line"
 
@@ -453,5 +461,15 @@ func TestChanCloseNamesWhatWasNeverLookedAt(t *testing.T) {
 	}
 	if strings.Index(got, "unseen for you") > strings.Index(got, "channel: deleted") {
 		t.Errorf("unseen must be said before the delete: %q", got)
+	}
+}
+
+func TestChanCloseOfATaskThatNeverAskedLeavesNoFile(t *testing.T) {
+	dir := t.TempDir()
+	if err := chanidx.Release(dir, "p", "t", "hold"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(dir + "/chan"); !os.IsNotExist(err) {
+		t.Fatalf("a task with no index left files under %s/chan (stat err: %v)", dir, err)
 	}
 }

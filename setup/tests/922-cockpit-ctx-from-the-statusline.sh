@@ -10,6 +10,7 @@
 #
 #   · statusline_is_the_source        tokens AND percent from the statusline win over a turn-end 100%
 #                                     and over a transcript, on a working card and an idle one
+#   · bar_statusline_is_the_source    today's bar (`▓▓▓▓▓▓░░░░ 160k/400k`) gives tokens and percent; old `Ctx:` still parses
 #   · unknown_percent_is_tokens_only  `Ctx: 237.5k | Ctx Use…` (a narrow pane): tokens, percent null
 #   · no_window_is_assumed            283.8k tokens of sonnet-5-5 from a transcript: no percent; a `[1m]` id
 #                                     has one; a turn-end value with no percent shows its tokens
@@ -52,4 +53,5 @@ mutant_dir 922-M04; mutate_anchor 922-M04 "$MD/cockpit-state" 'return (int(float
 mutant_dir 922-M05; mutate_anchor 922-M05 "$MD/cockpit-state" 'out, _ = p.communicate()'; kill_mutant 922-M05 read_timeout_is_bounded "TimeoutExpired" "took"
 mutant_dir 922-M06; mutate_anchor 922-M06 "$MD/cockpit-state" 'sl = statuslines([p.get("pane_id") for p in claude_panes], now)'; kill_mutant 922-M06 brainers_do_not_share_reads_or_cache "must not be read"
 mutant_dir 922-M07; mutate_anchor 922-M07 "$MD/cockpit-state" 'cache_file = os.path.join(os.path.dirname(path), "shared.cache")'; kill_mutant 922-M07 brainers_do_not_share_reads_or_cache "was overwritten"
-pass "922: 7 mutants of the writer, each killed by the check that names its rule"
+mutant_dir 922-M08; mutate_anchor 922-M08 "$MD/cockpit-state" 'b = None'; kill_mutant 922-M08 bar_statusline_is_the_source "the bar statusline must give 160k as 40.0%"
+pass "922: 8 mutants of the writer, each killed by the check that names its rule"

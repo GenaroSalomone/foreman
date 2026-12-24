@@ -393,6 +393,9 @@ func (d *dsp) checkReusableExecutor(proj string) {
 		if !isFile(marker) { // # MUTATION-ANCHOR: 844-R26
 			continue
 		}
+		if isFile(beside(marker, "blocked-waiting")) { // it waits for a ruling: only an explicit `hw next` abandons that
+			continue
+		}
 		mode, _ := d.runEnvValue(rundir, "HW_LAUNCH_MODE") // # MUTATION-ANCHOR: 844-R27
 		why, leaseReason := "", ""
 		if d.chainingLeaseLive(rundir) {

@@ -96,6 +96,17 @@ function runDir(): string | null {
   return isHwExecutor() ? join(process.env.HW_WORKDIR as string, ".hw", process.env.HW_RUN as string) : null;
 }
 
+// The task number `<run>/task` holds (none: 1; unreadable or garbled: undefined) and that task's directory in the run.
+function currentTask(run: string): string | undefined {
+  try {
+    const seq = readFileSync(join(run, "task"), "utf8").trim();
+    return /^[1-9][0-9]*$/.test(seq) ? seq : undefined;
+  } catch (err: any) {
+    return err?.code === "ENOENT" ? "1" : undefined;
+  }
+}
+const taskDir = (run: string, seq: string | undefined) => (seq === "1" ? run : join(run, `t${seq}`));
+
 // ── 1. the guard ────────────────────────────────────────────────────────────
 // THE DECISION IS THE PYTHON'S (deny_repo_writes.py, the file the Claude hooks run); this asks it, per question, through
 // `deny_repo_writes_ask.py` (one JSON request on stdin, one JSON answer on stdout, measured ~40 ms a spawn). FAILS CLOSED:
@@ -1059,9 +1070,11 @@ export function modelErrorFallback(errorText: string, current: string, fallback:
 // here, once, through the same `done-invoker --blocked` an executor would run. The summary carries what the brainer needs
 // to judge the stop without opening the pane: the quota, the branch HEAD and the checks.md verdict counts.
 let quotaReported = false;
-function execText(file: string, args: string[], cwd: string | undefined): Promise<string> {
-  return new Promise((done) => execFile(file, args, { cwd, timeout: 120_000, env: process.env }, (_e, out) => done(String(out || "").trim())));
+function execRun(file: string, args: string[], cwd: string | undefined): Promise<{ out: string; code: number }> {
+  return new Promise((done) => execFile(file, args, { cwd, timeout: 120_000, env: process.env }, (e: any, out) =>
+    done({ out: String(out || "").trim(), code: !e ? 0 : typeof e.code === "number" ? e.code : 1 })));
 }
+const execText = async (file: string, args: string[], cwd: string | undefined) => (await execRun(file, args, cwd)).out;
 export function checksCounts(text: string): string {
   const n: Record<string, number> = { pass: 0, fail: 0, unresolved: 0 };
   for (const line of text.split("\n")) for (const cell of line.split("|")) if (cell.trim() in n) { n[cell.trim()]++; break; }
@@ -1074,13 +1087,37 @@ export async function quotaBlockedSummary(err: string): Promise<string> {
   const checks = existsSync(file) ? checksCounts(readFileSync(file, "utf8")) : "no checks.md";
   return `Provider quota SPENT, run stopped by pi (${err.slice(0, 160)}). Branch HEAD ${head}; ${checks}. Resume after the quota resets or re-dispatch on another provider.`.slice(0, 900);
 }
-async function reportQuotaBlocked(err: string): Promise<void> {
+// A refused report stays owed: the run is over, so nothing but this timer would offer it again. Exit 0 (delivered or held in the
+// outbox), 4 (delivered, not closed) and 5 (may have arrived: never resent) are the ones that leave nothing owed. So does a report
+// already on file (done-invoker refuses a second one), and 6: its ruling goes to the session and the blocked report is not resent.
+const QUOTA_RETRY_MS = 60_000;
+let quotaRetry: ReturnType<typeof setTimeout> | undefined;
+let quotaRefused: number | undefined; // the exit code the receipt already says: one row, not one a minute
+async function reportQuotaBlocked(err: string, hand: (ruling: string) => void): Promise<void> {
   if (quotaReported) return;
   quotaReported = true;
+  quotaRefused = undefined;
+  await sendQuotaReport(err, hand);
+}
+async function sendQuotaReport(err: string, hand: (ruling: string) => void): Promise<void> {
+  const run = runDir() ?? "", state = taskDir(run, currentTask(run));
+  if (!existsSync(join(state, "reopened")) && ["done", "queued"].some((mark) => existsSync(join(state, mark)))) return;
   const tool = join(BRAIN, "bin", "done-invoker");
   if (!existsSync(tool)) { receiptRow("provider_quota_report", `NOT SENT — no ${tool}`, "hw-executor.ts agent_before_settle"); return; }
-  const out = await execText(tool, ["--blocked", await quotaBlockedSummary(err)], process.env.HW_WORKDIR);
-  receiptRow("provider_quota_report", `done-invoker --blocked ran: ${out.slice(0, 200) || "no output"}`, "hw-executor.ts agent_before_settle");
+  const summary = await quotaBlockedSummary(err);
+  const { out, code } = await execRun(tool, ["--blocked", summary], process.env.HW_WORKDIR);
+  if (code === 6) {
+    receiptRow("provider_quota_report", "NOT SENT — held for a ruling, handed to the session", "hw-executor.ts agent_before_settle");
+    quotaReported = false; // the turn that reads it can hit the same quota: that stop is reported too
+    hand(out);
+    return;
+  }
+  const accepted = [0, 4, 5].includes(code); // # MUTATION-ANCHOR: 988-M07
+  if (accepted || code !== quotaRefused) receiptRow("provider_quota_report", accepted
+    ? `done-invoker --blocked ran: ${out.slice(0, 200) || "no output"}`
+    : `NOT SENT, owed — done-invoker --blocked exit ${code}, retried in ${QUOTA_RETRY_MS / 1000}s: ${out.slice(0, 200) || "no output"}`, "hw-executor.ts agent_before_settle");
+  quotaRefused = code;
+  if (!accepted && quotaReported) quotaRetry = setTimeout(() => void sendQuotaReport(err, hand), QUOTA_RETRY_MS);
 }
 
 const THINKING_LEVELS = new Set(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
@@ -2184,14 +2221,6 @@ export default function (pi: any) {
   let reportDoor: ReturnType<typeof executorReportDoor>;
   let recoverRuling: (() => void) | undefined;
   let unrecordedLaterInput: string | undefined;
-  const currentTask = (): string | undefined => {
-    try {
-      const seq = readFileSync(join(dir, "task"), "utf8").trim();
-      return /^[1-9][0-9]*$/.test(seq) ? seq : undefined;
-    } catch (err: any) {
-      return err?.code === "ENOENT" ? "1" : undefined;
-    }
-  };
   const clearReportTurn = () => {
     reportTurn = undefined;
     delete process.env.HW_PI_REPORT_TURN;
@@ -2339,7 +2368,7 @@ export default function (pi: any) {
     if (ctx.hasUI === true && tmp && isAbsolute(tmp) && basename(tmp) === process.env.HW_RUN && basename(dirname(tmp)) === "hw-run-tmp") {
       closeProbe = privateSocket(join(tmp, `pi-close-${process.pid}.sock`), socket => {
         let state = "unknown";
-        const seq = currentTask();
+        const seq = currentTask(dir);
         try {
           const draft = ctx.ui.getEditorText();
           if (seq === unrecordedLaterInput && seq) state = "input";
@@ -2379,10 +2408,10 @@ export default function (pi: any) {
             if (pending !== accepted && !shown(accepted)) {
               pending = accepted;
               clearReportTurn();
-              const seq = currentTask();
+              const seq = currentTask(dir);
               if (seq) {
                 lastInput = `${seq}:${randomUUID()}`;
-                try { writeAtomic(join(seq === "1" ? dir : join(dir, `t${seq}`), "pi-last-input"), `${lastInput}\n`); }
+                try { writeAtomic(join(taskDir(dir, seq), "pi-last-input"), `${lastInput}\n`); }
                 catch { unrecordedLaterInput = seq; }
                 unread++;
               }
@@ -2414,8 +2443,8 @@ export default function (pi: any) {
         recoverRuling = () => {
           pending = undefined;
           try {
-            const seq = currentTask();
-            const path = join(seq === "1" ? dir : join(dir, `t${seq}`), "lifecycle-ruling.json");
+            const seq = currentTask(dir);
+            const path = join(taskDir(dir, seq), "lifecycle-ruling.json");
             // A prepared record cannot be recovered as admission, and must
             // not contend with a receiver working on an explicit offer.
             const ruling = JSON.parse(readFileSync(path, "utf8"));
@@ -2508,19 +2537,20 @@ export default function (pi: any) {
     if (!modelAdmitted) return { action: "handled" };
     if (!ensureRoot(ctx)) return;
     clearReportTurn(); // a report running right now does not answer this prompt
-    const seq = currentTask();
+    const seq = currentTask(dir);
     lastInput = seq && `${seq}:${randomUUID()}`;
     unread++;
     if (seq) {
       // A submitted prompt owns this task even if Esc or a provider error prevents settle.
-      const taskDir = seq === "1" ? dir : join(dir, `t${seq}`);
+      const state = taskDir(dir, seq);
       try {
-        mkdirSync(taskDir, { recursive: true });
-        writeAtomic(join(taskDir, "pi-last-input"), `${lastInput}\n`);
+        mkdirSync(state, { recursive: true });
+        writeAtomic(join(state, "pi-last-input"), `${lastInput}\n`);
         unrecordedLaterInput = undefined;
       } catch { unrecordedLaterInput = seq; }
     }
     inputSinceSettle = true;
+    clearTimeout(quotaRetry); // the executor works again: the old stop is not owed
     quotaReported = false; // a new prompt (a re-task, a resume) is a new chance to be told
     const text = typeof event?.text === "string" ? event.text : "";
     noExploration = explorationForbidden(text) ?? noExploration;
@@ -2607,7 +2637,7 @@ export default function (pi: any) {
       if (QUOTA_ERROR.test(lastError.message)) {
         receiptRow("model_fallback", `NOT SWITCHED — ${current} hit a quota error and opencode-go's cap is shared dollars for the whole key, so another Go model draws from the same cupo: ${err}`, "hw-executor.ts agent_before_settle");
         receiptRow("provider_quota", `SPENT — report this task blocked (done-invoker --blocked): ${err.slice(0, 120)}`, "hw-executor.ts agent_before_settle");
-        await reportQuotaBlocked(err);
+        await reportQuotaBlocked(err, (content) => void pi.sendMessage({ customType: "hw-ruling", content, display: true }, { triggerTurn: true, deliverAs: "steer" }));
         lastError = null;
         return;
       }

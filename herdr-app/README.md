@@ -12,8 +12,8 @@ mod, `mods/foreman-cockpit/`, draws the same state file the Claude Code cockpit 
 - A queue above the sections of everything that waits on you, oldest first, and a filter (all, needs you, working, done).
 - Buttons on a queue row, run through [`cockpit/verbs.txt`](../cockpit/verbs.txt): **Reply** to an ask, **Rule** on a
   challenge or a blocked report, **Done** on a report (it asks to confirm first), **Give** to a secret an agent asked for,
-  **Give a value** unasked on a working or reported row, and **Look** at a value an agent left for you (each opens a dialog
-  with one terminal; the value never reaches the mod; `c` there copies it, cleared after 30 s).
+  and **Look** at a value an agent left for you (the value never reaches the mod; `c` in Look copies it, cleared after 30 s).
+- Claude and Pi brainers use `ask-invoker --secret <item>[.<field>] "<why>"` from the lane directory. **Give** opens a terminal with the name set: paste the hidden value to store it in the lane's Bitwarden folder, or submit empty to decline.
 - A state file older than 15 s is marked `stale`; older than 60 s, unreadable or of another schema, it shows `NO STATE`.
 
 ## Install

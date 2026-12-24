@@ -189,6 +189,12 @@ func (d *dsp) piPersonal() bool {
 	return d.app != nil && d.c != nil && d.c.t != nil && d.c.t.get(d.proj, "pi_profile") == piPersonalProfile
 }
 
+// piPersonalLane says the lane's executors go to personal Pi when nothing names an agent. A lane moved to the default
+// Claude account keeps its pi_profile: Claude by default, and a Pi run it asks for still gets the whole profile.
+func piPersonalLane(t *table, lane string) bool {
+	return t.get(lane, "pi_profile") == piPersonalProfile && t.get(lane, "account") != "default"
+}
+
 func (d *dsp) piExecutorRoster() piRoster {
 	if d.piPersonal() {
 		return piPersonalRoster

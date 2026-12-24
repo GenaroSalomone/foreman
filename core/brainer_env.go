@@ -181,7 +181,7 @@ func (b *brainRun) brainerAgentArgs(p brainerLaunch, pane, tab string, hc bool) 
 	// THE TOOLS AND LISTINGS NO BRAINER USES stay out of its first turn, as they do for executors (same table, same settings JSON).
 	// MEASURED 2026-12-11: dead tools -4.6k tokens, a plugin tool source a lane does not list -16.4k.
 	settingsFile := cache + "/hw/brainer-settings-" + b.proj + ".json"
-	doc := claudeSettings(compactFile(b.brain, "brainer"), "", brainerHiddenPlugins(b.tab.sources, b.tab.getList(b.proj, "mcp")), nil, nil)
+	doc := brainerSettings(compactFile(b.brain, "brainer"), brainerHiddenPlugins(b.tab.sources, b.tab.getList(b.proj, "mcp")))
 	if err := writeFileAtomic(settingsFile, []byte(doc+"\n")); err != nil {
 		b.errf("brain: could not write the brainer's --settings at %s\n", settingsFile)
 		return nil, 1

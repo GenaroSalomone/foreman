@@ -402,22 +402,41 @@ def join_chunks(tokens, names):
 # ── the context a pane's statusline says ─────────────────────────────────────
 
 def statusline_parse(text):
-    """(tokens, percent|None) from the last statusline row of a pane screen (`Model: … | Ctx: <n> | Ctx Used:
-    <p>% | …`), or None when there is none. Claude Code's own account of its context, and what `hw status` reads
-    (lib/hw/status.sh pane_ctx_parse, kept in step by hand). The row is found by `Ctx:`, not by `Ctx Used:`: a
-    narrow pane cuts the footer to `Ctx: 237.5k | Ctx Use…`, so the percent is optional."""
-    rows = [l for l in (text or "").replace("\u00a0", " ").splitlines() if re.search(r"Ctx: *[0-9]+(\.[0-9]+)?[kKmM]? *\|", l)]
+    """(tokens, percent|None) from the last statusline row of a pane screen, or None when there is none.
+    Reads the old footer (`Model: … | Ctx: <n> | Ctx Used: <p>% | …`) and the current bar
+    (`Sonnet 5.6 · medium · ▓▓▓▓▓▓░░░░ 220k/400k · …`): the bar's tokens over its window are its
+    percent. What `hw status` reads too (core/status.go paneCtxParse, core/snapshot.go paneContext).
+    On the old row the percent is optional (`Ctx: 237.5k | Ctx Use…` in a narrow pane)."""
+    clean = re.sub(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b[@-_]", "", (text or "").replace("\u00a0", " "))
+    # Claude Code 2.1.357 while a subagent/teammate transcript is open: prompt `❯ Message @<name>…`,
+    # footer `↓ to manage`; the parent view has an empty prompt and `/tasks to see subagents`. Its footer is the child's.
+    if re.search(r"(?m)^[ \t]*❯[ \t]+Message @", clean):
+        return None
+    old_row = r"Ctx: *[0-9]+(\.[0-9]+)?[kKmM]? *\|"
+    bar_row = r"[▓░]+ *[0-9]+(\.[0-9]+)?[kKmM]? */ *[0-9]+(\.[0-9]+)?[kKmM]?"
+    rows = [(i, l) for i, l in enumerate(clean.splitlines()) if re.search(old_row, l) or re.search(bar_row, l)]
     if not rows:
         return None
-    m = re.search(r"Ctx: *([0-9.]+)([kKmM]?)", rows[-1])
-    u = re.search(r"Ctx Used: *([0-9.]+)", rows[-1])
-    if not m:
+    last = rows[-1][1]
+    m = re.search(r"Ctx: *([0-9.]+)([kKmM]?)", last)
+    if m:
+        u = re.search(r"Ctx Used: *([0-9.]+)", last)
+        mult = {"k": 1000, "m": 1000000}.get(m.group(2).lower(), 1)
+        try:
+            return int(float(m.group(1)) * mult), (float(u.group(1)) if u else None)  # MUTATION-ANCHOR: 922-M04
+        except ValueError:  # `Ctx: 1.2.3`: not a measurement
+            return None
+    b = re.search(r"[▓░]+ *([0-9]+(?:\.[0-9]+)?)([kKmM]?) */ *([0-9]+(?:\.[0-9]+)?)([kKmM]?)", last)  # MUTATION-ANCHOR: 922-M08
+    if not b:
         return None
-    mult = {"k": 1000, "m": 1000000}.get(m.group(2).lower(), 1)
+    mult = lambda u: {"k": 1000, "m": 1000000}.get(u.lower(), 1)
     try:
-        return int(float(m.group(1)) * mult), (float(u.group(1)) if u else None)  # MUTATION-ANCHOR: 922-M04
-    except ValueError:  # `Ctx: 1.2.3`: not a measurement
+        toks = int(float(b.group(1)) * mult(b.group(2)))
+        window = float(b.group(3)) * mult(b.group(4))
+    except ValueError:
         return None
+    pct = None if window <= 0 else min(100.0, round(toks * 100.0 / window, 2))
+    return toks, pct
 
 
 def statusline_argv(pane_id):
@@ -869,14 +888,17 @@ def pending_rulings(rundir):
     return {"count": min(len(ages), 5), "oldest_at": min(ages) if ages else None}
 
 
+def channel_entries(project, task):
+    base = os.environ.get("HW_SECRET_DIR") or os.path.join(os.path.expanduser("~"), ".cache", "hw")
+    with open(os.path.join(base, "chan", project, task + ".json"), encoding="utf-8") as fh:
+        return json.load(fh)
+
+
 def secret_of(project, task, hold_path):
     """`{"name","read"}` and, when the agent gave one, `"why"` (what the value is for) of the secure channel's request that
     left this hold (the task's index, which names what was asked and never a value), None when the index does not know it."""
-    base = os.environ.get("HW_SECRET_DIR") or os.path.join(os.path.expanduser("~"), ".cache", "hw")
     try:
-        with open(os.path.join(base, "chan", project, task + ".json"), encoding="utf-8") as fh:
-            entries = json.load(fh)
-        for e in entries:
+        for e in channel_entries(project, task):
             if e.get("pending_reply") == hold_path and e.get("state") == "asked" and isinstance(e.get("name"), str):
                 why = e.get("why")
                 return {"name": e["name"], "read": e.get("read") is True, **({"why": why[:200]} if isinstance(why, str) and why.strip() else {})}  # MUTATION-ANCHOR: 797-M36
@@ -888,15 +910,23 @@ def secret_of(project, task, hold_path):
 def left_of(project, task):
     """What an agent left for the person, `[{"name","what","at","seen"}]` from the task's channel index (names and reasons,
     never a value); [] when none. A looked-at value (`seen`) stays: it is offered until `hw done` deletes it with the index."""
-    base = os.environ.get("HW_SECRET_DIR") or os.path.join(os.path.expanduser("~"), ".cache", "hw")
     try:
-        with open(os.path.join(base, "chan", project, task + ".json"), encoding="utf-8") as fh:
-            entries = json.load(fh)
         out = []
-        for e in entries:
+        for e in channel_entries(project, task):
             if e.get("dir") == "to-person" and e.get("state") in ("left", "seen") and isinstance(e.get("name"), str):
                 out.append({"name": e["name"], "what": e.get("why") or "", "at": e.get("at") or "", "seen": e.get("state") == "seen"})  # MUTATION-ANCHOR: 797-M35
         return out
+    except (OSError, ValueError, TypeError, AttributeError):
+        return []
+
+
+def vault_requests(lane):
+    if not lane or not re.fullmatch(r"[a-z][a-z0-9-]*", lane):
+        return []
+    try:
+        return [{"name": e["name"], "why": e["why"], "at": iso_ms(e.get("at")) or 0}
+                for e in channel_entries(lane, ".brainer") if (e.get("state") == "asked" or e.get("notice")) and e.get("dir") == "to-agent"
+                and isinstance(e.get("name"), str) and isinstance(e.get("why"), str)][:MAX_ROWS]
     except (OSError, ValueError, TypeError, AttributeError):
         return []
 
@@ -1205,6 +1235,68 @@ def is_claude_executor(pane, invoker, mods):
     return bool(found) and found[1].get("HW_EXECUTOR_VENDOR") == "claude"
 
 
+def pi_subagents_of(env, now):
+    """The subagents pi-subagents publishes for this run: one `<tmp>/pi-subagents-uid-*/async-subagent-runs/<id>/status.json`
+    per async run, each step {agent, label, model, status}. Foreground (async:false) runs write no status.json. Running
+    first, newest activity first, 24 h window, at most SUBAGENT_MAX; [] when there is none."""
+    tmp = env.get("TMPDIR")
+    if not isinstance(tmp, str) or not tmp:
+        return []
+    out = []
+    pattern = os.path.join(glob.escape(tmp), "pi-subagents-uid-*", "async-subagent-runs", "*", "status.json")
+    for path in glob.glob(pattern):
+        try:
+            st = os.stat(path)
+        except OSError:
+            continue
+        sig = (st.st_mtime_ns, st.st_size)
+        hit = _PI_STATUS.get(path)
+        if hit is None or hit[0] != sig:
+            try:
+                with open(path, encoding="utf-8", errors="replace") as fh:
+                    data = json.load(fh)
+            except (OSError, ValueError, RecursionError):
+                data = None
+            if len(_PI_STATUS) >= CACHE_MAX:
+                _PI_STATUS.clear()
+            hit = _PI_STATUS[path] = (sig, data if isinstance(data, dict) else None)
+        status = hit[1]
+        if not isinstance(status, dict):
+            continue
+        top_started = status.get("startedAt") if isinstance(status.get("startedAt"), (int, float)) and not isinstance(status.get("startedAt"), bool) else None
+        top_last = next((v for v in (status.get("lastActivityAt"), status.get("lastUpdate"), status.get("endedAt"))
+                         if isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0), None)
+        steps = status.get("steps")
+        if not isinstance(steps, list):
+            continue
+        for step in steps:
+            if not isinstance(step, dict):
+                continue
+            raw = step.get("status") if isinstance(step.get("status"), str) else status.get("state")
+            if raw == "pending":  # the installed producer's not-yet-started step (no startedAt)
+                continue
+            last = next((v for v in (step.get("lastActivityAt"), step.get("endedAt"), step.get("startedAt"), top_last)
+                         if isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0), None)
+            if last is None or now - int(last) > SUBAGENT_WINDOW_MS:
+                continue
+            started = next((v for v in (step.get("startedAt"), top_started, last)
+                            if isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0), last)
+            running = raw in ("running", "queued", "starting")
+            state = "running" if running and now - int(last) <= SUBAGENT_STALE_MS else ("stale" if running else "done")
+            agent = step.get("agent")
+            typ = (agent if isinstance(agent, str) and agent else "agent")[:60]
+            label = step.get("label")
+            desc = label if isinstance(label, str) and label else (step.get("description") if isinstance(step.get("description"), str) else "")
+            model = step.get("model")
+            out.append({"type": typ, "description": desc[:120], "model": model if isinstance(model, str) and model else None,
+                        "state": state, "started_ms": int(started), "last_ms": int(last)})
+    out.sort(key=lambda x: (x["state"] != "running", -x["last_ms"]))
+    return out[:SUBAGENT_MAX]
+
+
+_PI_STATUS = {}
+
+
 def build_row(pane, invoker, mods, sl=None, suites=None):
     """One row, or None when this pane is not an executor of `invoker`."""
     found = executor_run(pane, invoker, mods)
@@ -1268,6 +1360,11 @@ def build_row(pane, invoker, mods, sl=None, suites=None):
             tr = transcript_of(rundir, env)
             subs = subagents_of(tr, now_ms()) if tr else []
         except Exception:  # a directory of a shape nobody foresaw is no subagents, not a failed row
+            subs = []
+    elif harness == "pi":
+        try:
+            subs = pi_subagents_of(env, now_ms())  # MUTATION-ANCHOR: 925-M04
+        except Exception:  # a status file of a shape nobody foresaw is no subagents, not a failed row
             subs = []
 
     dispatched = dispatched_at_of(rundir)
@@ -1427,6 +1524,9 @@ def build_state(invoker, seq, interval_s, rev, now=None, lane=None):
              "lane": lane,
              "herdr": {"ok": ok, "server_started_ms": None, "error": err},
              "totals": totals_of(rows, omitted), "rules": {"cut": cut_state(work_root()), "no_progress_after_ms": no_progress_ms()}, "rows": rows}
+    requests = vault_requests(lane)
+    if requests:
+        state["vault_requests"] = requests
     escalations = assignment_escalations(lane)
     if escalations is not None:
         state["escalations"] = escalations

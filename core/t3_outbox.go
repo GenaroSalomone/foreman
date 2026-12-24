@@ -296,6 +296,11 @@ func (t *t3) outboxFlushOne(m, proj, to string, closeBy time.Time) (fails int) {
 	switch {
 	case delivered:
 		if !outboxCurrent(state, envelope) { // the task may have advanced while the transport waited
+			// Recorded before the retirement drops the offer: a crash inside it must not leave a pending entry to send again.
+			if err := t.outboxLanded(m, st); err != nil {
+				t.warn("could not record receipt for " + envelope + ": " + err.Error())
+				return 1
+			}
 			t.outboxRetire(key, m)
 			t.printf("  %s:%s  %s delivered; its task is no longer current — nothing settled\n", p, task, envelope)
 			return 0
@@ -309,15 +314,7 @@ func (t *t3) outboxFlushOne(m, proj, to string, closeBy time.Time) (fails int) {
 				t.warn("could not clear the old close receipt for " + envelope + ": " + err.Error())
 				return 1
 			}
-			body, err := os.ReadFile(m)
-			if err == nil {
-				body = bytes.Replace(body, []byte("state="+st+"\n"), []byte("state=landed\n"), 1)
-				if !bytes.Contains(body, []byte("\nstate=landed\n")) {
-					body = append(body, []byte("\nstate=landed\n")...)
-				}
-				err = t.fs.writeAtomic(m, body, 0o666)
-			}
-			if err != nil {
+			if err := t.outboxLanded(m, st); err != nil {
 				t.warn("could not record receipt for " + envelope + ": " + err.Error())
 				return 1
 			}
@@ -515,6 +512,19 @@ func (t *t3) outboxSettleLocal(state, status, envelope, project, task, turn stri
 		}
 	}
 	return nil
+}
+
+// outboxLanded rewrites the entry's `state=<st>` to landed.
+func (t *t3) outboxLanded(meta, st string) error {
+	body, err := os.ReadFile(meta)
+	if err != nil {
+		return err
+	}
+	body = bytes.Replace(body, []byte("state="+st+"\n"), []byte("state=landed\n"), 1)
+	if !bytes.Contains(body, []byte("\nstate=landed\n")) {
+		body = append(body, []byte("\nstate=landed\n")...)
+	}
+	return t.fs.writeAtomic(meta, body, 0o666)
 }
 
 func outboxAudited(state, envelope string) bool {

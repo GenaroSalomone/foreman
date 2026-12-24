@@ -4,7 +4,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { attentionParts, brainerLane, classify, folderError, parseState, dur, laneOf, metaText, modelOf, scrub, terminalFor, titleOf } from "./state.js";
+import { attentionParts, brainerLane, classify, folderError, parseState, dur, laneOf, metaDetail, metaText, modelOf, scrub, statusText, terminalFor, titleOf } from "./state.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../../..");
 const fixtures = join(root, "cockpit/fixtures");
@@ -95,22 +95,39 @@ for (const [title, want] of [
 }
 
 checks += 1;
-// An unknown effort is left out, not drawn as a dash.
+// An unknown effort is left out, not drawn as a dash; the vendor is not on the line for any vendor (it is in the tooltip).
 const meta = metaText({ vendor: "claude", model: "claude-sonnet-5-5", effort: null, ctx: { tokens: 1000, pct: 34 }, agent_status: "working" });
 if (meta !== "Sonnet 5.5 · 1k") fail("metaText", meta, "Sonnet 5.5 · 1k");
+const piMeta = metaText({ vendor: "pi", model: "openai/gpt-5.6-sol", effort: "medium", ctx: { tokens: 1000, pct: 34 }, agent_status: "working" });
+if (piMeta !== "gpt-5.6-sol · medium · 1k") fail("metaText(pi)", piMeta, "gpt-5.6-sol · medium · 1k");
 
-checks += 1;
+checks += 2;
 // An unknown agent status is not a meta field: the card once read "ctx 16% · unknown" (the CLI card drops it too).
 const idle = { vendor: "claude", model: "claude-sonnet-5-5", effort: null, ctx: { tokens: 1000, pct: 16 }, agent_status: "unknown" };
 if (metaText(idle) !== "Sonnet 5.5 · 1k") fail("metaText(agent_status unknown)", metaText(idle), "Sonnet 5.5 · 1k");
+for (const vendor of ["claude", "pi"]) {
+  const tip = metaDetail({ vendor, model: vendor === "claude" ? "claude-sonnet-5-5" : "openai/gpt-5.6-sol", effort: null, ctx: { tokens: 1000, pct: 34 }, commits: null }, 1000);
+  if (!tip.startsWith(`${vendor} · `)) fail(`metaDetail(${vendor})`, tip, `${vendor} · <model>…`);
+}
 
-checks += 5;
-// No model to draw: hw's null (none read) and its "n/a — …" sentence (no reader) both leave the field out, never the words.
+checks += 4;
+// No model to draw: hw's null (none read) and its "n/a — …" sentence (no reader) both leave the field out, never the
+// words; the line still omits the vendor and the tooltip still names it.
 const lost = { vendor: "pi", model: "n/a — hw has no model reader", effort: null, ctx: { tokens: 1000, pct: 34 }, agent_status: "working" };
 if (modelOf(lost) !== null) fail("modelOf(n/a sentence)", modelOf(lost), null);
-if (metaText(lost) !== "pi · 1k") fail("metaText(n/a sentence)", metaText(lost), "pi · 1k");
+if (metaText(lost) !== "1k") fail("metaText(n/a sentence)", metaText(lost), "1k");
 if (modelOf({ model: null }) !== null) fail("modelOf(null)", modelOf({ model: null }), null);
 for (const id of ["claude-sonnet-5-5", "openai/gpt-5.6-sol"]) if (modelOf({ model: id }) !== id) fail(`modelOf(${id})`, modelOf({ model: id }), id);
+
+checks += 2;
+// A running subagent's age replaces the turn: every wake of a Pi parent starts a fresh turn, the same rule for both vendors.
+const sub = { state: "running", started_ms: 900000 };
+for (const vendor of ["claude", "pi"]) {
+  const got = statusText({ attention: "working", vendor, dispatched_at: 100000, turn_started_at: 999000, subagents: [sub] }, 1000000);
+  if (got !== "15m · subagent 1m") fail(`statusText(${vendor}, running subagent)`, got, "15m · subagent 1m");
+}
+const turnOnly = statusText({ attention: "working", vendor: "pi", dispatched_at: 100000, turn_started_at: 760000, subagents: [] }, 1000000);
+if (turnOnly !== "15m · turn 4m") fail("statusText(no subagent)", turnOnly, "15m · turn 4m");
 
 checks += 1;
 // A line shows its text scrubbed, scrubbed like the line itself (an escape would make the engine refuse the tree).

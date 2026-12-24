@@ -19,7 +19,8 @@ import (
 
 var reHCAddr = regexp.MustCompile(`^t[0-9]+$`)
 
-// hcEnd ends the brainer terminal addr, refusing one that is working (a turn would be cut) unless --force says so.
+// hcEnd ends the brainer terminal addr, refusing one that is working (a turn would be cut) or blocked (a question waits for a
+// person) unless --force says so.
 func (b *brainRun) hcEnd(addr string) bool {
 	// the TUI's ownPaneGate: brain does not end the terminal it runs in. The detached `--reset --await-idle` arm carries
 	// that terminal's HC_TERMINAL_ID but runs in a session of its own, outside it (hcAwaitIdle proved it is the armed one).
@@ -36,8 +37,8 @@ func (b *brainRun) hcEnd(addr string) bool {
 		return false
 	}
 	st, _ := m["status"].(jmap) // the status of the read that just succeeded, not a second read that may fail
-	if hcStr(st, "state") == "working" && !b.force {
-		b.errf("brain: %s is working: replacing it would cut a turn in flight. Wait for it, or add --force to --reset.\n", addr)
+	if s := hcStr(st, "state"); (s == "working" || s == "blocked") && !b.force {
+		b.errf("brain: %s is %s: replacing it would cut a turn in flight or drop the question it waits on. Wait for it, or add --force to --reset.\n", addr, s)
 		return false
 	}
 	b.hc(brainCmd{NoOut: true}, "kill", addr)

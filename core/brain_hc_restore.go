@@ -325,12 +325,25 @@ func (b *brainRun) restoreLanes(lanes []string, dry, keptOnly bool) (settled map
 		}
 		where := orStr(addr, "no terminal yet")
 		if addr != "" {
-			info, live, read := hcAgentRead(addr)
-			if !read { // an unread terminal is not a terminal without claude: `brain --resume` would end it if it is live
-				b.outf("skipped %s (%s): `hc get %s` could not be read, so whether claude runs there is UNKNOWN; nothing was ended or started\n", addr, lane, addr)
+			m, _ := bjParseMap(hcOut(20*time.Second, "get", addr, "--json")) // nil: unread, never "no claude"
+			st, _ := m["status"].(jmap)
+			fg, _ := m["foreground"].(jmap)
+			app, live := hcStr(st, "app"), hcStr(m, "state") == "live"
+			claude := live && (app == "claude-code" || app == "" && filepath.Base(hcFirstArg(fg)) == "claude")
+			// anything but a claude is restored only over a terminal that positively holds no program: ended, or a bare shell
+			verdict, what := hcSessionProcess(m, addr)
+			declared := live && app != "" && !shellPrograms[app]
+			if !claude && (declared || verdict != "stale") {
+				if declared {
+					what = app + " is running there"
+				} else if !live {
+					what = "`hc get " + addr + "` could not be read, so whether claude runs there is UNKNOWN"
+				}
+				settled[lane] = declared || verdict == "live"
+				b.outf("skipped %s (%s): %s; nothing was ended or started\n", addr, lane, what)
 				continue
 			}
-			if live && jqRawOr(info, "", "result", "agent", "agent") == "claude-code" {
+			if claude {
 				settled[lane] = true
 				if mine[addr] {
 					b.outf("skipped %s (%s): it is the terminal brain is running in\n", addr, lane)

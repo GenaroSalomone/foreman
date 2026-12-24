@@ -112,7 +112,7 @@ func (h *stopHook) run(args []string, stdin io.Reader) {
 	// guard 6: is THIS session the executor hw registered for the run. Only a registered session narrows it.
 	registered := lastLine(receiptValues(stateDir, "session_id"))
 	payload := jqRawOr(h.input, "", "session_id")
-	if registered != "" && !strings.HasPrefix(registered, "none") && payload != "" && payload != registered { // # MUTATION-ANCHOR: 855-X03
+	if registered != "" && !strings.HasPrefix(registered, "none") && payload != "" && !sameSessionID(payload, registered) { // # MUTATION-ANCHOR: 855-X03
 		h.clockHold(postTool, clockEveryMin*time.Minute)
 		return
 	}

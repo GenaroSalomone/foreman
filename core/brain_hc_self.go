@@ -37,8 +37,8 @@ func (b *brainRun) hcArmSelfReset(addr string) int {
 	args := []string{proj}
 	if b.kind == "claude" {
 		args = append(args, "--claude")
-	} else if b.kind == agyVendor {
-		args = append(args, "--agent", agyVendor)
+	} else if b.kind == agyVendor || b.kind == "pi" {
+		args = append(args, "--agent", b.kind)
 	}
 	args = append(args, "--reset", "--await-idle", addr)
 	if b.force {

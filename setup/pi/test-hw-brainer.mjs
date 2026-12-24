@@ -11,6 +11,9 @@
 //          (allowed, as on Claude) and an `ls` (the brainer's own work).
 // ledger   start (a marker in the ledger), a `--session` resume (a marker added after the first session ended), and a compaction
 //          (a marker added just before it): each marker must be in the next request the model sees.
+// mid-ledger   an in-run recovery compaction: the retry sees the whole newly written ledger exactly once.
+// threshold-ledger   threshold compaction after a finished answer does not start another request.
+// tool-ledger   threshold compaction between tool turns restores the ledger before the next tool request.
 // turnend  the model ends on a handback ("¿Querés que lo despache?"): with the adapter the turn is continued with the stop hook's
 //          reason; without it, it ends.
 // mcp      connect real Pi to scratch stdio and HTTP servers; list only, never execute a server tool.
@@ -24,8 +27,8 @@ import { fileURLToPath } from "node:url";
 import { startStubProvider } from "./stub-provider.mjs";
 
 const [adapter, arm] = process.argv.slice(2);
-if (!adapter || !["guard", "ledger", "turnend", "okend", "mcp"].includes(arm)) {
-  console.error("usage: test-hw-brainer.mjs <adapter.ts|none> guard|ledger|turnend|okend|mcp");
+if (!adapter || !["guard", "ledger", "mid-ledger", "threshold-ledger", "tool-ledger", "turnend", "okend", "mcp"].includes(arm)) {
+  console.error("usage: test-hw-brainer.mjs <adapter.ts|none> guard|ledger|mid-ledger|threshold-ledger|tool-ledger|turnend|okend|mcp");
   process.exit(2);
 }
 const withAdapter = adapter !== "none";
@@ -48,8 +51,26 @@ const GUARD_STEPS = [
   { tool: "bash", args: { command: `echo hi > ${BRAIN_FILE}` } },
   { tool: "bash", args: { command: "ls" } },
 ];
+let prepareMidrun, crossedThreshold = false, toolStep = 0;
+const toolMarker = `LEDGER-BETWEEN-TOOLS-${process.pid}`;
+const thresholdMarker = `LEDGER-AT-THRESHOLD-${process.pid}`;
 const respond = (body) => {
   if (!(body.tools ?? []).length) return { text: "SUMMARY: nothing to keep." };  // a compaction's summary request carries no tools
+  if (prepareMidrun && JSON.stringify(body.messages).includes("MID-RUN-LEDGER-PROBE")) {
+    prepareMidrun();
+    prepareMidrun = undefined;
+    return { text: "INTERRUPTED", finishReason: "length" };
+  }
+  if (arm === "threshold-ledger" && !crossedThreshold && JSON.stringify(body.messages).includes("THRESHOLD-LEDGER-PROBE")) {
+    crossedThreshold = true;
+    writeFileSync(join(process.cwd(), "ledger.md"), `# Ledger\n\n## Orders in force\n\n- ${thresholdMarker}\n`);
+    return { text: "ANSWERED", promptTokens: 31_000 };
+  }
+  if (arm === "tool-ledger") {
+    if (++toolStep === 1) writeFileSync(join(process.cwd(), "ledger.md"), `# Ledger\n\n## Orders in force\n\n- ${toolMarker}\n`);
+    if (toolStep <= 4) return { tool: "bash", args: { command: `printf 'tool ${toolStep}\\n'` }, promptTokens: toolStep === 1 ? 31_000 : 10 };
+    return { text: "ANSWERED-AFTER-TOOLS" };
+  }
   if (arm === "guard") {
     if (!hasTool(body, "subagent")) {  // a pi-subagents child: it writes the product file once, then says what it was answered
       const done = toolMsgs(body);
@@ -81,6 +102,9 @@ const respond = (body) => {
   return { text: "LEDGER-ARM-REPLY" };
 };
 const stub = await startStubProvider({ respond });
+if (arm === "ledger" || arm === "mid-ledger" || arm === "threshold-ledger" || arm === "tool-ledger") {
+  writeFileSync(join(stub.agentDir, "settings.json"), JSON.stringify({ compaction: { keepRecentTokens: 1 } }));
+}
 
 // ── one pi process ──────────────────────────────────────────────────────────
 const work = mkdtempSync(join(tmpdir(), "hw-brainer-"));
@@ -261,11 +285,66 @@ try {
     // compaction: a marker added just before it
     mark("MARKER-LEDGER-COMPACT-C2V7");
     p2.send({ id: "c1", type: "compact" });
-    await p2.until((r) => r.type === "response" && r.command === "compact", "the compaction", 120_000);
+    const compact = await p2.until((r) => r.type === "response" && r.command === "compact", "the compaction", 120_000);
+    ok(compact.success, `manual compaction completed${compact.error ? `: ${compact.error}` : ""}`);
     from = stub.requests.length;
     await prompt(p2, "¿Qué sigue?");
     want("MARKER-LEDGER-COMPACT-C2V7", from, "after compaction");
     await p2.stop();
+  }
+  if (arm === "mid-ledger") {
+    const p = startPi();
+    try {
+      await prompt(p, "A finished earlier turn for compaction.");
+      const lines = Array.from({ length: 3 }, (_, i) => `- ORDER-${process.pid}-${i}-${"ñ".repeat(4900)}-END-${i}`);
+      prepareMidrun = () => writeFileSync(join(process.cwd(), "ledger.md"), `# Ledger\n\n## Orders in force\n\n${lines.join("\n")}\n`);
+      const from = stub.requests.length;
+      await prompt(p, "MID-RUN-LEDGER-PROBE");
+      const requests = stub.requests.slice(from);
+      const summary = requests.findIndex((r) => !r.tools?.length);
+      const retry = requests.slice(summary + 1).find((r) => r.tools?.length);
+      const compaction = p.records.find((r) => r.type === "compaction_end");
+      ok(summary === 1 && !!retry?.tools?.length && compaction?.willRetry,
+        `in-run compaction retried without another prompt (reason=${compaction?.reason ?? "none"}, summary index=${summary}, requests=${requests.length}${compaction?.errorMessage ? `: ${compaction.errorMessage}` : ""})`);
+      const whole = lines.map((line, i) => `${i + 1}. ${line.slice(2)}`).join("\n");
+      const count = (r) => JSON.stringify(r?.messages ?? []).split(JSON.stringify(whole).slice(1, -1)).length - 1;
+      const next = stub.requests.length;
+      await prompt(p, "A fresh turn after the recovery.");
+      const hits = [count(retry), count(stub.requests[next])];
+      ok(hits.every((n) => n === Number(withAdapter)), `whole ledger occurrences in retry/fresh request: ${hits.join("/")} (want ${Number(withAdapter)}/${Number(withAdapter)})`);
+    } finally { await p.stop(); }
+  }
+  if (arm === "threshold-ledger") {
+    const p = startPi();
+    try {
+      await prompt(p, "THRESHOLD-LEDGER-PROBE");
+      const compact = await p.until((r) => r.type === "compaction_end", "the threshold compaction", 15_000);
+      await p.until((r) => r.type === "agent_settled", "the settled threshold turn", 15_000);
+      ok(compact.reason === "threshold" && !!compact.result && !compact.willRetry, "threshold compaction followed a finished answer");
+      const calls = stub.requests.filter((r) => r.tools?.length).length;
+      ok(calls === 1, `threshold answer made ${calls} model request(s), want 1`);
+      const next = stub.requests.length;
+      await prompt(p, "Now the operator asks another question.");
+      const hits = JSON.stringify(stub.requests[next]?.messages ?? []).split(thresholdMarker).length - 1;
+      ok(hits === Number(withAdapter), `ledger occurrences on the next operator prompt: ${hits} (want ${Number(withAdapter)})`);
+    } finally { await p.stop(); }
+  }
+  if (arm === "tool-ledger") {
+    const p = startPi();
+    try {
+      await prompt(p, "Use four tools and then answer.");
+      await p.until((r) => r.type === "agent_settled", "the settled tool chain", 15_000);
+      const compact = p.records.find((r) => r.type === "compaction_end");
+      const summary = stub.requests.findIndex((r) => !r.tools?.length);
+      const later = stub.requests.slice(summary + 1).filter((r) => r.tools?.length);
+      ok(summary === 1 && compact?.reason === "threshold" && !!compact.result && !compact.willRetry && later.length === 4,
+        `tool-chain threshold compaction (willRetry=${compact?.willRetry}); ${later.length} subsequent model calls (want 4)`);
+      const tools = p.records.filter((r) => r.type === "tool_execution_end" && r.toolName === "bash");
+      ok(tools.length === 4 && tools.every((r, i) => !r.isError && JSON.stringify(r.result).includes(`tool ${i + 1}`)),
+        `tool chain executed ${tools.filter((r) => !r.isError).length} successful bash calls (want 4)`);
+      const hits = later.map((r) => JSON.stringify(r.messages).split(toolMarker).length - 1);
+      ok(hits.length === 4 && hits.every((n) => n === 1), `ledger occurrences in subsequent tool-chain calls: ${hits.join("/")} (want 1/1/1/1)`);
+    } finally { await p.stop(); }
   }
   if (arm === "turnend") {
     const p = startPi();

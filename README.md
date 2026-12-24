@@ -125,13 +125,13 @@ Step by step: [TUTORIAL.md](docs/TUTORIAL.md). On Linux, or to read the installe
 ```sh
 git clone https://github.com/GenaroSalomone/foreman && cd foreman
 ./install.sh --brain ~/brain --check
-./install.sh --brain ~/brain --lane myapp --repo ~/code/myapp
 export PATH="$HOME/.local/bin:$PATH"   # puts hw and brain on your PATH
 git init ~/code/toy && echo "toy: a throwaway repository for trying foreman." > ~/code/toy/README.md
 git -C ~/code/toy add README.md && git -C ~/code/toy commit -m init
 ./install.sh --brain ~/brain --lane demo --repo ~/code/toy
 cp docs/examples/demo/briefs/hello.md ~/brain/demo/briefs/
 hw demo hello --brief ~/brain/demo/briefs/hello.md --dry-run
+./install.sh --brain ~/brain --lane myapp --repo ~/code/myapp   # optional: use an existing Git checkout
 ```
 
 ## New in 2.0

@@ -169,8 +169,10 @@ func LaneBrainers(hc func(args ...string) (string, bool), laneDir, old string) (
 		v, _ := jqPath(doc, key)
 		return v, ok
 	}
-	if state, _ := field([]string{"get", old, "--json"}, "state"); state == "live" {
-		return nil, false
+	if old != "" {
+		if state, _ := field([]string{"get", old, "--json"}, "state"); state == "live" {
+			return nil, false
+		}
 	}
 	v, ok := field([]string{"ls", "--json", "--label", "label=brain"}, "terminals")
 	list, isList := v.([]any)

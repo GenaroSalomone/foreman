@@ -438,7 +438,7 @@ func (a *app) cmdReview() int {
 	p.model = model // the brief declares it too: the dispatch refuses a brief and a flag that disagree
 	p.modelFrom = "--model"
 	p.agent, p.effort = "claude", effort
-	if a.c.t.get(p.lane, "pi_profile") == piPersonalProfile {
+	if piPersonalLane(a.c.t, p.lane) {
 		p.agent = "pi"
 		if account != "" && account != "personal" {
 			a.die("hw review: --account " + account + " does not select a Pi login; omit it on a personal Pi lane. Nothing was dispatched.")

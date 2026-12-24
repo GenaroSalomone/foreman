@@ -78,29 +78,22 @@ func receiptLast(receipt, key string) string {
 	return bashSub(lastLine(outs))
 }
 
-// hasReportSummary is
-//
-//	jq -e 'select(.key == "report_summary")' receipt.jsonl
-//
-// as a condition. jq -e keeps the status of the last input that produced an
-// output or an error, and a syntax error ends it as an error.
-func hasReportSummary(receipt string) bool {
-	vals, perr := readStream(receipt)
-	st := 4
+// hasReportSummary says whether the receipt holds this task's report: after task 1, one written before `<run>/task` last moved
+// is an earlier task's.
+func hasReportSummary(rundir, seq string) bool {
+	since := ""
+	if st, err := os.Stat(rundir + "/task"); err == nil && seq != "1" {
+		since = st.ModTime().UTC().Format("2006-01-02T15:04:05Z")
+	}
+	vals, _ := readStream(rundir + "/receipt.jsonl")
 	for _, v := range vals {
-		k, ok := v.get("key")
-		if !ok {
-			st = 5
-			continue
-		}
-		if k.kind == vStr && k.s == "report_summary" {
-			st = 0
+		if k, ok := v.get("key"); ok && k.kind == vStr && k.s == "report_summary" {
+			if at, ok := v.get("at"); since == "" || ok && at.s >= since {
+				return true
+			}
 		}
 	}
-	if perr {
-		st = 5
-	}
-	return st == 0
+	return false
 }
 
 // herdrAgent runs `herdr agent <args>` and returns what it printed, whatever
@@ -188,7 +181,8 @@ func (a *app) snapshotDoneReport(rundir string) {
 		return
 	}
 	rc := rundir + "/receipt.jsonl"
-	if readableFile(rc) && hasReportSummary(rc) {
+	seq := mkTaskSeq(rundir)
+	if readableFile(rc) && hasReportSummary(rundir, seq) {
 		return
 	}
 	pane := paneOf(rc)
@@ -224,15 +218,8 @@ func (a *app) snapshotDoneReport(rundir string) {
 		return
 	}
 	marker := rundir + "/done"
-	seq := "1"
-	if tb, err := os.ReadFile(rundir + "/task"); err == nil {
-		seq = digitsOnly(string(tb))
-		if seq == "" {
-			seq = "1"
-		}
-		if seq != "1" {
-			marker = rundir + "/t" + seq + "/done" // # MUTATION-ANCHOR: 816-G20
-		}
+	if seq != "1" {
+		marker = mkTaskDir(rundir) + "/done" // # MUTATION-ANCHOR: 816-G20
 	}
 	if seq != "1" && !isFile(marker) {
 		dat := doneAtEpoch(tokens)
@@ -393,9 +380,12 @@ func (a *app) paneContext(pane string) (state, tok, pct string) {
 		return "unreadable", "", ""
 	}
 	out = strings.ReplaceAll(out, "\u00a0", " ") // # MUTATION-ANCHOR: 816-G03
+	if statuslineAgentView(out) {
+		return "no-statusline", "", ""
+	}
 	line := ""
 	for _, l := range strings.Split(out, "\n") {
-		if reCtxLine.MatchString(l) { // # MUTATION-ANCHOR: 816-G01
+		if reCtxLine.MatchString(l) || reCtxBar.MatchString(l) { // # MUTATION-ANCHOR: 816-G01
 			line = l
 		}
 	}
@@ -403,6 +393,12 @@ func (a *app) paneContext(pane string) (state, tok, pct string) {
 		return "no-statusline", "", ""
 	}
 	t := reCtxTok.FindString(line)
+	if t == "" {
+		if tok, pct, ok := ctxBarReading(line); ok {
+			return "measured", strconv.Itoa(tok), pct
+		}
+		return "no-statusline", "", ""
+	}
 	p := reCtxUsed.FindString(line)
 	if t != "" {
 		t = reCtxLead.ReplaceAllString(t, "")

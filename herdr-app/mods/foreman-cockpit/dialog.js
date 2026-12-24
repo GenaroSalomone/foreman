@@ -1,4 +1,4 @@
-// The terminal sheet of Give / Look / Save to vault, without the app: `hc` and `openOverlay` are handed in, so plain node runs it
+// The terminal sheet of Give / Look, without the app: `hc` and `openOverlay` are handed in, so plain node runs it
 // (dialog.test.mjs). A person may close the sheet by a click beside it or by Escape, so its terminal must not outlive it: the
 // overlay's own layout carries a small guard block (the cockpit mod in `props.dialog` mode) whose `close` the app calls when the
 // overlay goes, however it went; `closeDialog` ends the terminal there. `runSheet` then sees the terminal end, says «cancelled» (not a
@@ -23,10 +23,11 @@ export const dialogLayout = (id) => ({
 // has already ended refuses; that is fine.
 export const closeDialog = (hc, id) => hc(["kill", id]).catch(() => null);
 
-// Save to vault's own success line, from what `hw secret save` printed last: `stored <item>` / `replaced <item>`. The item is typed shown.
+// Give to a vault request reports only the named outcome.
 export function savedText(screen) {
-  const m = String(screen ?? "").split("\n").map((l) => l.trim()).join("\n").match(/^(stored|replaced) (\S+)$/m);
-  if (m === null) return "";
+  const lines = String(screen ?? "").split("\n").map((l) => l.trim()).join("\n");
+  const m = lines.match(/^(stored|replaced) (\S+)$/m);
+  if (m === null) return scrub(lines.match(/^\S+ was declined$/m)?.[0] ?? "");
   return m[1] === "stored" ? `Saved ${scrub(m[2])} to the vault.` : `Replaced ${scrub(m[2])} in the vault.`;
 }
 

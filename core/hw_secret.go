@@ -33,6 +33,8 @@ import (
 	"time"
 
 	"hwcore/internal/chanidx"
+	"hwcore/internal/mux"
+	"hwcore/invokers"
 )
 
 const (
@@ -1243,10 +1245,9 @@ func (w *hsWorld) putValue(bw, spec, value string, replace bool, confirm func() 
 				w.die("not an item name: " + spec)
 			}
 		}
-		var in []string
-		id, rc, in, _ = w.itemID(bw, name)
+		id, rc, res.in, _ = w.itemID(bw, name)
 		if rc == 3 {
-			w.die("AMBIGUOUS: " + hsAmbiguous(in, name, false))
+			w.die("AMBIGUOUS: " + hsAmbiguous(res.in, name, false))
 		}
 	}
 	switch field {
@@ -1256,6 +1257,9 @@ func (w *hsWorld) putValue(bw, spec, value string, replace bool, confirm func() 
 	verb, have := "stored", false
 	obj := map[string]any(nil)
 	if id != "" {
+		if confirm != nil && slices.Contains(res.in, hsAgentsFolder) {
+			w.die(name + " already resolves from the shared agents folder: move it to this lane before giving a lane value")
+		}
 		if out, c := w.bw(bw, w.env, "get", "item", id); c == 0 {
 			obj = hsItemJSON(out)
 		}
@@ -1277,7 +1281,7 @@ func (w *hsWorld) putValue(bw, spec, value string, replace bool, confirm func() 
 		if have {
 			if !replace && (confirm == nil || !confirm()) { // # MUTATION-ANCHOR: 1009-G14
 				if confirm != nil {
-					w.die(spec + " already exists: nothing was changed")
+					return 2 // the person declined; the save caller records and sends the answer
 				}
 				w.die(spec + " already exists: nothing was changed (--replace overwrites it)")
 			}
@@ -1341,25 +1345,27 @@ func (w *hsWorld) putValue(bw, spec, value string, replace bool, confirm func() 
 	return 0
 }
 
-const hsSaveUsage = "usage: hw secret save   (a person's verb, in the Cockpit's sheet: it asks the item, its field, then the value, hidden)"
+const hsSaveUsage = "usage: hw secret save <lane>/<item>[.<field>]   (a person's verb: Give on a brainer's cockpit request)"
 
-// cmdSave is the Cockpit's Save to vault: a person in a terminal names the item (and optionally a field), types the value with
-// no echo and the same store as `put` writes it; an existing value is replaced only when the person says y. No argument, no
-// task. The sheet closes when this ends, so the last line waits for Enter: a refusal or `stored x` would vanish unread.
 func (w *hsWorld) cmdSave(args []string) int {
-	if len(args) > 0 {
+	if len(args) != 1 {
 		w.die(hsSaveUsage)
 	}
-	paused := true // a cancel (Esc, no item) leaves at once: the sheet's guard says «cancelled», there is nothing to read
+	lane, spec, _ := strings.Cut(args[0], "/")
+	if !reWord.MatchString(lane) || !hsChanName.MatchString(spec) {
+		w.die(hsSaveUsage)
+	}
+	entry, ok := chanidx.Find(w.chanLoad(lane, chanidx.BrainerTask), spec)
+	if !ok || entry.Dir != chanidx.DirToAgent || (entry.State != chanidx.StateAsked && entry.Notice == "") {
+		w.die("no pending vault request for " + args[0])
+	}
+	paused := true // Escape closes immediately without answering; an outcome stays readable until Enter.
+	w.env = envSet(w.env, "HW_PROJECT", lane)
 	defer func() {
 		if paused {
 			w.pause()
 		}
 	}()
-	bw := w.needBw()
-	if !w.sessionOrAuto(bw) {
-		w.die(w.stillLocked())
-	}
 	typed := func(prompt string, echo bool) string {
 		v, ok, esc := w.ask(prompt, false, echo)
 		if !ok {
@@ -1371,25 +1377,86 @@ func (w *hsWorld) cmdSave(args []string) int {
 		}
 		return v
 	}
-	spec := strings.TrimSpace(typed("Item name (shown): ", true))
-	if spec == "" {
-		paused = false
-		return w.cancelled()
+	previous := entry
+	record := func(notice string) bool {
+		entry.Notice = notice
+		updated := false
+		if err := chanidx.Update(w.secretDir(), lane, chanidx.BrainerTask, func(es []chanidx.Entry) ([]chanidx.Entry, bool) {
+			for i := range es {
+				if es[i] == previous {
+					es[i], updated = entry, true
+					return es, true
+				}
+			}
+			return es, false // a new ask replaced the answer while Give was open
+		}); err != nil {
+			w.die("could not record the vault answer: " + err.Error())
+		}
+		previous = entry
+		return updated
 	}
-	if field := strings.TrimSpace(typed("Field of "+spec+" (shown; empty = its password): ", true)); field != "" {
-		spec += "." + field
+	if entry.State == chanidx.StateAsked {
+		bw := w.needBw()
+		if !w.sessionOrAuto(bw) {
+			w.die(w.stillLocked())
+		}
+		value := typed("Value for "+spec+" (hidden; empty declines), then Enter: ", false)
+		entry.State = chanidx.StateDeclined
+		if value != "" && w.putValue(bw, spec, value, false, func() bool {
+			return strings.EqualFold(strings.TrimSpace(typed(spec+" already exists. Replace it? [y/N] ", true)), "y")
+		}) == 0 {
+			entry.State = chanidx.StateGiven
+		}
+		entry.At = w.now().Format(time.RFC3339)
+		if !record("pending") {
+			w.die("a new vault request replaced this one; use Give again")
+		}
 	}
-	if !hsValidSpec(spec) {
-		w.die("not an item name: " + spec)
+	if entry.Notice == "uncertain" {
+		w.die("answer recorded; delivery is uncertain. Check the brainer before sending it again")
 	}
-	value := typed("Value for "+spec+" (hidden), then Enter: ", false)
-	if value == "" {
-		w.die("empty value: nothing was stored")
+	msg := spec + " is ready: HW_PROJECT=" + lane + " hw secret run " + spec + " --as … -- <cmd>"
+	if entry.State == chanidx.StateDeclined {
+		msg = spec + " was declined"
+		fmt.Fprintln(w.out, msg)
 	}
-	return w.putValue(bw, spec, value, false, func() bool {
-		a := strings.ToLower(strings.TrimSpace(typed(spec+" already exists. Replace it? [y/N] ", true)))
-		return a == "y" || a == "yes"
-	})
+	delivered, uncertain := w.wakeVault(lane, entry.Route, msg)
+	if uncertain {
+		record("uncertain")
+		w.die("answer recorded; delivery is uncertain. Check the brainer before sending it again")
+	}
+	if !delivered {
+		w.die("answer recorded, but not delivered. Use Give again to retry only the notice")
+	}
+	record("")
+	paused = false // a successful Give closes after the paste (and y, if replacing).
+	return 0
+}
+
+func (w *hsWorld) wakeVault(lane, route, msg string) (delivered, uncertain bool) {
+	pane := ""
+	switch route {
+	case "hc":
+		if root := w.getenv("HW_BRAIN_ROOT"); root != "" {
+			hits, _ := invokers.LaneBrainers(func(args ...string) (string, bool) {
+				return hcOut(5*time.Second, args...)
+			}, root+"/"+lane, "")
+			if len(hits) == 1 {
+				pane = hits[0]
+			}
+		}
+	case mux.Herdr:
+		pane = w.brainerPane(lane)
+	}
+	if pane == "" {
+		return false, false
+	}
+	found, err := w.sendReport([]string{route, pane, "-", "-"}, msg, io.Discard)
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		return mux.DeliveredRC(route, exit.ExitCode())
+	}
+	return found && err == nil, false
 }
 
 // pause holds the sheet open until Enter (or Esc), where there is a terminal; elsewhere it does nothing.

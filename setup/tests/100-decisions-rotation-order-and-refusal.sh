@@ -70,6 +70,40 @@ Body of the newest.
 MD
 }
 
+# ── a hand edit that lands during the install: nothing is written, exit non-zero ──
+# The other writer appends to the live file as the first file is replaced, between the read and the live file's own install.
+late_writer() {  # <tree> <command...>: run `decisions <command>` with that writer
+  local t="$1"; shift
+  (cd "$t" && python3 - "$@" 2>&1 <<'PY'
+import importlib.machinery, importlib.util, os, sys
+sys.dont_write_bytecode = True
+loader = importlib.machinery.SourceFileLoader("d", "bin/decisions")
+mod = importlib.util.module_from_spec(importlib.util.spec_from_loader("d", loader)); loader.exec_module(mod)
+real, added = os.replace, []
+def replace(src, dst):
+    if not added:
+        added.append(1)
+        with open("setup/decisions.md", "a") as fh:
+            fh.write("\n## 2026-09-09 written MEANWHILE\n\nBody.\n")
+    return real(src, dst)
+os.replace = replace
+sys.exit(getattr(mod, "cmd_" + sys.argv[1])(sys.argv[2:]))
+PY
+  )
+}
+T="$(tree meanwhile)"; two_entries "$T"
+rc=0; OUT="$(late_writer "$T" archive setup --keep 1 --apply)" || rc=$?
+{ [ "$rc" != 0 ] && rg -q 'written MEANWHILE' "$T/setup/decisions.md" && rg -q 'the OLDEST decision' "$T/setup/decisions.md" \
+    && [ -z "$(ls "$T"/setup/decisions/* 2>/dev/null)" ]; } \
+  && pass "a file changed since it was read: nothing is written and the exit is non-zero" \
+  || fail "a rotation over a changed file: rc=$rc: $OUT"
+cp "$ROOT/bin/decisions" "$(M m15)"
+mutate_anchor 100-M15 "$(M m15)" 'changed = []'
+T="$(tree m15 "$(M m15)")"; two_entries "$T"
+late_writer "$T" archive setup --keep 1 --apply >/dev/null || true
+saw_mutant "M15 the install does not compare what it replaces" \
+  "$(rg -q 'written MEANWHILE' "$T/setup/decisions.md" || echo the late entry is gone)" "the late entry is gone"
+
 # ── 1. --keep 1 keeps the NEWEST, not the first in the file ─────────────────
 T="$(tree keep1)"; two_entries "$T"
 OUT="$(dec "$T" archive setup --keep 1 --apply)" || fail "archive --keep 1 failed: $OUT"

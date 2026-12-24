@@ -14,6 +14,7 @@ package main
 // labels so `hw done` and reap end them with the executor.
 
 import (
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -358,6 +359,10 @@ func (l *lch) hcSession(addr string) {
 		l.agyHcSession(addr)
 		return
 	}
+	if l.agent == "pi" {
+		l.piHcSession(addr)
+		return
+	}
 	// only claude writes sessions/<pid>.json: another vendor's is not read on this route
 	if l.agent != "claude" {
 		l.receipt("session_id", "none — "+l.agent+" publishes no session id the herdr-core route reads (only claude's sessions/<pid>.json)", "hc get "+addr+" --json")
@@ -389,6 +394,39 @@ func (l *lch) hcSession(addr string) {
 	}
 	l.receipt("session_id", sid, src+", "+strconv.FormatInt(waited, 10)+"ms after the brief")
 	l.receiptResume(sid, l.agent)
+}
+
+// piHcSession is hcSession for pi: the id the adapter wrote to THIS run's pi-runtime.json, and no other run's.
+func (l *lch) piHcSession(addr string) {
+	budget := lrcMillis(l.env("HW_SESSION_WAIT_MS"), 15000)
+	f := l.piRuntimeFile()
+	sid := ""
+	var waited int64
+	for {
+		// hsChanName's shape is what may go into session_resume: the file is the executor's to write
+		if data, err := os.ReadFile(f); err == nil {
+			sid = jqRawOr(string(data), "", "session_id")
+		}
+		if hsChanName.MatchString(sid) || waited >= budget {
+			break
+		}
+		l.lrcSleep()
+		waited += 1000
+	}
+	if !hsChanName.MatchString(sid) {
+		l.receipt("session_id", "none — pi wrote no usable session_id to its pi-runtime.json within "+strconv.FormatInt(budget/1000, 10)+"s", f)
+		l.warn("NO SESSION ID: this conversation is not addressable after the fact, and `hw revive` cannot resume it.")
+		return
+	}
+	l.receipt("session_id", sid, f+", "+strconv.FormatInt(waited, 10)+"ms after the brief")
+	l.receiptResume(sid, l.agent)
+}
+
+// sameSessionID reports whether a hook payload's session_id names the registered session: equal, or equal by file name,
+// or the payload is pi's session FILE (<timestamp>_<id>.jsonl, what the adapter sends) of the registered id.
+func sameSessionID(payload, registered string) bool {
+	p, r := doneBasename(payload), doneBasename(registered)
+	return p == r || strings.HasSuffix(p, "_"+r+".jsonl")
 }
 
 // dispatchPublishHC is dispatchPublish's twin: the labels `hc run` already set are the executor's identity on

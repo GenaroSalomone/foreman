@@ -313,6 +313,9 @@ func (b *brainRun) launch(args []string) int {
 					// # MUTATION-ANCHOR-END: go-894-M01
 				}
 				if paneAgent != "" {
+					if rc := b.startRefused(proj); rc != 0 {
+						return rc
+					}
 					if rc := b.replaceAgent(pane, paneAgent); rc != 0 {
 						return rc
 					}
@@ -694,4 +697,20 @@ func (b *brainRun) waitThenFlush(proj, pane string) {
 		b.sleep(1 * time.Second)
 	}
 	b.flushOutbox(proj, pane)
+}
+
+// startRefused asks the refusals of a start BEFORE the running agent is sent /exit (0: none). The pane is not read for the
+// account: that types into it, and the agent is still there.
+func (b *brainRun) startRefused(proj string) int {
+	inPane := b.inPane
+	b.inPane = ""
+	defer func() { b.inPane = inPane }()
+	if _, ok := b.planBrainer(proj); !ok {
+		return 1
+	}
+	if !b.permissionsResolve() {
+		b.errf("brain: %s\n", b.permissionsErr)
+		return 1
+	}
+	return 0
 }

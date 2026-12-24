@@ -63,7 +63,8 @@ arrives as its next prompt.
                   your turn. A person gives it with hw secret give; you are woken with "<name> is ready: hw secret run <name>
                   --as … -- <cmd>" (or "<name> was declined"), never with the value. Use it by name with hw secret run.
                   --read only when you must reason over the value: hw secret read <name> then prints it, and it enters
-                  your transcript.
+                  your transcript. In a brainer's lane directory, --secret queues a durable Bitwarden request
+                  for the cockpit's Give button instead (without --read). End your turn there too.
   --help, -h      this text
 
 BUDGETS
@@ -145,6 +146,11 @@ func (c *Ctx) ask(args []string) error {
 
 	if err := c.refuseNestedHeadless(); err != nil {
 		return err
+	}
+	if secret != "" && c.get("HW_RUN") == "" && c.get("HW_TASK") == "" && c.get("HW_INVOKER_PANE") == "" && c.selfAddress() != "" {
+		if lane := c.secretLane(); lane != "" {
+			return c.askVault(lane, secret, question, secretRead)
+		}
 	}
 	c.adoptEnvFile()
 	c.followBrainer()
@@ -362,6 +368,46 @@ func (c *Ctx) ask(args []string) error {
 	} else {
 		c.printf(c.Stdout, "asked the brainer (%s) via %s. The receiver proved delivery of envelope %s; %s\n", label, route, envelope, askEndTurn)
 	}
+	return nil
+}
+
+// secretLane recognises a brainer by its lane directory, not the vendor or Engram label.
+func (c *Ctx) secretLane() string {
+	cwd, err := filepath.EvalSymlinks(c.Cwd)
+	root, rootErr := filepath.EvalSymlinks(c.brainRoot())
+	if err != nil || rootErr != nil {
+		return ""
+	}
+	rel, err := filepath.Rel(root, cwd)
+	if err != nil {
+		return ""
+	}
+	lane, _, _ := strings.Cut(rel, string(filepath.Separator))
+	lanes, _ := c.laneTableDoc()["lanes"].(map[string]any)
+	if _, ok := lanes[lane]; !ok || !laneNameRe.MatchString(lane) {
+		return ""
+	}
+	return lane
+}
+
+func (c *Ctx) askVault(lane, name, why string, read bool) error {
+	if read {
+		return die("a brainer uses a vault value by name with hw secret run; --read is only for an executor's task channel")
+	}
+	if n := utf8.RuneCountInString(why); n > secretWhyMax || strings.TrimSpace(why) == "" || strings.Contains(why, "```") {
+		return die("say why in one sentence, at most %d characters, no code fences", secretWhyMax)
+	}
+	id, err := lifecycle.ID()
+	if err != nil {
+		return die("could not identify the vault request: %v", err)
+	}
+	if err := chanidx.Put(chanidx.Dir(c.get), lane, chanidx.BrainerTask, chanidx.Entry{
+		Name: name, Dir: chanidx.DirToAgent, Why: why, State: chanidx.StateAsked, At: c.stamp(),
+		Route: mux.Backend(c.get), RequestID: id,
+	}); err != nil {
+		return die("could not record the vault request: %v", err)
+	}
+	c.printf(c.Stdout, "Requested %s for %s. END YOUR TURN: the cockpit offers Give and the answer arrives as your next prompt.\n", name, lane)
 	return nil
 }
 

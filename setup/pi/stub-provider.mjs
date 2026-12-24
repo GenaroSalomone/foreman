@@ -35,18 +35,19 @@ export async function startStubProvider({ command, final = "FINISHED", port = 0,
         const messages = Array.isArray(json.messages) ? json.messages : [];
         const hasToolResult = messages.some((m) => m.role === "tool");
         // `respond(body)` is a probe's own script: it returns { text } or { tool, args } (a tool call), optionally with
-        // `delayMs` (the answer is held back, so a child outlives the turn that started it), or null for the default.
+        // `delayMs`, `finishReason` (e.g. "length"), or `promptTokens` (to cross the compaction threshold).
         const scripted = typeof respond === "function" ? respond(json, requests.length) : null;
         if (scripted) {
+          const promptTokens = scripted.promptTokens ?? 10;
           const chunks = scripted.tool
             ? [
                 { ...base, choices: [{ index: 0, delta: { role: "assistant", content: null, tool_calls: [{ index: 0, id: `call_stub_${requests.length}`, type: "function", function: { name: scripted.tool, arguments: JSON.stringify(scripted.args ?? {}) } }] }, finish_reason: null }] },
-                { ...base, choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }], usage: { prompt_tokens: 10, completion_tokens: 10, total_tokens: 20 } },
+                { ...base, choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }], usage: { prompt_tokens: promptTokens, completion_tokens: 10, total_tokens: promptTokens + 10 } },
                 "[DONE]",
               ]
             : [
                 { ...base, choices: [{ index: 0, delta: { role: "assistant", content: scripted.text ?? "" }, finish_reason: null }] },
-                { ...base, choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 10, completion_tokens: 2, total_tokens: 12 } },
+                { ...base, choices: [{ index: 0, delta: {}, finish_reason: scripted.finishReason ?? "stop" }], usage: { prompt_tokens: promptTokens, completion_tokens: 2, total_tokens: promptTokens + 2 } },
                 "[DONE]",
               ];
           setTimeout(() => sse(res, chunks), scripted.delayMs ?? 0);

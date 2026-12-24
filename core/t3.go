@@ -48,6 +48,7 @@ type fsx struct {
 	readonly bool
 	planPath string
 	ops      []fsOp
+	removed  func(string) // tests only: cuts a run right after a removal
 }
 
 func newFsx(getenv func(string) string) *fsx {
@@ -149,7 +150,11 @@ func (f *fsx) remove(p string) error {
 		f.rec(fsOp{Op: "remove", Path: p})
 		return nil
 	}
-	return os.Remove(p)
+	err := os.Remove(p)
+	if f.removed != nil {
+		f.removed(p)
+	}
+	return err
 }
 
 // symlink is `ln -s target link`.

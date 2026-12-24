@@ -577,10 +577,56 @@ func pyGlobStarRoot(root string) []string {
 // ── the context line of each live executor (pane_ctx_*) ─────────────────────
 
 var (
-	reCtxRow   = regexp.MustCompile(`Ctx: *[0-9]+(\.[0-9]+)?[kKmM]? *\|`)
-	reCtxNum   = regexp.MustCompile(`Ctx: *([0-9.]+)([kKmM]?)`)
-	reCtxUsed2 = regexp.MustCompile(`Ctx Used: *([0-9.]+)`)
+	reCtxRow    = regexp.MustCompile(`Ctx: *[0-9]+(\.[0-9]+)?[kKmM]? *\|`)
+	reCtxNum    = regexp.MustCompile(`Ctx: *([0-9.]+)([kKmM]?)`)
+	reCtxUsed2  = regexp.MustCompile(`Ctx Used: *([0-9.]+)`)
+	reCtxBar    = regexp.MustCompile(`[▓░]+ *([0-9]+(?:\.[0-9]+)?)([kKmM]?) */ *([0-9]+(?:\.[0-9]+)?)([kKmM]?)`)
+	reAgentView = regexp.MustCompile(`(?m)^[ \t]*❯[ \t]+Message @[^ \t]`)
 )
+
+// statuslineAgentView is true while Claude Code shows a subagent transcript in the pane: its prompt reads
+// `❯ Message @<name>…` (parent view has an empty prompt and `/tasks to see subagents`), so its footer is the child's.
+func statuslineAgentView(text string) bool {
+	return reAgentView.MatchString(strings.ReplaceAll(text, "\u00a0", " "))
+}
+
+// ctxScaled turns a statusline figure and its k/m suffix into tokens.
+func ctxScaled(num, unit string) (int, bool) {
+	f, ok := pyFloat(num)
+	if !ok {
+		return 0, false
+	}
+	mult := 1.0
+	switch strings.ToLower(unit) {
+	case "k":
+		mult = 1000
+	case "m":
+		mult = 1000000
+	}
+	return int(f * mult), true
+}
+
+// ctxBarReading reads the current statusline bar (`▓▓▓▓▓▓░░░░ 220k/400k`): tokens and the
+// percent of the window they are of, or false when the line is not that format.
+func ctxBarReading(line string) (int, string, bool) {
+	b := reCtxBar.FindStringSubmatch(line)
+	if b == nil {
+		return 0, "", false
+	}
+	tok, ok := ctxScaled(b[1], b[2])
+	if !ok {
+		return 0, "", false
+	}
+	pct := ""
+	if win, ok := ctxScaled(b[3], b[4]); ok && win > 0 {
+		v := float64(tok) * 100 / float64(win)
+		if v > 100 {
+			v = 100
+		}
+		pct = strings.TrimRight(strings.TrimRight(strconv.FormatFloat(v, 'f', 2, 64), "0"), ".")
+	}
+	return tok, pct, true
+}
 
 type ctxReading struct {
 	tokens int
@@ -589,9 +635,12 @@ type ctxReading struct {
 
 // paneCtxParse is pane_ctx_parse.
 func paneCtxParse(text string) *ctxReading {
+	if statuslineAgentView(text) {
+		return nil
+	}
 	var rows []string
 	for _, l := range pySplitlines(strings.ReplaceAll(text, " ", " ")) {
-		if reCtxRow.MatchString(l) { // # MUTATION-ANCHOR: 826-G03
+		if reCtxRow.MatchString(l) || reCtxBar.MatchString(l) { // # MUTATION-ANCHOR: 826-G03
 			rows = append(rows, l)
 		}
 	}
@@ -601,6 +650,9 @@ func paneCtxParse(text string) *ctxReading {
 	last := rows[len(rows)-1]
 	m := reCtxNum.FindStringSubmatch(last)
 	if m == nil {
+		if tok, pct, ok := ctxBarReading(last); ok {
+			return &ctxReading{tokens: tok, pct: pct}
+		}
 		return nil
 	}
 	mult := 1.0

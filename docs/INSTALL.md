@@ -321,7 +321,8 @@ the step, the review runs without them and says which are missing.
 ./install.sh --brain ~/brain --check                       # says whether they are installed ("Review plugins (optional)")
 ```
 
-`upgrade` replays the flag once it was used. Their hooks are **not** vendored, so none runs. **The
+Use a list such as `review: [thermo, tests]`; 2.0 refuses the old scalar `review: plugins`.
+`upgrade` replays the install flag once it was used. Their hooks are **not** vendored, so none runs. **The
 export does not ship the copies**, so there `--with-review-plugins` refuses; to use the field in your
 own brain, put a plugin at `<brain>/plugins/<name>/` with a `.claude-plugin/plugin.json` and its
 skills. A re-task with `hw next` cannot add plugins to a live executor.
@@ -362,7 +363,7 @@ The session token and the master password are readable by your own processes ([L
 
 | Where | What |
 |---|---|
-| `~/brain/bin`, `lib/hw`, `layouts`, `lanes/git-worktree.sh`, `setup/guards`, `cockpit` | the mechanism, copied from this checkout; refreshed on every run. `lib/hw` holds the version floors the installer checks |
+| `~/brain/bin`, `lib/hw`, `layouts`, `lanes/git-worktree.sh`, `setup/guards`, `cockpit`, `herdr-app/mods` | the installed tools, shared scripts, guards and cockpit (including the Herdr app mods when supplied). `lib/hw` holds the version floors the installer checks |
 | `~/brain/core/dist/<os>-<arch>/hw-core` | the Go binary that runs `hw`, `brain`, `channel-send` and the invokers, the release's prebuilt, or built from this checkout with Go 1.22 or newer (required: with neither the installer refuses) |
 | `~/.config/hw/impl` | never written: Go needs no file (`$XDG_CONFIG_HOME` and `HW_IMPL_FILE` are honoured). An install that builds a core removes the byte-identical `default=bash` file an older `--no-core` install wrote; any other file is left as it is (a `bash` line in it is not read) |
 | `~/brain/projects.json`, `guards.json` | your lanes and what the guards protect; created, then only added to |

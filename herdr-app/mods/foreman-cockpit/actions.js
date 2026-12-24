@@ -5,7 +5,7 @@
 // it in this file. A verb the file does not list is not callable. The app's exec runs no shell and has no stdin,
 // so the text a person types is ONE argv word that replaces the template's last, lone `-` (the contract's header
 // comment says so); a word that would be read as a flag is refused, never rewritten.
-import { leftOf, onlyLeft, scrub, waitsOnPerson } from "./state.js";
+import { leftOf, onlyLeft, scrub } from "./state.js";
 import { thrown } from "./thrown.js";
 
 // A command that finishes within this is a verb; `hw done` verifies and merges nothing, but channel-send may wait
@@ -67,22 +67,13 @@ export function offers(row, table) {
   }
   if (row.attention === "report" && row.actions?.done === true) add("Done", "done", { project: row.project, task: row.task });
   // A value is given or looked at in a terminal, by name: the name is all the row carries.
-  if (row.attention === "ask" && ask?.kind === "secret" && ask.secret) add("Give", "secret-give", { project: row.project, task: row.task, name: ask.secret.name, why: ask.secret.why ?? "", multiline: ask.secret.read === true });
+  if (row.attention === "ask" && ask?.kind === "secret" && ask.secret) {
+    const verb = row.vault ? "vault-put" : "secret-give";
+    if (table[verb]?.tty) add("Give", verb, { project: row.project, task: row.task, name: ask.secret.name, why: ask.secret.why ?? "", multiline: ask.secret.read === true });
+  }
   for (const e of leftOf(row)) add("Look", "secret-look", { project: row.project, task: row.task, name: e.name }); // `c` in its terminal copies
-  // A value the person gives unasked, named in the terminal: any row the executor still answers for.
-  if (row.attention === "working" || row.attention === "report") add("Give a value", "secret-give-any", { project: row.project, task: row.task });
   return out;
 }
-
-// Save to vault: a durable value stored in Bitwarden, on no row and no task. The cockpit's header offers it; the item and the value
-// are typed in the terminal. null when the table has no such terminal verb.
-export const vaultOffer = (table) => {
-  const spec = table?.["vault-put"];
-  return spec?.tty ? { id: "vault-put", label: "Save to vault", verb: "vault-put", params: {}, text: spec.text, confirm: spec.confirm, tty: true } : null;
-};
-
-// What a row offers on its key icon when it is not in the queue (the queue entry carries its buttons): its terminal verbs.
-export const cardOffers = (row, table) => (waitsOnPerson(row) ? [] : offers(row, table).filter((o) => o.tty));
 
 // What a queue entry offers: never Done (it lives on the lane list's `reported` row, behind its confirm), and a row that is
 // in the queue only for a value left for the person (it is still working) offers Look, not the Rule a working executor also

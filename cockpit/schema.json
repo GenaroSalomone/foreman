@@ -68,6 +68,14 @@
             }
           }
         },
+        "vault_requests": {
+          "description": "Pending Bitwarden requests from this lane's brainer: names and reasons, never values.",
+          "type": "array",
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["name", "why", "at"],
+            "properties": { "name": { "type": "string" }, "why": { "type": "string" }, "at": { "$ref": "#/$defs/ms" } }
+          }
+        },
         "escalations": {
           "type": "object", "additionalProperties": false,
           "description": "Optional durable assignment attention for this lane, independent of executor rows. An error is not an empty queue.",

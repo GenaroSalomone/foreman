@@ -163,7 +163,7 @@ A lane's test command, run with `hw suite <lane> -- <cmd>` behind that lane's su
 One line per real dispatch, in `~/work/.hw-ledger/<lane>.jsonl`. `hw status` reads it.
 
 ### brainer's ledger
-The brainer's agreed state (orders in force, items owed, facts handed over) in `<brain>/<lane>/ledger.md`. `bin/ledger` writes it, and a SessionStart hook puts it back into the brainer's context.
+The brainer's agreed state (orders in force, items owed, facts handed over) in `<brain>/<lane>/ledger.md`. `bin/ledger` writes it, and foreman reloads it at session start, resume and after compaction; Claude's fourth page points to `bin/ledger show` if there is more.
 
 **herdr and the cockpit**
 

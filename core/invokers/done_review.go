@@ -172,7 +172,9 @@ func (c *Ctx) reviewDispatch(hwBin, receipt, status, workdir, project, task stri
 	}
 	args := []string{"review", project, task}
 	// Only a Claude review inherits the build's Claude account. Pi chooses its login independently.
-	if c.laneEntry(project)["pi_profile"] != "personal" {
+	// A lane on the default Claude account keeps its pi_profile and is reviewed by Claude (core/t6_pi.go, piPersonalLane).
+	lane := c.laneEntry(project)
+	if lane["pi_profile"] != "personal" || lane["account"] == nil || lane["account"] == "default" {
 		if account := receiptValue(receipt, "account"); KnownAccount(account) {
 			args = append(args, "--account", account)
 		} else if account != "" {

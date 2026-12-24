@@ -147,10 +147,10 @@ usage: install.sh init [--brain DIR] [--lane NAME] [--repo PATH] [--yes] [--dry-
   --with-judgment-day  also copy the Judgment Day skill and its three agents into the
                   Claude Code config (skills/ and agents/); refuses over a file of yours
   --with-review-plugins  also install the pinned review plugins (thermo, ponytail, pstack) into
-                  <brain>/plugins, off by default. Installing them only makes them available to a
-                  brief that names them in review:, each into its own executor; nothing is written to
-                  ~/.claude or ~/.pi and nothing becomes active by itself. Without them a brief
-                  naming one in review: is refused, naming this flag. Needs a checkout that carries setup/vendor/plugins
+                  <brain>/plugins, off by default. A brief loads them with a list such as
+                  review: [thermo, tests]; 2.0 refuses review: plugins. Missing plugins are reported
+                  and the review runs without them. Nothing is installed globally. Needs a checkout
+                  that carries setup/vendor/plugins
   --permissions P skip (recommended, the default) or ask. skip launches Claude Code with
                   --dangerously-skip-permissions; ask leaves its permission prompts on,
                   so an unattended executor waits for a person.
@@ -277,9 +277,9 @@ latest_tag() {
   printf '%s\n' "$t"
 }
 replay_lines() {  # <brain> — one shell-quoted install command line per recorded run
-  python3 - "$1" "$1/$RECORD_REL" <<'PY'
+  python3 - "$1" "$1/$RECORD_REL" "$(hw_permissions_file)" <<'PY'
 import json, os, shlex, sys
-brain, path = sys.argv[1:3]
+brain, path, permissions_file = sys.argv[1:4]
 r = json.load(open(path))
 if not isinstance(r, dict):
     raise SystemExit("not an object")
@@ -301,7 +301,7 @@ g = ["--brain", brain]
 if r.get("bin_dir"): g += ["--bin-dir", r["bin_dir"]]
 if r.get("with_judgment_day"): g += ["--with-judgment-day"]
 if r.get("with_review_plugins"): g += ["--with-review-plugins"]
-if r.get("permissions"): g += ["--permissions", r["permissions"]]
+if r.get("permissions") and not os.path.lexists(permissions_file): g += ["--permissions", r["permissions"]]  # MUTATION-ANCHOR: 561-M01
 for l in (r.get("lanes") or [None]):
     a = list(g)
     if l:
@@ -389,6 +389,7 @@ do_upgrade() {
     } >&2
     exit 1
   fi
+  . "$SRC/bin/project-spaces.sh"
   lines="$(replay_lines "$BR")" || die "upgrade: $rec is not a readable install record — nothing was changed"
   cur="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("version") or "unknown")' "$rec")"
 
@@ -896,10 +897,7 @@ if [ -z "$PERMISSIONS_OPT" ] && [ ! -f "$PERM_FILE" ] && [ -z "${HW_PERMISSIONS:
 fi
 if [ "$CHECK" = 1 ]; then
   say "permissions: $PERMISSIONS ($PERMISSIONS_SRC) — --check writes nothing"
-elif [ -n "$PERMISSIONS_OPT" ]; then
-  mkdir -p "${PERM_FILE%/*}" && printf '%s\n' "$PERMISSIONS_OPT" > "$PERM_FILE" || die "could not write $PERM_FILE"
-  chg "permissions: $PERMISSIONS_OPT written to $PERM_FILE"
-else
+elif [ -z "$PERMISSIONS_OPT" ]; then
   say "permissions: $PERMISSIONS ($PERMISSIONS_SRC) — change with install.sh --permissions ask|skip, or hw --permissions ask|skip"
 fi
 
@@ -982,7 +980,8 @@ fi
 
 # The JSON half of the plan: decide everything, write nothing yet.
 PLAN="$(mktemp "${TMPDIR:-/tmp}/brain-install.XXXXXX")"
-trap 'rm -f "$PLAN"' EXIT
+_cb=""
+trap 'rm -f "$PLAN"; if [ -n "$_cb" ]; then rm -rf "$_cb"; fi' EXIT
 STOP_CMD="bash '$BRAIN/bin/hw-stop-hook.sh' stop"
 python3 - "$BRAIN" "$LANE" "$REPO" "$BASE" "$CLAUDE_CFG/settings.json" "$STOP_CMD" "$PLAN" "$OPERATOR" "$MIN_MODEL" "$REQ_BY" <<'PY'
 import json, os, sys
@@ -1135,6 +1134,25 @@ if [ "$CHECK" = 1 ]; then
   exit 0
 fi
 
+# Stage the new Go build before replacing any part of the installed mechanism.
+if [ "$CORE_BUILD" = 1 ] || [ -n "$PREBUILT" ]; then
+  _cb="$(mktemp -d "${TMPDIR:-/tmp}/hw-core-build.XXXXXX")" || die "could not stage hw-core"
+  [ -z "$PREBUILT" ] || { mkdir -p "$_cb/out" && cp -R "$PREBUILT" "$_cb/out/"; } || die "could not stage the prebuilt hw-core"
+  if [ -z "$PREBUILT" ] && ! "$SRC/setup/build-core" --native --out "$_cb/out" >"$_cb/log" 2>&1; then
+    say "hw-core did not build. The builder said:"
+    tail -n 12 "$_cb/log" | sed 's/^/          /'
+    die "hw-core is required and did not build (the builder's output is above): fix it and run this again"   # MUTATION-ANCHOR: 993-M10
+  elif [ ! -d "$_cb/out/$_hos-$_har" ]; then   # MUTATION-ANCHOR: 993-M06
+    say "your Go builds for $(ls "$_cb/out" | grep -v SHA256SUMS | tr '\n' ' ')but this shell reports $_hos-$_har, where hw looks for hw-core, so hw-core is not installed"
+    die "hw-core is required and your Go builds for another architecture than $_hos-$_har: use a Go for this machine"
+  fi
+fi
+
+if [ -n "$PERMISSIONS_OPT" ]; then
+  mkdir -p "${PERM_FILE%/*}" && printf '%s\n' "$PERMISSIONS_OPT" > "$PERM_FILE" || die "could not write $PERM_FILE"
+  chg "permissions: $PERMISSIONS_OPT written to $PERM_FILE"
+fi
+
 # ── 3. the mechanism ────────────────────────────────────────────────────────
 printf '\nmechanism → %s\n' "$BRAIN"
 mkdir -p "$BRAIN/setup/guards" "$BRAIN/lanes"
@@ -1222,13 +1240,11 @@ done
 # hw-core: built from this checkout's core/ with the builder that makes the release's own binaries (reproducible, so a
 # second run writes nothing), into core/dist/ — not bin/, which the mirror above owns and empties of anything else. hw
 # finds it there. The switch file is the user's: written only when absent, so a choice already made stays.
-# A run that does NOT leave a fresh hw-core removes the one an earlier install left: bin/hw cannot tell it is old (an
-# installed brain has no core/ sources to compare it with), so it would keep running a Go of another release against
-# this release's bin/hw and lib/hw while this installer said that hw runs bash.
+# Only the no-build test seam removes the prior core: it replaces the scripts without staging a matching binary.
 drop_core() {  # <why>
   [ -d "$BRAIN/core/dist" ] || return 0
   rm -rf "$BRAIN/core/dist"; rmdir "$BRAIN/core" 2>/dev/null || true
-  chg "core/dist — the hw-core of an earlier install is removed (): hw has no bash to fall back to and stops, naming setup/build-core --native, until a core is built"
+  chg "core/dist — the hw-core of an earlier install is removed ($1): hw has no bash to fall back to and stops, naming setup/build-core --native, until a core is built"
 }
 put_core() {  # <src> <dst> — a new file in place of the old one, never a write INTO it: macOS keeps a binary's code
   # signature per file, and an executable rewritten in place is killed the next time it runs
@@ -1237,47 +1253,34 @@ put_core() {  # <src> <dst> — a new file in place of the old one, never a writ
 }
 _implf="${HW_IMPL_FILE:-${XDG_CONFIG_HOME:-$HOME/.config}/hw/impl}"
 impl_file_text() { printf '# written by install.sh --no-core: every tool runs its bash implementation. Delete this file to run Go (the default)\ndefault=bash\n'; }
-if [ "$CORE_BUILD" = 1 ] || [ -n "$PREBUILT" ]; then
-  _cb="$(mktemp -d "${TMPDIR:-/tmp}/hw-core-build.XXXXXX")"
-  [ -z "$PREBUILT" ] || { mkdir -p "$_cb/out"; cp -R "$PREBUILT" "$_cb/out/"; }   # the loop below installs it, as it does a build's
-  if [ -z "$PREBUILT" ] && ! "$SRC/setup/build-core" --native --out "$_cb/out" >"$_cb/log" 2>&1; then
-    say "hw-core did not build. The builder said:"
-    tail -n 12 "$_cb/log" | sed 's/^/          /'
-    drop_core "its build failed"
-    rm -rf "$_cb"; die "hw-core is required and did not build (the builder's output is above): fix it and run this again"
-  elif [ ! -d "$_cb/out/$_hos-$_har" ]; then   # MUTATION-ANCHOR: 993-M06
-    say "your Go builds for $(ls "$_cb/out" | grep -v SHA256SUMS | tr '\n' ' ')but this shell reports $_hos-$_har, where hw looks for hw-core, so hw-core is not installed"
-    drop_core "the Go toolchain builds for another architecture"
-    rm -rf "$_cb"; die "hw-core is required and your Go builds for another architecture than $_hos-$_har: use a Go for this machine"
-  else
-    for _d in "$_cb"/out/*/; do
-      _t="$BRAIN/core/dist/$(basename "$_d")"; mkdir -p "$_t"
-      for _f in "$_d"*; do [ "$(basename "$_f")" = SHA256SUMS ] || put_core "$_f" "$_t/$(basename "$_f")"; done
-    done
-    # Go is the only implementation of every tool, so no switch file is written. A file the user has stays as it is and the
-    # loop below says, line by line, that nothing in it chooses anything — except the one `--no-core` wrote earlier, byte for
-    # byte: it says nothing now, and no user chose it by hand.
-    if [ -e "$_implf" ] && [ "$(cat "$_implf")" = "$(impl_file_text)" ]; then rm -f "$_implf"; chg "$_implf — the one --no-core wrote is removed: Go is the default again"   # MUTATION-ANCHOR: 993-M01
-    elif [ -e "$_implf" ]; then
-      ok "$_implf is yours and stays as it is"
-      # 0.6.0 removed the bash of hw, brain, channel-send and the invokers; 0.7.0 removed the bash of the eight small tools. Every
-      # line that chose one means nothing now, and the loop says which release removed it and how far back to go. Said once here,
-      # never edited out.
-      _n=0
-      while IFS= read -r _l || [ -n "$_l" ]; do
-        _n=$((_n + 1)); _l="${_l%%#*}"; _l="$(printf '%s' "$_l" | tr -d '[:space:]')"
-        case "$_l" in "") continue ;; *=*) _k="${_l%%=*}"; _v="${_l#*=}" ;; *) _k=default; _v="$_l" ;; esac
-        case "$_v" in go) continue ;; esac
-        case "$(printf '%s' "$_k" | tr 'A-Z_' 'a-z-')" in
-          stop-hook|hw-secret|hw-sandbox|browser-close|brain-archive|secret-unlock|opencode-auto|codex-channel-session-hook)
-            say "WARN  $_implf line $_n ($_l) means nothing since 0.7.0, which removed the bash of the eight small tools: Go runs; delete the line (the way back for that tool is foreman-setup upgrade --to 0.6.3)" ;;
-          *) say "WARN  $_implf line $_n ($_l) means nothing since 0.6.0, which removed the bash of hw, brain, channel-send and the invokers: Go runs; delete the line (the way back is foreman-setup upgrade --to 0.5.0)" ;;   # MUTATION-ANCHOR: 993-M08
-        esac
-      done < "$_implf"
-      unset _n _l _k _v
-    fi
+if [ -n "$_cb" ]; then
+  for _d in "$_cb"/out/*/; do
+    _t="$BRAIN/core/dist/$(basename "$_d")"; mkdir -p "$_t"
+    for _f in "$_d"*; do [ "$(basename "$_f")" = SHA256SUMS ] || put_core "$_f" "$_t/$(basename "$_f")"; done
+  done
+  # Go is the only implementation of every tool, so no switch file is written. A file the user has stays as it is and the
+  # loop below says, line by line, that nothing in it chooses anything — except the one `--no-core` wrote earlier, byte for
+  # byte: it says nothing now, and no user chose it by hand.
+  if [ -e "$_implf" ] && [ "$(cat "$_implf")" = "$(impl_file_text)" ]; then rm -f "$_implf"; chg "$_implf — the one --no-core wrote is removed: Go is the default again"   # MUTATION-ANCHOR: 993-M01
+  elif [ -e "$_implf" ]; then
+    ok "$_implf is yours and stays as it is"
+    # 0.6.0 removed the bash of hw, brain, channel-send and the invokers; 0.7.0 removed the bash of the eight small tools. Every
+    # line that chose one means nothing now, and the loop says which release removed it and how far back to go. Said once here,
+    # never edited out.
+    _n=0
+    while IFS= read -r _l || [ -n "$_l" ]; do
+      _n=$((_n + 1)); _l="${_l%%#*}"; _l="$(printf '%s' "$_l" | tr -d '[:space:]')"
+      case "$_l" in "") continue ;; *=*) _k="${_l%%=*}"; _v="${_l#*=}" ;; *) _k=default; _v="$_l" ;; esac
+      case "$_v" in go) continue ;; esac
+      case "$(printf '%s' "$_k" | tr 'A-Z_' 'a-z-')" in
+        stop-hook|hw-secret|hw-sandbox|browser-close|brain-archive|secret-unlock|opencode-auto|codex-channel-session-hook)
+          say "WARN  $_implf line $_n ($_l) means nothing since 0.7.0, which removed the bash of the eight small tools: Go runs; delete the line (the way back for that tool is foreman-setup upgrade --to 0.6.3)" ;;
+        *) say "WARN  $_implf line $_n ($_l) means nothing since 0.6.0, which removed the bash of hw, brain, channel-send and the invokers: Go runs; delete the line (the way back is foreman-setup upgrade --to 0.5.0)" ;;   # MUTATION-ANCHOR: 993-M08
+      esac
+    done < "$_implf"
+    unset _n _l _k _v
   fi
-  rm -rf "$_cb"
+  rm -rf "$_cb"; _cb=""
 else
   drop_core "this run builds none"   # MUTATION-ANCHOR: 993-M04
   # a run that builds none (the suite's seam, or a source with no core/) writes no switch file: nothing says bash
@@ -1451,10 +1454,40 @@ Append-only. Each entry: the ruling, what it rules out, what would reverse it.
 EOF
 fi
 
+# Run either settings merge with the same atomic writer.
+settings_python() {
+  {
+    cat <<'PY'
+import os, stat, tempfile
+
+def write_settings(path, text):
+    path = os.path.realpath(path)
+    directory = os.path.dirname(path)
+    os.makedirs(directory, exist_ok=True)
+    try:
+        mode = stat.S_IMODE(os.stat(path).st_mode)
+    except FileNotFoundError:
+        mask = os.umask(0)
+        os.umask(mask)
+        mode = 0o666 & ~mask
+    tmp = tempfile.NamedTemporaryFile(mode="w", dir=directory, delete=False)
+    try:
+        with tmp:
+            tmp.write(text)
+        os.chmod(tmp.name, mode)
+        os.replace(tmp.name, path)
+    except BaseException:
+        os.unlink(tmp.name)
+        raise
+PY
+    cat
+  } | python3 - "$@"
+}
+
 # projects.json, guards.json and every .claude/settings.json in one python
 # pass, each written only when its content changes.
-python3 - "$BRAIN" "$LANE" "$REPO" "$BASE" "$OPERATOR" "$MIN_MODEL" "$REQ_BY" <<'PY'
-import json, os, sys
+settings_python "$BRAIN" "$LANE" "$REPO" "$BASE" "$OPERATOR" "$MIN_MODEL" "$REQ_BY" <<'PY'
+import json, sys
 brain, lane, repo, base, operator, min_model, req_by = sys.argv[1:8]
 
 def load(path, default):
@@ -1464,16 +1497,19 @@ def load(path, default):
     except FileNotFoundError:
         return default
 
-def save(path, doc):
+def save(path, doc, *, settings=False):
     text = json.dumps(doc, indent=2) + "\n"
     try:
         if open(path).read() == text:
             print("  ok    %s" % os.path.relpath(path, brain)); return
     except FileNotFoundError:
         pass
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = path + ".tmp"
-    open(tmp, "w").write(text); os.replace(tmp, path)
+    if settings:
+        write_settings(path, text)
+    else:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = path + ".tmp"
+        open(tmp, "w").write(text); os.replace(tmp, path)
     print("  +     %s" % os.path.relpath(path, brain))
 
 pj_path, gj_path = os.path.join(brain, "projects.json"), os.path.join(brain, "guards.json")
@@ -1557,7 +1593,7 @@ def merge_settings(dirpath):
                 h["command"] = cmd
     if not any(h.get("command") == cmd for g in pre for h in g.get("hooks", [])):
         pre.append({"matcher": "Bash", "hooks": [{"type": "command", "command": cmd}]})
-    save(path, st)
+    save(path, st, settings=True)
 for name in gj["lanes"]:
     merge_settings(brain if name == "brain" else os.path.join(brain, name))
 PY
@@ -1583,8 +1619,8 @@ if [ "$(json_get "$PLAN" stop_present)" = true ] && [ "$(json_get "$PLAN" stopfa
 else
   mkdir -p "$CLAUDE_CFG"
   [ ! -f "$CLAUDE_CFG/settings.json" ] || cp -p "$CLAUDE_CFG/settings.json" "$CLAUDE_CFG/settings.json.bak-brain-install"
-  python3 - "$CLAUDE_CFG/settings.json" "$STOP_CMD" <<'PY'
-import json, os, sys
+  settings_python "$CLAUDE_CFG/settings.json" "$STOP_CMD" <<'PY'
+import json, sys
 path, cmd = sys.argv[1:3]
 try:
     try:
@@ -1603,8 +1639,7 @@ try:
         st.setdefault("hooks", {}).setdefault("PostToolUse", []).append({"hooks": [{"type": "command", "command": c}]})
 except (ValueError, AttributeError, TypeError) as e:  # not JSON, or hooks/Stop/StopFailure not the shape Claude Code writes
     sys.exit("install: %s is not a settings file this installer can merge a hook into (%s: %s) — fix it or move it aside, then rerun" % (path, type(e).__name__, e))
-tmp = path + ".tmp"
-open(tmp, "w").write(json.dumps(st, indent=2) + "\n"); os.replace(tmp, path)
+write_settings(path, json.dumps(st, indent=2) + "\n")
 PY
   chg "$CLAUDE_CFG/settings.json — Stop, StopFailure and PostToolUse hooks merged (previous file kept as settings.json.bak-brain-install)"
 fi

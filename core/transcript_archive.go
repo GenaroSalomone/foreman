@@ -9,13 +9,14 @@ package main
 // this copies only when the adapter's own record (<run>/pi-runtime.json) says the run was pi.
 
 import (
-	"encoding/json"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"hwcore/invokers"
 )
 
 // archivePiTranscript copies the run's pi session jsonl into <archiveDir>/.artifacts/ and returns the path it wrote ("" when
@@ -55,13 +56,8 @@ func archivePiTranscript(getenv func(string) string, wt, archiveDir string, warn
 			earliest = st.ModTime()
 		}
 		if st.ModTime().After(newestRec) {
-			if b, e := os.ReadFile(f); e == nil {
-				var rt struct {
-					SessionFile string `json:"session_file"`
-				}
-				if json.Unmarshal(b, &rt) == nil && rt.SessionFile != "" {
-					recorded, newestRec = rt.SessionFile, st.ModTime()
-				}
+			if session := invokers.PiSessionFile(filepath.Dir(f)); session != "" {
+				recorded, newestRec = session, st.ModTime()
 			}
 		}
 	}

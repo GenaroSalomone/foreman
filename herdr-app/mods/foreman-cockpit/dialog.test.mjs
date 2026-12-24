@@ -28,7 +28,7 @@ function world(screen = "") {
 }
 const guardOf = (spec) => spec.layout.children.find((c) => c.content.mod === "foreman-cockpit").content.props.dialog;
 const ran = (w, cmd) => w.calls.filter((c) => c[0] === cmd);
-const sheet = (w, extra = {}) => runSheet({ hc: w.hc, openOverlay: w.openOverlay, argv: ["/b/hw", "secret", "save"], label: "Save to vault", height: 0.4, ...extra });
+const sheet = (w, extra = {}) => runSheet({ hc: w.hc, openOverlay: w.openOverlay, argv: ["/b/hw", "secret", "save", "demo/api-key"], label: "Give", height: 0.4, ...extra });
 const tick = () => new Promise((r) => setTimeout(r, 5));
 
 // ---- a click beside the dialog, or Escape on a prompt that does not catch it, ends the terminal and removes it
@@ -44,7 +44,7 @@ const tick = () => new Promise((r) => setTimeout(r, 5));
   await closeDialog(w.hc, guardOf(spec)); // what the app does when the overlay goes: the guard's close
   const out = await p;
   assert.equal(out.state, "cancelled");
-  assert.equal(out.text, "Save to vault: cancelled, nothing changed.");
+  assert.equal(out.text, "Give: cancelled, nothing changed.");
   assert.deepEqual(ran(w, "kill")[0], ["kill", "t9"], "the terminal's program was ended");
   assert.deepEqual(ran(w, "rm"), [["rm", "t9"]]);
   assert.ok(w.t.removed, "the terminal was not removed");
@@ -54,7 +54,7 @@ const tick = () => new Promise((r) => setTimeout(r, 5));
 
 // ---- B1: Save printed its outcome and waits on «Enter to close:»; the click beside lands there. The row says THAT outcome
 {
-  const stored = "Item name (shown): shop-ana\nField of shop-ana (shown; empty = its password): \nValue for shop-ana (hidden), then Enter: \nstored shop-ana\nEnter to close: ";
+  const stored = "Value for api-key (hidden; empty declines), then Enter: shop-ana\nField of shop-ana (shown; empty = its password): \nValue for shop-ana (hidden), then Enter: \nstored shop-ana\nEnter to close: ";
   const w = world(stored);
   const p = sheet(w, { saved: savedText });
   await tick();
@@ -65,12 +65,12 @@ const tick = () => new Promise((r) => setTimeout(r, 5));
   const q = sheet(refused, { saved: savedText });
   await tick();
   await closeDialog(refused.hc, "t9");
-  assert.deepEqual(await q, { state: "failed", text: "Save to vault: bw refused the write, so nothing was changed (is the vault still unlocked? hw secret status)" });
-  const typing = world("Item name (shown): shop-gen"); // still at a prompt: nothing finished
+  assert.deepEqual(await q, { state: "failed", text: "Give: bw refused the write, so nothing was changed (is the vault still unlocked? hw secret status)" });
+  const typing = world("Value for api-key (hidden; empty declines), then Enter: shop-gen"); // still at a prompt: nothing finished
   const r = sheet(typing, { saved: savedText });
   await tick();
   await closeDialog(typing.hc, "t9");
-  assert.deepEqual(await r, { state: "cancelled", text: "Save to vault: cancelled, nothing changed." });
+  assert.deepEqual(await r, { state: "cancelled", text: "Give: cancelled, nothing changed." });
   // Give and Look end the moment they have an outcome: a kill came before it, and Look's screen (its value) is never read
   const look = world("tr0ub4dor&3-the-value");
   const s = sheet(look, { label: "Look" });
@@ -101,13 +101,13 @@ assert.equal(DIALOG_HINT, "Click outside to close");
   const out = await p;
   await closeDialog(w.hc, "t9"); // the overlay closes with the terminal: the guard runs again on an ended terminal
   assert.equal(out.state, "failed");
-  assert.equal(out.text, "Save to vault: the vault is still locked (master password not unlocked today). A person, once: secret-unlock --setup");
+  assert.equal(out.text, "Give: the vault is still locked (master password not unlocked today). A person, once: secret-unlock --setup");
   assert.ok(w.t.removed);
 }
 
 // ---- Escape at a prompt: `hw` says «cancelled, nothing stored», exit 1: cancelled, never a failure
 {
-  const w = world("Item name (shown): \ncancelled, nothing stored");
+  const w = world("Value for api-key (hidden; empty declines), then Enter: \ncancelled, nothing stored");
   const p = sheet(w, { label: "Give" });
   await tick();
   w.finish(1);
@@ -136,13 +136,13 @@ assert.equal(DIALOG_HINT, "Click outside to close");
   assert.deepEqual([out.state, out.text], ["failed", "Give could not open its terminal: no core running."]);
 }
 
-// ---- Save to vault says what it saved
+// ---- Give says what it saved
 {
   assert.equal(savedText("Value for shop (hidden), then Enter:\nstored shop-ana\nEnter to close:"), "Saved shop-ana to the vault.");
   assert.equal(savedText("replaced svc.token"), "Replaced svc.token in the vault.");
   assert.equal(savedText("hw secret: nothing stored"), "");
   assert.equal(savedText(undefined), "");
-  const w = world("Item name (shown): shop-ana\nstored shop-ana\nEnter to close: ");
+  const w = world("Value for api-key (hidden; empty declines), then Enter: shop-ana\nstored shop-ana\nEnter to close: ");
   const p = sheet(w, { saved: savedText });
   await tick();
   w.finish(0);
@@ -182,10 +182,10 @@ assert.equal(DIALOG_HINT, "Click outside to close");
 {
   const note = "hw secret: the vault is locked: one unlock try (the master password comes from the Keychain)\n";
   const screens = {
-    stored: ["Item name (shown): shop-ana\nValue for shop-ana (hidden), then Enter: \nstored shop-ana\nEnter to close: ", true],
+    stored: ["Value for api-key (hidden; empty declines), then Enter: shop-ana\nValue for shop-ana (hidden), then Enter: \nstored shop-ana\nEnter to close: ", true],
     reason: ["hw secret: bw refused the write, so nothing was changed\nEnter to close: ", true],
-    notePrompt: [`${note}Item name (shown): `, false],
-    prompt: ["Item name (shown): shop-gen", false],
+    notePrompt: [`${note}Value for api-key (hidden; empty declines), then Enter: `, false],
+    prompt: ["Value for api-key (hidden; empty declines), then Enter: shop-gen", false],
     empty: ["", false],
   };
   for (const [name, [screen, want]] of Object.entries(screens)) assert.equal(endedOnOutcome(screen), want, name);
@@ -193,7 +193,7 @@ assert.equal(DIALOG_HINT, "Click outside to close");
   const p = sheet(w, { saved: savedText });
   await tick();
   await closeDialog(w.hc, "t9");
-  assert.deepEqual(await p, { state: "cancelled", text: "Save to vault: cancelled, nothing changed." }, "a note before a prompt is not a failure");
+  assert.deepEqual(await p, { state: "cancelled", text: "Give: cancelled, nothing changed." }, "a note before a prompt is not a failure");
   assert.ok(w.t.removed);
 }
 
@@ -210,13 +210,13 @@ assert.equal(DIALOG_HINT, "Click outside to close");
     assert.ok(w.t.removed);
     return out;
   };
-  const cancelledOut = { state: "cancelled", text: "Save to vault: cancelled, nothing changed." };
+  const cancelledOut = { state: "cancelled", text: "Give: cancelled, nothing changed." };
   assert.deepEqual(await closedOutside(unlock), cancelledOut, "a note while the unlock try runs (no prompt yet) is not an outcome");
   assert.deepEqual(await closedOutside("hw secret: bw refused the write, so nothing was changed\n"), cancelledOut, "a reason with no pause: the command had not finished");
-  assert.deepEqual(await closedOutside("Item name (shown): shop\nstored shop\n"), cancelledOut, "no pause yet");
+  assert.deepEqual(await closedOutside("Value for api-key (hidden; empty declines), then Enter: shop\nstored shop\n"), cancelledOut, "no pause yet");
   assert.deepEqual(
     await closedOutside("hw secret: bw refused the write, so nothing was changed\nEnter to close: "),
-    { state: "failed", text: "Save to vault: bw refused the write, so nothing was changed" },
+    { state: "failed", text: "Give: bw refused the write, so nothing was changed" },
     "a reason, then the pause: the command finished",
   );
   assert.equal(endedOnOutcome(unlock), false);

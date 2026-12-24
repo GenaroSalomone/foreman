@@ -201,7 +201,7 @@ hw review myapp first-task
 
 `hw review` starts a fresh reviewer (Claude Code, opus) on the branch tip, and its first line is the [verdict](CONCEPTS.md#verdict). Its [review tier](CONCEPTS.md#review-tier) follows the build's code-only lines. Choose what it adds in the brief:
 
-- `review:` takes `judgment-day`, a list such as `[tests, qa]`, or `none`. The key absent still owes the review. `qa` has the reviewer run the lane's `qa-tester` at 375 and 1440 pixels.
+- `review:` takes `judgment-day`, a list such as `[tests, qa]`, or `none`. In 2.0, replace `review: plugins` with a list such as `review: [thermo, tests]`. The key absent still owes the review. `qa` has the reviewer run the lane's `qa-tester` at 375 and 1440 pixels.
 - The one opt-out is `review: none` with a `review-skip: <why>` line. The reason lands in the manifest.
 - A brief that declares `boundary:` is not accepted as done without an APPROVED design judgment, which needs [Judgment Day](INSTALL.md#judgment-day). To use it, ask a session for "judgment day" over a diff.
 - A lane's `review_default` adds [review pieces](CONCEPTS.md#review-piece) to every build's reviewer. To change one build's review after dispatch, edit its brief's `review:` before `hw review`.
@@ -307,7 +307,7 @@ ledger show                  # numbered across the three sections
 ledger done 2                # remove entry 2
 ```
 
-The [brainer's ledger](CONCEPTS.md#brainers-ledger) is `<brain>/<lane>/ledger.md`. A SessionStart hook puts it back into the brainer's context at start, resume and compaction. An order is standing unless `--expires` is given. An owed item needs a `task:<name>` token or `--expires`: `hw train push` removes the items of the tasks it lands, and `show` marks an expired one `EXPIRED`. A write past 4096 bytes warns, and one past 32768 is refused. The hook prints at most 9500 bytes: past that it leaves out the oldest facts, then owed items, then orders, and says how many first. Finish an item with `done`.
+The [brainer's ledger](CONCEPTS.md#brainers-ledger) is `<brain>/<lane>/ledger.md`. Foreman restores the whole ledger at start, resume and compaction. An order is standing unless `--expires` is given. An owed item needs a `task:<name>` token or `--expires`: `hw train push` removes the items of the tasks it lands, and `show` marks an expired one `EXPIRED`. A write past 4096 bytes warns, and one past 32768 is refused. Claude brainers launched by `brain` get up to four numbered hook pages of at most 9,500 bytes each. Pages may arrive out of order; an entry split across pages has a numbered continuation. If a densely packed ledger needs more than four pages, page four tells you to run `bin/ledger show`. Pi and agy get the whole ledger in one message; Pi restores it before the next model call after an in-run compaction. Finish an item with `done`.
 
 ## Keep the memory honest
 

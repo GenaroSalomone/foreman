@@ -278,6 +278,10 @@ func (d *doneRun) inUseGuard(proj, task, rundir string) *piCloseCheck {
 	if readableFile(rundir + "/receipt.jsonl") {
 		pane, _ = doneReceiptLast(rundir+"/receipt.jsonl", "pane")
 	}
+	revived, _ := doneReceiptLast(rundir+"/receipt.jsonl", "revived_pane")
+	if revived != "" {
+		pane = revived // `hw revive` started another terminal for this run
+	}
 	if pane == "" {
 		a.info("run " + doneBasename(rundir) + " recorded no pane receipt, so hw cannot tell whose pane this was")
 		return nil
@@ -307,6 +311,12 @@ func (d *doneRun) inUseGuard(proj, task, rundir string) *piCloseCheck {
 	if info == "" || !doneJqE(info, "result", "agent") {
 		if pi {
 			d.refuseClose("nothing was closed: could not establish that Pi pane " + pane + " is free")
+		}
+		// a revived run was opened again on purpose: only herdr saying the pane is not there lets this close go on
+		if revived != "" {
+			if out, _ := doneCapture("herdr", "agent", "get", pane); !agentNotFound(out) {
+				d.refuseClose("nothing was closed: herdr did not say whether revived pane " + pane + " is free. Look at it — and then close it deliberately with: hw done " + proj + " " + task + " --force")
+			}
 		}
 		a.warn("could NOT establish whether pane " + pane + " is free: herdr returned nothing usable for it. It may be long gone, or herdr may simply not have answered — this close cannot tell those apart, and is proceeding WITHOUT the check.")
 		return nil

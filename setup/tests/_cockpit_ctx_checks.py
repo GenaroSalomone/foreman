@@ -90,6 +90,54 @@ def statusline_is_the_source():
     assert ctx(s, "small") == {"pct": 0.1, "tokens": 900, "source": "statusline"}, ctx(s, "small")
 
 
+def bar_statusline_is_the_source():
+    """The current statusline bar (`▓▓▓▓▓▓░░░░ 160k/400k`) yields tokens and percent; the old `Ctx:` row still parses."""
+    w = cw.World(tmpdir())
+    w.executor(task="bar", status="working", tokens={"turn_state": "ended_unreported", "ctx_pct": "100.0", "ctx_tokens": "999999"},
+               screen="some output\n  Sonnet 5.6 · medium · ▓▓▓▓▓▓░░░░ 160k/400k · task/qa-664\n  bypass permissions on\n")
+    w.executor(task="old", status="idle", screen="some output\nModel: x | Ctx: 237.5k | Ctx Used: 41.5% | y\n")
+    w.publish()
+    s = state(w)
+    got = ctx(s, "bar")
+    assert got == {"pct": 40.0, "tokens": 160000, "source": "statusline"}, \
+        "the bar statusline must give 160k as 40.0%%: %s" % (got,)
+    old = ctx(s, "old")
+    assert old == {"pct": 41.5, "tokens": 237500, "source": "statusline"}, "the old statusline format still parses: %s" % (old,)
+
+
+def child_view_is_not_the_parent_ctx():
+    """A subagent transcript view's footer (`❯ Message @<name>…`) is refused: the card keeps its turn-end context."""
+    w = cw.World(tmpdir())
+    child_screen = (
+        "child transcript\n"
+        "────────────────────────────────────────────────────────────────\n"
+        "❯ Message @reviewer…\n"
+        "────────────────────────────────────────────────────────────────\n"
+        "  Sonnet 5.6 · medium · ▓░░░░░░░░░ 40k/400k · task/reviewer\n"
+        "  ⏵⏵ auto mode on (shift+tab to cycle) · ↓ to manage\n\n"
+        "  ◯ main\n"
+        "  ⏺ reviewer  Audit the change                                              0s\n")
+    w.executor(task="child", vendor="claude", status="working",
+               tokens={"turn_state": "ended_unreported", "ctx_pct": "55.0", "ctx_tokens": "220000"}, screen=child_screen)
+    parent_screen = (
+        "parent transcript\n"
+        "────────────────────────────────────────────────────────────────\n"
+        "❯ \n"
+        "────────────────────────────────────────────────────────────────\n"
+        "  Sonnet 5.6 · medium · ▓░░░░░░░░░ 40k/400k · task/parent\n"
+        "  ⏵⏵ auto mode on (shift+tab to cycle) · /tasks to see subagents\n")
+    w.executor(task="parent", vendor="claude", status="working",
+               tokens={"turn_state": "ended_unreported", "ctx_pct": "55.0", "ctx_tokens": "220000"}, screen=parent_screen)
+    w.publish()
+    s = state(w)
+    got = ctx(s, "child")
+    assert got == {"pct": 55.0, "tokens": 220000, "source": "turn-end"}, \
+        "a subagent view's footer must not become the parent's context: %s" % (got,)
+    parent = ctx(s, "parent")
+    assert parent == {"pct": 10.0, "tokens": 40000, "source": "statusline"}, \
+        "the parent view's own bar still wins: %s" % (parent,)
+
+
 def unknown_percent_is_tokens_only():
     """A narrow pane cuts the footer to `Ctx: 237.5k | Ctx Use…`: the tokens are known, the percent is not, and nothing is guessed."""
     w = cw.World(tmpdir())
@@ -286,7 +334,7 @@ def brainers_do_not_share_reads_or_cache():
     assert w.reads() == 2, "the first brainer's cache was overwritten by the second's writer (%d reads)" % w.reads()    # 922-M07
 
 
-CHECKS = {f.__name__: f for f in (statusline_is_the_source, unknown_percent_is_tokens_only, no_window_is_assumed,
+CHECKS = {f.__name__: f for f in (statusline_is_the_source, bar_statusline_is_the_source, child_view_is_not_the_parent_ctx, unknown_percent_is_tokens_only, no_window_is_assumed,
                                   falls_back_when_the_pane_cannot_be_read, reads_are_cached, read_timeout_is_bounded, brainers_do_not_share_reads_or_cache,
                                   pi_ctx_is_live, pi_model_tracks_selection, pi_garbled_file_is_na, pi_tokens_stand_alone_without_a_percent,
                                   pi_and_claude_sources_do_not_cross)}

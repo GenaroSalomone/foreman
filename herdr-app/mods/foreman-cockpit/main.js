@@ -9,7 +9,7 @@ import {
 import { activeChild, LOOK_LAYOUTS, shownLook, SWITCH_ROW2, switchOf } from "./switcher.js";
 import { ageText, lineOf, parseUsage, sortAccounts, stripOf } from "./usage.js";
 import { action, alarm, kindOf, colorOf, lookOf, mark, RADIUS, SPACE, TEXT } from "./tokens.js";
-import { binDirOf, cardOffers, closeQuestion, dispatch, forgettable, offers, queueOffers, snapshot, ttyArgv, vaultOffer, verbsStatus } from "./actions.js";
+import { binDirOf, closeQuestion, dispatch, forgettable, offers, queueOffers, snapshot, ttyArgv, verbsStatus } from "./actions.js";
 import { restoreOnStart } from "./restore.js";
 import { closeDialog, DIALOG_HINT, runSheet, savedText } from "./dialog.js";
 
@@ -37,9 +37,7 @@ import { closeDialog, DIALOG_HINT, runSheet, savedText } from "./dialog.js";
 // The four attention states that need the brainer: their status text in its color, bold.
 const LOUD = new Set(["challenge", "ask", "blocked", "report"]);
 const QUEUE_MAX = 8;
-const KEY = "mods/foreman-cockpit/key.svg";
-const VAULT = { id: "vault" }; // Save to vault is on no row: this stands in for one, only for its button state
-const runKey = (r) => JSON.stringify([r?.pane, r?.project, r?.task, r?.run, r?.task_n]);
+const runKey = (r) => JSON.stringify([r?.pane, r?.project, r?.task, r?.run, r?.task_n, r?.vault ? r.attention_since : null]);
 const isRule = (o) => o.verb === "ruling" || o.verb === "challenge-reply";
 const liveRun = (r, held) => held.some((x) => x.address === r.pane && x.state === "live" &&
   r.run && x.labels?.hw_run === r.run && x.labels.hw_project === r.project && x.labels.hw_task === r.task);
@@ -52,7 +50,7 @@ const ago = (ms) => dur(ms).replace(/^(\d+[hd])\d+[mh]$/, "$1");
 const age = (r, now) => ago(now - since(r));
 // A button inside a row whose own click focuses the pane: its press must not reach the row.
 const press = (on) => (e, cx) => { cx.stop_propagation(); on(e, cx); };
-// A terminal verb that names its value (Give, Look) is drawn as the value's block; Give a value names nothing yet: a plain button.
+// A named Give or Look is drawn as the value's block.
 const named = (o) => o.tty && o.params.name !== undefined;
 // The switch's live count: "3 brainers · 9 executors".
 const liveText = (brainers, executors) => `${plural(brainers, "brainer")} · ${plural(executors, "executor")}`;
@@ -68,7 +66,6 @@ export default class Cockpit extends View {
     this.cockpitDir = null;
     this.reading = false;
     this.held = [];
-    this.hovered = null; // the row under the pointer: its key shows
     this.opening = false; // a dialog's terminal is starting
     this.picked = null;
     this.published = "";
@@ -185,8 +182,14 @@ export default class Cockpit extends View {
 
   // A verb that ran waits here until a state read shows the change: its row stays, with its outcome, until then.
   settle() {
-    const live = new Map(this.groups(Date.now()).filter((g) => g.cls === "fresh").map((g) => [g.state.invoker_pane, new Map(g.rows.map((r) => [r.id, r]))]));
+    const groups = this.groups(Date.now());
+    const live = new Map(groups.filter((g) => g.cls === "fresh").map((g) => [g.state.invoker_pane, new Map(g.rows.map((r) => [r.id, r]))]));
+    const vault = new Map(attentionQueue(groups).filter((r) => r.vault).map((r) => [r.id, r]));
     for (const [id, a] of Object.entries(this.acts)) {
+      if (id.startsWith("vault:")) {
+        if (a.key !== runKey(vault.get(id))) this.forget(id);
+        continue;
+      }
       const rows = live.get(a.inv);
       if (rows === undefined) continue; // its brainer's file is not live: no row is "gone" then
       const row = rows.get(id);
@@ -297,7 +300,7 @@ export default class Cockpit extends View {
 
   // One task, the same in every look: two lines (the name and how long; the model, effort, context and commits, with the fold of its
   // finished subagents), then what else there is (`facts`), its running and stale subagents, the finished ones when unfolded, and
-  // what its buttons opened. `Give a value` is the key that shows over the row's end while the pointer is on it.
+  // what its buttons opened.
   // C and D part the rows with a hairline; C marks a row that waits with a left bar; G marks the focused executor's.
   card(r, now, t, dim, thresholdMs, look) {
     const kind = dim ? "idle" : kindOf(r.attention);
@@ -310,7 +313,7 @@ export default class Cockpit extends View {
     const finished = subs.filter((x) => x.state === "done");
     const unfolded = this.open.has(r.id);
     const shown = [...subs.filter((x) => x.state !== "done"), ...(unfolded ? finished : [])];
-    const { key, lines } = this.laneActions(r, t, look, dim);
+    const lines = this.laneActions(r, t, look, dim);
     const text = (...kids) => v_flex().w_full().min_w(0).pl(34).pr(12).gap(3).line_height(1.45).children(kids);
     const fold = () => div().id(`subs-${r.id}`).flex_none().pl(5).rounded(4).text_color(t.muted).cursor_pointer()
       .hover((s) => s.bg(t.selected).text_color(t.foreground))
@@ -322,16 +325,10 @@ export default class Cockpit extends View {
       .child(`${finished.length} done ${unfolded ? "▾" : "▸"}`);
     const facts = this.facts(r, now, t, dim, thresholdMs, size);
     const bar = look.id === "c" && loud;
-    const keyed = key !== null && this.hovered === r.id;
     return this.clickable(v_flex().id(`row-${r.id}`).relative().w_full().min_w(0).flex_none().gap(3), r)
       .pt(look.id === "g" ? 6 : 9).pb(look.id === "g" ? 8 : 10)
       .when(look.id !== "g", (e) => e.border_b(1).border_color(t.border))
       .when(selected, (e) => e.bg(t.selected)).when(!selected, (e) => e.hover((s) => s.bg(t.hover)))
-      .on_hover((on, cx) => {
-        if (on) this.hovered = r.id;
-        else if (this.hovered === r.id) this.hovered = null;
-        if (key !== null) cx.notify(); // a row with no key has nothing to redraw
-      })
       // its own element: an element takes one border color, and the row's is the hairline
       .when(bar, (e) => e.child(div().absolute().left(0).top(0).bottom(0).w(2).bg(color)))
       .child(h_flex().w_full().min_w(0).pl(12).pr(12).gap(8).items_center()
@@ -339,14 +336,13 @@ export default class Cockpit extends View {
         .child(div().flex_1().min_w(0).truncate().text_size(look.id === "c" ? 12.5 : 13).font_weight(loud ? 600 : 500)
           .text_color(dim || kind === "idle" ? t.muted : t.foreground).child(r.task))
         .child(div().flex_none().text_size(size).text_color(dim ? t.muted : loud ? color : t.dim).when(loud, (e) => e.font_bold())
-          .when(keyed, (e) => e.mr(28)).child(statusText(r, now)))) // the key sits at the end of this line: the status moves over, it is not covered
+          .child(statusText(r, now))))
       .child(text(h_flex().w_full().min_w(0).gap(4).items_center().text_size(look.id === "c" ? 11 : size) // C's mono at 11: the line and the fold fit its 392 px
         .child(div().flex_1().min_w(0).text_color(t.muted).tooltip(metaDetail(r, now)).child(metaText(r))) // wraps: a narrow column cuts no fact
         .children([this.meter(r, t, dim), finished.length > 0 ? fold() : null].filter((x) => x !== null))))
       .when(facts.length > 0, (e) => e.child(text(...facts)))
       .children(shown.map((x, i) => this.subagent(r, x, i, now, t, dim, size)))
-      .when(lines.length > 0, (e) => e.child(text(...lines)))
-      .when(keyed, (e) => e.child(key()));
+      .when(lines.length > 0, (e) => e.child(text(...lines)));
   }
 
   // Scope before drawing and before offering a verb, including when the tab just changed.
@@ -507,7 +503,7 @@ export default class Cockpit extends View {
     const stop = queueTier(r) === "stop";
     const kind = kindOf(onlyLeft(r) ? "ask" : r.attention); // something left for the person waits on them whatever the executor does
     const color = colorOf(kind, t);
-    const inv = this.invOf.get(r) ?? null; // read at draw time: the click's row object may be replaced by the next state read
+    const inv = r.vault ? r.pane : this.invOf.get(r) ?? null; // the click's row object may be replaced by the next state read
     const offered = this.scopeReady() ? queueOffers(r, this.verbs).filter((o) => !isRule(o) || liveRun(r, this.held)) : [];
     const idle = (this.actFor(r)?.mode ?? "idle") === "idle";
     const values = offered.filter(named);
@@ -552,16 +548,15 @@ export default class Cockpit extends View {
     cx.notify();
   }
 
-  // Give / Look / Save to vault: the verb's argv in ONE terminal, hosted by a dialog (`runSheet`, dialog.js) that closes when the
+  // Give / Look: the verb's argv in ONE terminal, hosted by a dialog (`runSheet`, dialog.js) that closes when the
   // terminal ends and ends the terminal when a click beside it, or Escape, closes the dialog. How it ended is said afterwards on the
   // row: cancelled, or the reason in words; a Save says what it saved.
   sheet(r, o, inv, cx) {
     if (this.opening) return; // a double click is one dialog
     const { argv, refused } = ttyArgv(this.verbs, o.verb, o.params, this.bin);
     const say = (result, cx2) => { this.acts[r.id] = { mode: "idle", verb: o.id, result, inv, key: runKey(r) }; cx2.notify(); };
-    if (r.id === VAULT.id) this.forget(r.id); // the last Save's outcome is not this one's
     if (refused !== undefined) return say({ state: "failed", text: refused }, cx);
-    const height = { "secret-look": 0.5, "vault-put": 0.4 }[o.verb] ?? 0.2;
+    const height = { "secret-look": 0.5, "vault-put": 0.3 }[o.verb] ?? 0.2;
     this.opening = true;
     const open = (spec) => { this.opening = false; return openOverlay(spec); };
     cx.spawn(async (cx2) => {
@@ -575,8 +570,10 @@ export default class Cockpit extends View {
 
   // A click can outlive the frame that drew it (a heartbeat aged out, the tab changed or the address was reused).
   canAct(r, o) {
-    return r === VAULT || (this.scopeReady() && (!isRule(o) || liveRun(r, terminals())) &&
-      this.groups(Date.now()).some((g) => g.cls === "fresh" && g.rows.includes(r)));
+    if (!this.scopeReady()) return false;
+    const groups = this.groups(Date.now());
+    if (r.vault) return attentionQueue(groups).some((x) => x.vault && runKey(x) === runKey(r));
+    return (!isRule(o) || liveRun(r, terminals())) && groups.some((g) => g.cls === "fresh" && g.rows.includes(r));
   }
 
   actFor(r) {
@@ -614,7 +611,8 @@ export default class Cockpit extends View {
   // its name.
   valueRow(r, o, t, look, inv, now, stop) {
     const left = leftOf(r).find((e) => e.name === o.params.name);
-    const what = o.verb === "secret-give" ? o.params.why : left?.what ?? ""; // what the value is for, as the agent said it
+    const what = o.params.why ?? left?.what ?? ""; // what the value is for, as the agent said it
+    const target = r.vault ? r.project : `${r.project}/${r.task}`;
     const at = Date.parse(left?.at ?? "");
     return v_flex().w_full().min_w(0).gap(1)
       .child(h_flex().w_full().min_w(0).gap(8).items_center()
@@ -622,7 +620,7 @@ export default class Cockpit extends View {
         .child(div().flex_1().min_w(0).truncate().text_size(look.id === "c" ? 12.5 : 13).font_weight(stop ? 600 : 400).text_color(t.foreground)
           .child(cut(what || o.params.name, 160)))
         .child(action(`act-${r.id}-${o.id}-${o.params.name}`, o.label, t, look).on_click((_e, cx) => { if (this.canAct(r, o)) this.sheet(r, o, inv, cx); })))
-      .child(this.line(`${scrub(o.params.name)} · ${r.project}/${r.task} · ${Number.isFinite(at) ? ago(now - at) : age(r, now)}`, t.dim).pl(22))
+      .child(this.line(`${scrub(o.params.name)} · ${target} · ${Number.isFinite(at) ? ago(now - at) : age(r, now)}`, t.dim).pl(22))
       .when(o.params.multiline === true, (e) => e.child(this.line(READ_SAYS, t.done, true).pl(22).font_semibold()));
   }
 
@@ -656,45 +654,28 @@ export default class Cockpit extends View {
     return lines;
   }
 
-  // A lane-list row's own actions: `key`, what draws the icon of its terminal verb (Give a value; a queue entry carries its own as a button), and
-  // the lines under it: the quiet Done of a `reported` row, then what a press opened. A dimmed row offers nothing.
+  // Only the quiet Done belongs to a lane-list row. Give and Look live in the queue.
   laneActions(r, t, look, dim) {
-    if (dim || !this.scopeReady()) return { key: null, lines: [] };
-    const done = r.attention === "report" ? offers(r, this.verbs).find((o) => o.verb === "done") : undefined;
-    const [give] = cardOffers(r, this.verbs);
-    const offered = [done, give].filter((o) => o !== undefined);
+    if (dim || !this.scopeReady() || r.attention !== "report") return [];
+    const done = offers(r, this.verbs).find((o) => o.verb === "done");
+    if (done === undefined) return [];
     const inv = this.invOf.get(r) ?? null;
     const idle = (this.actFor(r)?.mode ?? "idle") === "idle";
-    return {
-      key: idle && give !== undefined ? () => this.keyIcon(r, give, t, inv) : null,
-      lines: [...(idle && done !== undefined ? [h_flex().child(this.verbButton(r, done, t, look, inv, true))] : []), ...this.pending(r, offered, t, look, 0)],
-    };
-  }
-
-  // Give a value as a key at the end of the row's first line, the same place in every look.
-  keyIcon(r, o, t, inv) {
-    return div().id(`act-${r.id}-${o.id}`).absolute().right(8).top(6).w(26).h(24).rounded(5).flex().items_center().justify_center().cursor_pointer()
-      .bg(t.hover).text_color(t.muted).hover((s) => s.bg(t.selected).text_color(t.foreground)).tooltip(o.label)
-      .on_click(press((_e, cx) => { if (this.canAct(r, o)) this.sheet(r, o, inv, cx); }))
-      .child(svg(KEY).size(14).flex_none().text_color(t.muted));
+    return [...(idle ? [h_flex().child(this.verbButton(r, done, t, look, inv, true))] : []), ...this.pending(r, [done], t, look, 0)];
   }
 
   // One verb's button: a terminal verb opens its sheet, any other begins (its field or its question). `quiet`: the lane's Done.
-  verbButton(r, o, t, look, inv, quiet = false, face = o.label) {
-    return action(`act-${r.id}-${o.id}`, face, t, look, quiet).on_click(press((_e, cx) => {
+  verbButton(r, o, t, look, inv, quiet = false) {
+    return action(`act-${r.id}-${o.id}`, o.label, t, look, quiet).on_click(press((_e, cx) => {
       if (!this.canAct(r, o)) return;
       if (o.tty) this.sheet(r, o, inv, cx);
       else this.begin(r, o, inv, cx);
     }));
   }
 
-  // The state filter (all / needs you / working / done, each with its count when it is not zero; the choice is the app's shared state, so
-  // it survives a restart) and, at its right, Save to vault: the cockpit's own button, on no row and no task (`hw secret save` asks the
-  // item and the value in the terminal). It stands in for a row (`VAULT`), so its outcome line and its busy state are any terminal verb's.
+  // The state filter, remembered in the app's shared state.
   filters(rows, t, look) {
-    const o = vaultOffer(this.verbs);
-    if (o === null && rows.length === 0) return null;
-    const idle = (this.acts[VAULT.id]?.mode ?? "idle") === "idle";
+    if (rows.length === 0) return null;
     const size = look.id === "c" ? TEXT.label : TEXT.body;
     const chip = (f) => {
       const on = this.filter === f.id;
@@ -705,13 +686,8 @@ export default class Cockpit extends View {
         .on_click((_e, cx) => { this.filter = f.id; setShared("foreman.cockpit.filter", f.id); cx.notify(); })
         .child(f.label).when(n > 0, (e) => e.child(div().text_color(t.dim).child(String(n))));
     };
-    const face = h_flex().gap(6).items_center().child(svg(KEY).size(13).flex_none().text_color(t.foreground)).child("Vault");
-    return v_flex().id("cockpit-filter").w_full().min_w(0).flex_none().px(10).py(6).gap(3).border_b(1).border_color(t.border)
-      .child(h_flex().w_full().min_w(0).flex_wrap().gap(2).items_center()
-        .children(rows.length > 0 ? FILTERS.map(chip) : [])
-        .child(div().flex_1())
-        .children(o !== null && idle ? [this.verbButton(VAULT, o, t, look, null, false, face).tooltip(o.label)] : []))
-      .children(o === null ? [] : this.pending(VAULT, [o], t, look, 4));
+    return h_flex().id("cockpit-filter").w_full().min_w(0).flex_none().flex_wrap().gap(2).items_center()
+      .px(10).py(6).border_b(1).border_color(t.border).children(FILTERS.map(chip));
   }
 
   // The right column's switch: one label per stack child; the app's own `layout.select`. C: words in

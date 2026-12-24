@@ -245,6 +245,13 @@ func (b *brainRun) launchHC() int {
 		if b.resume == "" && !b.hcBlockerGate(addr) { // a resume keeps the conversation: only a reset is gated, as on herdr
 			return 1
 		}
+		// every refusal of the start is asked BEFORE the old terminal is ended
+		// Claude's arm refuses only on a failed write of its own cache files, and it writes folder trust: not asked.
+		if b.kind != "claude" {
+			if _, rc := b.brainerAgentArgs(plan, "", "", true); rc != 0 {
+				return rc
+			}
+		}
 		if !b.hcEnd(addr) {
 			return 1
 		}

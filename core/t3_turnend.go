@@ -642,10 +642,7 @@ func (t *t3) piTurnEndForeign(stateDir string) bool {
 	if strings.HasPrefix(registered, "none") { // # MUTATION-ANCHOR: 986-T05
 		return false
 	}
-	if payload == registered {
-		return false
-	}
-	if payload[strings.LastIndexByte(payload, '/')+1:] == registered[strings.LastIndexByte(registered, '/')+1:] { // # MUTATION-ANCHOR: 986-T04
+	if sameSessionID(payload, registered) { // # MUTATION-ANCHOR: 986-T04
 		return false
 	}
 	return true // # MUTATION-ANCHOR: 986-G12
@@ -888,7 +885,7 @@ func (t *t3) guardDenyFact() string {
 		}
 	}
 	if n == 0 {
-		return path + " records no refused tool call of this run (only deny-executor-sleep-poll writes it)."
+		return path + " records no refused tool call of this run."
 	}
 	return path + " records " + strconv.Itoa(n) + " refused tool call(s) of this run, the last by " + last + "."
 }

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="foreman-source" content="herdr-app/README.md sha256:edad395dfaa8a198d8690431ca8e24a8a80c540bb6d502eeb380bd2358b61bd2">
+<meta name="foreman-source" content="herdr-app/README.md sha256:f9cb0dc24ca48ffcdbcd263e60015dfd55fa01a0b216172d33970bb08ac62f1d">
 <title>herdr-app: foreman in the Herdr app — foreman</title>
 <link rel="canonical" href="https://foremanhq.genarosalomone.workers.dev/docs/herdr-app-readme.html">
 <link rel="icon" href="../favicon.svg" type="image/svg+xml">
@@ -31,8 +31,7 @@ mod, <code>mods/foreman-cockpit/</code>, draws the same state file the Claude Co
 vendor, model and effort, context percentage, commits, and what waits on the brainer (an ask, a challenge, a blocked
 report, a queued ruling, no progress).</li><li>A queue above the sections of everything that waits on you, oldest first, and a filter (all, needs you, working, done).</li><li>Buttons on a queue row, run through <a href="../files/cockpit/verbs.txt"><code>cockpit/verbs.txt</code></a>: <strong>Reply</strong> to an ask, <strong>Rule</strong> on a
 challenge or a blocked report, <strong>Done</strong> on a report (it asks to confirm first), <strong>Give</strong> to a secret an agent asked for,
-<strong>Give a value</strong> unasked on a working or reported row, and <strong>Look</strong> at a value an agent left for you (each opens a dialog
-with one terminal; the value never reaches the mod; <code>c</code> there copies it, cleared after 30 s).</li><li>A state file older than 15 s is marked <code>stale</code>; older than 60 s, unreadable or of another schema, it shows <code>NO STATE</code>.</li></ul>
+and <strong>Look</strong> at a value an agent left for you (the value never reaches the mod; <code>c</code> in Look copies it, cleared after 30 s).</li><li>Claude and Pi brainers use <code>ask-invoker --secret &lt;item&gt;[.&lt;field&gt;] &quot;&lt;why&gt;&quot;</code> from the lane directory. <strong>Give</strong> opens a terminal with the name set: paste the hidden value to store it in the lane's Bitwarden folder, or submit empty to decline.</li><li>A state file older than 15 s is marked <code>stale</code>; older than 60 s, unreadable or of another schema, it shows <code>NO STATE</code>.</li></ul>
 <h2 id="install">Install</h2>
 <p><code>install.sh</code> does it when the app is installed (<code>~/.config/herdr-app</code> exists): it writes the layouts with your folders,
 copies the themes and links the mods into your brain. A layout, theme or mod you already have with other content is

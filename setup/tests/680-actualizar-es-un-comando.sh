@@ -186,6 +186,7 @@ pass "a brain with no record is refused, the lane and repo to pass are named, an
 rm -rf "$BR"; mv "$TMP/main-with-record" "$BR"
 
 # ── 3. --dry-run says it all and changes nothing ────────────────────────────
+rm -f "$HOME/.config/hw/permissions"   # a home that still has a choice keeps it (test 561); the record is replayed only into one without
 sum0="$(tree_sum)"; ls0="$(ls "$TMP" | sort)"
 upgrade --dry-run
 [ "$urc" = 0 ] || fail "upgrade --dry-run exited $urc: $uout"
@@ -332,7 +333,7 @@ run_mutant() {  # <name> <mutation fn over a release tree>; prints the facts aft
   facts
 }
 m_drop_flags()  { replace_in "$1/install.sh" 'if r.get("bin_dir"): g += ["--bin-dir", r["bin_dir"]]' 'pass'
-                  replace_in "$1/install.sh" 'if r.get("permissions"): g += ["--permissions", r["permissions"]]' 'pass'; }
+                  replace_in "$1/install.sh" 'if r.get("permissions") and not os.path.lexists(permissions_file): g += ["--permissions", r["permissions"]]' 'pass'; }
 m_skip_check()  { replace_in "$1/install.sh" 'env -u FOREMAN_UPGRADE_TARGET bash "$SRC/install.sh" --brain "$BR" --check || rc=$?' ':'; }
 m_no_in_short() { replace_in "$1/install.sh" 'if not m or not m.group(1).strip(): raise SystemExit(1)' 'raise SystemExit(1)'; }
 m_no_record()   { replace_in "$1/install.sh" $'os.replace(path + ".tmp", path)\nprint("written")' $'os.remove(path + ".tmp")\nprint("written")'; }  # the agy mcp_config writer has the same os.replace line

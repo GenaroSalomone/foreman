@@ -6,7 +6,8 @@ package main
 // `tab create`), so on the app it refused ("herdr agent list did not answer") or, with a TUI herdr running, looked at the wrong
 // agents. The same recorded facts (cwd, env, session resume) are repeated in a new `hc run` terminal instead of a tab.
 //
-// claude, and antigravity (`agy --conversation <id>`, MEASURED 2026-11-28 on agy 1.5.19); pi's resume is unmeasured on hc.
+// claude, antigravity (`agy --conversation <id>`, MEASURED 2026-11-28 on agy 1.5.19) and pi (`pi --session <id>`, MEASURED
+// 2026-12-23 on pi 1.10.0: the resumed session recalled a word from before the close, on the model its session records).
 
 import (
 	"hwcore/internal/lifecycle"
@@ -23,6 +24,11 @@ import (
 // rotateReviveIncarnation is called under reviveCmd's ownership lock before
 // spawning a replacement. An uncertain launch cannot restore the old token.
 func (a *app) rotateReviveIncarnation(rundir string) {
+	for _, name := range []string{"closed-ok", "closed-by-hand"} {
+		if err := os.Remove(filepath.Join(doneTaskDir(rundir), name)); err != nil && !os.IsNotExist(err) {
+			a.reviveDie("cannot clear predecessor close status: " + err.Error())
+		}
+	}
 	o, err := lifecycle.Open(rundir, false)
 	if err != nil {
 		a.reviveDie("cannot establish revive writer: " + err.Error())
@@ -36,11 +42,6 @@ func (a *app) rotateReviveIncarnation(rundir string) {
 	}
 	if err != nil {
 		a.reviveDie("cannot reserve the replacement incarnation: " + err.Error())
-	}
-	for _, name := range []string{"closed-ok", "closed-by-hand"} {
-		if err := os.Remove(filepath.Join(doneTaskDir(rundir), name)); err != nil && !os.IsNotExist(err) {
-			a.reviveDie("cannot clear predecessor close status: " + err.Error())
-		}
 	}
 }
 
@@ -61,12 +62,17 @@ func (a *app) reviveReopen(rundir, marker string) {
 	a.ok("run marked reopened — its earlier report stands, a new done-invoker is expected (no --retask), and hw status shows it as reopened")
 }
 
+// hcResumes is the vendors hw revive can resume in the app, each one's resume measured there.
+func hcResumes(vendor string) bool {
+	return vendor == "claude" || vendor == "pi" || vendor == agyVendor
+}
+
 // reviveOnHC is reviveCmd's tail for an app run: nothing is created before the refusals, as on herdr.
 func (a *app) reviveOnHC(st *reviveRunState, sid, vendor, cmdArgs string, envShown []string, marker string) {
 	proj, task, rundir, cwd := st.proj, st.task, st.rundir, st.cwd
-	if vendor != "claude" && vendor != agyVendor {
-		// every vendor is LAUNCHED on the app since hc-dispatch-every-vendor; what is resumable is claude and antigravity, and this says why
-		a.reviveDie("this run lives in the herdr app, and hw revive resumes only claude and antigravity there: the resumed session is proved by claude's <config>/sessions/<pid>.json, or by agy's own --conversation id, and " + vendor + " has no such read-back (pi records no session id on the app). session_vendor is " + vendor + ". Start it again with `hw " + proj + " " + task + "`: the worktree is intact")
+	if !hcResumes(vendor) {
+		// every vendor is LAUNCHED on the app since hc-dispatch-every-vendor; a resume is claimed only where it was measured
+		a.reviveDie("this run lives in the herdr app, and hw revive resumes only claude, pi and antigravity there, and no resume of " + vendor + " was measured. session_vendor is " + vendor + ". Start it again with `hw " + proj + " " + task + "`: the worktree is intact")
 	}
 	// One task, one terminal. AN UNREAD LIST IS NOT AN EMPTY ONE.
 	raw, ok := hcOut(20*time.Second, "ls", "--json", "--label", "hw_project="+proj, "--label", "hw_task="+task)
@@ -98,7 +104,7 @@ func (a *app) reviveOnHC(st *reviveRunState, sid, vendor, cmdArgs string, envSho
 		a.reviveDie("could not read whether " + proj + ":" + task + " is already live — `hc get` did not answer. Refusing rather than resuming a session twice.")
 	}
 	// A LABEL IS NOT A SESSION: after a reboot the core gives a kept terminal a shell and keeps its labels (MEASURED 2026-11-16:
-	// a terminal holding only zsh refused the revive as "still live"). Only a claude process running in it is.
+	// a terminal holding only zsh refused the revive as "still live"). Only an agent process running in it is.
 	var stale []string // live terminals holding only a shell under this task's labels: ended before the new one starts
 	for _, addr := range agents {
 		raw, _ := get(addr)
@@ -184,7 +190,11 @@ func (a *app) reviveOnHC(st *reviveRunState, sid, vendor, cmdArgs string, envSho
 	a.receiptInto(rundir, "revived_pane", addr, "hc run --json address")
 	// the app opens a tab for the terminal and calls it by its number («2»): a dispatch names it after its task, and so does a revive
 	hcNameTab(herdrAppOut, lSleep, addr, task)
-	// proved by the terminal's own `hc get`, as dispatch proves a brief: live, and the session claude wrote for its pid
+	// proved by the terminal's own `hc get`, as dispatch proves a brief: live, and the session the agent wrote for its pid
+	proof := "<config>/sessions/<pid>.json of the pid `hc get " + addr + "` names"
+	if vendor == "pi" {
+		proof = rundir + "/pi-runtime.json, rewritten by the resumed session for the pid `hc get " + addr + "` names"
+	}
 	var got string
 	live := false
 	budget, _ := strconv.Atoi(orStr(a.getenv("HW_HC_PROOF_MS"), "30000"))
@@ -195,7 +205,11 @@ func (a *app) reviveOnHC(st *reviveRunState, sid, vendor, cmdArgs string, envSho
 			if vendor == agyVendor { // agy writes no per-pid session file: --conversation names it, and the run's next PreInvocation records it
 				break
 			}
-			got = claudeSessionOf(bjRaw(m["pid"]), hcStr(m, "cwd"), a.reviveConfigDir(envShown), a.getenv("CLAUDE_CONFIG_DIR"), a.getenv("HOME")+"/.claude")
+			if vendor == "pi" {
+				got = piSessionOfPid(rundir, bjRaw(m["pid"]))
+			} else {
+				got = claudeSessionOf(bjRaw(m["pid"]), hcStr(m, "cwd"), a.reviveConfigDir(envShown), a.getenv("CLAUDE_CONFIG_DIR"), a.getenv("HOME")+"/.claude")
+			}
 			if got != "" {
 				break
 			}
@@ -216,13 +230,22 @@ func (a *app) reviveOnHC(st *reviveRunState, sid, vendor, cmdArgs string, envSho
 	switch {
 	case sid != "" && got != "" && got != sid:
 		a.warn("the agent came up with session " + got + ", not the recorded " + sid + " — reattachment is NOT claimed; read the terminal")
-		a.receiptInto(rundir, "revived_session", got+" (recorded: "+sid+") — MISMATCH", "<config>/sessions/<pid>.json of the pid `hc get "+addr+"` names")
+		a.receiptInto(rundir, "revived_session", got+" (recorded: "+sid+") — MISMATCH", proof)
 	case got != "":
-		a.receiptInto(rundir, "revived_session", got, "<config>/sessions/<pid>.json of the pid `hc get "+addr+"` names")
+		a.receiptInto(rundir, "revived_session", got, proof)
 	}
 	a.reviveReopen(rundir, marker)
 	a.ok("revived " + proj + ":" + task + " in " + addr + " (herdr-core) — " + vendor + " " + st.agentArgs + " in " + cwd)
 	a.info("nothing was rebuilt: worktree, ports and database are whatever the directory still holds")
+}
+
+// piSessionOfPid is the session the run's pi-runtime.json names for the process pid, "" while it names another process.
+func piSessionOfPid(rundir, pid string) string {
+	raw, err := os.ReadFile(rundir + "/pi-runtime.json")
+	if err != nil || pid == "" || jqRawOr(string(raw), "", "pid") != pid {
+		return ""
+	}
+	return jqRawOr(string(raw), "", "session_id")
 }
 
 // reviveAgyPrepare is agyPrepare (t6_agy.go), dispatch's writer of the run's plugin and of the worktree's pointer to it, run
@@ -250,12 +273,12 @@ func (a *app) reviveConfigDir(envShown []string) string {
 
 // sessionPrograms are the agents a session runs as; shellPrograms what the core puts in a terminal it kept after a loss.
 var (
-	sessionPrograms = map[string]bool{"claude": true, agyExe: true}
+	sessionPrograms = map[string]bool{"claude": true, "pi": true, agyExe: true}
 	shellPrograms   = map[string]bool{"zsh": true, "bash": true, "sh": true, "fish": true, "nu": true, "dash": true, "ksh": true, "tcsh": true}
 )
 
 // hcSessionProcess says whether a session runs in the terminal `hc get` described (m): "live" when its foreground process is
-// claude, "stale" when the terminal is finished or holds only a shell, and "unknown" for anything else (no record,
+// claude, pi or agy, "stale" when the terminal is finished or holds only a shell, and "unknown" for anything else (no record,
 // no foreground process, another program), with what was read. Unknown is never stale: the caller refuses on it.
 func hcSessionProcess(m jmap, addr string) (verdict, what string) {
 	if m == nil {
@@ -282,9 +305,9 @@ func hcSessionProcess(m jmap, addr string) (verdict, what string) {
 	case sessionPrograms[prog]:
 		return "live", prog + pid + " runs there"
 	case shellPrograms[prog]:
-		return "stale", "only " + prog + pid + " runs there, no claude"
+		return "stale", "only " + prog + pid + " runs there, no agent"
 	}
-	return "unknown", "its foreground process is " + orStr(prog, "unnamed") + pid + ", neither claude nor a shell"
+	return "unknown", "its foreground process is " + orStr(prog, "unnamed") + pid + ", neither an agent nor a shell"
 }
 
 // herdrAppOut is `herdr-app <args>` as hcNameTab takes it: (stdout, exit status); a call that cannot run is status 1.

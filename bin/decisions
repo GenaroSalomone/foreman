@@ -104,6 +104,7 @@ result.
 """
 
 import datetime
+import fcntl
 import json
 import os
 import re
@@ -1136,6 +1137,58 @@ def stage_everything(buckets, targets, project, path, preamble, keep,
 
 
 
+def locking(cmd):
+    """`--apply` holds bin/ledger's lock, <lane>/.ledger.lock, from the read to the install."""
+    def run(argv):
+        if "--apply" not in argv:
+            return cmd(argv)
+        with open(os.path.join(os.path.dirname(live_path(resolve(argv[0]))), ".ledger.lock"), "a") as fh:
+            fcntl.flock(fh, fcntl.LOCK_EX)
+            return cmd(argv)
+    return run
+
+
+def on_disk(path):
+    try:
+        with open(path, "rb") as fh:
+            return fh.read()
+    except FileNotFoundError:
+        return None
+
+
+def install(staged, seen):
+    """os.replace each (target, tmp) -> the targets; None, with nothing written, if a file in `seen` is not what was read.
+
+    A hand edit takes no lock, so every file is compared again before each replace.
+    """
+    for target, _tmp in staged:
+        seen.setdefault(target, None)  # not among the files read: it must still not exist
+    installed = []
+    try:
+        for target, tmp in staged:
+            changed = [p for p in seen if p not in installed and on_disk(p) != seen[p]]  # MUTATION-ANCHOR: 100-M15
+            if changed:
+                for done in installed:
+                    if seen[done] is None:
+                        os.unlink(done)
+                    else:
+                        os.replace(stage(done, seen[done].decode("utf-8")), done)
+                print("decisions: refusing to install: changed since it was read: %s\nnothing was written; run it again."
+                      % ", ".join(os.path.relpath(p, ROOT) for p in changed), file=sys.stderr)
+                return None
+            os.replace(tmp, target)
+            installed.append(target)
+    except OSError as exc:
+        die("installing %s failed: %s\ninstalled so far: %s"
+            % (target, exc, ", ".join(os.path.relpath(t, ROOT) for t in installed) or "none"))
+    finally:
+        for _target, tmp in staged:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+    return installed
+
+
+@locking
 def cmd_archive(argv):
     if not argv:
         die("usage: decisions archive <project> [--keep N | --before YYYY-MM-DD] [--apply]")
@@ -1188,6 +1241,7 @@ def cmd_archive(argv):
     # installed. `check` and `index` name these headings so they can be demoted
     # to `### ` or given a date — that is a formatting job, not this command's.
     inputs = [path] + archive_files(project)
+    seen = {p: on_disk(p) for p in inputs}
     preamble, entries, _unknown, carried, pointer_followers = split(
         path, strict=True, with_pointer_anchor=True)
     if not entries:
@@ -1523,17 +1577,9 @@ def cmd_archive(argv):
     # ARCHIVES FIRST, LIVE LAST. There is no multi-file atomicity here: an
     # interruption between the two leaves entries in both places, which `index`
     # shows twice and the re-read below names. The other order loses them.
-    installed = []
-    try:
-        for target, tmp in staged:
-            os.replace(tmp, target)
-            installed.append(target)
-    except OSError as exc:
-        for _t, tmp in staged:
-            if os.path.exists(tmp):
-                os.unlink(tmp)
-        die("installing %s failed: %s\ninstalled so far: %s"
-            % (target, exc, ", ".join(os.path.relpath(t, ROOT) for t in installed) or "none"))
+    installed = install(staged, seen)
+    if installed is None:
+        return 1
     for target in installed:
         print("wrote %s" % os.path.relpath(target, ROOT))
 
@@ -1717,6 +1763,7 @@ def superseded_pairs(entries):
     return pairs, problems, unresolved
 
 
+@locking
 def cmd_supersede(argv):
     if not argv:
         die("usage: decisions supersede <project> [--apply]")
@@ -1732,6 +1779,7 @@ def cmd_supersede(argv):
     if not os.path.exists(path):
         die("no %s" % path)
     inputs = [path] + archive_files(project)
+    seen = {p: on_disk(p) for p in inputs}
     # THE SNAPSHOT, TAKEN BEFORE ANYTHING IS WRITTEN. Both verdicts below
     # compare against these two values, never against the files: the second
     # verdict runs after the inputs have been replaced.
@@ -1882,15 +1930,9 @@ def cmd_supersede(argv):
             "what the inputs do.\n%s\nnothing was written; the live file and the "
             "archives are untouched." % "\n".join(problems))
 
-    installed = []
-    try:
-        for target, tmp in staged:
-            os.replace(tmp, target)
-            installed.append(target)
-    except OSError as exc:
-        drop_staged()
-        die("installing %s failed: %s\ninstalled so far: %s"
-            % (target, exc, ", ".join(os.path.relpath(t, ROOT) for t in installed) or "none"))
+    installed = install(staged, seen)
+    if installed is None:
+        return 1
     for target in installed:
         print("wrote %s" % os.path.relpath(target, ROOT))
 

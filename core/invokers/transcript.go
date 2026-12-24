@@ -134,6 +134,18 @@ var transcriptVendors = map[string]vendorTranscript{
 	}},
 }
 
+// PiSessionFile is the session file of the pi run in runDir, as its adapter recorded it in pi-runtime.json ("" when it did
+// not). The file is the executor's to write: every reader checks the path is under a session root before using it.
+func PiSessionFile(runDir string) string {
+	var runtime struct {
+		SessionFile string `json:"session_file"`
+	}
+	if raw, err := os.ReadFile(filepath.Join(runDir, "pi-runtime.json")); err != nil || json.Unmarshal(raw, &runtime) != nil {
+		return ""
+	}
+	return runtime.SessionFile
+}
+
 // ReadTranscriptProof reads the transcripts of the session the receipt names. It returns nil and why when the
 // transcript cannot be reached (a vendor with no reader, no session, no file, an unreadable one): the caller says
 // so, it never passes silently.
@@ -151,14 +163,11 @@ func (c *Ctx) ReadTranscriptProof(receipt string, since time.Time) (*TranscriptP
 		}
 		return nil, "no transcript reader for vendor " + vendor
 	}
-	if vendor == "pi" && c.personalPiReview(receipt) && (sid == "" || strings.HasPrefix(sid, "none")) {
-		// hc does not publish a Pi session id. The root adapter writes its session path
-		// in this run's directory; the Pi reader still validates its session root and cwd.
-		var runtime struct {
-			SessionFile string `json:"session_file"`
-		}
-		if raw, err := os.ReadFile(filepath.Join(c.runDir(), "pi-runtime.json")); err == nil && json.Unmarshal(raw, &runtime) == nil {
-			sid = runtime.SessionFile
+	if vendor == "pi" && !filepath.IsAbs(sid) {
+		// The TUI route records the session file, herdr-core the bare id (or "none"): the file is the one the root adapter
+		// wrote in this run's directory. The Pi reader still validates its session root and cwd.
+		if f := PiSessionFile(c.runDir()); f != "" {
+			sid = f
 		}
 	}
 	if sid == "" || strings.HasPrefix(sid, "none") {

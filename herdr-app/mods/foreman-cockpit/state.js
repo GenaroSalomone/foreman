@@ -136,6 +136,8 @@ export function parseState(text) {
   // fresh-older-writer.json): without the threshold nothing is marked stalled.
   if (!isObj(r) || !(r.no_progress_after_ms === undefined || isMs(r.no_progress_after_ms))) return null;
   if (!isObj(r.cut) || typeof r.cut.running !== "boolean" || !orNull(isStr)(r.cut.holder)) return null;
+  if (s.vault_requests !== undefined && (!isStr(s.lane) || !Array.isArray(s.vault_requests) ||
+    !s.vault_requests.every((x) => isObj(x) && isStr(x.name) && isStr(x.why) && isMs(x.at)))) return null;
   const e = s.escalations;
   if (e !== undefined && (!isObj(e) || !orNull(isStr)(e.error) || !Array.isArray(e.items) ||
     !e.items.every((x) => isObj(x) && isStr(x.id) && isStr(x.ref) && isMs(x.at)))) return null;
@@ -164,7 +166,11 @@ export function classify(state, now, unread = false) {
 // any other state keeps its word.
 export function statusText(r, now) {
   if (r.attention === "working") {
-    return `${dur(now - r.dispatched_at)}${r.turn_started_at === null ? "" : ` · turn ${dur(now - r.turn_started_at)}`}`;
+    // A parent woken by a child starts a new turn every wake; while a subagent runs, its own age is the work's age.
+    const running = (r.subagents ?? []).filter((x) => x.state === "running" && Number.isFinite(x.started_ms));
+    const child = running.length > 0 ? Math.min(...running.map((x) => x.started_ms)) : null;
+    const clock = child !== null ? ` · subagent ${dur(now - child)}` : r.turn_started_at === null ? "" : ` · turn ${dur(now - r.turn_started_at)}`;
+    return `${dur(now - r.dispatched_at)}${clock}`;
   }
   const label = r.attention === "report" ? "reported" : r.attention;
   const since = r.report !== null ? r.report.at : r.attention_since;
@@ -229,17 +235,19 @@ export function inTab(states, lanes, tab) {
 
 export const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
 
-// A task's second line: `Sonnet 5.6 · medium · 158k · 2 commits`. The vendor only when it is not Claude; an unknown field is left out.
+// A task's second line: `Sonnet 5.6 · medium · 158k · 2 commits`. The model name already says who runs, so the
+// vendor is not drawn here (in the tooltip everywhere); an unknown field is left out.
 export function metaText(r) {
-  return [r.vendor === "claude" ? null : r.vendor, modelLabel(modelOf(r)), r.effort, r.ctx.tokens === null ? "ctx n/a" : tokensText(r.ctx.tokens),
+  return [modelLabel(modelOf(r)), r.effort, r.ctx.tokens === null ? "ctx n/a" : tokensText(r.ctx.tokens),
     !r.commits ? null : plural(r.commits.count, "commit")]
     .filter((x) => x !== null && x !== undefined && x !== "").join(" · ");
 }
 
-// What the second line rounds off, for its tooltip: the model's id, the context percent and the age of the last commit.
+// What the second line rounds off, for its tooltip: the vendor, the model's id, the context percent and the age of the last commit.
 export function metaDetail(r, now) {
-  return [modelOf(r), r.ctx.pct === null ? null : `context ${Math.round(r.ctx.pct)}%`,
-    r.commits?.last_at ? `last commit ${dur(now - r.commits.last_at)} ago` : null].filter((x) => x !== null).join(" · ");
+  return [r.vendor, modelOf(r), r.ctx.pct === null ? null : `context ${Math.round(r.ctx.pct)}%`,
+    r.commits?.last_at ? `last commit ${dur(now - r.commits.last_at)} ago` : null]
+    .filter((x) => x !== null && x !== undefined && x !== "").join(" · ");
 }
 
 // What else runs for the task, on a line of its own when there is any: the suite, the children it waits on.
@@ -288,6 +296,12 @@ export const escalationRows = (state) => (state?.escalations?.items ?? []).map((
   attention: "escalated", attention_since: e.at, escalation: e,
 }));
 
+// These rows exist only in the attention queue: no executor task or hold to act on.
+const vaultRows = (state) => (state?.vault_requests ?? []).map((e) => ({
+  id: `vault:${state.lane}:${e.name}`, project: state.lane, task: e.name, pane: state.invoker_pane,
+  attention: "ask", attention_since: e.at, ask: { kind: "secret", secret: e }, vault: true,
+}));
+
 // What an agent left for the person: [{ name, what, at, seen }], [] when the writer sent none. A looked-at value (`seen`) stays
 // offered until `hw done` (OLD: the writer dropped it, and its Look vanished from the row).
 export const leftOf = (r) => (Array.isArray(r.left) ? r.left : []);
@@ -318,9 +332,9 @@ export function waitingQueue(items, rowOf = (x) => x) {
 }
 
 export function attentionQueue(groups) {
-  const escalated = new Map(groups.filter((g) => g.cls === "fresh" || g.cls === "herdr-down")
-    .flatMap((g) => escalationRows(g.state)).map((r) => [r.id, r]));
-  return waitingQueue([...groups.filter((g) => g.cls === "fresh").flatMap((g) => g.rows), ...escalated.values()]);
+  const laneRows = new Map(groups.filter((g) => g.cls === "fresh" || g.cls === "herdr-down")
+    .flatMap((g) => [...escalationRows(g.state), ...vaultRows(g.state)]).map((r) => [r.id, r]));
+  return waitingQueue([...groups.filter((g) => g.cls === "fresh").flatMap((g) => g.rows), ...laneRows.values()]);
 }
 
 // The queue block's title: what waits, counted the way a person reads it, as [{ text, stop }] (`stop`: it stopped on the person;

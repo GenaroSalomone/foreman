@@ -18,7 +18,7 @@ COMMANDS
     hw receipt <lane> <task>           what was measured, next to what was dispatched
         hw receipt demo hello
     hw done <lane> <task>              close the task's tab once its report is
-        hw done demo hello             accepted; removes no worktree, no branch
+        hw done demo hello             accepted; removes a merged, clean worktree
     hw review <lane> <task>            the independent review of a build's branch tip
     hw reap [<lane>] [--apply]         list merged worktrees and branches that are safe
         hw reap demo                   to remove; --apply removes them

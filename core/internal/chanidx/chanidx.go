@@ -5,9 +5,14 @@ package chanidx
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"syscall"
 )
+
+// BrainerTask is a lane-level slot in the same index, not a valid executor task name.
+const BrainerTask = ".brainer"
 
 // The values of Entry.Dir and Entry.State.
 const (
@@ -64,6 +69,8 @@ type Entry struct {
 	LogicalID    string `json:"logical_id,omitempty"`
 	Route        string `json:"route,omitempty"`
 	Pane         string `json:"pane,omitempty"`
+	RequestID    string `json:"request_id,omitempty"` // identity of a lane ask, even if its name, reason and time match
+	Notice       string `json:"notice,omitempty"`     // lane answer: pending, or uncertain (do not resend without proof)
 }
 
 // Path is the index of one task under the secret dir (HW_SECRET_DIR, else ~/.cache/hw).
@@ -80,14 +87,63 @@ func Load(secretDir, proj, task string) []Entry {
 	return es
 }
 
-// Save replaces the task's index.
-func Save(secretDir, proj, task string, es []Entry) error {
+// Edit is Update for a change that only touches entries already there: a task with no index has none, and gets no lock file.
+func Edit(secretDir, proj, task string, change func([]Entry) ([]Entry, bool)) error {
+	if _, err := os.Stat(Path(secretDir, proj, task)); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return Update(secretDir, proj, task, change)
+}
+
+// Update keeps the load, change, and publish under one lock. The sidecar is never
+// unlinked, including when closing a task: a waiter may already hold its inode.
+func Update(secretDir, proj, task string, change func([]Entry) ([]Entry, bool)) error {
 	p := Path(secretDir, proj, task)
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 		return err
 	}
+	lock, err := os.OpenFile(p+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	for {
+		if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); !errors.Is(err, syscall.EINTR) {
+			if err != nil {
+				return err
+			}
+			break
+		}
+	}
+	es, changed := change(Load(secretDir, proj, task))
+	if !changed {
+		return nil
+	}
+	if len(es) == 0 {
+		if err := os.Remove(p); !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	return save(p, es)
+}
+
+func save(p string, es []Entry) error {
 	b, _ := json.Marshal(es)
-	return os.WriteFile(p, b, 0o600)
+	f, err := os.CreateTemp(filepath.Dir(p), ".index-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	_, err = f.Write(b)
+	closeErr := f.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	return os.Rename(f.Name(), p)
 }
 
 // Release stops every entry naming the hold file from naming it: the hold slot (pending-reply-<seq>, numbered per ask kind and
@@ -96,27 +152,27 @@ func Save(secretDir, proj, task string, es []Entry) error {
 // primary rule; the logical id `hw secret give` passes to channel-send is the backstop for the instant between the hold being
 // written and Release running. Neither is redundant.
 func Release(secretDir, proj, task, hold string) error {
-	es := Load(secretDir, proj, task)
-	changed := false
-	for i := range es {
-		if es[i].PendingReply == hold {
-			es[i].Unhold()
-			changed = true
+	return Edit(secretDir, proj, task, func(es []Entry) ([]Entry, bool) {
+		changed := false
+		for i := range es {
+			if es[i].PendingReply == hold {
+				es[i].Unhold()
+				changed = true
+			}
 		}
-	}
-	if !changed {
-		return nil
-	}
-	return Save(secretDir, proj, task, es)
+		return es, changed
+	})
 }
 
 // Put makes e the one entry of its name, after the others.
 func Put(secretDir, proj, task string, e Entry) error {
-	kept := []Entry{}
-	for _, o := range Load(secretDir, proj, task) {
-		if o.Name != e.Name {
-			kept = append(kept, o)
+	return Update(secretDir, proj, task, func(es []Entry) ([]Entry, bool) {
+		kept := es[:0]
+		for _, o := range es {
+			if o.Name != e.Name {
+				kept = append(kept, o)
+			}
 		}
-	}
-	return Save(secretDir, proj, task, append(kept, e))
+		return append(kept, e), true
+	})
 }
