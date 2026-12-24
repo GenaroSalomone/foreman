@@ -22,6 +22,8 @@ import (
 	"sort"
 	"strings"
 	"unicode/utf8"
+
+	"hwcore/invokers"
 )
 
 // piState is what the pi arms keep of the dispatch (bash: PI_EFFORT_SRC).
@@ -157,7 +159,7 @@ var piRosters = map[string]piRoster{
 		piFreePrimary, piFreeBackup, piFreePrimary, map[string]piTier{explorerName: {piFreePrimary, "off"}}, piFreePrimary, false},
 }
 
-// A lane opts in via pi_profile, not via the global roster or brainer vendor.
+// A lane opts in via pi_profile (PersonalPiExecutors says when that is its default), not via the global roster.
 const (
 	piRosterDefault   = "go"
 	piPersonalProfile = "personal"
@@ -189,10 +191,8 @@ func (d *dsp) piPersonal() bool {
 	return d.app != nil && d.c != nil && d.c.t != nil && d.c.t.get(d.proj, "pi_profile") == piPersonalProfile
 }
 
-// piPersonalLane says the lane's executors go to personal Pi when nothing names an agent. A lane moved to the default
-// Claude account keeps its pi_profile: Claude by default, and a Pi run it asks for still gets the whole profile.
 func piPersonalLane(t *table, lane string) bool {
-	return t.get(lane, "pi_profile") == piPersonalProfile && t.get(lane, "account") != "default"
+	return invokers.PersonalPiExecutors(t.get(lane, "pi_profile"), t.get(lane, "vendor"), t.get(lane, "account"))
 }
 
 func (d *dsp) piExecutorRoster() piRoster {

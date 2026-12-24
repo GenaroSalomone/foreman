@@ -35,8 +35,8 @@ mkdir -p "$WORK"
 STAMPS="$TMP/stamps"
 : > "$STAMPS"
 
-# stamp_subject <repo> <file> <hold-seconds> [exclusive] — holds scale by HW_TEST_SLOW:
-# the second suite must still be starting while the first one's pool runs.
+# stamp_subject <repo> <file> <hold-seconds> [exclusive] — pooled jobs only hold for races;
+# exclusive fixtures retain their observation window.
 stamp_subject() {
   local repo="$1" file="$2" hold="$3" lane="${4:-}" name
   name="$(basename "$repo"):${file%.sh}"
@@ -58,8 +58,8 @@ EOS
       # runner's cap, however slowly a loaded machine spawns (the fixed sleep
       # it replaces peaked at 3 of an uncapped 4 on the WSL runner, 2026-10-02).
       # The ceiling only ends a wave the runner capped below POOL_EXPECT. Only a
-      # race sets POOL_EXPECT; a single suite's drive keeps the fixed hold.
-      printf 'if [ -z "${POOL_EXPECT:-}" ]; then sleep %s; else\n' "$hold"
+      # race sets POOL_EXPECT; single-suite controls only need the worker acquisition and stamps.
+      printf 'if [ -n "${POOL_EXPECT:-}" ]; then\n'
       sed "s#@STAMPS@#$STAMPS#" <<'EOS'
 python3 -c '
 import sys, time
@@ -87,7 +87,7 @@ EOS
 }
 
 make_repo() { # <dir> <runner-source> [bare — no stamping subjects]
-  local repo="$1" runner="$2" g
+  local repo="$1" runner="$2" g i
   mkdir -p "$repo/setup/tests" "$repo/setup/suite-data" "$repo/setup/mutation" "$repo/setup/guards"
   cp "$runner" "$repo/setup/test-hw"
   cp "$ROOT/setup/mutation/mutation-coverage" "$repo/setup/mutation/"; cp "$ROOT/setup/test-hw-snapshot.py" "$ROOT/setup/fast-gate-budget.sh" "$repo/setup/"
@@ -103,10 +103,7 @@ make_repo() { # <dir> <runner-source> [bare — no stamping subjects]
   chmod +x "$repo/setup/guards/mutate-deny-repo-writes.sh"
   if [ "${3:-}" != bare ]; then
     stamp_subject "$repo" 10-alone.sh $((5 * HW_TEST_SLOW)) exclusive
-    stamp_subject "$repo" 20-pool.sh $((2 * HW_TEST_SLOW))
-    stamp_subject "$repo" 21-pool.sh $((2 * HW_TEST_SLOW))
-    stamp_subject "$repo" 22-pool.sh $((2 * HW_TEST_SLOW))
-    stamp_subject "$repo" 23-pool.sh $((2 * HW_TEST_SLOW))
+    for i in 20 21 22 23; do stamp_subject "$repo" "$i-pool.sh" 0; done
   fi
   ( cd "$repo" && git init -q . && git config user.email t@example.invalid \
       && git config user.name t && git config commit.gpgsign false \

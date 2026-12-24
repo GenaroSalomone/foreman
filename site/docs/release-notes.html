@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="foreman-source" content="docs/RELEASE-NOTES.md sha256:76ec3dcfd335577556eddcb44f0acb41b0b97d59d58034c3f25d2af64d0513d1">
-<title>foreman 2.2.0 — foreman</title>
+<meta name="foreman-source" content="docs/RELEASE-NOTES.md sha256:fcc13b82f7b456120fbbfb8009a84e586c2f2d840d7425dd8e89bd8a8750c753">
+<title>foreman 2.3.0 — foreman</title>
 <link rel="canonical" href="https://foremanhq.genarosalomone.workers.dev/docs/release-notes.html">
 <link rel="icon" href="../favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="../site.css">
@@ -20,27 +20,22 @@
   </nav>
 </header>
 <main id="top" class="wrap page doc">
-<header><h1>foreman 2.2.0</h1><p class="src">From <code>docs/RELEASE-NOTES.md</code> of this release.</p></header>
-<details class="toc"><summary>On this page</summary><ul><li class="h2"><a href="#highlights">Highlights</a></li><li class="h2"><a href="#what-changed">What changed</a></li><li class="h3"><a href="#changed">Changed</a></li><li class="h3"><a href="#removed">Removed</a></li><li class="h3"><a href="#fixed">Fixed</a></li></ul></details>
+<header><h1>foreman 2.3.0</h1><p class="src">From <code>docs/RELEASE-NOTES.md</code> of this release.</p></header>
+<details class="toc"><summary>On this page</summary><ul><li class="h2"><a href="#highlights">Highlights</a></li><li class="h2"><a href="#what-changed">What changed</a></li><li class="h3"><a href="#changed">Changed</a></li><li class="h3"><a href="#fixed">Fixed</a></li></ul></details>
 <article>
-<p>foreman 2.2.0 lands work sooner and removes more code than it adds: a change waits only for the tests it can break, and one red task no longer holds back the others.</p>
+<p>foreman 2.3.0 is a small release: a lane can mix a Claude brainer with GPT executors, and a full suite says where its time really went.</p>
 <pre><code class="language-sh">foreman-setup upgrade --brain DIR</code></pre>
 <h2 id="highlights">Highlights</h2>
-<ul><li><strong>Shorter checks before landing.</strong> <code>hw train push</code> takes tasks one at a time, and each runs only the tests its own change reaches. A red sends back that task alone; the rest land. When the idle full suite later finds a red, it names the landing that brought it and the <code>git revert</code> that undoes it.</li><li><strong>Two agents, one lock, one holder.</strong> Two processes that ask for the same train, suite, delivery or port lock at once no longer both get it. Changes made at the same moment to a vault item, the database list or Claude's workspace trust are all kept.</li><li><strong>Orders survive a cold restart.</strong> After Herdr restarts from cold, a Claude brainer comes back with its ledger, its hooks and the right account.</li><li><strong>Cheaper reviews.</strong> Opus reviews run at medium effort unless you pass <code>--effort</code>.</li><li><strong>Less to carry.</strong> The "owned lifecycle" cycle, which no published build could turn on, is gone.</li></ul>
+<ul><li><strong>A Claude brainer with GPT executors.</strong> A lane with <code>vendor: &quot;pi&quot;</code> sends its executors and reviews to Pi while its brainer stays on Claude.</li><li><strong>Reopened brainers see their product runs.</strong> After a brainer is reopened, its cockpit shows the runs in product worktrees at once.</li><li><strong>Test times that were measured.</strong> A full suite lists its 20 slowest jobs with the seconds each one took in that run.</li></ul>
 <h2 id="what-changed">What changed</h2>
-<p>27 changes since 2.1.0.</p>
+<p>4 changes since 2.2.0.</p>
 <h3 id="changed">Changed</h3>
-<ul><li><code>hw train push</code> takes the tasks one at a time: each runs the tests its own diff reaches, on the base plus that task alone. A red sends back only its own task; the others land.</li><li>A test that is red on the base without the task no longer stops anybody: it is named and the task lands.</li><li>A task that stops merging once another landed goes back with the conflicting files, instead of blocking every later <code>hw train add</code>.</li><li><code>hw train push --cold</code> checks the whole train at once and holds it on any red.</li><li>Foreman's own changes run fewer tests before they land. Over 64 landings the median is 3,615 job-seconds (was 5,103), and 4 run everything (was 13).</li><li>When the idle full suite goes red, its ledger line names the landing that brought each red and the <code>git revert</code> that undoes it.</li><li><code>hw review</code> defaults to medium effort for Opus on every review tier, including judgment-day. Explicit <code>--effort</code> still wins. Personal Pi review routing is unchanged.</li></ul>
-<h3 id="removed">Removed</h3>
-<ul><li>The "owned lifecycle" cycle: no published build could turn it on.</li></ul>
+<ul><li>Full suite runs list the 20 slowest jobs measured in that run, with their wall seconds and budgets. Per-tree job records retain those timings, including when a prior verdict is replayed.</li></ul>
 <h3 id="fixed">Fixed</h3>
-<p>&lt;details&gt;
-&lt;summary&gt;19 fixes&lt;/summary&gt;</p>
-<ul><li>Pruning the work book no longer prevents a late report from reopening a retained attempt's evaluation, or a later review round from releasing the original build's reserved successor.</li><li>The work book (<code>obligations.json</code>): concurrent writers wait 5 s for its lock instead of 200 ms and a failure names the holder; steps resolved over 14 days ago move to <code>obligations.archive.jsonl</code>, and a late report for one reopens its evaluation.</li><li>Idle cold checks rerun failed guard jobs and report when a failure cannot be rerun instead of calling it a flake.</li><li>A lane-row edit also selects recorded readers that inspect the lane table, even if they name no lane.</li><li>The train ejects a conflicting task only once and tells its executor which files conflict, even when another task's auto-land triggers the ejection.</li><li>Editing a lane row or adding a lane selects every recorded reader of the lane table for the short checks.</li><li>Re-adding a resolved task to the train no longer reports its older merge as ejected or notifies its executor again.</li><li><code>hw train add</code>: when it ejects another task and that executor cannot be reached, the brainer is told and the ledger owes it.</li><li>Re-adding a task whose new head is refused reports the merge it had on the train as ejected; before, it left the train in silence.</li><li>The short run before a landing now catches three tests that had gone red only in the full suite: all 84 past red jobs replayed (was 81).</li><li>A dry run that reuses an executor on its first task no longer prints a false "line 0: … task: No such file or directory" error.</li><li>A failed <code>hw revive</code> no longer says it rechecked the agent; it never did.</li><li>After a cold Herdr restart, the zsh restore snippet reloads Claude brainers' ledger and hooks from their launch settings and selects the conversation's account. Executor resumes and explicit Claude launch flags are unchanged.</li><li>Suite status, dry runs and nested commands no longer mistake a live holder for an orphan when <code>ps</code> returns no start time.</li><li>A database reap no longer blocks dispatches from recording new databases while PostgreSQL checks, archives or drops an old one.</li><li>Prevent concurrent train, suite, delivery, and port claims from taking over the same lock.</li><li>Preserve concurrent changes to vault fields, the database reap ledger, and Claude workspace trust.</li><li>Large lane <code>decisions.md</code> edits reuse the green suite verdict when the header is unchanged. Header changes still require verification.</li><li>Launching a task by hand ends the wait its brainer had set on that step. Before, a parked step refused every launch whose base held its commit until the alarm.</li></ul>
-<p>&lt;/details&gt;</p>
+<ul><li>A lane with <code>vendor: &quot;pi&quot;</code> and <code>pi_profile: &quot;personal&quot;</code> keeps its executors and independent reviews on personal Pi even when its Claude brainer uses <code>account: &quot;default&quot;</code>. Lanes that leave <code>vendor</code> as Claude retain their previous defaults.</li><li>Reopening a brainer also repoints its runs in product worktrees, so the new brainer's cockpit can see them before they next report.</li><li>If a job passes its lone retry after a timeout, the full-suite timing record and slowest-jobs list use the retry's wall time, not the timed-out attempt's.</li></ul>
 <p>Every limit: <a href="known-limitations.html"><code>KNOWN-LIMITATIONS.md</code></a>.</p>
 <hr>
-<p><a href="../changelog.html#220--2026-12-24">Full changelog</a> · <a href="https://github.com/GenaroSalomone/foreman/compare/v2.1.0...v2.2.0">Compare v2.1.0…v2.2.0</a> · <a href="install.html">Install and upgrade</a></p>
+<p><a href="../changelog.html#230--2026-12-24">Full changelog</a> · <a href="https://github.com/GenaroSalomone/foreman/compare/v2.2.0...v2.3.0">Compare v2.2.0…v2.3.0</a> · <a href="install.html">Install and upgrade</a></p>
 </article>
 </main>
 <footer class="wrap">

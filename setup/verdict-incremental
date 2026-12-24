@@ -14,7 +14,9 @@ that touches three files cannot have turned a subject that never names them.
 THE RECORD. EVERY run, full or incremental, green or red, leaves
 `<common-dir>/hw-push-verified/<tree>.subjects` whether it was green or red:
 the tree, the commit, and one `ok|red` row per job, as setup/test-hw judged it
-(`HW_TEST_RESULTS`). The name is not 40 hex, so every reader of that directory
+(`HW_TEST_RESULTS`). A row may also carry wall seconds from this run or a
+prior run that was replayed, with no marker to distinguish the two. Legacy
+rows have no timing. The name is not 40 hex, so every reader of that directory
 that looks for a tree verdict skips it (pre-push, bin/hw, release/cut).
 
 THE PLAN. For HEAD's tree T2 it picks the recorded full run T1 whose tree differs
@@ -442,6 +444,14 @@ def common_reach(root, base, tree, tests):
 
 # ── records ──────────────────────────────────────────────────────────────────
 
+def result_fields(line):
+    fields = line.split("\t")
+    if len(fields) in (3, 4) and fields[2] in ("ok", "red"):
+        # Timing metadata cannot invalidate a verdict.
+        return fields if len(fields) == 3 or re.fullmatch(r"[0-9]+", fields[3]) else fields[:3]
+    return None
+
+
 def parse_record(path):
     head, rows = {}, {}
     text = read(path)
@@ -453,9 +463,9 @@ def parse_record(path):
             k, v = line.split("=", 1)
             head[k] = v
     for line in (part[1] if len(part) > 1 else "").split("\n"):
-        f = line.split("\t")
-        if len(f) == 3 and f[2] in ("ok", "red"):
-            rows[f[0]] = (f[1], f[2])
+        f = result_fields(line)
+        if f:
+            rows[f[0]] = tuple(f[1:])
     return {"head": head, "rows": rows}
 
 
@@ -526,8 +536,8 @@ def cmd_record(root, results, rc, elapsed, tree=None, commit=None, base_tree=Non
     rows = []
     runner_red = 0
     for line in read(results).split("\n"):
-        f = line.split("\t")
-        if len(f) != 3 or f[2] not in ("ok", "red"):
+        f = result_fields(line)
+        if not f:
             continue
         if f[0] == "runner":
             runner_red = 1
@@ -564,8 +574,8 @@ def cmd_record(root, results, rc, elapsed, tree=None, commit=None, base_tree=Non
             return 1
         merged = dict(brec["rows"])
         for r in rows:
-            merged[r[0]] = (r[1], r[2])
-        rows = [[n, k, st] for n, (k, st) in sorted(merged.items())]
+            merged[r[0]] = tuple(r[1:])
+        rows = [[n, *fields] for n, fields in sorted(merged.items())]
         reds = sum(1 for r in rows if r[2] == "red")
         depth = record_depth(brec["head"]) + 1
         kind = "incremental"  # MUTATION-ANCHOR: 820-M15
@@ -842,7 +852,7 @@ def select_jobs(root, base, tree, changed, tests, shared, rows):
     if marked:
         add(ANCHOR_JOB, "a runner file changed only by anchor markers (%s): 540 checks them" % ", ".join(sorted(marked)))  # MUTATION-ANCHOR: 820-M06
 
-    for name, (_k, st) in sorted(rows.items()):
+    for name, (_k, st, *_) in sorted(rows.items()):
         if st == "red":  # MUTATION-ANCHOR: 820-M13
             add(name, "red in the recorded run %s" % base[:9])
     try:
@@ -916,7 +926,7 @@ def cmd_plan(root, full, out, expect_tree=None, platform="", only_base=None):
     suffix = (".%s" % platform if platform else "") + ".subjects"
     # What was red on THIS tree runs again whichever base is chosen, even when its own record qualifies as none (the hop cap).
     own = parse_record(os.path.join(d, tree + suffix))
-    own_reds = [n for n, (_k, st) in own["rows"].items() if st == "red"] if own else []
+    own_reds = [n for n, (_k, st, *_) in own["rows"].items() if st == "red"] if own else []
     for fn in sorted(os.listdir(d)) if os.path.isdir(d) else []:
         if not fn.endswith(suffix):
             continue
@@ -971,7 +981,7 @@ def cmd_plan(root, full, out, expect_tree=None, platform="", only_base=None):
         go_sel = {n: w for n, w in go_sel.items() if n not in release}  # MUTATION-ANCHOR: 1090-M06
 
     parts = " partitions=%d of %d" % (len(go_sel), len(go_all)) if go_sel is not None else ""
-    base_reds = sum(1 for _k, st in rec["rows"].values() if st == "red")
+    base_reds = sum(1 for _k, st, *_ in rec["rows"].values() if st == "red")
     print("incremental base_tree=%s base_commit=%s files=%d commits=%d jobs=%d of %d%s base_reds=%d chain_depth=%d"
           % (base, rec["head"].get("commit", ""), len(changed), dist, len(run), total, parts, base_reds, record_depth(rec["head"]) + 1))
     for name in sorted(run):

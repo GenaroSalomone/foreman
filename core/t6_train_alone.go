@@ -179,7 +179,7 @@ func (r *trainRun) trainRunJobs(cmd *exec.Cmd, run *trainAlone) (red []string, w
 	raw, _ := os.ReadFile(run.dir + ".results")
 	rows := map[string]string{}
 	for _, l := range strings.Split(string(raw), "\n") {
-		if f := strings.Split(l, "\t"); len(f) == 3 {
+		if f := strings.SplitN(l, "\t", 4); len(f) >= 3 {
 			rows[f[0]] = f[2]
 		}
 	}

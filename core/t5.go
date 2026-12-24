@@ -72,7 +72,7 @@ func (d *dsp) dispatchDefaults(argv []string) {
 	d.agentSrc = "lane default for " + d.proj
 	if d.piPersonal() && piPersonalLane(d.c.t, d.proj) {
 		d.agent, d.agentSrc = "pi", "projects.json pi_profile: personal"
-		// The lane's vendor/model still belong to its brainer and explicit legacy dispatches.
+		// The lane's model names a Pi model only when its vendor is pi.
 		if d.c.t.get(d.proj, "vendor") != "pi" {
 			d.model, d.modelSrc = "", "default"
 		}

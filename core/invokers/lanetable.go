@@ -67,6 +67,13 @@ func jqStringOr(v any, def string) string {
 	return string(b)
 }
 
+// PersonalPiExecutors is the default for both executor and independent review dispatch.
+// An explicit Pi vendor opts a personal-profile lane in regardless of its brainer's account;
+// without it, the historical personal-account default still applies.
+func PersonalPiExecutors(profile, vendor, account string) bool {
+	return profile == "personal" && (vendor == "pi" || account != "default")
+}
+
 // tableOperator is `.operator // "the operator" | tostring`: the HW_OPERATOR the table gives.
 func tableOperator(doc map[string]any) string { return jqStringOr(doc["operator"], "the operator") }
 

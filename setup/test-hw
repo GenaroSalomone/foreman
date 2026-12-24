@@ -2185,7 +2185,7 @@ if [ -z "$TIMINGS" ] && [ "$HW_TEST_GATE" = fast ] && [ -z "${HW_TEST_CHANGED:-}
 fi
 RUN_T0="$(date +%s)"
 TM_POOL_WAIT=0; TM_POOL_SINCE=""; TM_EXCL_WAIT=0; TM_EXCL_SINCE=""; TM_BUSY=0
-JOB_LAUNCH_AT=()
+JOB_LAUNCH_AT=(); JOB_RUN_S=(); JOB_REPLAY_S=()
 if [ -n "$TIMINGS" ]; then
   printf 'job\tkind\tlane\tslot\tlaunched\tstarted\tended\trun_s\trc\tcpu_s\n' > "$TIMINGS" 2>/dev/null \
     || { printf 'runner: cannot write HW_TEST_TIMINGS=%s — this run records no timings\n' "$TIMINGS" >&2; TIMINGS=""; }
@@ -2201,16 +2201,42 @@ _tm_wait() { # <pool|excl> <begin|end>
   esac
 }
 _tm_row() { # <idx> — after its status was sourced
-  [ -n "$TIMINGS" ] || return 0
   local idx="$1" rel=0 st=0 en=0 run=0 cpu=""
+  if [ "$started_at" -gt 0 ]; then
+    JOB_RUN_S[$idx]="$elapsed"
+    st=$(( started_at - RUN_T0 )); en=$(( ended_at - RUN_T0 )); run="$elapsed"
+  fi
+  [ -n "$TIMINGS" ] || return 0
   case "${JOB_KIND[$idx]}" in subject|go-test) [ "${cpu_ms:-0}" -le 0 ] || cpu="$(( cpu_ms / 1000 ))" ;; esac
   [ -z "${JOB_LAUNCH_AT[$idx]:-}" ] || rel=$(( JOB_LAUNCH_AT[$idx] - RUN_T0 ))
-  if [ "${started_at:-0}" -gt 0 ]; then st=$(( started_at - RUN_T0 )); en=$(( ended_at - RUN_T0 )); run=$(( ended_at - started_at )); fi
   TM_BUSY=$((TM_BUSY + run))
   printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(_job_name "$idx")" "${JOB_KIND[$idx]}" "${JOB_LANE[$idx]}" \
     "$(basename "${JOB_SLOT_SEEN[$idx]:-none}")" "$rel" "$st" "$en" "$run" "${rc:-?}" "$cpu" >> "$TIMINGS" 2>/dev/null || true
 }
+_tm_slowest() {
+  [ "$HW_TEST_GATE" = full ] && [ -z "${HW_TEST_ONLY:-}" ] || return 0
+  local idx
+  for idx in "${!JOB_RUN_S[@]}"; do
+    printf '%s\t%s\t%s\n' "${JOB_RUN_S[$idx]}" "${JOB_HINT[$idx]}" "$(_job_name "$idx")"
+  done | python3 -c '
+import json, sys
+try:
+    with open(sys.argv[1]) as f:
+        budgets = {n: row["seconds"] for n, row in json.load(f)["files"].items()}
+except (OSError, ValueError, KeyError, TypeError):
+    budgets = {}
+rows = [(int(sec), name, hint) for sec, hint, name in
+        (line.rstrip("\n").split("\t") for line in sys.stdin)]
+if rows:
+    print("runner: slowest measured jobs (up to 20; wall seconds, budget, name):")
+for sec, name, hint in sorted(rows, key=lambda row: (-row[0], row[1]))[:20]:
+    budget = hint or budgets.get(name)
+    budget_text = f"{budget}s" if budget is not None else "-"
+    print(f"  {sec}s\t{budget_text}\t{name}")
+' "$HERE/suite-data/test-budgets.json" >&2 || true
+}
 _tm_run() {
+  _tm_slowest
   [ -n "$TIMINGS" ] || return 0
   _tm_wait pool end; _tm_wait excl end
   local wall=$(( $(date +%s) - RUN_T0 ))
@@ -2608,8 +2634,9 @@ CACHE_ON=0; JOB_CKEY=(); JOB_CHIT=(); CACHE_STORED=""
 # ends red keeps each green job's log under (tree, mode, job) (`_keep_greens`), and a run of the same tree and mode replays those and runs only the rest,
 # cold or not. The mode is the gate and whether the run is cold, so the cold full gate replays only from a cold full run: its verdict is still only cold passes.
 RUN_REPLAY=0; RUN_MODE=""; RUN_TREE=""; RUN_REPLAYED=0
-_mark_replayed() { # <idx> — a job whose log is already in $JOBDIR/<idx>.out and that must not run: its status is written HERE (a cache hit, a kept green)
-  printf 'parse_rc=0\nrc=0\ncov_rc=0\nelapsed=0\nwall_ms=0\ncpu_ms=0\nfirst_ms=0\nrerun_rc=0\nretried=0\nfirst_rc=0\nstarted_at=0\nended_at=0\n' > "$JOBDIR/$1.status.part"
+_mark_replayed() { # <idx> [prior seconds] — status of an existing log, not a new measurement
+  JOB_REPLAY_S[$1]="${2:-}"
+  printf 'parse_rc=0\nrc=0\ncov_rc=0\nelapsed=%s\nwall_ms=0\ncpu_ms=0\nfirst_ms=0\nrerun_rc=0\nretried=0\nfirst_rc=0\nstarted_at=0\nended_at=0\n' "${2:-}" > "$JOBDIR/$1.status.part"
   mv -f "$JOBDIR/$1.status.part" "$JOBDIR/$1.status"
   JOB_CHIT[$1]=1; JOB_LAUNCHED[$1]=1
   if [ "${JOB_LANE[$1]}" = exclusive ]; then EXCLUSIVE_OWED=$((EXCLUSIVE_OWED - 1)); else NONEXCL_LEFT=$((NONEXCL_LEFT - 1)); fi
@@ -2646,14 +2673,14 @@ if [ -n "$RUN_MODE" ] && [ "${HW_TEST_NO_CACHE:-0}" = 0 ]; then
   if [ -n "$HW_VERDICT_CACHE" ] && [ "$HW_VERDICT_CACHE" != off ]; then export HW_VERDICT_CACHE; else unset HW_VERDICT_CACHE; fi
   _c_plan="$(python3 "$HERE/verdict-cache" plan "$JOBDIR/jobs.in" "$JOBDIR" 2> "$JOBDIR/cache.err")" || _c_plan=""
   _c_hit=0; _c_never=0
-  while IFS=$'\t' read -r _c_i _c_v _c_k; do
+  while IFS=$'\t' read -r _c_i _c_v _c_k _c_s; do
     [ -n "${_c_i:-}" ] || continue
     case "$_c_v" in
       never) _c_never=$((_c_never + 1)) ;;
       miss) JOB_CKEY[$_c_i]="$_c_k" ;;
       hit)
         [ -f "$JOBDIR/$_c_i.out" ] || continue
-        _mark_replayed "$_c_i"; _c_hit=$((_c_hit + 1)) ;;
+        _mark_replayed "$_c_i" "$_c_s"; _c_hit=$((_c_hit + 1)) ;;
     esac
   done <<< "$_c_plan"
   printf 'runner: verdict cache — %s of %s jobs replayed from a green with the same inputs, %s never cached, %s run (HW_TEST_NO_CACHE=1 runs cold)\n' \
@@ -2666,10 +2693,10 @@ fi
 # how much of it was replayed and from what (the cut reads it). A run that replayed keeps nothing (`_keep_greens`): one hop.
 if [ "$RUN_REPLAY" = 1 ]; then
   _rr_n=0; _rr_at=""; _rr_old=""; _rr_src=""
-  while IFS=$'\t' read -r _rr_i _rr_t _rr_e _rr_g; do
+  while IFS=$'\t' read -r _rr_i _rr_t _rr_e _rr_g _rr_s; do
     [ -n "${_rr_i:-}" ] && [ -z "${JOB_CHIT[$_rr_i]:-}" ] && [ -f "$JOBDIR/rr/$_rr_i.out" ] || continue
     mv -f "$JOBDIR/rr/$_rr_i.out" "$JOBDIR/$_rr_i.out"
-    _mark_replayed "$_rr_i"; _rr_n=$((_rr_n + 1))
+    _mark_replayed "$_rr_i" "$_rr_s"; _rr_n=$((_rr_n + 1))
     if [ -z "$_rr_old" ] || [ "$_rr_e" -lt "$_rr_old" ]; then _rr_old="$_rr_e"; _rr_at="$_rr_t"; fi
     [ -z "$_rr_src" ] || [ "$_rr_src" = "$_rr_g" ] || _rr_g=mixed   # greens of runs of different trees: the cut refuses a source it cannot name
     _rr_src="$_rr_g"
@@ -3177,7 +3204,7 @@ while [ "$_i" -lt "$JOB_TOTAL" ]; do
   fi
   # A GREEN THAT RAN IS STORED, once every check above passed (a red `continue`s before here, so none is ever stored); a replayed one is not stored again.
   if [ "$CACHE_ON" = 1 ] && [ -n "${JOB_CKEY[$_i]:-}" ] && [ -z "${JOB_CHIT[$_i]:-}" ]; then
-    python3 "$HERE/verdict-cache" put "${JOB_CKEY[$_i]}" 0 "$JOBDIR/$_i.out" "${JOB_KIND[$_i]}:$(_job_name "$_i")" 2>/dev/null \
+    python3 "$HERE/verdict-cache" put "${JOB_CKEY[$_i]}" 0 "$JOBDIR/$_i.out" "${JOB_KIND[$_i]}:$(_job_name "$_i")${JOB_RUN_S[$_i]+ wall_s=${JOB_RUN_S[$_i]}}" 2>/dev/null \
       && CACHE_STORED="$CACHE_STORED ${JOB_CKEY[$_i]}" || true
   fi
   [ "$RUN_REPLAY" != 1 ] || mv -f "$JOBDIR/$_i.out" "$JOBDIR/$_i.green" 2>/dev/null || true   # a green: kept if the run ends red (_keep_greens)
@@ -3201,6 +3228,7 @@ for _d in $TIMEOUT_DEFER; do
   fi
   rc=0; fg_time_cmd "$JOBDIR/$_d.out" "$JOBDIR/$_d.err" fg_capped "$HERE/suite-data/test-budgets.json" "$_name" "$JOBDIR/$_d.timeout" bash "$f" || rc=$?
   _retry_wall="$FG_WALL_MS"
+  JOB_RUN_S[$_d]=$((_retry_wall / 1000))
   [ "$POOL_ON" != 1 ] || _pool_excl_release
   cat "$JOBDIR/$_d.out"
   cat "$JOBDIR/$_d.out" >> "$TALLY"
@@ -3332,15 +3360,16 @@ fi
 # red — and the per-job exit in HW_TEST_TIMINGS is not that: a subject that
 # exits 0 and fails mutation coverage, or runs over its budget, is red with rc 0.
 # So the verdict is the one the loop above reached (JOB_RED). One row per job:
-# `<basename> TAB <kind> TAB ok|red`; a red that belongs to no job (the witness
-# socket) is the row `runner TAB runner TAB red`, which makes the run unusable
-# as a base. Written in place after every job ran, never partially.
+# `<basename> TAB <kind> TAB ok|red` plus an optional wall-seconds column.
+# A red that belongs to no job (the witness socket) is `runner TAB runner TAB red`,
+# which makes the run unusable as a base. Published atomically after the pool.
 _results_write() {
   [ -n "${HW_TEST_RESULTS:-}" ] || return 0
-  local _rf="$HW_TEST_RESULTS.tmp.$$" _r
+  local _rf="$HW_TEST_RESULTS.tmp.$$" _r seconds
   : > "$_rf" 2>/dev/null || { printf 'runner: cannot write HW_TEST_RESULTS=%s — this run records no results\n' "$HW_TEST_RESULTS" >&2; return 0; }
   for _r in "${!JOB_PATH[@]}"; do
-    printf '%s\t%s\t%s\n' "$(_job_name "$_r")" "${JOB_KIND[$_r]}" "$([ -n "${JOB_RED[$_r]:-}" ] && echo red || echo ok)" >> "$_rf"
+    seconds="${JOB_RUN_S[$_r]:-${JOB_REPLAY_S[$_r]:-}}"
+    printf '%s\t%s\t%s%s\n' "$(_job_name "$_r")" "${JOB_KIND[$_r]}" "$([ -n "${JOB_RED[$_r]:-}" ] && echo red || echo ok)" "${seconds:+$'\t'$seconds}" >> "$_rf"
   done
   [ "${WITNESS_RED:-0}" != 1 ] || printf 'runner\trunner\tred\n' >> "$_rf"
   mv -f "$_rf" "$HW_TEST_RESULTS" 2>/dev/null || true

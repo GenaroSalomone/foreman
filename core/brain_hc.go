@@ -470,13 +470,39 @@ func (b *brainRun) hcStartBrainer(plan brainerLaunch) (string, int) {
 	return "", 1
 }
 
+// repointRunEnvs includes repoless runs, the lane's configured worktree root, and Git worktrees outside those roots.
+func (b *brainRun) repointRunEnvs() []string {
+	bases := []string{filepath.Join(b.work, b.proj)}
+	checkout := ""
+	if b.a != nil && b.a.c != nil {
+		bases = b.a.workBases(b.proj)
+		checkout = b.a.c.checkout(b.proj)
+	}
+	var envs []string
+	for _, base := range bases {
+		paths, _ := filepath.Glob(escapeGlob(base) + "/*/.hw/*/env")
+		envs = append(envs, paths...)
+	}
+	if checkout != "" && isDir(checkout) {
+		if list, ok := gitOut(checkout, "worktree", "list", "--porcelain", "-z"); ok {
+			for _, row := range strings.Split(list, "\x00") {
+				if dir, ok := strings.CutPrefix(row, "worktree "); ok && filepath.IsAbs(dir) {
+					paths, _ := filepath.Glob(escapeGlob(dir) + "/.hw/*/env")
+					envs = append(envs, paths...)
+				}
+			}
+		}
+	}
+	return envs
+}
+
 // repointRuns gives the lane's runs the brainer's NEW address: an executor's run env names the terminal that dispatched it,
 // and the cockpit keys its rows on that name, so a reopened brainer (t2 -> t7) showed no executors while the old one's
 // rows sat in a dead file. Only an hc address that is gone by evidence is replaced: hcRecordGone, an answered `hc ls` that does not list it (for a run whose hc-core names this core), or ended (a short-circuit for the reset that just removed it, and the verdict when `hc ls` cannot answer), the terminal this run's
 // hcEnd just saw finished and removed (what `hc get` answers after `hc rm` is UNESTABLISHED on the real core, so it cannot say). A live
 // one is somebody's, and one `hc get` does not answer with a known record is UNKNOWN, so it is left alone.
 func (b *brainRun) repointRuns(addr, ended string) {
-	envs, _ := filepath.Glob(filepath.Join(b.work, b.proj, "*", ".hw", "*", "env"))
+	envs := b.repointRunEnvs()
 	type verdict struct{ gone, live bool } // what the terminal's OWN record said, once per address
 	seen := map[string]verdict{}
 	var listed map[string]bool // `hc ls`, read once and only when a terminal's own record settles nothing
@@ -495,7 +521,7 @@ func (b *brainRun) repointRuns(addr, ended string) {
 			continue
 		}
 		m := reInvokerRow.FindSubmatch(raw)
-		if m == nil || string(m[1]) == addr || !b.isHCAddr(string(m[1])) {
+		if m == nil || string(m[1]) == addr || !b.isHCAddr(string(m[1])) || !b.repointRunLane(f, raw) {
 			continue
 		}
 		old := string(m[1])
@@ -526,6 +552,18 @@ func (b *brainRun) repointRuns(addr, ended string) {
 			}
 		}
 	}
+}
+
+// A product checkout can host runs from multiple lanes, so there the run names its lane. A run that names none is this
+// lane's only under <work>/<lane>, the directory that belongs to it.
+func (b *brainRun) repointRunLane(env string, raw []byte) bool {
+	kvs, _ := ParseEnv(raw, true, true)
+	for _, kv := range kvs {
+		if kv.Key == "HW_PROJECT" {
+			return kv.Value == b.proj
+		}
+	}
+	return strings.HasPrefix(env, filepath.Join(b.work, b.proj)+"/")
 }
 
 var reInvokerRow = regexp.MustCompile(`(?m)^HW_INVOKER_PANE='([^'\n]*)'`)

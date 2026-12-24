@@ -4,6 +4,22 @@ All notable changes to this project are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/) with pre-release labels.
 
+## [2.3.0] — 2026-12-24
+
+foreman 2.3.0 is a small release: a lane can mix a Claude brainer with GPT executors, and a full suite says where its time really went.
+
+- **A Claude brainer with GPT executors.** A lane with `vendor: "pi"` sends its executors and reviews to Pi while its brainer stays on Claude.
+- **Reopened brainers see their product runs.** After a brainer is reopened, its cockpit shows the runs in product worktrees at once.
+- **Test times that were measured.** A full suite lists its 20 slowest jobs with the seconds each one took in that run.
+
+### Changed
+- Full suite runs list the 20 slowest jobs measured in that run, with their wall seconds and budgets. Per-tree job records retain those timings, including when a prior verdict is replayed.
+
+### Fixed
+- A lane with `vendor: "pi"` and `pi_profile: "personal"` keeps its executors and independent reviews on personal Pi even when its Claude brainer uses `account: "default"`. Lanes that leave `vendor` as Claude retain their previous defaults.
+- Reopening a brainer also repoints its runs in product worktrees, so the new brainer's cockpit can see them before they next report.
+- If a job passes its lone retry after a timeout, the full-suite timing record and slowest-jobs list use the retry's wall time, not the timed-out attempt's.
+
 ## [2.2.0] — 2026-12-24
 
 foreman 2.2.0 lands work sooner and removes more code than it adds: a change waits only for the tests it can break, and one red task no longer holds back the others.
@@ -4692,6 +4708,7 @@ by the suite but not yet on a live herdr and agent, and WSL2 is the proven way
 on Windows; Codex is not set up by the installer and
 its write tool is unguarded; OpenCode background subagents are experimental.
 
+[2.3.0]: https://github.com/GenaroSalomone/foreman/compare/v2.2.0...v2.3.0
 [2.2.0]: https://github.com/GenaroSalomone/foreman/compare/v2.1.0...v2.2.0
 [2.1.0]: https://github.com/GenaroSalomone/foreman/compare/v2.0.0...v2.1.0
 [2.0.0]: https://github.com/GenaroSalomone/foreman/compare/v1.8.0-rc.1...v2.0.0

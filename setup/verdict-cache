@@ -910,6 +910,12 @@ def read_entry(key, force=False):
     return (m.group(2) or b"").decode(errors="replace").strip(), log
 
 
+def wall_suffix(job):
+    """Optional TSV column for cache plans; legacy entries did not store wall seconds."""
+    m = re.search(r" wall_s=([0-9]+)$", job)
+    return "\t" + m.group(1) if m else ""
+
+
 def load(key):
     """the stored log, or None"""
     r = read_entry(key)
@@ -1016,14 +1022,15 @@ def main(argv):
                 nevers += key == "never"
                 misses += key != "never"
                 continue
-            log = load(key)
-            if log is None:
+            cached = read_entry(key)
+            if cached is None:
                 print("%s\tmiss\t%s" % (idx, key))
                 misses += 1
                 continue
+            job, log = cached
             with open(os.path.join(outdir, idx + ".out"), "wb") as f_out:
                 f_out.write(log)
-            print("%s\thit\t%s" % (idx, key))
+            print("%s\thit\t%s%s" % (idx, key, wall_suffix(job)))
             hits += 1
         sys.stderr.write("verdict-cache: %d hit, %d miss, %d never\n" % (hits, misses, nevers))
         return 0
@@ -1040,7 +1047,7 @@ def main(argv):
                 continue
             with open(os.path.join(outdir, idx + ".out"), "wb") as f_out:
                 f_out.write(r[1])
-            print("%s\t%s\t%s\t%s" % (idx, time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(int(m.group(1)))), m.group(1), m.group(2)))
+            print("%s\t%s\t%s\t%s%s" % (idx, time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(int(m.group(1)))), m.group(1), m.group(2), wall_suffix(r[0])))
         return 0
     if cmd == "runstore" and len(a) == 4:
         mode, tree, jobs, jobdir = a
@@ -1052,8 +1059,16 @@ def main(argv):
             total += 1
             green = os.path.join(jobdir, idx + ".green")
             if os.path.isfile(green):
+                try:
+                    with open(os.path.join(jobdir, idx + ".status")) as status:
+                        m = re.search(r"^elapsed=([0-9]+)$", status.read(), re.M)
+                except OSError:
+                    m = None
+                job = os.path.basename(rel) + (":" + arg if arg else "")
+                if m:
+                    job += " wall_s=" + m.group(1)
                 store(run_key(mode, tree, kind, rel, arg), 0, green,
-                      "red-run %d %s %s" % (time.time(), os.environ.get("HW_TEST_TREE") or "-", os.path.basename(rel) + (":" + arg if arg else "")), force=True)
+                      "red-run %d %s %s" % (time.time(), os.environ.get("HW_TEST_TREE") or "-", job), force=True)
                 kept += 1
         if kept and cache_dir():
             sys.stderr.write("runner: this run is red: kept %d of %d green jobs for a re-run of this same tree (%s); it will run only the other %d\n"
