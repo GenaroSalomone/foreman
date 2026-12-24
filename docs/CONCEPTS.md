@@ -24,7 +24,7 @@ The file an executor works from, `<brain>/<lane>/briefs/<task>.md`: frontmatter 
 The git worktree that `hw` creates for one task, on its own branch, in the work directory (`~/work/<lane>/<task>`), outside your checkout. In herdr, a workspace is a different thing: see [space](#space).
 
 ### review
-The independent check of a build. `hw review` starts a fresh reviewer (Claude Code, opus) on the branch tip, and the reviewer writes `review.md`, whose first line is the [verdict](#verdict).
+The independent check of a build. `hw review` starts a fresh reviewer (Opus at medium by default on Claude lanes) on the branch tip, and the reviewer writes `review.md`, whose first line is the [verdict](#verdict).
 
 ### merge
 Your step, never foreman's: `hw done` closes the task and offers the merge, and you merge it, or `hw train` merges a batch.
@@ -102,7 +102,7 @@ Reports written to disk that never reached a brainer. `hw outbox` lists them, `h
 What `hw receipt <lane> <task>` prints: what the run measured (model, account, review tier and more) next to what was dispatched.
 
 ### train
-The branch `train-<lane>`. `hw train add` merges reported tasks into it, and `hw train push` runs the full suite on it once and then moves the base to it.
+The branch `train-<lane>`. `hw train add` merges reported tasks into it, and `hw train push` lands them one at a time: each runs the tests its own diff reaches, on the base plus that task, and a red sends back only that task.
 
 ### reap
 Removing what a merged task left behind (worktree, branch, database), and only when that is provably safe: `hw reap`.
@@ -237,7 +237,7 @@ There is no polling, because nothing waits. A report is text that arrives in the
 
 ## Why every build is reviewed
 
-A builder checks its own work against its own understanding, and that is the check most likely to miss. So when a `kind: build` task reports done, `hw review <lane> <task>` starts a fresh [review](#review) on the branch tip: a new Claude Code session on opus that has read nothing the builder said. Its first line is the [verdict](#verdict): `approve` or `changes-needed`. `hw done` offers the merge only for an approved review at the branch head, an opt-out, or a brainer's `--accept-review "<why>"`.
+A builder checks its own work against its own understanding, and that is the check most likely to miss. So when a `kind: build` task reports done, `hw review <lane> <task>` starts a fresh [review](#review) on the branch tip: a new session that has read nothing the builder said (by default, Opus at medium on Claude lanes). Its first line is the [verdict](#verdict): `approve` or `changes-needed`. `hw done` offers the merge only for an approved review at the branch head, an opt-out, or a brainer's `--accept-review "<why>"`.
 
 The size of the review follows the size of the change. The [review tier](#review-tier) counts code-only lines (docs, decisions, briefs and changelog fragments do not count). Review tier `0` is no review, `S` runs `thermo` and `tests`, and `L` adds `ponytail` and two `pstack` principles. The brief's `review:` key and the lane's `review_default` add [review pieces](#review-piece) on top, and `review: judgment-day` has the reviewer run [Judgment Day](#judgment-day), a blind review by two judges. The one opt-out is `review: none` with a `review-skip: <why>` line.
 

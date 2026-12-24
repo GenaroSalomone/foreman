@@ -1221,10 +1221,20 @@ func (w *hsWorld) cmdPut(args []string) int {
 // putValue is the store half of put, shared with `hw secret save`: the value is already in hand and travels only to bw's stdin.
 // An existing value is overwritten with replace, or when confirm (save's y/N) says yes; otherwise nothing is changed.
 func (w *hsWorld) putValue(bw, spec, value string, replace bool, confirm func() bool) int {
+	rc := w.putValueLocked(bw, spec, value, replace, confirm != nil)
+	if rc == 2 && confirm != nil && confirm() {
+		// Reread under the lock: somebody may have edited another field while we prompted.
+		return w.putValueLocked(bw, spec, value, true, true)
+	}
+	return rc
+}
+
+func (w *hsWorld) putValueLocked(bw, spec, value string, replace, saving bool) int {
 	// the copied command replaced the key on the clipboard: a command-shaped value is that mistake, never a secret
 	if strings.Contains(value, "pbpaste") || strings.Contains(value, "hw secret") || strings.Contains(value, " | ") { // # MUTATION-ANCHOR: 1009-G17
 		w.die("that looks like a command, not a secret: copy the secret itself. Nothing was stored")
 	}
+	defer w.hold()() // bw edit replaces the whole item, not just this field
 	// a new item goes to `agents/<lane>`, which put creates when it is missing; with no lane, to `agents`
 	fs := w.folders(bw)
 	if len(fs) == 0 {
@@ -1257,7 +1267,7 @@ func (w *hsWorld) putValue(bw, spec, value string, replace bool, confirm func() 
 	verb, have := "stored", false
 	obj := map[string]any(nil)
 	if id != "" {
-		if confirm != nil && slices.Contains(res.in, hsAgentsFolder) {
+		if saving && slices.Contains(res.in, hsAgentsFolder) {
 			w.die(name + " already resolves from the shared agents folder: move it to this lane before giving a lane value")
 		}
 		if out, c := w.bw(bw, w.env, "get", "item", id); c == 0 {
@@ -1279,9 +1289,9 @@ func (w *hsWorld) putValue(bw, spec, value string, replace bool, confirm func() 
 			have = hsHasField(obj, field)
 		}
 		if have {
-			if !replace && (confirm == nil || !confirm()) { // # MUTATION-ANCHOR: 1009-G14
-				if confirm != nil {
-					return 2 // the person declined; the save caller records and sends the answer
+			if !replace { // # MUTATION-ANCHOR: 1009-G14
+				if saving {
+					return 2 // the caller prompts after releasing the lock
 				}
 				w.die(spec + " already exists: nothing was changed (--replace overwrites it)")
 			}
@@ -1520,6 +1530,7 @@ func (w *hsWorld) cmdMove(args []string) int {
 	if !w.sessionOrAuto(bw) {
 		w.die(w.stillLocked() + "; report this blocked")
 	}
+	defer w.hold()()
 	listing, _ := w.bw(bw, w.env, "list", "folders", "--search", hsAgentsFolder)
 	fs := hsFoldersOf(listing, lane)
 	if len(fs) == 0 || fs[len(fs)-1].name != hsAgentsFolder {
@@ -1586,6 +1597,7 @@ func (w *hsWorld) cmdTrash(args []string) int {
 	if !w.sessionOrAuto(bw) {
 		w.die(w.stillLocked() + "; report this blocked")
 	}
+	defer w.hold()()
 	listing, _ := w.bw(bw, w.env, "list", "folders", "--search", hsAgentsFolder)
 	root := hsFirstID(listing, hsAgentsFolder)
 	if root == "" {

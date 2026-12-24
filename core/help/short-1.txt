@@ -22,8 +22,8 @@ COMMANDS
     hw review <lane> <task>            the independent review of a build's branch tip
     hw reap [<lane>] [--apply]         list merged worktrees and branches that are safe
         hw reap demo                   to remove; --apply removes them
-    hw train add|push <lane> [<task>]  merge reported tasks into train-<lane>, run the
-                                       suite and move the base; a lane whose repo is brain
+    hw train add|push <lane> [<task>]  merge reported tasks into train-<lane>, test
+                                       each and move the base; a lane whose repo is brain
 
 HELP TOPICS                            hw help <topic>; `hw help all` prints every one
     dispatch     the launch form per lane, placement and isolation

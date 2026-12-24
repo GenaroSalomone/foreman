@@ -68,19 +68,9 @@ func (l *lch) receipt(key, val, src string) {
 
 // dbLedgerAdd is _db_ledger_add: the per-worktree database, recorded OUTSIDE the worktree, once.
 func (l *lch) dbLedgerAdd(proj, db, wt string) {
-	if proj == "" || db == "" || wt == "" {
-		return
+	if proj != "" {
+		appendDBLedger(l.fs, l.c.brain+"/.hw-db-ledger-"+proj, db, wt)
 	}
-	f := l.c.brain + "/.hw-db-ledger-" + proj
-	line := db + "\t" + wt
-	if data, err := os.ReadFile(f); err == nil { // grep -qxF
-		for _, ln := range strings.Split(string(data), "\n") {
-			if ln == line {
-				return
-			}
-		}
-	}
-	l.fs.appendTo(f, []byte(line+"\n"), 0o666)
 }
 
 // receiptGet is _receipt_get: one measured value out of the current run's receipt ("" when unreadable).

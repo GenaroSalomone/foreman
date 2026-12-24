@@ -9,8 +9,6 @@ package main
 // --help anywhere is the short usage on stdout, and fewer than two words the same usage on stderr with 64.
 
 import (
-	"hwcore/internal/lifecycle"
-
 	"fmt"
 	"os"
 	"os/exec"
@@ -212,26 +210,6 @@ func doneCurrentTask(rundir string) string {
 
 // ── cmd_done ────────────────────────────────────────────────────────────────
 
-func (d *doneRun) checkOwnedIncarnation(owner *lifecycle.Owner, expected string) string {
-	if owner == nil {
-		if expected != "" {
-			d.refuseClose("nothing was closed: the bound lifecycle owner is absent")
-		}
-		return ""
-	}
-	current, err := owner.Incarnation()
-	if err != nil {
-		d.app.die("cannot establish close incarnation: " + err.Error())
-	}
-	if expected == "" && d.getenv("HW_OUTBOX_CLOSE_STATE") != "" {
-		d.refuseClose("nothing was closed: the outbox close has no incarnation binding")
-	}
-	if expected != "" && expected != current {
-		d.refuseClose("nothing was closed: the close belongs to a previous incarnation")
-	}
-	return current
-}
-
 func (d *doneRun) run(proj, task string) int {
 	a := d.app
 	d.t0 = doneNow()
@@ -255,15 +233,6 @@ func (d *doneRun) run(proj, task string) int {
 
 	// capture first: the live pane is the only source for an old report
 	rundir := d.newestRundir(proj, task)
-	var owner *lifecycle.Owner
-	if rundir != "" {
-		var err error
-		owner, err = lifecycle.Open(rundir, false)
-		if err != nil {
-			a.die("cannot establish close writer: " + err.Error())
-		}
-	}
-	inc := d.checkOwnedIncarnation(owner, a.getenv(outboxCloseIncarnationEnv))
 	seq := "" // the task this close was started for
 	if rundir != "" {
 		seq = doneCurrentTask(rundir)
@@ -316,18 +285,6 @@ func (d *doneRun) run(proj, task string) int {
 	checkSameTask() // asked again before anything is written or closed
 	if pi != nil {
 		pi.recheck()
-	}
-	if owner != nil {
-		unlock, err := owner.Lock()
-		if err != nil {
-			a.die("cannot fence close against revive: " + err.Error())
-		}
-		defer unlock()
-		d.checkOwnedIncarnation(owner, inc)
-		checkSameTask()
-		if pi != nil {
-			pi.recheck()
-		}
 	}
 	d.closeResult = ""
 	if guardHC {

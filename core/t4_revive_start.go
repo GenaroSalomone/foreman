@@ -55,15 +55,6 @@ func reviveAgentReady(text string) bool {
 	})
 }
 
-// reviveAgentIdle is the recheck after a failed start (bin/hw:8298). BASH BUG, ported as it is: the filter there is
-// `… and (["idle", "done"] | index(.agent_status) != null)`, and `index(.agent_status)` is evaluated against the
-// ARRAY it is piped from, not against the agent, so jq fails with "Cannot index array with string" for every
-// reply and `jq -e` exits 5: the recheck can never recover, and a pane that did come up in the meantime is refused
-// all the same. Contract cases revive-start-failrecover and the revive-screen-* ones hold it.
-func (a *app) reviveAgentIdle(text, pane, name, kind string) bool {
-	return false
-}
-
 // reviveDetection is `herdr agent read <target> --source detection --lines 80 2>/dev/null || true`.
 func (a *app) reviveDetection(target string) string {
 	out, _ := a.reviveHerdr().stdout("agent", "read", target, "--source", "detection", "--lines", "80")

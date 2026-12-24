@@ -23,9 +23,6 @@ import (
 // deliveryOfferEnv names the offer file to channel-send; unset for a message no outbox keeps.
 const deliveryOfferEnv = "HW_DELIVERY_OFFER"
 
-// Owned report replay permits a Pi adapter handoff, never typed delivery.
-const deliveryPiRequiredEnv = "HW_DELIVERY_PI_REQUIRED"
-
 type piOffer struct {
 	id, session, pid string
 	typedPi          bool

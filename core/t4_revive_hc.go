@@ -10,8 +10,6 @@ package main
 // 2026-12-23 on pi 1.10.0: the resumed session recalled a word from before the close, on the model its session records).
 
 import (
-	"hwcore/internal/lifecycle"
-
 	"context"
 	"os"
 	"os/exec"
@@ -21,27 +19,12 @@ import (
 	"time"
 )
 
-// rotateReviveIncarnation is called under reviveCmd's ownership lock before
-// spawning a replacement. An uncertain launch cannot restore the old token.
-func (a *app) rotateReviveIncarnation(rundir string) {
+// clearCloseStatus drops the predecessor's close markers before a replacement is spawned.
+func (a *app) clearCloseStatus(rundir string) {
 	for _, name := range []string{"closed-ok", "closed-by-hand"} {
 		if err := os.Remove(filepath.Join(doneTaskDir(rundir), name)); err != nil && !os.IsNotExist(err) {
 			a.reviveDie("cannot clear predecessor close status: " + err.Error())
 		}
-	}
-	o, err := lifecycle.Open(rundir, false)
-	if err != nil {
-		a.reviveDie("cannot establish revive writer: " + err.Error())
-	}
-	if o == nil {
-		return
-	}
-	id, err := lifecycle.ID()
-	if err == nil {
-		err = lifecycle.Atomic(filepath.Join(rundir, lifecycle.IncarnationFile), []byte(id+"\n"))
-	}
-	if err != nil {
-		a.reviveDie("cannot reserve the replacement incarnation: " + err.Error())
 	}
 }
 
@@ -167,7 +150,7 @@ func (a *app) reviveOnHC(st *reviveRunState, sid, vendor, cmdArgs string, envSho
 		}
 		a.info("ended " + addr + ": a stale shell holding this task's name")
 	}
-	a.rotateReviveIncarnation(rundir)
+	a.clearCloseStatus(rundir)
 	out, ok := hcOut(60*time.Second, args...)
 	rv, _ := bjParse(brTrimNL(out))
 	addr := ""

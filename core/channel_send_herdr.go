@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"hwcore/internal/runlock"
 )
 
 func sleepSeconds(s float64) { time.Sleep(time.Duration(s * float64(time.Second))) }
@@ -222,6 +224,11 @@ func (c *chanSend) releaseLock() {
 	c.lockHeld = false
 	c.mu.Unlock()
 	if held {
+		guard, err := runlock.Flock(lock + ".flock")
+		if err != nil {
+			return
+		}
+		defer guard.Close()
 		os.Remove(lock + "/owner.pid")
 		os.Remove(lock + "/owner.start")
 		os.Remove(lock)
@@ -255,12 +262,17 @@ func (c *chanSend) takeLock(budgetS int64) {
 	announced := false
 	me := strconv.Itoa(os.Getpid())
 	for {
+		guard, err := runlock.Flock(lock + ".flock")
+		if err != nil {
+			c.die(fmt.Sprintf("cannot take the delivery lock on %s (%s): %v. Nothing was sent.", c.tgt, lock, err))
+		}
 		if os.Mkdir(lock, 0o777) == nil {
 			os.WriteFile(ownerFile, []byte(me+"\n"), 0o666)
 			os.WriteFile(lock+"/owner.start", []byte(procStart(me)+"\n"), 0o666)
 			c.mu.Lock()
 			c.lock, c.lockHeld = lock, true
 			c.mu.Unlock()
+			guard.Close()
 			return
 		}
 		ob, _ := os.ReadFile(ownerFile)
@@ -309,8 +321,10 @@ func (c *chanSend) takeLock(budgetS int64) {
 			os.Remove(ownerFile)
 			os.Remove(lock + "/owner.start")
 			os.Remove(lock)
+			guard.Close()
 			continue
 		}
+		guard.Close()
 		if !announced {
 			announced = true
 			who := owner

@@ -24,10 +24,10 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"hwcore/internal/lifecycle"
-	"hwcore/internal/mux"
 	"unicode/utf8"
+
+	"hwcore/internal/mux"
+	"hwcore/internal/runlock"
 )
 
 func (t *t3) operator() string {
@@ -450,7 +450,7 @@ func (t *t3) herdrTokens(tokens [][2]string, timeout time.Duration) {
 // publish reports whether it SENT the label to the pane (false: read-only, no pane, or a ctx it could not read); the hc and herdr calls return no error, so not that the pane took it.
 func (t *t3) publish(state string, turns int64, extraName, extraValue string) bool {
 	if dir, ok := t.executorStateDir(); ok && t.piHoldBoundary() {
-		unlock, err := lifecycle.LockReply(dir)
+		unlock, err := runlock.LockReply(dir)
 		if err != nil {
 			return false
 		}
@@ -467,7 +467,7 @@ func (t *t3) piHoldBoundary() bool {
 // reply cannot disappear between those operations.
 func (t *t3) publishHolding(taskDir, stateDir string, turns int64) string {
 	if t.piHoldBoundary() {
-		unlock, err := lifecycle.LockReply(stateDir)
+		unlock, err := runlock.LockReply(stateDir)
 		if err != nil {
 			return ""
 		}

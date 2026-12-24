@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -161,6 +162,7 @@ type workAttempt struct {
 	InheritedReports     map[string]string     `json:",omitempty"`
 	Verification         string                `json:",omitempty"` // concrete evidence retained by reconciliation
 	Next                 *workPlan             `json:",omitempty"`
+	ArchivedGoal         *string               `json:",omitempty"` // set once its steps were archived
 }
 
 type workDelivery struct {
@@ -207,9 +209,15 @@ func obligationTxn(brain, lane string, f func(*obligationBook) (bool, error)) er
 		if err != nil {
 			return nil, err
 		}
+		pending := b.pendingSteps()
 		changed, err := f(b)
 		if err != nil || !changed {
 			return nil, err
+		}
+		if slices.ContainsFunc(pending, func(s *workStep) bool { return s.State == workResolved }) {
+			if err := b.prune(brain, lane, obligationNow()); err != nil {
+				return nil, err
+			}
 		}
 		b.Revision++
 		return json.Marshal(b)
@@ -408,11 +416,14 @@ func (b *obligationBook) reserve(id string, generation uint64, identity workIden
 		return false, errors.New("attempt evaluation ID is already in use")
 	}
 	if id != "" {
-		s := b.Steps[id]
-		if s == nil || s.Version != generation || b.action(s, orders, now) != workDispatch || s.Attempt != "" || !s.claimedBy(token, now) {
+		s, at := b.Steps[id], now
+		if s != nil && s.WaitUntil != nil && at.Before(*s.WaitUntil) {
+			at = *s.WaitUntil // launching the step ends the wait its brainer set
+		}
+		if s == nil || s.Version != generation || b.action(s, orders, at) != workDispatch || s.Attempt != "" || !s.claimedBy(token, now) {
 			return false, errors.New("dispatch is not ready at that exact ID and generation")
 		}
-		s.Attempt, s.Claim = key, nil
+		s.Attempt, s.Claim, s.WaitUntil = key, nil, nil
 		s.Version++
 	} else {
 		b.Steps[evaluate] = &workStep{Kind: workEvaluate, State: workPending, Version: 1, Attempt: key, Evidence: "unlinked launch; follow up this attempt only", Task: identity.Task}
@@ -483,12 +494,6 @@ func (a *workAttempt) matchesReport(id workIdentity, report workReport) bool {
 		(a.Identity.Pane == "" || a.Identity.Pane == id.Pane) && id.Pane != "" && report.valid()
 }
 
-// This is called only after the report ingress has authenticated the pane,
-// owner, workdir and run generation. Recheck the persisted binding under lock.
-func (b *obligationBook) report(identity workIdentity, report workReport) (bool, error) {
-	return b.reportEnvelope(identity, report, "")
-}
-
 func (b *obligationBook) reportEnvelope(identity workIdentity, report workReport, envelope string) (bool, error) {
 	a := b.Attempts[identity.id()]
 	if !a.matchesReport(identity, report) {
@@ -520,6 +525,11 @@ func (b *obligationBook) reportEnvelope(identity workIdentity, report workReport
 		a.PriorReports[a.ReportEnvelope] = *a.Report
 	}
 	a.Report, a.ReportEnvelope = &report, envelope
+	if a.ArchivedGoal != nil && b.Steps[a.Evaluation] == nil {
+		b.Steps[a.Evaluation] = &workStep{Goal: *a.ArchivedGoal, Kind: workEvaluate, State: workPending, Version: 1, Attempt: identity.id(),
+			Task: a.Identity.Task, Evidence: "a late report reopened an archived attempt"}
+		return true, nil
+	}
 	// A revived run can report after its forced close dropped the evaluation.
 	if s := b.Steps[a.Evaluation]; s != nil && (s.State == workPending || a.droppedByClose(s)) {
 		s.State, s.Resolution = workPending, nil

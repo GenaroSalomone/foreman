@@ -4,7 +4,6 @@
     verdict-incremental plan   <root> [--full] [--tree <t>] [--out <file>] [--platform linux [--base-tree <b>]]
     verdict-incremental record <root> --results <file> --rc <n> --elapsed <s> [--tree <t> --commit <c>] [--base-tree <b>] [--platform linux]
     verdict-incremental chain  <common-dir> <tree>
-    verdict-incremental reach  <root> --base-tree <b> --tree <t>
 
 WHY. The 0.3.7 train ran `setup/verify-for-push` six times in about five hours
 (measured 2026-10-07: 870-3879 s each). Every fix changes the tree, the verdict
@@ -26,6 +25,8 @@ least (never T2's own incremental record, whose red jobs are rerun too), and rer
     the `# gate-reference:` goldens, the changed subject files themselves, and
     EVERY slow subject `touched` names (its budget cut is the pre-commit's
     economy; this is the full run, so nothing is cut);
+  · the subjects a change reaches without their text naming it (gate-select, go_hits): the goldens of what hw prints, the bin/ shims a
+    Go file implements, the contract corpora it moves, the subjects that dispatch when a dispatch golden moved;
   · the subjects that carry a mutant anchored on a changed file
     (setup/mutation/mutation-anchors.tsv);
   · the guard jobs, when a guard changed;
@@ -56,19 +57,17 @@ IT FALLS BACK TO A FULL RUN, saying why, when any of these holds:
   · `--full` (or HW_VERDICT_FULL=1);
   · no usable record (none at all, or every one at the hop cap or with a red that
     belongs to no job);
-  · the diff touches the runner or anything it loads — the list is READ from
-    setup/test-hw (every `$HERE/<file>` and `$SOURCE_ROOT/<file>` it names,
-    plus what those scripts source), not kept by hand — or anything under
-    setup/tests/ that is not a subject (_common.sh, lib*), EXCEPT the paths that have a dependency proof (is_mapped: the budgets,
-    projects.json, setup/tests/_*_checks.py, and the data under setup/tests/fixtures/ and setup/tests/contract-hw/ unless a runner script
-    sources it): the plan runs what setup/suite-data/subject-deps.txt says reads them (a fixture ADDED or DELETED: the readers of any file
-    of its directory), the Go partitions go-test-deps.txt maps them to, and every subject that has no fresh row there (no proof is no
-    skip). A data file no subject and no partition reads, nor anything of its directory, is a full run; and EXCEPT three scoped mappings
-    of runner files (anything else is a full run):
-      - VERDICT_NEUTRAL (they decide no job's verdict in the full gate): their subject-deps.txt readers (and the no-fresh-row subjects),
-        plus what gate-select names for them;
-      - setup/go-test-core.sh (it runs the Go partitions and nothing else): every partition, its readers, what gate-select `touched`
-        and gate-when name for it;
+  · the diff touches what the runner loads — the list is READ from setup/test-hw (every `$HERE/<file>` and
+    `$SOURCE_ROOT/<file>` it names, plus what those scripts source), not kept by hand — or a file under setup/tests/ that is not a
+    subject. These are mapped to the jobs they can move instead:
+      - the budgets, setup/tests/_*_checks.py, guards.json and data in a directory of setup/tests (is_mapped), and the runner files that only
+        pick, order or account for jobs (VERDICT_NEUTRAL): the subjects setup/suite-data/subject-deps.txt last saw read them (a data file
+        ADDED or DELETED: the readers of any file of its directory), those whose row is stale or missing and whose text names them, the Go
+        partitions go-test-deps.txt maps them to, and what gate-select names for them. A data file nothing reads or names is a full run;
+      - projects.json: subjects that name a lane whose row moved, recorded readers of the lane table, and subjects that name the file when
+        a lane was added or removed. Anything else of it
+        is a full run (every hw run reads it);
+      - setup/go-test-core.sh (it runs the Go partitions and nothing else): every partition and its readers;
       - setup/tests/_common.sh when only function definitions changed (split_common) and no MUTATION-ANCHOR line did: the
         subjects naming a changed one, closed over the functions and helper files that name it, their subject-deps.txt readers,
         and gate-select's lines other than `all`;
@@ -132,13 +131,13 @@ EXTRA_SHARED = ("setup/verify-for-push", "setup/verdict-incremental", "guards.js
 
 
 BUDGETS = "setup/suite-data/test-budgets.json"
-# Runner paths a subject READS but the runner does not run on: test-hw names them (the budgets, projects.json) or the
+# Runner paths a subject READS but the runner does not run on: test-hw names them (the budgets) or the
 # runner rule catches them (a helper beside the subjects). Their verdicts move only the subjects that read them, and
 # subject-deps.txt is the measured proof of which those are.
 CHECKS_PY = re.compile(r"^setup/tests/_[A-Za-z0-9_]+_checks\.py$")
 # Data under setup/tests that subjects and Go partitions read and nothing loads as code (2026-12-07: three merge gates ran the whole suite,
 # 6018 s and 2840 s, for a fixtures/ro/helpers.sh and a golden edit that subject-deps.txt says 12 and 9 subjects read).
-DATA_DIRS = ("setup/tests/fixtures/", "setup/tests/contract-hw/")
+DATA_DIR = re.compile(r"^setup/tests/(?:(?:fixtures|contract-hw)/)?([^/]+)/")  # its group: the directory a reader names
 # Runner files that decide neither how a job of the full gate runs nor how it is judged (read off setup/test-hw, 2026-12-12: a
 # setup/heavy change paid a 654-job full run). A change to one reruns what reads it; gate-select is asked for it as for any path.
 VERDICT_NEUTRAL = (
@@ -149,9 +148,17 @@ VERDICT_NEUTRAL = (
     "setup/measure/subject-deps-refresh",  # the nightly re-measure of main; no gate runs it
     "setup/hw-test-prune",                # temp-dir pruning
     "setup/sparse-widen",                 # review worktrees
+    # These pick, order and account for the jobs. What a job checks is in its own file, the run that judges the change already
+    # uses the new copy, and their readers run (2026-12-23: 7 of 64 merges paid the whole suite for one of them).
+    "setup/test-hw",
+    "setup/verify-for-push",
+    "setup/verdict-incremental",
+    "setup/verdict-cache",
+    "setup/gate-select",
+    "setup/gocache.sh",
 )
-# Runner machinery gate-select answers `all` for: scoped here instead, so its `all` line is not asked for.
 GO_CORE = "setup/go-test-core.sh"  # runs the Go partitions, no bash subject
+GO_DIRS = ("bin/", "lib/", "lanes/", "setup/guards/")  # the MAPPED directories of go-test-deps.txt that are not Go
 
 
 def git(root, *args, check=True):
@@ -297,23 +304,29 @@ def in_shared(path, shared):
 
 def is_data_path(path, shared):
     """A fixture or golden: data a subject (or a Go partition) reads. One the runner loads (a library a runner script sources) is not."""
-    return path.startswith(DATA_DIRS) and not in_shared(path, shared)
+    return path.startswith("setup/tests/") and path.count("/") > 2 and not in_shared(path, shared)
 
 
 def is_mapped(path, shared=()):
-    return path in (BUDGETS, "projects.json") or CHECKS_PY.match(path) is not None or is_data_path(path, shared)
+    return path in (BUDGETS, "guards.json") or CHECKS_PY.match(path) is not None or is_data_path(path, shared)
+
+
+def json_at(root, path, base, tree):
+    """[the JSON at base, at tree], None for one that cannot be read."""
+    docs = []
+    for rev in (base, tree):
+        r = git(root, "show", "%s:%s" % (rev, path), check=False)
+        try:
+            docs.append(json.loads(r.stdout) if r.returncode == 0 else None)
+        except ValueError:
+            docs.append(None)
+    return docs
 
 
 def budget_rows_moved(root, base, tree):
     """The subjects whose row of test-budgets.json differs between the two trees, or None when something else in the file did
     (a threshold: it re-classifies every subject). `measured_at` is the stamp every rewrite carries, not a setting."""
-    docs = []
-    for rev in (base, tree):
-        r = git(root, "show", "%s:%s" % (rev, BUDGETS), check=False)
-        try:
-            docs.append(json.loads(r.stdout) if r.returncode == 0 else None)
-        except ValueError:
-            docs.append(None)
+    docs = json_at(root, BUDGETS, base, tree)
     if None in docs:
         return None
     rest = [{k: v for k, v in d.items() if k not in ("files", "measured_at")} for d in docs]
@@ -321,6 +334,17 @@ def budget_rows_moved(root, base, tree):
         return None
     old, new = (d.get("files", {}) for d in docs)
     return {n for n in set(old) | set(new) if old.get(n) != new.get(n)}
+
+
+def lanes_moved(root, base, tree):
+    """What a text that depends on the change says: the lanes whose row of projects.json changed between the two trees, and the file
+    itself when one was added or removed (a list of the lanes moved). None when anything else of it moved: every hw run reads it."""
+    docs = json_at(root, "projects.json", base, tree)
+    if None in docs:
+        return None
+    old, new = (d.pop("lanes", {}) for d in docs)
+    moved = {n for n in set(old) | set(new) if old.get(n) != new.get(n)}
+    return (moved | ({"projects.json"} if set(old) != set(new) else set())) if docs[0] == docs[1] else None
 
 
 def subject_deps(root):
@@ -337,36 +361,46 @@ def subject_deps(root):
 
 
 def subject_readers(root, paths, tests, dirs=()):
-    """({subject: why}, [data paths nothing reads]) for mapped runner paths: what setup/suite-data/subject-deps.txt says read one of them
-    (a data path added or deleted, i.e. its directory in <dirs>, or one no subject reads by name: any file of its directory, since the
-    names of a directory key the subjects that read a file of it), and every subject whose row there is not fresh (unmeasured, or its
-    stamp moved): nobody proved it does not read them. None when there is no proof at all (no verdict-cache, or no rows in
-    subject-deps.txt). The unread are data paths no subject reads, itself or by its directory, and no Go partition lists
-    (go-test-deps.txt): no proof either way."""
-    deps = subject_deps(root)
-    if deps is None:
+    """({subject: why}, [data paths nothing reads]) for mapped runner paths: what setup/suite-data/subject-deps.txt says read one of
+    them (a data path added or deleted, i.e. its directory in <dirs>, or one no subject reads by name: any file of its directory, since
+    the names of a directory key the subjects that read a file of it). Two kinds of row do not answer, and the subject's own text (with
+    the _common.sh helpers it calls) does: a row that is not fresh, whose text moved since it was measured, and a path most subjects
+    read, because _common.sh opens it for all of them (2026-12-23: 537 of 542 rows were stale and each ran for any mapped path, 2200 to
+    10600 job-seconds a merge). None when there is no proof at all (no verdict-cache or gate-select, or no rows in subject-deps.txt).
+    The unread are data paths no subject and no Go partition (go-test-deps.txt) reads or names."""
+    deps, gs = subject_deps(root), gate_select_module(root)
+    if deps is None or gs is None:
         return None
     vc, reads = deps
-    by_dir = {}  # directory -> the files of it a subject reads
+    by_dir, count = {}, {}  # directory -> the files of it a subject reads; path -> how many subjects read it
     for rs in reads.values():
         for q in rs:
             by_dir.setdefault(os.path.dirname(q), set()).add(q)
-    named = set().union(*by_dir.values())
-    want = {}  # path -> the paths that stand for it
+            count[q] = count.get(q, 0) + 1
+    _top, helpers = gs.common_parts(os.path.join(root, COMMON_SH))
+    want, said = {}, {}  # path -> the paths that stand for it, and what a text that uses it says
     for p in paths:
-        want[p] = {p}
-        if p.startswith(DATA_DIRS) and (os.path.dirname(p) in dirs or p not in named):
+        data = DATA_DIR.match(p) if is_data_path(p, ()) else None
+        want[p], said[p] = {p}, data.group(1) if data else os.path.basename(p)
+        if data and (os.path.dirname(p) in dirs or p not in count):
             want[p] |= by_dir.get(os.path.dirname(p), set())
-    out = {}
+    shared = {p for p in paths if count.get(p, 0) * 2 > len(reads)}
+    out, used = {}, set()
     for n in tests:
-        state = vc.row_state(n, "setup/tests/" + n)
-        hit = sorted(q for p in paths for q in want[p] if q in reads.get(n, ()))
-        if state != "fresh":
-            out[n] = "a mapped runner path changed (%s) and its subject-deps row is %s: no proof it does not read it" % (", ".join(sorted(paths)), state)
-        elif hit:
+        hit = sorted(p for p in paths - shared if want[p] & reads.get(n, set()))
+        used.update(hit)
+        if hit:
             out[n] = "subject-deps: it reads %s" % ", ".join(hit)
-    go_dirs = {os.path.dirname(l.split("\t")[0]) for l in read(os.path.join(root, "setup", "suite-data", "go-test-deps.txt")).split("\n") if "\t" in l}
-    unread = sorted(p for p in paths if p.startswith(DATA_DIRS) and not (want[p] & named) and os.path.dirname(p) not in go_dirs)
+            continue
+        ask = paths if vc.row_state(n, "setup/tests/" + n) != "fresh" else shared
+        if ask:
+            text = gs.subject_text(gs.code_text(os.path.join(root, "setup/tests", n)), "", helpers)
+            hit = sorted(p for p in ask if gs.names(text, said[p]))
+            used.update(hit)
+            if hit:
+                out[n] = "its text names %s" % ", ".join(hit)
+    go_dirs = {os.path.dirname(p) for p in gs.go_deps(root)}
+    unread = sorted(p for p in paths - used if is_data_path(p, ()) and os.path.dirname(p) not in go_dirs and not go_namers(root, p))
     return out, unread
 
 
@@ -648,6 +682,36 @@ def go_core(root, *args):
     return subprocess.run(["bash", os.path.join(root, GO_CORE), *args], capture_output=True, text=True, cwd=root, env=env)
 
 
+def go_namers(root, path):
+    """The Go and contract-world files that spell <path>, a file go-test-deps.txt does not list: a partition reads it through one of them."""
+    data = DATA_DIR.match(path)
+    word = "/%s" % (data.group(1) if data else os.path.basename(path))
+    if not path.startswith(GO_DIRS) and not data:
+        word = "../" + path  # only the in-process tests that open the checkout's own copy: a world writes its own
+    out = []
+    for f in git(root, "ls-files", "core/*.go", "bin", "lib", "setup/guards", "setup/tests/contract-hw/*.sh").stdout.split("\n"):
+        if f and f != path and word in read(os.path.join(root, f)):
+            out.append(f)
+    return out
+
+
+def go_changed(root, changed):
+    """<changed> for go-test-core.sh --affected, which queues every partition for a path nobody measured: such a path that is not Go
+    (a new bin/ script, projects.json, the runner) is replaced by the measured files that name it."""
+    gs = gate_select_module(root)
+    listed = gs.go_deps(root) if gs else {}
+    out = []
+    for p in changed:
+        if re.match(r"core/.+/[^/]+_test\.go$", p):
+            continue  # go_partitions answers for it
+        asked = p.startswith(GO_DIRS) or p in ("projects.json", "guards.json", "setup/test-hw", "setup/gocache.sh")
+        if listed and asked and p not in listed and os.path.isfile(os.path.join(root, p)):
+            out += [f for f in go_namers(root, p) if f in listed or f.endswith("_test.go")]
+        else:
+            out.append(p)
+    return sorted(set(out))
+
+
 def go_partitions(root, changed, rows):
     """-> ({partition: why} to run, [every partition]) for the in-process suite (setup/go-test-core.sh), or (None, [])
     when it cannot say, which leaves the whole suite queued as before.
@@ -663,7 +727,7 @@ def go_partitions(root, changed, rows):
     if r.returncode != 0 or not names:
         return None, []
     with tempfile.NamedTemporaryFile("w", delete=False, prefix="vi-go-changed.") as fh:
-        fh.write("\n".join(changed) + "\n")
+        fh.write("\n".join(go_changed(root, changed)) + "\n")
         name = fh.name
     try:
         a = go_core(root, "--affected", name)
@@ -672,11 +736,13 @@ def go_partitions(root, changed, rows):
     if a.returncode != 0:
         return None, []
     affected = set(a.stdout.split())
+    if any(re.match(r"core/.+/[^/]+_test\.go$", p) for p in changed):  # compiled into its own package's tests and no other: `rest` runs them
+        affected |= {n for n in names if n.split("-")[0] == "rest"}
     if GO_CORE in changed:
         affected = set(names)
     sel = {}
     for n in names:
-        row = rows.get("go-test-core.sh:" + n) if rows is not None else ("go-test", "ok")  # rows=None: the diff's reach alone
+        row = rows.get("go-test-core.sh:" + n)
         if n in affected:
             sel[n] = "go-test-core.sh --affected <- the diff"
         elif row is None:
@@ -697,15 +763,16 @@ def subject_tests(root):
 
 def select_jobs(root, base, tree, changed, tests, shared, rows):
     """-> (run {job: why}, go_sel {partition: why} or None, every partition, "") — the jobs the diff base..tree can have moved,
-    plus, against a record's rows, the jobs red in it and the ones it never ran; or (None, None, [], why) when it cannot say
-    (a runner path, an unread data file, gate-select failing). rows=None asks for the reach of the diff alone (`reach`)."""
+    the jobs red in the record's rows and the ones it never ran; or (None, None, [], why) when it cannot say
+    (a runner path, an unread data file, gate-select failing)."""
     def cannot(why):
         return None, None, [], why
 
     marked = set()  # runner paths changed only by anchor markers: not code, so not a reason for a full run
     mapped_paths = set()  # runner paths with a dependency proof (is_mapped): the subjects that read them run, nothing else
-    scoped = set()  # runner paths whose readers run too, and gate-select is still asked about (VERDICT_NEUTRAL, GO_CORE)
-    machinery = set()  # GO_CORE and COMMON_SH: gate-select's lines for them other than `all`
+    read_paths = set()  # those, and the ones gate-select is still asked about (VERDICT_NEUTRAL, GO_CORE): their readers run
+    machinery = set()  # the runner paths gate-select maps to `all`: its other lines for them count, that one does not
+    table = set()  # projects.json, answered by the lanes that moved
     # fixtures/goldens added or deleted: the names of their directory moved, so the readers of any file there run
     added_deleted = set(x for x in git(root, "diff", "--name-only", "--no-renames", "--diff-filter=AD", "-z", base, tree, check=False).stdout.split("\0") if x)
     data_dirs = set()
@@ -713,8 +780,27 @@ def select_jobs(root, base, tree, changed, tests, shared, rows):
     for p in changed:
         if not is_runner_path(p, shared):
             continue
-        if only_anchor_markers_changed(root, base, tree, p):
+        if not is_mapped(p, shared) and only_anchor_markers_changed(root, base, tree, p):
             marked.add(p)
+            continue
+        if p == "projects.json":
+            lanes = lanes_moved(root, base, tree)
+            gs = gate_select_module(root)
+            if lanes is None or gs is None:
+                return cannot("%s changed beyond its lanes: every hw run reads it" % p)
+            whole = "|/projects\\.json" if "projects.json" in lanes else ""
+            said = re.compile(r"(?<![\w/.-])(%s)(?![\w/.-])%s" % ("|".join(map(re.escape, sorted(lanes))), whole))
+            if lanes:
+                deps = subject_deps(root)
+                if deps is None:
+                    return cannot("projects.json changed and subject-deps.txt cannot say what reads its lane table")
+                _, reads = deps
+                for n in tests:
+                    if p in reads.get(n, ()):
+                        run.setdefault(n, "subject-deps: it reads the lane table in %s" % p)
+                    elif said.search(gs.code_text(os.path.join(root, "setup/tests", n))):
+                        run.setdefault(n, "a lane it names moved in %s" % p)
+            table.add(p)
             continue
         if is_mapped(p, shared):
             if p in added_deleted and is_data_path(p, shared):
@@ -723,12 +809,13 @@ def select_jobs(root, base, tree, changed, tests, shared, rows):
             if moved is None:
                 return cannot("%s changed beyond its rows (a threshold): any subject can be re-classified" % p)
             mapped_paths.add(p)
+            read_paths.add(p)
             for n in moved:
                 run.setdefault(n, "its row of %s moved" % p)
             continue
         if p in VERDICT_NEUTRAL or p == GO_CORE:
-            scoped.add(p)
-            if p == GO_CORE:
+            read_paths.add(p)
+            if gate_select_module(root).RUNNER.search(p):
                 machinery.add(p)
             continue
         if p == COMMON_SH:
@@ -739,10 +826,10 @@ def select_jobs(root, base, tree, changed, tests, shared, rows):
                 continue
         return cannot("%s is the runner or something it loads: any verdict can move" % p)  # MUTATION-ANCHOR: 820-M02
 
-    if mapped_paths or scoped:
-        found = subject_readers(root, mapped_paths | scoped, tests, data_dirs)
+    if read_paths:
+        found = subject_readers(root, read_paths, tests, data_dirs)
         if found is None:
-            return cannot("%s changed and setup/suite-data/subject-deps.txt cannot say what reads it" % ", ".join(sorted(mapped_paths | scoped)))
+            return cannot("%s changed and setup/suite-data/subject-deps.txt cannot say what reads it" % ", ".join(sorted(read_paths)))
         readers, unread = found
         if unread:
             return cannot("%s: no subject (subject-deps.txt) and no Go partition (go-test-deps.txt) is recorded as reading it or its directory" % ", ".join(unread[:3]))
@@ -755,18 +842,19 @@ def select_jobs(root, base, tree, changed, tests, shared, rows):
     if marked:
         add(ANCHOR_JOB, "a runner file changed only by anchor markers (%s): 540 checks them" % ", ".join(sorted(marked)))  # MUTATION-ANCHOR: 820-M06
 
-    for name, (_k, st) in sorted((rows or {}).items()):  # rows=None: no record (reach), nothing red or never run in it
+    for name, (_k, st) in sorted(rows.items()):
         if st == "red":  # MUTATION-ANCHOR: 820-M13
             add(name, "red in the recorded run %s" % base[:9])
     try:
         # gate-select reads a runner path as `all` (the whole fast gate): a marker-only one is no change to it.
-        code_changed = [p for p in changed if p not in marked and p not in mapped_paths and p not in machinery]
+        code_changed = [p for p in changed if p not in marked and p not in mapped_paths and p not in machinery and p not in table]
         sel = run_gate_select(root, code_changed) if code_changed else []
-        if COMMON_SH in machinery:
-            sel += [l for l in run_gate_select(root, [COMMON_SH]) if l.split()[0] != "all"]
-        if GO_CORE in machinery:
-            code_changed.append(GO_CORE)
+        if machinery - {GO_CORE}:
+            sel += [l for l in run_gate_select(root, sorted(machinery - {GO_CORE})) if l.split()[0] != "all"]
+        code_changed += sorted(machinery - {COMMON_SH})
         tch = run_gate_select(root, code_changed, "touched") if code_changed else []
+        for n, p in gate_select_module(root).go_hits(root, changed).items():
+            add(n, "gate-select derived <- %s" % p)
         if machinery:  # the fast `# gate-when:` and `# gate-core:` subjects are inside the `all` not asked for
             gs = gate_select_module(root)
             for n, p in gs.when_hits(root, sorted(machinery)).items():
@@ -792,11 +880,11 @@ def select_jobs(root, base, tree, changed, tests, shared, rows):
             add(f[1], "gate-select touched <- %s" % f[-1])
     for name, why in anchored_subjects(root, set(changed), tests).items():
         add(name, why)
-    if guards_changed or any(is_guard_path(root, p) for p in changed):
+    if guards_changed or any(p == "guards.json" or is_guard_path(root, p) for p in changed):
         for g in GUARD_JOBS:
             add(g, "a guard changed")
     for x in tests:
-        if rows is not None and x not in rows:
+        if x not in rows:
             add(x, "a job the recorded run never ran")
     present = set(tests) | set(GUARD_JOBS)
     run = {k: v for k, v in run.items() if k in present}
@@ -938,29 +1026,6 @@ def parse_kv(path):
     return out
 
 
-def cmd_reach(root, base, tree):
-    """The jobs the diff base..tree reaches, one per line (`go-test-core.sh:<partition>` for the in-process suite), by the plan's own
-    rule (select_jobs with no record): `hw train push` asks it per task when a push is red, to take off the train only the tasks
-    whose diff reaches a red job. `all <why>` when the rule cannot say (a runner path, ...): that diff can have moved any job."""
-    if not base or not tree:
-        print("verdict-incremental: reach wants --base-tree <b> --tree <t>", file=sys.stderr)
-        return 2
-    r = git(root, "diff", "--name-only", "--no-renames", "-z", base, tree, check=False)
-    if r.returncode != 0:
-        print("verdict-incremental: cannot diff %s %s" % (base, tree), file=sys.stderr)
-        return 1
-    changed = [x for x in r.stdout.split("\0") if x]
-    run, go_sel, _, why = select_jobs(root, base, tree, changed, subject_tests(root), set(EXTRA_SHARED) | runner_files(root), None)
-    if why:
-        print("all %s" % why)
-        return 0
-    for name in sorted(run):
-        print(name)
-    for n in sorted(go_sel or {}):
-        print("go-test-core.sh:" + n)
-    return 0
-
-
 def main(argv):
     if len(argv) < 3:
         print(__doc__.split("WHY.")[0].strip(), file=sys.stderr)
@@ -982,8 +1047,6 @@ def main(argv):
     if cmd == "record":
         return cmd_record(root, opt.get("--results", ""), opt.get("--rc", "1"), opt.get("--elapsed", "0"),
                           opt.get("--tree"), opt.get("--commit"), opt.get("--base-tree"), opt.get("--platform", ""))
-    if cmd == "reach":
-        return cmd_reach(root, opt.get("--base-tree", ""), opt.get("--tree", ""))
     if cmd == "chain":
         return cmd_chain(argv[2], rest[0] if rest else "")
     print("verdict-incremental: unknown command %s" % cmd, file=sys.stderr)

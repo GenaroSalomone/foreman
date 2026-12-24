@@ -230,11 +230,6 @@ func (c *chanSend) routeHC() {
 		}
 		return
 	}
-	if c.isReport && c.getenv(deliveryPiRequiredEnv) == "1" {
-		c.releaseLock()
-		c.printf("channel-send: no Pi receipt adapter answered. NOTHING was sent.\n")
-		c.exit(7)
-	}
 	if c.isReport && old.session != "" {
 		c.releaseLock()
 		c.printf("channel-send: the previous Pi offer is still unconfirmed and no adapter answered; kept its receipt identity, nothing typed.\n")

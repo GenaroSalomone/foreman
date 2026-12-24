@@ -11,8 +11,6 @@ package main
 // Every top-level name of the verb starts with `revive` (the packages of the four writers of train T4 merge).
 
 import (
-	"hwcore/internal/lifecycle"
-
 	"encoding/json"
 	"fmt"
 	"os"
@@ -391,17 +389,6 @@ func (a *app) reviveCmd(proj, task string, dry bool, wantRun string) {
 		return
 	}
 
-	owner, err := lifecycle.Open(rundir, false)
-	if err != nil {
-		a.reviveDie("cannot establish revive writer: " + err.Error())
-	}
-	if owner != nil {
-		unlock, err := owner.Lock()
-		if err != nil {
-			a.reviveDie("cannot fence revive against close: " + err.Error())
-		}
-		defer unlock() // spans replacement launch and incarnation publication
-	}
 	if isFile(rundir + "/hc") { // a run of the herdr app: its terminal is an `hc run`, not a tab
 		if mux.Backend(a.getenv) != mux.HC { // outside an app the caller names no core: `hc` would answer from the default one
 			a.reviveDie("this run lives in the herdr app, but this process is not running as a terminal of an app (HC_TERMINAL_ID is unset, or a herdr TUI is its ancestor), so it names no app and hw will not guess which core to ask. Run hw revive from a terminal of that app. Nothing was started.")
@@ -431,7 +418,7 @@ func (a *app) reviveCmd(proj, task string, dry bool, wantRun string) {
 	if !ok {
 		a.reviveDie("could not find or create the workspace for " + proj)
 	}
-	a.rotateReviveIncarnation(rundir) // before a replacement can exist
+	a.clearCloseStatus(rundir) // before a replacement can exist
 	targs := append([]string{"tab", "create", "--workspace", pw, "--cwd", cwd, "--label", proj + ":" + task, "--no-focus"}, envArgs...)
 	raw, trc := herdrClient{getenv: a.getenv}.capture(targs...)
 	raw = bashSub(raw)
@@ -455,15 +442,8 @@ func (a *app) reviveCmd(proj, task string, dry bool, wantRun string) {
 	a.reviveResolvePermissions(st)
 	a.reviveFrameworkArgs(st, vendor, cmdArgs, rundir)
 	if !a.reviveAgentStart(st, pane, task, vendor) {
-		// _agent_start giving up is not proof the pane is dead: ask once more before recommending a close
-		recheck, _ := herdrClient{getenv: a.getenv}.stdout("agent", "get", pane)
-		if a.reviveAgentIdle(recheck, pane, task, vendor) { // # MUTATION-ANCHOR: 863-G08
-			a.receiptInto(rundir, "revived_agent", "yes (recovered after a startup-refusal recheck)", "herdr agent get "+pane+", interactive_ready=true")
-			a.warn("hw's own start budget gave up, but " + pane + " is alive and idle — continuing rather than closing a working pane")
-		} else {
-			a.receiptInto(rundir, "revived_agent", "failed", "herdr agent start "+task+" --kind "+vendor+" --pane "+pane+" -- "+st.agentArgs)
-			a.reviveDie("tab " + tab + " (pane " + pane + ") exists with the recorded environment, but `" + vendor + " " + st.agentArgs + "` did not come up in it (rechecked with herdr agent get, still not ready). The tab is left for you to read; close it with: herdr tab close " + tab)
-		}
+		a.receiptInto(rundir, "revived_agent", "failed", "herdr agent start "+task+" --kind "+vendor+" --pane "+pane+" -- "+st.agentArgs)
+		a.reviveDie("tab " + tab + " (pane " + pane + ") exists with the recorded environment, but `" + vendor + " " + st.agentArgs + "` did not come up in it. The tab is left for you to read; close it with: herdr tab close " + tab)
 	} else {
 		a.receiptInto(rundir, "revived_agent", "yes", "herdr agent start "+task+" --kind "+vendor+" --pane "+pane+" -- "+st.agentArgs+", interactive_ready=true")
 	}

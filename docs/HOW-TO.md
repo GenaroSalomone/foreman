@@ -199,7 +199,7 @@ hw review myapp first-task --dry-run   # what it would start
 hw review myapp first-task
 ```
 
-`hw review` starts a fresh reviewer (Claude Code, opus) on the branch tip, and its first line is the [verdict](CONCEPTS.md#verdict). Its [review tier](CONCEPTS.md#review-tier) follows the build's code-only lines. Choose what it adds in the brief:
+`hw review` starts a fresh reviewer (Opus at medium by default on Claude lanes) on the branch tip, and its first line is the [verdict](CONCEPTS.md#verdict). Its [review tier](CONCEPTS.md#review-tier) follows the build's code-only lines. Choose what it adds in the brief:
 
 - `review:` takes `judgment-day`, a list such as `[tests, qa]`, or `none`. In 2.0, replace `review: plugins` with a list such as `review: [thermo, tests]`. The key absent still owes the review. `qa` has the reviewer run the lane's `qa-tester` at 375 and 1440 pixels.
 - The one opt-out is `review: none` with a `review-skip: <why>` line. The reason lands in the manifest.
@@ -244,7 +244,7 @@ hw train status myapp
 hw train push myapp
 ```
 
-`add` merges a reported task's branch into `train-myapp`. Only a `setup/suite-data/test-budgets.json` conflict is resolved; any other is named with the task that should resolve it. `push` runs the full suite on the [train](CONCEPTS.md#train) once, then moves the base to it, keeping uncommitted edits in your checkout. It pushes nothing to a remote. If the suite is red, `push` takes off the train only the tasks that turn a red job red on their own (all that reach it, if none does) and lands the rest; `hw train status myapp` lists the ejected ones until `hw train add` puts one back ([REFERENCE](REFERENCE.md)).
+`add` merges a reported task's branch into `train-myapp`. Only a `setup/suite-data/test-budgets.json` conflict is resolved; any other is named with the task that should resolve it. `push` takes the tasks on the [train](CONCEPTS.md#train) one at a time: it runs the tests that task's diff reaches on your base plus the task, then moves the base to it, keeping uncommitted edits in your checkout. It pushes nothing to a remote. A red sends back only its own task, with its red jobs, and the rest land; `hw train status myapp` lists the ones sent back until `hw train add` puts one back ([REFERENCE](REFERENCE.md)).
 
 ## Clean up after merging (`hw reap`)
 

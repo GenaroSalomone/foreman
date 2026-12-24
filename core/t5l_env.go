@@ -10,6 +10,7 @@ package main
 // its own ordered parser and dumper (ceNode) so the bytes it leaves are the bytes json.dump leaves.
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -18,6 +19,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"hwcore/internal/runlock"
 )
 
 type lenvState struct {
@@ -445,6 +448,25 @@ func ceCopyFile(fs *fsx, src, dst string) error {
 // trustClaudeJSON marks dir trusted in cfg: 0 written, 2 already trusted, 1 anything else. A non-empty bak is a copy
 // of cfg made only when the file is about to change (hw's own launch backs up before it calls, and passes "").
 func trustClaudeJSON(fs *fsx, cfg, dir, bak string) int {
+	if !fs.readonly {
+		lock, err := runlock.FlockDir(filepath.Dir(cfg))
+		if err != nil {
+			return 1
+		}
+		defer lock.Close()
+	}
+	// If Claude keeps changing the file, fail closed rather than retrying forever.
+	for range 3 {
+		if rc := trustClaudeAttempt(fs, cfg, dir, bak); rc != trustClaudeChanged {
+			return rc
+		}
+	}
+	return 1
+}
+
+const trustClaudeChanged = 3
+
+func trustClaudeAttempt(fs *fsx, cfg, dir, bak string) int {
 	raw, err := os.ReadFile(cfg)
 	if err != nil || !utf8.Valid(raw) {
 		return 1
@@ -485,7 +507,32 @@ func trustClaudeJSON(fs *fsx, cfg, dir, bak string) int {
 	p.set("hasTrustDialogAccepted", &ceNode{kind: ceBool, b: true})
 	var sb strings.Builder
 	root.dump(&sb, 0)
-	if fs.writeAtomic(cfg, []byte(sb.String()), st.Mode().Perm()) != nil {
+	if fs.readonly {
+		if fs.writeAtomic(cfg, []byte(sb.String()), st.Mode().Perm()) != nil {
+			return 1
+		}
+		return 0
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(cfg), filepath.Base(cfg)+".tmp-")
+	if err != nil {
+		return 1
+	}
+	defer os.Remove(tmp.Name())
+	_, writeErr := tmp.WriteString(sb.String())
+	modeErr := tmp.Chmod(st.Mode().Perm())
+	if closeErr := tmp.Close(); writeErr != nil || modeErr != nil || closeErr != nil {
+		return 1
+	}
+	// Claude does not take our lock. Check after staging, immediately before
+	// publishing, so an observed external edit becomes the next attempt's input.
+	current, err := os.ReadFile(cfg)
+	if err != nil {
+		return 1
+	}
+	if !bytes.Equal(current, raw) {
+		return trustClaudeChanged
+	}
+	if os.Rename(tmp.Name(), cfg) != nil {
 		return 1
 	}
 	return 0

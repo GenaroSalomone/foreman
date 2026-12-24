@@ -129,6 +129,8 @@ def code_text(path):
 
 def names(text, word):
     """<word> as a bare name: not glued to another name on either side."""
+    if word not in text:  # the pattern costs 200 times this, and most pairs end here
+        return False
     return re.search(r"(?<![A-Za-z0-9_.-])" + re.escape(word)
                      + r"(?![A-Za-z0-9_-]|\.[A-Za-z0-9])", text) is not None
 
@@ -230,14 +232,16 @@ def common_parts(path):
 
 def subject_text(text, top, helpers):
     """The subject, _common.sh's top level, and every helper it reaches."""
+    def called(body):  # one pass for the words, then the exact rule on the few that are helpers
+        return [h for h in helpers.keys() & set(re.findall(r"\w+", body)) if names(body, h)]
     parts = [text, top]
-    todo = [h for h in helpers if names(text, h)]
+    todo = called(text)
     seen = set(todo)
     while todo:
         body = helpers[todo.pop()]
         parts.append(body)
-        for h in helpers:
-            if h not in seen and names(body, h):
+        for h in called(body):
+            if h not in seen:
                 seen.add(h)
                 todo.append(h)
     return "\n".join(parts)
@@ -264,15 +268,65 @@ def header_declares(path, key):
     return header_value(path, key) is not None
 
 
+def go_deps(root):
+    """{path: the tests and @corpora measured to read it} of setup/suite-data/go-test-deps.txt."""
+    rows = (l.partition("\t") for l in read(os.path.join(root, "setup", "suite-data", "go-test-deps.txt")).split("\n"))
+    return {p: ran.split() for p, tab, ran in rows if tab}
+
+
+DISPATCHES = re.compile(r"--dry-run|\bhw_dry|requested_by:")  # the text of a subject that hands hw a brief
+LAUNCH_GOLDEN = re.compile(r"^setup/tests/contract-hw/golden-t5")  # what hw prints for one
+
+
+def go_hits(root, changed):
+    """-> {subject: changed path}: the subjects a change reaches without their text naming the file.
+
+    A subject reads all of core/ to build hw-core, so what it reads says nothing. Five facts of the tree do: it holds a golden of
+    what hw prints (`# gate-reference:` over setup/fixtures/), which any Go source and the lane table can move; it runs a bin/ shim whose
+    verb the file implements (`"stall-watch": swRun`) or is named after (core/channel_send_hc.go, bin/channel-send); it runs the cases of a
+    contract corpus the file moves (go-test-deps.txt measured both); it hands hw a brief, and a golden of what hw answers moved; or it
+    names the file's directory whole and walks it (195). 174, 1266 and 842 went red in the full suite only."""
+    go = [c for c in changed if c.startswith("core/") and c.endswith(".go") and not c.endswith("_test.go")]
+    if not go and not any(c == "projects.json" or LAUNCH_GOLDEN.match(c) or os.path.dirname(c) == "setup/guards" for c in changed):
+        return {}
+    tests = os.path.join(root, "setup", "tests")
+    code = {n: code_text(os.path.join(tests, n)) for n in os.listdir(tests) if SUBJECT.match("setup/tests/" + n)}
+    hits = {}
+    prints = go or [c for c in changed if c == "projects.json"]
+    if prints:
+        hits = {n: prints[0] for n in code if "setup/fixtures/" in (header_value(os.path.join(tests, n), "gate-reference") or "")}
+    core, shims = os.path.join(root, "core"), os.listdir(os.path.join(root, "bin")) if go else []
+    verbs = [(v, f) for fn in (os.listdir(core) if go else []) if fn.endswith(".go") and not fn.endswith("_test.go")
+             for v, f in re.findall(r'(?m)^\t"([a-z-]+)":\s+(\w+),', read(os.path.join(core, fn))) if v in shims]
+    moves = {p: {a for a in ran if a[0] == "@" and a != "@rest"} for p, ran in go_deps(root).items()}
+    cases = [c for c in moves if re.match(r"setup/tests/contract-hw/(launch-)?cases[^/]*$", c)]
+    for c in go:
+        text = read(os.path.join(root, c))
+        words = ["bin/" + v for v, f in verbs if re.search(r"(?m)^func %s\(" % f, text)]
+        words += ["bin/" + s for s in shims if "-" in s and os.path.basename(c).startswith(s.replace("-", "_"))]
+        words += ["contract-hw/" + os.path.basename(k) for k in cases if moves[k] & moves.get(c, set())]
+        for n, t in code.items():
+            if any(names(t, w) for w in words):
+                hits.setdefault(n, c)
+    for c in changed:
+        launch, d = LAUNCH_GOLDEN.match(c), os.path.dirname(c)
+        walks = re.compile(r"(?<![\w/.$-])%s(?![\w.-]|/[\w.-])" % re.escape(d)) if d == "setup/guards" else None
+        for n, t in code.items():
+            if (launch and DISPATCHES.search(t)) or (walks and walks.search(t)):
+                hits.setdefault(n, c)
+    return hits
+
+
 def when_hits(root, changed):
     """-> {subject: first changed path matching its `# gate-when: <regex>`}, fast or slow.
 
     The regex is the header's first word. A subject that judges what OTHER
     files declare (540: every subject's mutation anchors) names none of them,
     so naming cannot select it; this says which paths do, and costs nothing
-    when none changed."""
+    when none changed. The subjects a changed Go file reaches (go_hits) come with them."""
     tests = os.path.join(root, "setup", "tests")
     budgets = json.loads(read(os.path.join(root, "setup", "suite-data", "test-budgets.json")))
+    by_go = go_hits(root, changed)
     hits = {}
     gone = retired_globs(root)
     for n in budgets["files"]:
@@ -296,6 +350,8 @@ def when_hits(root, changed):
                 if SUBJECT.match(c) and pat.search(read(os.path.join(root, c))):  # MUTATION-ANCHOR: 999-M04
                     hits[n] = c
                     break
+        if n in by_go:
+            hits.setdefault(n, by_go[n])
     return hits
 
 

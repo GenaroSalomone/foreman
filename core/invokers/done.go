@@ -15,7 +15,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"hwcore/internal/lifecycle"
 	"hwcore/internal/mux"
 )
 
@@ -439,34 +438,6 @@ loop:
 
 	// -- the refusals that write nothing run before the rehearsal returns: --check must not accept a call the real one refuses
 	stateDir := c.stateDir()
-	owner, ownershipErr := lifecycle.Open(c.runDir(), true)
-	if ownershipErr != nil {
-		return die("cannot establish report writer: %v", ownershipErr)
-	}
-	var ownedEnvelope string
-	if owner != nil {
-		if retask || c.get("HC_TERMINAL_ID") != owner.Terminal {
-			return die("provisioned report needs the owning terminal and task; use hw next to advance")
-		}
-		// Pi's JSON encoder replaces invalid UTF-8, so those bytes could not
-		// match the receiver's receipt. Refuse before publishing anything.
-		if !utf8.ValidString(summary) {
-			return die("owned report summary is not valid UTF-8; supply UTF-8 text. Nothing was sent or marked.")
-		}
-		unlock, err := owner.Lock()
-		if err != nil {
-			return die("could not lock report ownership: %v", err)
-		}
-		c.ownedCore = owner.Core
-		c.incarnation, err = owner.Incarnation()
-		if err == nil {
-			ownedEnvelope, err = lifecycle.Generation(stateDir, owner.Run, c.incarnation)
-		}
-		unlock()
-		if err != nil {
-			return die("could not identify report generation: %v", err)
-		}
-	}
 	next, seq := "", c.taskSeq()
 	if retask {
 		if !isRegular(stateDir + "/done") {
@@ -618,9 +589,6 @@ loop:
 			envelope += ":r" + itoa(n)
 		}
 	}
-	if ownedEnvelope != "" {
-		envelope = ownedEnvelope
-	}
 	reservationReport := turnClose && status == "done" && (approval != "" || reviewOf == "" && NoReviewReceipt(receipt, seq))
 	if c.outboxConfirmed(envelope) || turnClose && HasAssignmentReport(c.brainRoot(), project, envelope) {
 		return die("this report was already delivered. Do not send it again; ask the brainer to run hw outbox flush to finish local bookkeeping.")
@@ -654,11 +622,9 @@ loop:
 		c.errf("done-invoker: warning: completion metadata is unverified (herdr-rpc exit %d); continuing to the brainer without a verified record.\n", pubRC)
 	}
 	pubNote := publicationNote(pubRC)
-	if owner == nil {
-		// Legacy reports carry the review outcome and can close the pane on delivery.
-		if note := c.reviewDispatch(hwBin, receipt, status, workdir, project, task); note != "" {
-			msg += "\n" + note
-		}
+	// The report carries the review outcome and can close the pane on delivery.
+	if note := c.reviewDispatch(hwBin, receipt, status, workdir, project, task); note != "" {
+		msg += "\n" + note
 	}
 
 	route := c.route()
@@ -671,23 +637,6 @@ loop:
 		if task, nonce, ok := strings.Cut(turn, ":"); ok && task == seq && len(nonce) == 36 && !strings.ContainsAny(nonce, "\r\n") {
 			c.piReportTurn = "pi_report_turn=" + turn + "\n"
 		}
-	}
-	if owner != nil {
-		// One settlement writer. The invoker publishes the durable offer but
-		// never sends or restamps report state after transport on an owned run.
-		if err := c.publishOwnedReport(owner, stateDir, envelope, msg, status, approval); err != nil {
-			return die("owned report was not published: %v", err)
-		}
-		// A refused publication must not launch a review; the owned payload is now fixed.
-		c.reviewDispatch(hwBin, receipt, status, workdir, project, task)
-		retaskKept = true
-		c.run(runOpts{stdout: c.Stdout, stderr: c.Stderr}, c.BinDir+"/hw", "docker-hold")
-		c.landAfterDelivery(hwBin, reviewOf, artifacts, status)
-		if !brainerGone {
-			c.flushWhenUnblocked(stateDir, envelope, project)
-		}
-		c.printf(c.Stdout, "QUEUED, not delivered: %s is in the owned outbox; settlement and guarded close follow its receipt.\n", envelope)
-		return nil
 	}
 	if err := c.outboxPut(envelope, msg, status, approval); err != nil {
 		if reservationReport {

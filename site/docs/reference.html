@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="foreman-source" content="docs/REFERENCE.md sha256:d01fbd55d486242f38587e8e70a31cc5e61d64d0d39e535cc4103552e92ad93b">
+<meta name="foreman-source" content="docs/REFERENCE.md sha256:fb7fd633e55d8672bb919b5f35eaf7c86fa015325c8eb28d594e4cfc5887096f">
 <title>foreman reference — foreman</title>
 <link rel="canonical" href="https://foremanhq.genarosalomone.workers.dev/docs/reference.html">
 <link rel="icon" href="../favicon.svg" type="image/svg+xml">
@@ -247,9 +247,9 @@ BRIEF KEYS (front-matter; docs/BRIEF-TEMPLATE.md lists the ones in use, this is 
                                     · a diff with no code (docs, changelog, briefs): nothing owed
                                     · a guard, hook, secret, auth, send or install path: a full review
                                     The reviewer is told not to rerun a gate green on the head's tree.
-                                    The reviewer runs opus, effort medium on review tier S
-                                    (high with judgment-day) and high on review tier L;
-                                    --model and --effort override, checked by the dispatch.
+                                    Claude reviews default to opus at medium on every tier.
+                                    Other Claude models default to medium on plain tier S,
+                                    high on tier L or with judgment-day. --model and --effort override.
                                     --lift-cap "&lt;why&gt;" dispatches a 4th review of one build
                                     (3 is the cap); the reason goes in the receipt.
                                     --wait[=MIN] holds the reviewer's launch for the load cap
@@ -268,11 +268,14 @@ BRIEF KEYS (front-matter; docs/BRIEF-TEMPLATE.md lists the ones in use, this is 
                                     setup/suite-data/test-budgets.json conflict is resolved, any other
                                     is named with the task that should resolve it
     hw train status &lt;lane&gt;          the tasks the train carries over the base
-    hw train push &lt;lane&gt; [--cold]   full suite (setup/verify-for-push) on the train, then
-                                    advance the base keeping uncommitted edits in the
-                                    checkout; prints the remote pushes, does not run them.
-                                    --cold: the suite is the cold full gate the release cut
-                                    accepts (verify-for-push --full): no second one
+    hw train push &lt;lane&gt; [--cold]   takes the tasks one at a time, oldest first: base
+                                    plus that task runs the tests its diff reaches
+                                    (setup/verify-for-push), then the base advances to
+                                    it keeping uncommitted edits in the checkout. A red
+                                    sends only its own task back, with its red jobs;
+                                    prints the remote pushes, does not run them.
+                                    --cold: the whole train at once, on the cold full
+                                    gate the release cut accepts: no second one
     hw done &lt;lane&gt; &lt;task&gt; [--drop-db] [--force]
         Refuses a pane it cannot establish is free: a task that never reported,
         a pane WORKING right now, or turns that ended in it after its report
@@ -322,8 +325,9 @@ BRIEF KEYS (front-matter; docs/BRIEF-TEMPLATE.md lists the ones in use, this is 
                                     HW_BLOCKED_WAIT_HOURS (default 24).
     hw sweep [--apply]              close tabs of runs that REPORTED, only hw's own</code></pre>
 <p>&lt;!-- END GENERATED --&gt;</p>
-<p><code>hw train push</code> verifies and lands at most the 3 oldest tasks on the train, then takes the next ones in the same run until the train is empty (<code>--cold</code>, the release's suite, takes them all). A push that fails holds the train (<code>&lt;lane&gt;.held</code>). A hold stops only the pushes nobody typed (auto-land, the revival of a dead push): after a red that ejected nobody it names the tree that went red, and those pushes skip that tree alone, so an add or a moved base that changes what would be verified pushes again. A hold for any other failure, or one a person wrote into the file, stops them all until a green push clears it or the file is removed; a person's hold is removed only by a push you type or by hand. <code>hw train push</code> typed by hand works on a held train.</p>
-<p><code>hw train push</code> on a red suite ejects. It matches the red jobs to the jobs each task's diff reaches, runs those jobs again on the base plus each such task alone, and takes off the train only the tasks that are red alone, or carry one that is. A job that is red on the base alone ejects nobody. If every reaching task is green alone (an interaction or a flake), all of them are ejected. It verifies the rest again and lands it. <code>hw train status</code> lists each ejected task (when, commit, red jobs) until <code>hw train add &lt;lane&gt; &lt;task&gt;</code> puts it back. When the red reaches no task (a flake, the base's own red), cannot be pinned to one, or a live <code>add</code> holds the train, nothing is taken off and the push holds. Each push stands on the verdict of the one before it and runs only what its own diff reaches; <code>HW_VERDICT_MAX_CHAIN</code> caps that chain (see <a href="#environment-variables">Environment variables</a>), and a cold run restarts it.</p>
+<p><code>hw train push</code> takes the tasks on the train one at a time, oldest first, until none is left. It builds the base plus that task alone, runs the tests that task's diff reaches, and moves the base to exactly that commit. If the base moved meanwhile, the task is checked once more on the new base (not when only lane documentation moved); a second move holds. <code>--cold</code>, the release's suite, checks the whole train at once and holds on any red.</p>
+<p>A red sends back only its own task. The red jobs run again alone on the same tree: one that is green there is a flake, named and ledgered, and blocks nothing. Those still red run on the base alone: one that is red there too is the base's own, is named, and holds nobody. If any is left, the task leaves the train with all its red jobs, its executor is told, and the push goes on with the next task. A task that no longer merges goes back the same way, with the conflicting files. <code>hw train status</code> lists each one (when, commit, red jobs) until <code>hw train add &lt;lane&gt; &lt;task&gt;</code> puts it back. The push exits 1 when it landed nothing.</p>
+<p>A push that fails for any other reason (the runner died, the base moved twice) holds the train (<code>&lt;lane&gt;.held</code>). A hold stops only the pushes nobody typed (auto-land, the revival of a dead push): one that names the tree that went red makes them skip that tree alone; any other, or one a person wrote into the file, stops them all until a green push clears it or the file is removed. A person's hold is removed only by a push you type or by hand. <code>hw train push</code> typed by hand works on a held train. Each check stands on the verdict of the landing before it; <code>HW_VERDICT_MAX_CHAIN</code> caps that chain (see <a href="#environment-variables">Environment variables</a>), and a cold run restarts it.</p>
 <p>Whether <code>hw review</code> is sent is one decision, which <code>hw help commands</code> prints and <a href="concepts.html#review-tier">the review tier</a> tabulates (<code>hw help review</code> is not a topic): no code, none; a clean rebase of an approved head, carried; a fix round of up to 40 code-only lines after an approve, not sent, closed with <code>hw done --accept-review &quot;&lt;why&gt;&quot;</code>; more than 40, named and not sent; after a <code>changes-needed</code>, an automatic re-review of the delta; a guard, hook, secret, auth, send or install path, a full review. A review launch skips the load1 cap; the live-executor cap and memguard still hold it.</p>
 <p><code>hw reap --apply</code> also removes a worktree whose <code>hw</code> lock outlived its dead executor, and a detached tree under the cache over 24 hours old. The dirty or unmerged worktree of a task that reported over 24 hours ago is removed after its uncommitted diff, untracked files and unrebuildable ignored files are archived to <code>archive/&lt;lane&gt;/&lt;date&gt;/&lt;task&gt;/</code> (its branch stays); archive entries over 30 days are pruned. Occupied work (a live pane or lease), and dirty or unmerged work of a task that has not reported, is never removed. <code>hw status</code> starts this in the background, once a day, for a lane over its worktree threshold.</p>
 <h3 id="hw-exit-codes">hw: exit codes</h3>

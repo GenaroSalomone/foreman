@@ -558,15 +558,11 @@ func EffectiveVerdict(review, verdict string) string {
 	return verdict
 }
 
-// ReviewerGate holds a reviewer's done to its review: of is the receipt's `<lane>:<task>@<sha>`, workHead the `git rev-parse HEAD`
+// reviewerGate holds a reviewer's done to its review: of is the receipt's `<lane>:<task>@<sha>`, workHead the `git rev-parse HEAD`
 // of the reviewer's own worktree (C3: the bytes it read are the bytes the SHA names). review.md's first line is
 // `verdict: approve|changes-needed  head: <sha>` with that SHA, every row is `id | severity | file:line | …`, `approve` has no
 // blocker row and `changes-needed` at least one (S3), and checks.md's function table has a verdict row for every function in
 // functions.txt (a name hw could not extract is not owed).
-func ReviewerGate(artifactsRoot, of, workHead string) (note string, err error) {
-	return reviewerGate(artifactsRoot, of, workHead, nil)
-}
-
 func reviewerGate(artifactsRoot, of, workHead string, validated *string) (string, error) {
 	review := artifactsRoot + "/review.md"
 	how := "Write " + review + " with the first line  verdict: approve | changes-needed  head: <the SHA you judged>  and one row per finding,  id | blocker|should|follow-up | file:line | failure scenario | fix direction  (approve has no blocker row; changes-needed has at least one; a defect that was already there is a follow-up and never blocks). NOTHING was sent or marked."
@@ -737,12 +733,6 @@ func reviewerFunctionsCovered(artifactsRoot string) (string, error) {
 		return "", die("%s", fmt.Sprintf("the function table of %s has no valid verdict for %s. The third cell is exactly simple, split, merge or inline. %s", file, shown(bad), how))
 	}
 	return fmt.Sprintf("function table covers %d function(s)", len(names)), nil
-}
-
-// ReviewerGate is the Ctx side of ReviewerGate: it reads the reviewer's own worktree HEAD (C3), `git -C $HW_WORKDIR rev-parse HEAD`.
-func (c *Ctx) ReviewerGate(of, artifactsRoot, workdir string) (string, error) {
-	note, _, err := c.reviewerOutcome(of, artifactsRoot, workdir)
-	return note, err
 }
 
 func (c *Ctx) reviewerOutcome(of, artifactsRoot, workdir string) (note, verdict string, err error) {

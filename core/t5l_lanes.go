@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"hwcore/internal/runlock"
 )
 
 type llnState struct {
@@ -248,24 +250,12 @@ func (l *lch) pickPort(first int) int {
 	l.fs.mkdirAll(locks)
 	for {
 		lockdir := locks + "/" + strconv.Itoa(p)
-		if l.portFree(p) && l.portClaim(lockdir) { // # MUTATION-ANCHOR: 847-D1-06
+		claimed, reaped := l.tryPort(p, lockdir)
+		if claimed {
 			return p
 		}
-		// A FAILED `find` IS NOT A STALE LOCK: only a find that succeeded and printed nothing reaps.
-		if l.portLockIsDir(lockdir) {
-			fresh, rc := l.sh(cmdSpec{name: "find", args: []string{lockdir, "-mmin", "-10"}, quiet: true})
-			if rc == 0 && fresh == "" { // # MUTATION-ANCHOR: 847-D1-07
-				if l.readonly {
-					l.fs.rec(fsOp{Op: "remove", Path: lockdir})
-					if l.portRemoved == nil {
-						l.portRemoved = map[string]bool{}
-					}
-					l.portRemoved[lockdir] = true
-				} else {
-					os.RemoveAll(lockdir)
-				}
-				continue
-			}
+		if reaped {
+			continue
 		}
 		p++
 		tries++
@@ -273,6 +263,37 @@ func (l *lch) pickPort(first int) int {
 			l.die("no free port near " + strconv.Itoa(first))
 		}
 	}
+}
+
+func (l *lch) tryPort(p int, lockdir string) (claimed, reaped bool) {
+	// The reservation outlives the launcher during server startup. Serialize
+	// both changing it and deciding whether the previous reservation expired.
+	if !l.readonly {
+		guard, err := runlock.FlockDir(filepath.Dir(lockdir))
+		if err != nil {
+			return false, false
+		}
+		defer guard.Close()
+	}
+	if l.portFree(p) && l.portClaim(lockdir) { // # MUTATION-ANCHOR: 847-D1-06
+		return true, false
+	}
+	// A failed find is not proof the reservation expired.
+	if l.portLockIsDir(lockdir) {
+		fresh, rc := l.sh(cmdSpec{name: "find", args: []string{lockdir, "-mmin", "-10"}, quiet: true})
+		if rc == 0 && fresh == "" { // # MUTATION-ANCHOR: 847-D1-07
+			if !l.readonly {
+				return false, os.RemoveAll(lockdir) == nil
+			}
+			l.fs.rec(fsOp{Op: "remove", Path: lockdir})
+			if l.portRemoved == nil {
+				l.portRemoved = map[string]bool{}
+			}
+			l.portRemoved[lockdir] = true
+			return false, true
+		}
+	}
+	return false, false
 }
 
 func (l *lch) portLockIsDir(lockdir string) bool {

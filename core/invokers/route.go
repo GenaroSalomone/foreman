@@ -5,8 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"hwcore/internal/lifecycle"
 	"hwcore/internal/mux"
+	"hwcore/internal/runlock"
 )
 
 // route is invoker_route: the brainer's pane is a herdr pane or an hc terminal.
@@ -107,7 +107,7 @@ func (c *Ctx) replyCommand(logicalID, intent, holdFile string) (string, error) {
 			return "", die("internal: pending reply file must be absolute")
 		}
 		if route == "hc" {
-			unlock, err := lifecycle.LockReply(filepath.Dir(holdFile))
+			unlock, err := runlock.LockReply(filepath.Dir(holdFile))
 			if err != nil {
 				return "", die("could not lock pending reply fact at %s: %v", holdFile, err)
 			}

@@ -8,7 +8,6 @@ package main
 import (
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -667,38 +666,9 @@ func (d *dsp) reuseRoute() {
 	(&lch{dsp: d}).closeReplaced() // `hw next` admitted it: rtCmdNext ends the run otherwise
 }
 
-// rtBashLine is the line of <HW_CORE_BIN_DIR>/hw that bash names in a "hw: line N:" complaint, found by the text
-// that anchors it rather than remembered: a number written here goes stale with the first edit of bin/hw above it
-// (the shim already moved one by two), and the goldens normalize it away, so only test 846 would notice. 0 when
-// the anchor is not there; 846 fails then.
-func (d *dsp) rtBashLine(anchor string, exact bool) int {
-	data, err := os.ReadFile(d.env("HW_CORE_BIN_DIR") + "/hw")
-	if err != nil {
-		return 0
-	}
-	for i, l := range strings.Split(string(data), "\n") {
-		if (exact && l == anchor) || (!exact && strings.Contains(l, anchor)) {
-			return i + 1
-		}
-	}
-	return 0
-}
-
-// The shell, not tr, opens the reused run's task counter (`tr -dc '0-9' < "$_REUSE_RUNDIR/task" 2>/dev/null`) and
-// reports a failure before the 2>/dev/null takes hold: that is the line of the complaint.
-const rtReuseSeqAnchor = `tr -dc '0-9' < "$_REUSE_RUNDIR/task"`
-
-// rtReuseTaskText is the text of <rundir>/task for that read; when the shell cannot open it, bash's own
-// complaint ("<script>: line N: <file>: <strerror>") reaches stderr and the text is empty.
+// rtReuseTaskText is the text of <rundir>/task, empty when it cannot be read (a run on its first task has none).
 func (d *dsp) rtReuseTaskText() string {
-	p := d.reuseRundir + "/task"
-	f, err := os.Open(p)
-	if err != nil {
-		fmt.Fprintf(d.err, "%s/hw: line %d: %s: %s\n", d.env("HW_CORE_BIN_DIR"), d.rtBashLine(rtReuseSeqAnchor, false), p, rtStrerror(err)) // # MUTATION-ANCHOR: 844-R72
-		return ""
-	}
-	defer f.Close()
-	data, _ := io.ReadAll(f)
+	data, _ := os.ReadFile(d.reuseRundir + "/task")
 	return string(data)
 }
 
@@ -744,12 +714,7 @@ func (d *dsp) routeForecastPath(proj, task string) string {
 	return orDefaultStr(d.env("TMPDIR"), "/tmp") + "/hw-route-forecast-" + key // # MUTATION-ANCHOR: 844-R75
 }
 
-// The forecast file is opened by the redirection (`{ … } > "$f" 2>/dev/null`) of `_route_forecast_write`; the shell,
-// not the group, reports a failure to open it, before the 2>/dev/null takes hold, and bash names the line the
-// function starts on.
-const rtForecastAnchor = "_route_forecast_write() {  # $1=project $2=task $3=route $4=detail"
-
-// rtForecastRefusal is that complaint: bash's text for why `> "$f"` failed under noclobber (set -C).
+// rtForecastRefusal is why the forecast file could not be created, in the words of a shell under noclobber.
 func (d *dsp) rtForecastRefusal(f string, err error) string {
 	why := rtStrerror(err)
 	if errors.Is(err, fs.ErrExist) {
@@ -758,7 +723,7 @@ func (d *dsp) rtForecastRefusal(f string, err error) string {
 			why = "Is a directory" // # MUTATION-ANCHOR: 844-R76
 		}
 	}
-	return fmt.Sprintf("%s/hw: line %d: %s: %s\n", d.env("HW_CORE_BIN_DIR"), d.rtBashLine(rtForecastAnchor, true), f, why)
+	return fmt.Sprintf("%s/hw: line 0: %s: %s\n", d.env("HW_CORE_BIN_DIR"), f, why)
 }
 
 // routeForecastWrite is `_route_forecast_write`: record the route a dry run printed, refusing to follow a

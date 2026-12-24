@@ -34,7 +34,7 @@ var hwLockRE = regexp.MustCompile(`^hw \S+ run \S+, executor live$`)
 func deadHwLock(reason string) bool { return hwLockRE.MatchString(reason) }
 
 // hwCacheTree: real lies where hw's own runs make trees: anywhere under <cache>/hw; under the per-run TMPDIRs (runTmpRoot) only in
-// hw's own scratch, <run>/hw-golden-* (the train's golden check), <run>/hw-label-base.* (test-hw) and <run>/merge-task-verify.*
+// hw's own scratch, <run>/hw-golden-* (the train's golden check until 2.0), <run>/hw-label-base.* (test-hw) and <run>/merge-task-verify.*
 // (setup/merge-task). The rest of a TMPDIR is whatever the run put there, not reap's to decide about.
 func hwCacheTree(getenv func(string) string, real string) bool {
 	cache := getenv("XDG_CACHE_HOME")

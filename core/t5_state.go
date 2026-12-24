@@ -37,29 +37,29 @@ type dsp struct {
 	laneRulesOutcome string // what the build did with the lane's .claude/CLAUDE.md: "linked", "kept", "" (not built yet)
 
 	// the vendor, model and account (bin/hw "AGENT=…")
-	agent, agentSrc                                              string
-	agentExplicit                                                bool
-	model, modelSrc                                              string
-	modelWhy, modelWhySrc                                        string
-	modelPinned                                                  string
-	modelFloorLine                                               string
-	belowFloorWhy                                                string
-	topTierWhy, topTierLine                                      string // TOP_TIER_WHY, TOP_TIER_LINE (_check_top_tier_ceiling)
-	afterLine, ignoreAfterWhy                                    string // AFTER_LINE, IGNORE_AFTER_WHY (_check_after)
-	ignoreLoad, loadLine                                         string // --ignore-load's reason; the manifest row loadGate prints (t5_loadgate.go)
-	ignoreAfter                                                  bool   // IGNORE_AFTER
-	loadRelease                                                  func() // the --wait load-gate lock's release (t5_loadgate.go), nil when none is held
-	loadWaitSince                                                string // when this dispatch began holding for the cap (the --wait marker's time)
-	waitMin                                                      int    // --wait[=MIN]: minutes loadGate holds for the cap instead of refusing; 0 = refuse at once
-	explorerLine                                                 string // EXPLORER_LINE (_explorer_resolve)
-	explorerInjected                                             bool
-	explorerArm                                                  bool // EXPLORER_ARM: claude's launch writes the explorer's file and arms the pane
-	effort                                                       string
-	account, accountSrc                                          string
-	subagentModel, subagentModelSrc, subagentModelLine           string // SUBAGENT_MODEL, _SRC, _LINE
-	permissionsFlag                                              string
-	permissions, permissionsSrc, permissionsLine, permissionsErr string
-	agentArgs                                                    string
+	agent, agentSrc                                    string
+	agentExplicit                                      bool
+	model, modelSrc                                    string
+	modelWhy, modelWhySrc                              string
+	modelPinned                                        string
+	modelFloorLine                                     string
+	belowFloorWhy                                      string
+	topTierWhy, topTierLine                            string // TOP_TIER_WHY, TOP_TIER_LINE (_check_top_tier_ceiling)
+	afterLine, ignoreAfterWhy                          string // AFTER_LINE, IGNORE_AFTER_WHY (_check_after)
+	ignoreLoad, loadLine                               string // --ignore-load's reason; the manifest row loadGate prints (t5_loadgate.go)
+	ignoreAfter                                        bool   // IGNORE_AFTER
+	loadRelease                                        func() // the --wait load-gate lock's release (t5_loadgate.go), nil when none is held
+	loadWaitSince                                      string // when this dispatch began holding for the cap (the --wait marker's time)
+	waitMin                                            int    // --wait[=MIN]: minutes loadGate holds for the cap instead of refusing; 0 = refuse at once
+	explorerLine                                       string // EXPLORER_LINE (_explorer_resolve)
+	explorerInjected                                   bool
+	explorerArm                                        bool // EXPLORER_ARM: claude's launch writes the explorer's file and arms the pane
+	effort                                             string
+	account, accountSrc                                string
+	subagentModel, subagentModelSrc, subagentModelLine string // SUBAGENT_MODEL, _SRC, _LINE
+	permissionsFlag                                    string
+	permissions, permissionsSrc, permissionsErr        string
+	agentArgs                                          string
 
 	// flags
 	brief, briefText                          string

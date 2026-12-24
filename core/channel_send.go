@@ -25,8 +25,8 @@ import (
 	"sync"
 	"syscall"
 
-	"hwcore/internal/lifecycle"
 	"hwcore/internal/mux"
+	"hwcore/internal/runlock"
 )
 
 // channel_send_help.txt is `channel-send --help`. The history behind its stdin sentinel stays here, out of the help:
@@ -506,7 +506,7 @@ func (c *chanSend) checkHold() {
 		// Pin the generation that holdfacts validated, not a later occupant of the slot.
 		var hold csSettleHold
 		if c.isReport && c.vendor == "hc" {
-			if unlock, err := lifecycle.LockReply(filepath.Dir(c.replyHold)); err == nil {
+			if unlock, err := runlock.LockReply(filepath.Dir(c.replyHold)); err == nil {
 				defer unlock()
 				hold = readSettleHold(c.replyHold)
 			}
@@ -571,7 +571,7 @@ func (c *chanSend) clearReplyHold() {
 		return
 	}
 	if c.vendor == "hc" {
-		unlock, err := lifecycle.LockReply(filepath.Dir(c.replyHold))
+		unlock, err := runlock.LockReply(filepath.Dir(c.replyHold))
 		if err != nil {
 			return
 		}

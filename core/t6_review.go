@@ -466,9 +466,9 @@ func (a *app) cmdReview() int {
 		if p.model == "" {
 			p.model, p.modelFrom = "opus", "default"
 		}
-		if p.effort == "" { // Claude preserves tier effort, including the high-risk tier
+		if p.effort == "" {
 			p.effort = "high"
-			if p.tier == "S" && !p.jd {
+			if p.model == "opus" || strings.HasPrefix(p.model, "claude-opus-") || (p.tier == "S" && !p.jd) {
 				p.effort = "medium"
 			}
 		}

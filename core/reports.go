@@ -10,11 +10,6 @@ import (
 	"strings"
 )
 
-// bashWords is what an unquoted `for x in $var` splits a value into: on blanks, tabs and newlines.
-func bashWords(s string) []string {
-	return strings.FieldsFunc(s, func(r rune) bool { return r == ' ' || r == '\t' || r == '\n' })
-}
-
 // workBases is lane_work_bases: the directories a lane's task work directories sit in.
 func (a *app) workBases(lane string) []string {
 	root := a.c.lanePath(lane, "worktree_root", "")

@@ -1,5 +1,5 @@
 #
-# hw-restore-env.zsh — put an hw executor's environment back after a herdr crash.
+# hw-restore-env.zsh — restore executor identity and brainer settings after a herdr crash.
 #
 # Symlinked to ~/.zsh/hw-restore-env.zsh and sourced from ~/.zshrc by one
 # guarded line, in the same style as the bun and VPN blocks already there.
@@ -9,9 +9,9 @@
 # herdr does not persist a pane's environment, and it does not replay the launch
 # command either. On restore it SYNTHESIZES `claude --resume <session-id>` and
 # types it into a fresh interactive LOGIN zsh in the pane's cwd — the original
-# argv, `--model` included, is discarded. So there is no argv
-# seam to rebuild `HW_*` through: the wrapper-command proposal is dead. What is
-# left is this. A login zsh reads ~/.zshrc, and that was proved from the inside:
+# argv, `--model` included, is discarded. So the original launch command
+# cannot carry `HW_*` across the restart. A login zsh reads ~/.zshrc, and that
+# was proved from the inside:
 # ~/.zshrc-only functions and aliases are defined in a restored pane. So this
 # snippet runs BEFORE herdr types the resume command, and the resumed executor
 # starts with its environment already in place.
@@ -194,3 +194,37 @@ _hw_restore_env() {
 }
 
 _hw_restore_env
+
+# Herdr's Claude integration records the session id, not the brainer's flags.
+# Reattach brain's one settings file only to the bare cold-replay shape. A launch
+# with its own flags already has one source of hooks; don't add a second.
+if [[ ${HERDR_ENV:-} == 1 && -n ${HERDR_PANE_ID:-} ]]; then
+  function claude {
+    emulate -L zsh
+    local brain=${${(%):-%x}:A:h:h} cwd=${PWD:A} lane=${PWD:A:t}
+    if [[ $# == 2 && $1 == --resume && -z ${HW_TASK:-} && -z ${HW_RUN:-} &&
+          $cwd == "$brain/$lane" && -f $cwd/CLAUDE.md &&
+          $2 =~ '^[[:xdigit:]]{8}(-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12}$' ]]; then
+      local settings=${XDG_CACHE_HOME:-$HOME/.cache}/hw/brainer-settings-$lane.json
+      if [[ -f $settings && -r $settings ]]; then
+        # A fresh shell also lost the account. Use the one holding this lane's
+        # transcript, preferring an explicitly set account, as brain does.
+        local project=${cwd//[^a-zA-Z0-9]/-} account
+        for account in ${CLAUDE_CONFIG_DIR:+"$CLAUDE_CONFIG_DIR"} "$HOME/.claude" "$HOME"/.claude-*(N-/); do
+          if [[ -f $account/projects/$project/$2.jsonl ]]; then
+            if [[ $account != ${CLAUDE_CONFIG_DIR:-$HOME/.claude} ]]; then
+              local -x CLAUDE_CONFIG_DIR=$account
+              # the default account runs with it unset, as brain does
+              [[ $account != "$HOME/.claude" ]] || unset CLAUDE_CONFIG_DIR
+            fi
+            break
+          fi
+        done
+        command claude "$@" --settings "$settings"
+        return $?
+      fi
+      print -u2 -r -- "brain: no cached Claude settings for $lane; this resume will not load the brainer's ledger hooks"
+    fi
+    command claude "$@"
+  }
+fi

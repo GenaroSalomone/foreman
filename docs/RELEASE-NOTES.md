@@ -1,6 +1,6 @@
-# foreman 2.1.0
+# foreman 2.2.0
 
-foreman 2.1.0 makes long sessions lighter and safer: a brainer starts and restarts with less in its context, gets back every order you gave it, and stops losing reports, branches and running work in the cases listed below.
+foreman 2.2.0 lands work sooner and removes more code than it adds: a change waits only for the tests it can break, and one red task no longer holds back the others.
 
 ```sh
 foreman-setup upgrade --brain DIR
@@ -8,53 +8,52 @@ foreman-setup upgrade --brain DIR
 
 ## Highlights
 
-- **Orders survive compaction, whole.** After a compaction, a restart or a resume, a brainer receives its complete ledger. Before, long ledgers arrived cut, oldest orders first. Claude reads it in up to four pages that name what is left; Pi also gets it back in the middle of a long run.
-- **A lighter start.** A Claude brainer no longer loads the connectors, tools and skills that no lane uses, and computes no summary ahead of time.
-- **Give a key with one button.** A brainer asks for a Bitwarden value by name with `ask-invoker --secret`, and the cockpit shows a Give button for that request. You paste into a hidden prompt; the brainer learns only whether the value is ready or declined.
-- **Less lost work.** `hw done`, `hw reap`, `brain restore`, automatic reuse and refused dispatches no longer close, delete or take what is still in use.
-- **Pi closer to Claude.** `hw revive` resumes a Pi run in the herdr app with its session and model, Pi reviewers there close with their report, and Pi tasks show their subagents in the cockpit.
-- **Safer upgrades.** An upgrade keeps your permissions choice and your Claude settings links, and leaves the installed tools working if the new core fails to build.
+- **Shorter checks before landing.** `hw train push` takes tasks one at a time, and each runs only the tests its own change reaches. A red sends back that task alone; the rest land. When the idle full suite later finds a red, it names the landing that brought it and the `git revert` that undoes it.
+- **Two agents, one lock, one holder.** Two processes that ask for the same train, suite, delivery or port lock at once no longer both get it. Changes made at the same moment to a vault item, the database list or Claude's workspace trust are all kept.
+- **Orders survive a cold restart.** After Herdr restarts from cold, a Claude brainer comes back with its ledger, its hooks and the right account.
+- **Cheaper reviews.** Opus reviews run at medium effort unless you pass `--effort`.
+- **Less to carry.** The "owned lifecycle" cycle, which no published build could turn on, is gone.
 
 ## What changed
 
-25 changes since 2.0.0.
-
-### Added
-- Claude and Pi brainers can request a named Bitwarden value with `ask-invoker --secret`. The Herdr cockpit's Give button opens a hidden prompt with the name already set and tells the brainer only whether the value is ready or declined.
-- The Claude guard dispatcher logs one metadata-only row per refusal, naming the guard without recording the command. A logging failure does not change the refusal.
-- The 29-second tour plays on the website home page and in the README, instead of being a download link.
+27 changes since 2.1.0.
 
 ### Changed
-- A Claude brainer starts without the connectors, tools and skills no lane uses, and computes no compaction summary ahead of time.
-- Foreman's prompts match the code again: the judge prompts return their ledger inline, retro saves with a topic key, and the lane, skill and help texts no longer describe retired flags or tools.
+- `hw train push` takes the tasks one at a time: each runs the tests its own diff reaches, on the base plus that task alone. A red sends back only its own task; the others land.
+- A test that is red on the base without the task no longer stops anybody: it is named and the task lands.
+- A task that stops merging once another landed goes back with the conflicting files, instead of blocking every later `hw train add`.
+- `hw train push --cold` checks the whole train at once and holds it on any red.
+- Foreman's own changes run fewer tests before they land. Over 64 landings the median is 3,615 job-seconds (was 5,103), and 4 run everything (was 13).
+- When the idle full suite goes red, its ledger line names the landing that brought each red and the `git revert` that undoes it.
+- `hw review` defaults to medium effort for Opus on every review tier, including judgment-day. Explicit `--effort` still wins. Personal Pi review routing is unchanged.
 
 ### Removed
-- The cockpit's unnamed Save to vault and Give a value buttons. Give now starts from a request.
+- The "owned lifecycle" cycle: no published build could turn it on.
 
 ### Fixed
 
 <details>
 <summary>19 fixes</summary>
 
-- `pi_profile`: a lane moved to the default Claude account keeps its Pi profile, so a Pi executor it asks for has the readable view, `/jobs` and the profile's subagent models. ([REFERENCE](REFERENCE.md))
-- Claude's context bar is readable again, and Pi tasks show their subagents, the same meta line and a running subagent's age.
-- Working rows draw one full-color spinner in every look, so a work row and a personal row look the same.
-- A Pi brainer shows an accepted report in its next conversation.
-- `decisions archive` and `supersede` refuse to overwrite a file that changed.
-- A blocked, later-task or redelivered report is no longer lost or sent twice.
-- Automatic reuse no longer takes an executor that waits for a ruling.
-- `hw done` after `hw revive` checks the revived terminal before closing.
-- A refused dispatch no longer deletes a branch that already existed.
-- `brain restore` and `brain --reset` no longer end a live brainer that is waiting, or that cannot be replaced.
-- `hw reap --apply` no longer removes the containers of an open task whose temporary directory is gone.
-- `hw status` lists missing installer-managed Claude hooks on one line and still flags installed copies that differ from the tree.
-- Upgrades keep the permissions choice already on disk and leave the installed tools working if the new core fails to build.
-- The installer preserves Claude settings symlinks and file permissions when merging hooks.
-- Release cuts push `main` and the tag atomically and publish the draft only after uploading and verifying release assets.
-- The clone quickstart starts with the demo repository, and the install and review guides show the current settings and brief syntax.
-- Claude brainers in every lane get up to four numbered ledger pages, with `bin/ledger show` for overflow. Pi restores the ledger on retries and between tool calls without starting unsolicited turns.
-- `hw revive` resumes a Pi run in the herdr app, with its recorded session and model.
-- Pi reviewers in the herdr app close with their report, and their turn-end checks run.
+- Pruning the work book no longer prevents a late report from reopening a retained attempt's evaluation, or a later review round from releasing the original build's reserved successor.
+- The work book (`obligations.json`): concurrent writers wait 5 s for its lock instead of 200 ms and a failure names the holder; steps resolved over 14 days ago move to `obligations.archive.jsonl`, and a late report for one reopens its evaluation.
+- Idle cold checks rerun failed guard jobs and report when a failure cannot be rerun instead of calling it a flake.
+- A lane-row edit also selects recorded readers that inspect the lane table, even if they name no lane.
+- The train ejects a conflicting task only once and tells its executor which files conflict, even when another task's auto-land triggers the ejection.
+- Editing a lane row or adding a lane selects every recorded reader of the lane table for the short checks.
+- Re-adding a resolved task to the train no longer reports its older merge as ejected or notifies its executor again.
+- `hw train add`: when it ejects another task and that executor cannot be reached, the brainer is told and the ledger owes it.
+- Re-adding a task whose new head is refused reports the merge it had on the train as ejected; before, it left the train in silence.
+- The short run before a landing now catches three tests that had gone red only in the full suite: all 84 past red jobs replayed (was 81).
+- A dry run that reuses an executor on its first task no longer prints a false "line 0: … task: No such file or directory" error.
+- A failed `hw revive` no longer says it rechecked the agent; it never did.
+- After a cold Herdr restart, the zsh restore snippet reloads Claude brainers' ledger and hooks from their launch settings and selects the conversation's account. Executor resumes and explicit Claude launch flags are unchanged.
+- Suite status, dry runs and nested commands no longer mistake a live holder for an orphan when `ps` returns no start time.
+- A database reap no longer blocks dispatches from recording new databases while PostgreSQL checks, archives or drops an old one.
+- Prevent concurrent train, suite, delivery, and port claims from taking over the same lock.
+- Preserve concurrent changes to vault fields, the database reap ledger, and Claude workspace trust.
+- Large lane `decisions.md` edits reuse the green suite verdict when the header is unchanged. Header changes still require verification.
+- Launching a task by hand ends the wait its brainer had set on that step. Before, a parked step refused every launch whose base held its commit until the alarm.
 
 </details>
 
@@ -62,4 +61,4 @@ Every limit: [`KNOWN-LIMITATIONS.md`](https://github.com/GenaroSalomone/foreman/
 
 ---
 
-[Full changelog](https://github.com/GenaroSalomone/foreman/blob/main/CHANGELOG.md#210--2026-12-24) · [Compare v2.0.0…v2.1.0](https://github.com/GenaroSalomone/foreman/compare/v2.0.0...v2.1.0) · [Install and upgrade](https://github.com/GenaroSalomone/foreman/blob/main/docs/INSTALL.md)
+[Full changelog](https://github.com/GenaroSalomone/foreman/blob/main/CHANGELOG.md#220--2026-12-24) · [Compare v2.1.0…v2.2.0](https://github.com/GenaroSalomone/foreman/compare/v2.1.0...v2.2.0) · [Install and upgrade](https://github.com/GenaroSalomone/foreman/blob/main/docs/INSTALL.md)

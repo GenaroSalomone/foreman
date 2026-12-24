@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"hwcore/internal/lifecycle"
 	"hwcore/internal/mux"
 	"hwcore/invokers"
 )
@@ -111,11 +110,6 @@ func (a *workAttempt) readReceipt(path string) (*workProof, error) {
 		return nil, errors.New("invalid durable work receipt for " + a.Identity.id())
 	}
 	return &proof, nil
-}
-
-func (a *workAttempt) persistReceipt(receipt workDelivery) error {
-	_, err := a.publishWorkProof(a.receiptPath(), receipt, a.Identity.Pane)
-	return err
 }
 
 func (a *workAttempt) publishWorkProof(path string, receipt workDelivery, pane string) (workProof, error) {
@@ -352,6 +346,30 @@ func prepareWorkDispatch(brain, lane, slug string, identity workIdentity, hasBri
 	}
 	t := &workTicket{brain: brain, lane: lane, attempt: identity.id()}
 	evidence := readWorkEvidence(brain, lane)
+	// git runs before the lock is taken: which approved heads this launch's base carries.
+	included := map[string]bool{}
+	if opts.Checkout != "" {
+		// The pending approvals, plus those this transaction is about to raise.
+		heads, raised := map[string]bool{}, map[string]bool{}
+		if b, err := readWorkBook(brain, lane); err == nil {
+			for _, s := range b.Steps {
+				if p := s.Dependency; p != nil && p.Review != nil {
+					raised[p.Review.Task+"@"+p.Review.Head] = true
+					if s.State == workPending {
+						heads[p.Review.Head] = true
+					}
+				}
+			}
+		}
+		for _, r := range evidence.Reviews {
+			if !raised[r.Task+"@"+r.Head] {
+				heads[r.Head] = true
+			}
+		}
+		for head := range heads {
+			included[head] = assignmentBaseIncludes(opts.Checkout, head, opts.Base)
+		}
+	}
 	err := obligationTxn(brain, lane, func(b *obligationBook) (bool, error) {
 		orders, err := obligationOrders(brain, lane, now)
 		if err != nil {
@@ -359,7 +377,7 @@ func prepareWorkDispatch(brain, lane, slug string, identity workIdentity, hasBri
 		}
 		b.reconcileProofs(brain, lane)
 		b.applyEvidence(evidence)
-		b.observeDispatchEvents(brain)
+		b.observeDispatchEvents(evidence.Installed)
 		if workReviewRound(lane, slug, opts.ReviewOf) {
 			if a := b.reportedWorkReview(lane, opts.ReviewOf); a != nil {
 				return false, errors.New(a.reviewAlreadyReported())
@@ -380,8 +398,7 @@ func prepareWorkDispatch(brain, lane, slug string, identity workIdentity, hasBri
 				return p.Build.Task != "" && s.Task == slug
 			}
 			r := p.Review
-			return opts.Base == r.Task || opts.RoundOf == r.Task || opts.Next != nil && opts.Next.Task == r.Task || assignmentSameReviewHead(opts.Base, r.Head) ||
-				opts.Checkout != "" && assignmentBaseIncludes(opts.Checkout, r.Head, opts.Base)
+			return opts.Base == r.Task || opts.RoundOf == r.Task || opts.Next != nil && opts.Next.Task == r.Task || assignmentSameReviewHead(opts.Base, r.Head) || included[r.Head]
 		}
 		if opts.Selection != "" {
 			parts := strings.Split(opts.Selection, ":")
@@ -597,7 +614,7 @@ func workReportPaneOwns(brain, lane string, id workIdentity, g func(string) stri
 	if err != nil {
 		return false
 	}
-	a := b.Attempts[id.id()]
+	a := b.attempt(brain, lane, id.id())
 	if a == nil || a.Identity.Dir != id.Dir || a.Identity.Owner != id.Owner || a.Identity.Task != id.Task || a.Identity.Seq != id.Seq {
 		return false
 	}
@@ -621,7 +638,7 @@ func followWorkOwner(brain, lane, dir, seq, pane, owner string, g func(string) s
 		return
 	}
 	key := filepath.Base(dir) + "/" + seq
-	a := b.Attempts[key]
+	a := b.attempt(brain, lane, key)
 	if a == nil || a.Identity.Dir != dir || a.Identity.Owner == owner || a.Identity.Pane != "" && a.Identity.Pane != pane ||
 		!mux.IsHCAddress(g, a.Identity.Owner) {
 		return
@@ -653,7 +670,7 @@ func followWorkOwner(brain, lane, dir, seq, pane, owner string, g func(string) s
 		}
 	}
 	_ = obligationTxn(brain, lane, func(b *obligationBook) (bool, error) {
-		cur := b.Attempts[key]
+		cur := b.attempt(brain, lane, key)
 		if cur == nil || cur.Identity.Owner != old {
 			return false, nil
 		}
@@ -674,13 +691,6 @@ func workReportState(id workIdentity) string {
 // ruled on before its delivery was proved. Only the current one may succeed.
 func workRulingSuccessor(id workIdentity, envelope, predecessor string) bool {
 	state := workReportState(id)
-	if r, err := lifecycle.ReadRuling(state); err == nil && r.Phase == "admitted" && r.After == envelope {
-		if predecessor == "" || r.Before == predecessor {
-			return true
-		}
-		first := lifecycle.Envelope(state, id.Dir) + ":i" + r.Incarnation
-		return predecessor != envelope && (predecessor == first || strings.HasPrefix(predecessor, first+":a"))
-	}
 	current := outboxGeneration(state)
 	base, suffix, ok := strings.Cut(current, ":done:r")
 	if !ok || envelope != current {
@@ -716,7 +726,7 @@ func (b *obligationBook) acceptWorkReport(identity workIdentity, report workRepo
 
 func obligationReport(brain, lane string, identity workIdentity, report workReport, envelope string) error {
 	return obligationTxn(brain, lane, func(b *obligationBook) (bool, error) {
-		if assignmentGeneration(identity.Dir) != identity.Seq || b.Attempts[identity.id()] == nil {
+		if assignmentGeneration(identity.Dir) != identity.Seq || b.attempt(brain, lane, identity.id()) == nil {
 			return false, nil // an executor launched before migration need not have a work attempt
 		}
 		return b.acceptWorkReport(identity, report, envelope)
@@ -734,7 +744,7 @@ func stageUnconfirmedWorkReport(brain, lane string, id workIdentity, report work
 	if err != nil {
 		return err
 	}
-	a := snapshot.Attempts[id.id()]
+	a := snapshot.attempt(brain, lane, id.id())
 	if a == nil || assignmentGeneration(id.Dir) != id.Seq || a.Report != nil && !workRulingSuccessor(id, envelope, a.ReportEnvelope) {
 		return nil
 	}
@@ -755,7 +765,7 @@ func stageUnconfirmedWorkReport(brain, lane string, id workIdentity, report work
 		return err
 	}
 	return obligationTxn(brain, lane, func(b *obligationBook) (bool, error) {
-		a := b.Attempts[id.id()]
+		a := b.attempt(brain, lane, id.id())
 		if !a.matchesReport(id, report) || a.Generation != r.Generation || a.Report != nil && !workRulingSuccessor(id, envelope, a.ReportEnvelope) {
 			return false, nil
 		}
@@ -780,7 +790,7 @@ func confirmPendingWorkReport(brain, lane, state, status, envelope string, outbo
 	}
 	dir, seq := t3StateRunSeq(state)
 	return obligationTxn(brain, lane, func(b *obligationBook) (bool, error) {
-		a := b.Attempts[filepath.Base(dir)+"/"+seq]
+		a := b.attempt(brain, lane, filepath.Base(dir)+"/"+seq)
 		if a == nil || a.Identity.Dir != dir || assignmentGeneration(dir) != seq {
 			return false, nil
 		}

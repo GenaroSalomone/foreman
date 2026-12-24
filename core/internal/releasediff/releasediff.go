@@ -58,7 +58,6 @@ func FromEnv(brain string) Cfg {
 var (
 	uuidRe = regexp.MustCompile(`^[a-z0-9]{8,}$`)   // a real one is 24 characters; a short one is a typo that matches too much
 	wordRe = regexp.MustCompile(`[A-Za-z0-9@._-]+`) // a destination's words: a host, user@host, a uuid
-	nameRe = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
 	envRe  = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 )
 

@@ -1,6 +1,8 @@
 package invokers
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"io"
 	"os"
 	"path/filepath"
@@ -9,8 +11,8 @@ import (
 	"unicode/utf8"
 
 	"hwcore/internal/chanidx"
-	"hwcore/internal/lifecycle"
 	"hwcore/internal/mux"
+	"hwcore/internal/runlock"
 )
 
 const (
@@ -397,13 +399,13 @@ func (c *Ctx) askVault(lane, name, why string, read bool) error {
 	if n := utf8.RuneCountInString(why); n > secretWhyMax || strings.TrimSpace(why) == "" || strings.Contains(why, "```") {
 		return die("say why in one sentence, at most %d characters, no code fences", secretWhyMax)
 	}
-	id, err := lifecycle.ID()
-	if err != nil {
+	var id [16]byte
+	if _, err := rand.Read(id[:]); err != nil {
 		return die("could not identify the vault request: %v", err)
 	}
 	if err := chanidx.Put(chanidx.Dir(c.get), lane, chanidx.BrainerTask, chanidx.Entry{
 		Name: name, Dir: chanidx.DirToAgent, Why: why, State: chanidx.StateAsked, At: c.stamp(),
-		Route: mux.Backend(c.get), RequestID: id,
+		Route: mux.Backend(c.get), RequestID: hex.EncodeToString(id[:]),
 	}); err != nil {
 		return die("could not record the vault request: %v", err)
 	}
@@ -418,7 +420,7 @@ const askEndTurn = "END YOUR TURN now: a delivered ask is a legal turn end, and 
 // row becomes `state=delivered`, through a temporary file and a rename.
 func (c *Ctx) activatePendingReply(path, logicalID string) error {
 	if mux.Backend(c.get) == mux.HC {
-		unlock, err := lifecycle.LockReply(filepath.Dir(path))
+		unlock, err := runlock.LockReply(filepath.Dir(path))
 		if err != nil {
 			return err
 		}

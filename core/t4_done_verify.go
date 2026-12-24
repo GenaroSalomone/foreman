@@ -19,6 +19,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"hwcore/internal/runlock"
 )
 
 var (
@@ -484,6 +486,7 @@ func (d *doneRun) verifyAtClose(rundir, workdir, vproj, vtask, branch string) {
 		}
 	}
 	held := false
+	var suiteToken string
 	extraEnv := map[string]string{"HW_ARTIFACTS": artifacts}
 	prevMarker := a.getenv("HW_SUITE_LOCK_HELD")
 	switch {
@@ -504,7 +507,7 @@ func (d *doneRun) verifyAtClose(rundir, workdir, vproj, vtask, branch string) {
 			a.info("measured: hw receipt " + vproj + " " + vtask)
 			return
 		}
-		held = true
+		held, suiteToken = true, token
 		lock := vlock
 		sigs := make(chan os.Signal, 1)
 		signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM)
@@ -512,7 +515,7 @@ func (d *doneRun) verifyAtClose(rundir, workdir, vproj, vtask, branch string) {
 		go func() {
 			select {
 			case s := <-sigs:
-				os.RemoveAll(lock)
+				doneSuiteLockRelease(lock, token)
 				if s == syscall.SIGINT {
 					os.Exit(130)
 				}
@@ -522,7 +525,7 @@ func (d *doneRun) verifyAtClose(rundir, workdir, vproj, vtask, branch string) {
 		}()
 		defer func() {
 			if held { // the EXIT trap: a die in the loop below still releases the lock
-				os.RemoveAll(lock)
+				doneSuiteLockRelease(lock, token)
 			}
 			signal.Stop(sigs)
 			close(stop)
@@ -565,7 +568,7 @@ func (d *doneRun) verifyAtClose(rundir, workdir, vproj, vtask, branch string) {
 	}
 	gate.release()
 	if held {
-		os.RemoveAll(vlock)
+		doneSuiteLockRelease(vlock, suiteToken)
 		held = false
 		a.ok("released the " + vproj + " suite lock")
 	}
@@ -626,7 +629,7 @@ func doneProcStart(pid string) string {
 	return bashSub(sb.String())
 }
 
-// doneHolderAlive is _suite_holder_alive: the recorded holder is alive and is the same process.
+// A live PID still holds the lock unless its recorded start proves reuse.
 func doneHolderAlive(lock string) bool {
 	owner, _ := doneReadTrim(lock + "/owner.pid")
 	if !doneAllDigits(owner) {
@@ -651,7 +654,8 @@ func doneHolderAlive(lock string) bool {
 	if start == "" {
 		return true
 	}
-	return doneProcStart(owner) == start
+	current := doneProcStart(owner)
+	return current == "" || current == start
 }
 
 // doneHolderLine is _suite_holder_line.
@@ -713,6 +717,10 @@ func (d *doneRun) suiteLockTake(lock, lane string, waitMS int64, what string) (s
 	announced := false
 	pid := strconv.Itoa(os.Getpid())
 	for {
+		guard, err := runlock.Flock(lock + ".flock")
+		if err != nil {
+			return "", false
+		}
 		if os.Mkdir(lock, 0o777) == nil {
 			os.WriteFile(lock+"/owner.pid", []byte(pid+"\n"), 0o666)
 			os.WriteFile(lock+"/owner.start", []byte(doneProcStart(pid)+"\n"), 0o666)
@@ -725,13 +733,16 @@ func (d *doneRun) suiteLockTake(lock, lane string, waitMS int64, what string) (s
 			os.WriteFile(lock+"/owner.cmd", []byte(what+"\n"), 0o666)
 			token := fmt.Sprintf("%s-%d-%d-%d", pid, doneNow(), rand.Intn(32768), rand.Intn(32768))
 			os.WriteFile(lock+"/owner.token", []byte(token), 0o666)
+			guard.Close()
 			return token, true
 		}
 		if !doneHolderAlive(lock) {
 			d.warn("reclaiming an ORPHANED " + lane + " suite lock — " + doneHolderLine(lock) + " is not running any more")
 			os.RemoveAll(lock)
+			guard.Close()
 			continue
 		}
+		guard.Close()
 		if !announced {
 			d.info(fmt.Sprintf("waiting for the %s suite lock — %s. Budget %ds. Nothing is being killed; this waits.", lane, doneHolderLine(lock), waitMS/1000))
 			announced = true
@@ -740,6 +751,17 @@ func (d *doneRun) suiteLockTake(lock, lane string, waitMS int64, what string) (s
 			return "", false
 		}
 		time.Sleep(5 * time.Second)
+	}
+}
+
+func doneSuiteLockRelease(lock, token string) {
+	guard, err := runlock.Flock(lock + ".flock")
+	if err != nil {
+		return
+	}
+	defer guard.Close()
+	if current, _ := doneReadTrim(lock + "/owner.token"); current == token {
+		os.RemoveAll(lock)
 	}
 }
 

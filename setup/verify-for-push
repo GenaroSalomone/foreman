@@ -118,7 +118,7 @@ if [ "${1:-}" = "--write-verdict" ]; then
     echo "verify-for-push: recorded an incremental Linux verdict for tree $3, one hop off $7 (no suite run here)." >&2
     exit 0
   fi
-  # `quarantined`: hw train push's record of a run whose red jobs were all green alone (core/t6_train_alone.go recordQuarantined). The run read the cache, so it says
+  # `quarantined`: hw train push's record of a run none of whose red jobs was the task's own: green alone, or red on the base too (core/t6_train_alone.go recordExcused). The run read the cache, so it says
   # `cold=0` and the release cut refuses it (a verdict with no `cold=` line reads as cold there); pre-push only reads the tree and the gate, and lets it through.
   if [ "${6:-}" = quarantined ]; then write_verdict "$2" "$3" "$4" "$5" "" "" 1 "" 0; else write_verdict "$2" "$3" "$4" "$5" "" "" 1 "${6:-}"; fi
   echo "verify-for-push: recorded a full verdict for tree $3 (no suite run here)." >&2
@@ -366,8 +366,8 @@ if [ -f "$vi" ] && [ -s "$results" ]; then
   fi
 fi
 if [ "$rc" -ne 0 ]; then
-  # THE RED JOBS OF THIS TREE, BY NAME (`<tree>.red`, one job per line, as setup/test-hw judged them): `hw train push` takes off the train
-  # only the tasks whose diff reaches one of them (setup/verdict-incremental reach). No file (the runner died before its results) is a hold.
+  # THE RED JOBS OF THIS TREE, BY NAME (`<tree>.red`, one job per line, as setup/test-hw judged them): `hw train push` reruns these
+  # to say whose they are, and setup/idle-cold to name the landing. No file (the runner died before its results) is a hold.
   if [ -s "$results" ]; then
     awk -F'\t' '$3 == "red" { print $1 }' "$results" > "$cache_dir/$tree.red.tmp.$$" && mv -f "$cache_dir/$tree.red.tmp.$$" "$cache_dir/$tree.red" || true
   fi

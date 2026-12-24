@@ -7,7 +7,6 @@ package main
 
 import (
 	"bytes"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,14 +16,13 @@ import (
 	"strings"
 	"time"
 
-	"hwcore/internal/lifecycle"
 	"hwcore/internal/mux"
 	"hwcore/invokers"
 )
 
 var t3ReChainingOn = regexp.MustCompile(`(?m)^HW_CHAINING_ENABLED='?1`)
 
-var t3ReOutboxMeta = regexp.MustCompile(`/\.hw/.*/outbox(-owned)?/`)
+var t3ReOutboxMeta = regexp.MustCompile(`/\.hw/.*/outbox/`)
 
 // mkOutboxRoots is _outbox_roots: the directories a run's outbox can sit under.
 func (t *t3) mkOutboxRoots(proj string) []string {
@@ -190,15 +188,6 @@ func (t *t3) outboxFlushOne(m, proj, to string, closeBy time.Time) (fails int) {
 		return
 	}
 	state := filepath.Dir(filepath.Dir(key))
-	ownedRecord := filepath.Base(filepath.Dir(key)) == "outbox-owned"
-	owner, err := lifecycle.Open(t3RunDir(state), false)
-	if err != nil || ownedRecord != (owner != nil) {
-		t.warn("outbox ownership is unknown or mixed; evidence held: " + m)
-		return 1
-	}
-	if owner != nil {
-		return t.flushOwned(owner, state, key, m, to, closeBy, claim)
-	}
 	// The task directory's inode is stable across marker renames. A ruling takes the same lock
 	// from claim through rollback or generation advance, so it cannot race these writes.
 	unlock, held, err := tryLockExisting(state)
@@ -347,7 +336,7 @@ func (t *t3) outboxFlushOne(m, proj, to string, closeBy time.Time) (fails int) {
 				return 1
 			}
 		}
-		settled, err := t.outboxClose(state, receipt, status, p, task, closeBy, claim, nil, "")
+		settled, err := t.outboxClose(state, receipt, status, p, task, closeBy, claim)
 		if err != nil {
 			t.warn("receipt for " + envelope + " is safe, but close is unacknowledged: " + err.Error() + "; left in the outbox")
 			return 1
@@ -429,7 +418,11 @@ func (t *t3) outboxSettled(state, lane, msg string) (why string, unread error) {
 		return "", err
 	}
 	id := "attempt/" + filepath.Base(run) + "-t" + seq
-	if s := book.Steps[id]; s != nil && s.State == workResolved && s.Resolution != nil && s.Resolution.At != nil && s.Resolution.At.After(report.ModTime()) {
+	s := book.Steps[id]
+	if s == nil {
+		s = archivedWork(t.c.brain, lane, id).Step
+	}
+	if s != nil && s.State == workResolved && s.Resolution != nil && s.Resolution.At != nil && s.Resolution.At.After(report.ModTime()) {
 		return "the work ledger has " + id + " resolved", nil
 	}
 	return "", unread
@@ -636,12 +629,12 @@ func (t *t3) outboxForeign(meta, lane string) string {
 // `hw done` runs the pinned verification first (up to 15 minutes, more behind a suite lock) and `brain <lane>` waits for this
 // flush on open, so the close runs in a process of its own and is waited for only until `by` (HW_FLUSH_CLOSE_WAIT_MS, shared by the
 // whole flush, 5 s): a close still running then goes on without us, its output in close.log beside the done marker.
-func (t *t3) outboxClose(state, receipt, status, proj, task string, by time.Time, claim *os.File, owner *lifecycle.Owner, incarnation string) (bool, error) {
+func (t *t3) outboxClose(state, receipt, status, proj, task string, by time.Time, claim *os.File) (bool, error) {
 	acknowledged := func() bool { return outboxCloseComplete(receipt) }
 	if acknowledged() {
 		return true, nil
 	}
-	if owner == nil && t.outboxKeepsPane(state, status, proj, task) {
+	if t.outboxKeepsPane(state, status, proj, task) {
 		return true, nil
 	}
 	logf, err := os.CreateTemp(state, "close.log.")
@@ -650,9 +643,6 @@ func (t *t3) outboxClose(state, receipt, status, proj, task string, by time.Time
 	}
 	cmd := exec.Command(t.binDir()+"/hw", "done", proj, task)
 	cmd.Env = append(os.Environ(), "HW_OUTBOX_CLOSE_STATE="+state, outboxCloseReceiptEnv+"="+receipt)
-	if owner != nil {
-		cmd.Env = append(cmd.Env, "HW_CORE="+owner.Core, outboxCloseIncarnationEnv+"="+incarnation)
-	}
 	cmd.ExtraFiles = []*os.File{claim} // fd 3: the child keeps the envelope locked across a flusher exit/timeout
 	cmd.Stdout, cmd.Stderr = logf, logf
 	t3Detach(cmd)
@@ -668,9 +658,6 @@ func (t *t3) outboxClose(state, receipt, status, proj, task string, by time.Time
 		logf.Close()
 		if err == nil {
 			os.Remove(logf.Name())
-			if owner != nil && !acknowledged() {
-				return false, fmt.Errorf("owned closer exited without a disposition")
-			}
 			// A synchronous clean exit acknowledges completion. The real closer also
 			// records it itself so a detached success does not depend on this parent.
 			if !acknowledged() {

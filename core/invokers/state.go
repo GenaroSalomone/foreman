@@ -138,9 +138,6 @@ func (c *Ctx) transcriptAppend(dir, kind, envelope, text string) {
 // ── the outbox ─────────────────────────────────────────────────────────────
 
 func (c *Ctx) outboxDir() string {
-	if c.incarnation != "" {
-		return c.stateDir() + "/outbox-owned"
-	}
 	return c.stateDir() + "/outbox"
 }
 
@@ -172,9 +169,6 @@ func (c *Ctx) outboxWriteMeta(envelope, state, status, approval string) error {
 	run := c.or("HW_RUN", "norun")
 	body := "envelope=" + envelope + "\nproject=" + c.get("HW_PROJECT") + "\ntask=" + c.get("HW_TASK") +
 		"\nrun=" + run + "\nstatus=" + status + "\nstate=" + state + "\nat=" + c.stamp() + "\npid=" + itoa(c.Pid) + "\n" + c.piReportTurn
-	if c.incarnation != "" {
-		body += "incarnation=" + c.incarnation + "\n"
-	}
 	if project := c.get("HW_PROJECT"); assignmentReportID.MatchString(project) && isRegular(c.brainRoot()+"/"+project+"/obligations.json") {
 		if message, err := os.ReadFile(d + "/" + key + ".msg"); err == nil {
 			body += "work_pane=" + c.selfAddress() + "\nwork_owner=" + c.get("HW_INVOKER_PANE") + "\n"

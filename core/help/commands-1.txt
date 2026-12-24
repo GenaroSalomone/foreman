@@ -20,9 +20,9 @@ OTHER COMMANDS
                                     · a diff with no code (docs, changelog, briefs): nothing owed
                                     · a guard, hook, secret, auth, send or install path: a full review
                                     The reviewer is told not to rerun a gate green on the head's tree.
-                                    The reviewer runs opus, effort medium on review tier S
-                                    (high with judgment-day) and high on review tier L;
-                                    --model and --effort override, checked by the dispatch.
+                                    Claude reviews default to opus at medium on every tier.
+                                    Other Claude models default to medium on plain tier S,
+                                    high on tier L or with judgment-day. --model and --effort override.
                                     --lift-cap "<why>" dispatches a 4th review of one build
                                     (3 is the cap); the reason goes in the receipt.
                                     --wait[=MIN] holds the reviewer's launch for the load cap
@@ -41,11 +41,14 @@ OTHER COMMANDS
                                     setup/suite-data/test-budgets.json conflict is resolved, any other
                                     is named with the task that should resolve it
     hw train status <lane>          the tasks the train carries over the base
-    hw train push <lane> [--cold]   full suite (setup/verify-for-push) on the train, then
-                                    advance the base keeping uncommitted edits in the
-                                    checkout; prints the remote pushes, does not run them.
-                                    --cold: the suite is the cold full gate the release cut
-                                    accepts (verify-for-push --full): no second one
+    hw train push <lane> [--cold]   takes the tasks one at a time, oldest first: base
+                                    plus that task runs the tests its diff reaches
+                                    (setup/verify-for-push), then the base advances to
+                                    it keeping uncommitted edits in the checkout. A red
+                                    sends only its own task back, with its red jobs;
+                                    prints the remote pushes, does not run them.
+                                    --cold: the whole train at once, on the cold full
+                                    gate the release cut accepts: no second one
     hw done <lane> <task> [--drop-db] [--force]
         Refuses a pane it cannot establish is free: a task that never reported,
         a pane WORKING right now, or turns that ended in it after its report

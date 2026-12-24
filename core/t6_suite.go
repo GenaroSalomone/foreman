@@ -186,7 +186,7 @@ parse:
 				return
 			}
 			s.mu.Unlock()
-			os.RemoveAll(lock)
+			doneSuiteLockRelease(lock, token)
 			s.gate.release()
 			os.Exit(suiteSigStatus(sg))
 		case <-stop:
@@ -195,7 +195,7 @@ parse:
 	released := false
 	defer func() {
 		if !released { // the EXIT trap: a die or a signal still releases the lock
-			os.RemoveAll(lock)
+			doneSuiteLockRelease(lock, token)
 			s.gate.release()
 		}
 		signal.Stop(sigs)
@@ -209,7 +209,7 @@ parse:
 		return suiteSigStatus(sg)
 	}
 	s.gate.release()
-	os.RemoveAll(lock)
+	doneSuiteLockRelease(lock, token)
 	released = true
 	a.ok("released the " + proj + " suite lock")
 	return rc

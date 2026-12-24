@@ -21,6 +21,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"hwcore/internal/runlock"
 )
 
 type reapApplyRun struct {
@@ -341,50 +343,10 @@ func (r *reapApplyRun) cmdReap() int {
 		}
 
 		// ── the databases hw recorded whose worktree is gone ──
-		lf := r.dbLedger(proj)
-		if a.c.t.get(proj, "db_provisioned") != "" && readable(lf) {
-			keepRows := ""
-			data, _ := os.ReadFile(lf)
-			text := string(data)
-			for len(text) > 0 { // `while read` runs a line only when it ends in a newline
-				nl := strings.IndexByte(text, '\n')
-				if nl < 0 {
-					break
-				}
-				line := text[:nl]
-				text = text[nl+1:]
-				ldb, lwt := reapApplyTabFields(line)
-				if ldb == "" || lwt == "" {
-					continue
-				}
-				if isDir(lwt) {
-					keepRows += ldb + "\t" + lwt + "\n"
-					continue
-				}
-				if !r.dbExists(ldb) {
-					continue // already gone: the row goes too
-				}
-				if ldb != reapApplyDBName(reapApplyBasename(lwt)) { // # MUTATION-ANCHOR: 865-G05
-					a.warn("kept database " + ldb + " — recorded for " + lwt + ", whose name does not derive it; drop it by hand if it is disposable")
-					keepRows += ldb + "\t" + lwt + "\n"
-					continue
-				}
-				totalSafe++
-				if apply {
-					r.reapDB(proj, main, lwt, "")
-					if r.dbExists(ldb) {
-						keepRows += ldb + "\t" + lwt + "\n"
-					} else {
-						totalRemoved++
-					}
-				} else {
-					a.ok("database " + ldb + "  " + a.cDim + "its worktree " + reapApplyBasename(lwt) + " is gone; pg_dump into the archive, then drop" + a.c0)
-					keepRows += ldb + "\t" + lwt + "\n"
-				}
-			}
-			if apply {
-				_ = os.WriteFile(lf, []byte(keepRows), 0o666)
-			}
+		if a.c.t.get(proj, "db_provisioned") != "" {
+			safe, removed := r.reapDBLedger(proj, main, apply)
+			totalSafe += safe
+			totalRemoved += removed
 		}
 
 		// ── the archive itself: what reap archived is kept archiveKeepDays days ──
@@ -491,13 +453,6 @@ func (r *reapApplyRun) cmdReap() int {
 	return 0
 }
 
-func orZero(s string) string {
-	if s == "" {
-		return "0"
-	}
-	return s
-}
-
 // reapApplyLeadingInt is awk's number from a field: its leading digits.
 func reapApplyLeadingInt(s string) int64 {
 	i := 0
@@ -525,24 +480,105 @@ func reapApplyDBName(s string) string { // tr '\-/' '__'
 func (r *reapApplyRun) dbLedger(proj string) string { return r.a.c.brain + "/.hw-db-ledger-" + proj } // _db_ledger
 
 func (r *reapApplyRun) dbLedgerAdd(proj, db, wt string) { // _db_ledger_add
-	if proj == "" || db == "" || wt == "" {
+	if proj != "" {
+		appendDBLedger(&fsx{}, r.dbLedger(proj), db, wt)
+	}
+}
+
+func appendDBLedger(fs *fsx, path, db, wt string) {
+	if db == "" || wt == "" {
 		return
 	}
-	f := r.dbLedger(proj)
+	if !fs.readonly {
+		lock, err := runlock.Flock(path + ".lock")
+		if err != nil {
+			return
+		}
+		defer lock.Close()
+	}
 	row := db + "\t" + wt
-	if data, err := os.ReadFile(f); err == nil {
-		for _, l := range strings.Split(string(data), "\n") {
-			if l == row {
+	if data, err := os.ReadFile(path); err == nil {
+		for _, line := range strings.Split(string(data), "\n") {
+			if line == row {
 				return
 			}
 		}
 	}
-	h, err := os.OpenFile(f, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o666)
-	if err != nil {
-		return
+	fs.appendTo(path, []byte(row+"\n"), 0o666)
+}
+
+func (r *reapApplyRun) reapDBLedger(proj, main string, apply bool) (totalSafe, totalRemoved int64) {
+	a := r.a
+	lf := r.dbLedger(proj)
+	if !readable(lf) {
+		return 0, 0
 	}
-	defer h.Close()
-	_, _ = h.WriteString(row + "\n")
+	data, err := os.ReadFile(lf)
+	if err != nil {
+		return 0, 0
+	}
+	gone := map[string]bool{}
+	text := string(data)
+	for len(text) > 0 { // `while read` runs a line only when it ends in a newline
+		nl := strings.IndexByte(text, '\n')
+		if nl < 0 {
+			break
+		}
+		line := text[:nl]
+		text = text[nl+1:]
+		ldb, lwt := reapApplyTabFields(line)
+		if ldb == "" || lwt == "" {
+			continue
+		}
+		if isDir(lwt) {
+			continue
+		}
+		if !r.dbExists(ldb) {
+			gone[ldb+"\t"+lwt] = true
+			continue // already gone: the row goes too
+		}
+		if ldb != reapApplyDBName(reapApplyBasename(lwt)) { // # MUTATION-ANCHOR: 865-G05
+			a.warn("kept database " + ldb + " — recorded for " + lwt + ", whose name does not derive it; drop it by hand if it is disposable")
+			continue
+		}
+		totalSafe++
+		if apply {
+			r.reapDB(proj, main, lwt, "")
+			if !r.dbExists(ldb) {
+				gone[ldb+"\t"+lwt] = true
+				totalRemoved++
+			}
+		} else {
+			a.ok("database " + ldb + "  " + a.cDim + "its worktree " + reapApplyBasename(lwt) + " is gone; pg_dump into the archive, then drop" + a.c0)
+		}
+	}
+	if apply {
+		// Database commands must not hold up a dispatch's ledger append. Take
+		// the lock only to filter the current rows, including new appends.
+		lock, err := runlock.Flock(lf + ".lock")
+		if err != nil {
+			return totalSafe, totalRemoved
+		}
+		defer lock.Close()
+		current, err := os.ReadFile(lf)
+		if err != nil {
+			return totalSafe, totalRemoved
+		}
+		var keep strings.Builder
+		rows := strings.Split(string(current), "\n")
+		for _, line := range rows[:len(rows)-1] {
+			db, wt := reapApplyTabFields(line)
+			row := db + "\t" + wt
+			if db != "" && wt != "" && (!gone[row] || isDir(wt)) {
+				keep.WriteString(row + "\n")
+			}
+		}
+		// Replace the contents, not a symlink naming the ledger.
+		if target, err := filepath.EvalSymlinks(lf); err == nil {
+			_ = (&fsx{}).writeAtomic(target, []byte(keep.String()), 0o666)
+		}
+	}
+	return totalSafe, totalRemoved
 }
 
 // receiptDatabases is `cat "$wt"/.hw/2*/receipt.jsonl | jq -r 'select(.key=="database") | .value' | sort -u`, word-split.

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="foreman-source" content="docs/CONCEPTS.md sha256:ab8174a12e1fba7193340f05899be2502d36a39400da0d56b80901ad715806d0">
+<meta name="foreman-source" content="docs/CONCEPTS.md sha256:65cb021a4c8e940bfb49ea7f6e10f43c5aa1bf8a091509f89fb4a60ed87ec802">
 <title>Concepts — foreman</title>
 <link rel="canonical" href="https://foremanhq.genarosalomone.workers.dev/docs/concepts.html">
 <link rel="icon" href="../favicon.svg" type="image/svg+xml">
@@ -39,7 +39,7 @@ because the <a href="reference.html#what-2x-promises">2.x promise</a> covers it.
 <h3 id="worktree">worktree</h3>
 <p>The git worktree that <code>hw</code> creates for one task, on its own branch, in the work directory (<code>~/work/&lt;lane&gt;/&lt;task&gt;</code>), outside your checkout. In herdr, a workspace is a different thing: see <a href="#space">space</a>.</p>
 <h3 id="review">review</h3>
-<p>The independent check of a build. <code>hw review</code> starts a fresh reviewer (Claude Code, opus) on the branch tip, and the reviewer writes <code>review.md</code>, whose first line is the <a href="#verdict">verdict</a>.</p>
+<p>The independent check of a build. <code>hw review</code> starts a fresh reviewer (Opus at medium by default on Claude lanes) on the branch tip, and the reviewer writes <code>review.md</code>, whose first line is the <a href="#verdict">verdict</a>.</p>
 <h3 id="merge">merge</h3>
 <p>Your step, never foreman's: <code>hw done</code> closes the task and offers the merge, and you merge it, or <code>hw train</code> merges a batch.</p>
 <p><strong>Places and names</strong></p>
@@ -90,7 +90,7 @@ because the <a href="reference.html#what-2x-promises">2.x promise</a> covers it.
 <h3 id="receipt">receipt</h3>
 <p>What <code>hw receipt &lt;lane&gt; &lt;task&gt;</code> prints: what the run measured (model, account, review tier and more) next to what was dispatched.</p>
 <h3 id="train">train</h3>
-<p>The branch <code>train-&lt;lane&gt;</code>. <code>hw train add</code> merges reported tasks into it, and <code>hw train push</code> runs the full suite on it once and then moves the base to it.</p>
+<p>The branch <code>train-&lt;lane&gt;</code>. <code>hw train add</code> merges reported tasks into it, and <code>hw train push</code> lands them one at a time: each runs the tests its own diff reaches, on the base plus that task, and a red sends back only that task.</p>
 <h3 id="reap">reap</h3>
 <p>Removing what a merged task left behind (worktree, branch, database), and only when that is provably safe: <code>hw reap</code>.</p>
 <h3 id="sweep">sweep</h3>
@@ -163,7 +163,7 @@ reaches the brainer without polling. <code>hw done</code> runs the brief's verif
 <p><code>hw</code> has exactly one failure code. Every refusal exits 1, so a script can branch on the status alone. Exit 0 means the thing was done, and the two usage exits (2 and 64) are not refusals.</p>
 <p><code>channel-send</code> says more, because its callers branch on it. Exit 0 is delivered. Exit 1 is not delivered, with nothing landed and nothing lost, so a retry is free. Exit 4 is delivered and provably in the receiver's session while its turn failed, so do not resend. Exit 5 is unconfirmed: the receiver may yet have the message, so do not retry blindly.</p>
 <h2 id="why-every-build-is-reviewed">Why every build is reviewed</h2>
-<p>A builder checks its own work against its own understanding, and that is the check most likely to miss. So when a <code>kind: build</code> task reports done, <code>hw review &lt;lane&gt; &lt;task&gt;</code> starts a fresh <a href="#review">review</a> on the branch tip: a new Claude Code session on opus that has read nothing the builder said. Its first line is the <a href="#verdict">verdict</a>: <code>approve</code> or <code>changes-needed</code>. <code>hw done</code> offers the merge only for an approved review at the branch head, an opt-out, or a brainer's <code>--accept-review &quot;&lt;why&gt;&quot;</code>.</p>
+<p>A builder checks its own work against its own understanding, and that is the check most likely to miss. So when a <code>kind: build</code> task reports done, <code>hw review &lt;lane&gt; &lt;task&gt;</code> starts a fresh <a href="#review">review</a> on the branch tip: a new session that has read nothing the builder said (by default, Opus at medium on Claude lanes). Its first line is the <a href="#verdict">verdict</a>: <code>approve</code> or <code>changes-needed</code>. <code>hw done</code> offers the merge only for an approved review at the branch head, an opt-out, or a brainer's <code>--accept-review &quot;&lt;why&gt;&quot;</code>.</p>
 <p>The size of the review follows the size of the change. The <a href="#review-tier">review tier</a> counts code-only lines (docs, decisions, briefs and changelog fragments do not count). Review tier <code>0</code> is no review, <code>S</code> runs <code>thermo</code> and <code>tests</code>, and <code>L</code> adds <code>ponytail</code> and two <code>pstack</code> principles. The brief's <code>review:</code> key and the lane's <code>review_default</code> add <a href="#review-piece">review pieces</a> on top, and <code>review: judgment-day</code> has the reviewer run <a href="#judgment-day">Judgment Day</a>, a blind review by two judges. The one opt-out is <code>review: none</code> with a <code>review-skip: &lt;why&gt;</code> line.</p>
 <p>The builder runs none of this itself. It closes with its own tests and, on Claude Code, <code>/simplify</code>. A review that the builder could run on its own work would be the builder's judgment again.</p>
 <h2 id="models-and-delegation">Models and delegation</h2>

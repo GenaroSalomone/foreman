@@ -40,8 +40,6 @@ type Ctx struct {
 	envRoots        string // INVOKER_ENV_ROOTS
 	operatorDefault string // HW_OPERATOR as project-spaces.sh's lane table gave it
 	cleanups        []func()
-	incarnation     string // nonempty only on a provisioned, pinned lifecycle run
-	ownedCore       string // pinned core of the same ownership cohort
 	piReportTurn    string // the `pi_report_turn=` line of every record this report leaves, "" when no pi adapter named its turn
 	pushed          bool   // reviewAutoProbe: the run pushed a branch other than its task's
 	autoSkip        string // reviewAutoProbe: why no review is dispatched (what the report tells the brainer), "" when one is

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -251,6 +252,8 @@ func assignmentTxn(brain, lane string, create bool, f func(assignmentBook) (bool
 	})
 }
 
+var assignmentLockWait = 5 * time.Second
+
 // Use the same lane lock for legacy and migrated books. A nil replacement
 // (with no error) is a read or a replay, not a new write.
 func assignmentFileTxn(brain, lane, name string, create bool, f func([]byte) ([]byte, error)) error {
@@ -268,16 +271,25 @@ func assignmentFileTxn(brain, lane, name string, create bool, f func([]byte) ([]
 		return err
 	}
 	defer lock.Close()
-	deadline := time.Now().Add(200 * time.Millisecond)
+	deadline := time.Now().Add(assignmentLockWait)
 	for {
 		err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 		if err == nil {
 			break
 		}
-		if (!errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EINTR)) || time.Now().After(deadline) {
+		if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EINTR) {
 			return err
 		}
+		if time.Now().After(deadline) {
+			holder, _ := io.ReadAll(lock)
+			return fmt.Errorf("%s was held for over %s by %s: %w", lock.Name(), assignmentLockWait,
+				orDefaultStr(strings.TrimSpace(string(holder)), "an unnamed process"), err)
+		}
 		time.Sleep(10 * time.Millisecond)
+	}
+	// Name the holder for whoever gives up waiting; it is a diagnostic only.
+	if lock.Truncate(0) == nil {
+		_, _ = lock.WriteAt([]byte(fmt.Sprintf("pid %d (%s)\n", os.Getpid(), strings.Join(os.Args[:min(len(os.Args), 4)], " "))), 0)
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -609,7 +621,7 @@ func (c *chanSend) recordAssignmentOutcome(rc int) error {
 			if err != nil {
 				return err
 			}
-			if b.Attempts[filepath.Base(dir)+"/"+assignmentGeneration(dir)] != nil {
+			if b.attempt(brain, lane, filepath.Base(dir)+"/"+assignmentGeneration(dir)) != nil {
 				if c.assignmentNoAnswer {
 					return errors.New("hc did not say who sent it, so the report was not recorded; it can be sent again")
 				}
@@ -778,7 +790,6 @@ func assignmentCheckFor(brain, lane string, owner dispositionOwner, now time.Tim
 	var review assignmentReview
 	// Probe outside the write lock so a transport completion can record an
 	// outcome while this stop is checking the live return of another item.
-	probeKey := func(i *assignmentItem) [5]string { return [5]string{i.Run, i.Lane, i.Dir, i.Pane, i.Owner} }
 	probes := map[[5]string]*assignmentItem{}
 	var snapshot assignmentBook
 	if err := assignmentTxn(brain, lane, false, func(b assignmentBook) (bool, error) {
@@ -789,7 +800,7 @@ func assignmentCheckFor(brain, lane string, owner dispositionOwner, now time.Tim
 			}
 			for _, i := range a.Items {
 				if i.State == "running" || i.State == "wait" {
-					probes[probeKey(i)] = i
+					probes[i.probeKey()] = i
 				}
 			}
 		}
@@ -894,7 +905,7 @@ func assignmentCheckFor(brain, lane string, owner dispositionOwner, now time.Tim
 					review.covered = append(review.covered, id+"/"+key+" (human)")
 					continue // covers this item, not the assignment
 				case "running", "wait":
-					state, sampled := signals[probeKey(i)]
+					state, sampled := signals[i.probeKey()]
 					if !sampled {
 						nonfinal = true
 						continue
@@ -1128,6 +1139,11 @@ func assignmentAck(brain, lane string, owner dispositionOwner, ids []string) err
 	})
 }
 
+// probeKey is what a live probe of an item answered for.
+func (i *assignmentItem) probeKey() [5]string {
+	return [5]string{i.Run, i.Lane, i.Dir, i.Pane, i.Owner}
+}
+
 // move changes an item's state. Work that comes back from a cover (a person, a valid wait) or from a final state is
 // owed again, so it re-arms the check once; repeating the state it has re-arms nothing.
 func (a *assignment) move(i *assignmentItem, state string) {
@@ -1159,6 +1175,29 @@ func assignmentCommand(brain, lane, cwd string, args []string, g func(string) st
 		return errors.New("expected assign or item, action, and stable assignment ID")
 	}
 	verdicts := assignmentReviewVerdicts(brain, lane, g)
+	// hc answers before the lock is taken; an item that changed meanwhile is unknown.
+	var probed [5]string
+	signal := runUnknown
+	if args[0] == "item" && len(args) >= 4 && slices.Contains([]string{"done", "dropped", "human", "revoke", "wait"}, args[1]) {
+		var item *assignmentItem
+		if err := assignmentTxn(brain, lane, false, func(b assignmentBook) (bool, error) {
+			if a := b[args[2]]; a != nil {
+				item = a.Items[args[3]]
+			}
+			return false, nil
+		}); err != nil {
+			return err
+		}
+		if item != nil {
+			probed, signal = item.probeKey(), assignmentRunState(item, g, time.Now())
+		}
+	}
+	runState := func(i *assignmentItem) assignmentRunSignal {
+		if i.probeKey() == probed {
+			return signal
+		}
+		return runUnknown
+	}
 	return assignmentTxn(brain, lane, true, func(b assignmentBook) (bool, error) {
 		assignmentReconcileReviews(b, verdicts)
 		verb, action, id := args[0], args[1], args[2]
@@ -1237,7 +1276,7 @@ func assignmentCommand(brain, lane, cwd string, args []string, g func(string) st
 			}
 		}
 		dueWake := i.Reservation == nil && managed && (i.turnWakeDue(now) || a.Escalated[key].WakeItem ||
-			(action == "done" || action == "dropped" || action == "human" || action == "revoke") && i.mayHaveReturned() && assignmentRunState(i, g, now) == runReturned)
+			(action == "done" || action == "dropped" || action == "human" || action == "revoke") && i.mayHaveReturned() && runState(i) == runReturned)
 		if action == "revoke" && (i.Reservation != nil || dueWake) {
 			if len(args) == 6 {
 				who, why, _ := strings.Cut(args[5], ":")
@@ -1280,7 +1319,7 @@ func assignmentCommand(brain, lane, cwd string, args []string, g func(string) st
 			if len(args) == 5 && i.Run != "" && !i.Ended {
 				until, err := time.Parse(time.RFC3339, args[4])
 				if err == nil && until.After(now) && until.Sub(now) <= time.Hour {
-					if assignmentRunState(i, g, now) == runLive {
+					if runState(i) == runLive {
 						a.move(i, "wait")
 						i.Until, i.Lapsed, i.MissingSince, i.TrackingLost = until, false, nil, false
 						return true, nil

@@ -38,9 +38,6 @@ func unresolvedHandles(missing, user string) string {
 	return "the authorization names Keychain handles that do not resolve:" + missing + ". NOTHING was built. The third field is a Keychain handle: a Bitwarden item belongs in secrets: [item], not here. Store each handle with security add-generic-password -s <handle> -a " + user + " -w '<value>' (check: hw <lane> <task> --dry-run)."
 }
 
-// nextAuthTrim is _auth_trim: leading and trailing [:space:] off.
-func nextAuthTrim(v string) string { return strings.Trim(v, " \t\n\v\f\r") }
-
 // nextAuthorization is _next_authorization: what a brief's `authorizes:` puts in the prompt (who asked, and the
 // "<destination> :: <operation> :: <handle>" records), after the same validation the launch runs; false when it
 // refused (the refusal is on stderr already). The block's text is the renderer's.

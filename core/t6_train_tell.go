@@ -1,7 +1,7 @@
 package main
 
-// An eject's word to the executor: the task red alone gets its red job(s), their failing lines and the log as its next task
-// (`hw next`, after `hw revive` when its pane is closed), so the brainer does not triage it.
+// An eject goes back to its executor as their next task (`hw next`, after `hw revive` when its pane is closed), with either the
+// conflicting files or the red jobs, failing lines and log.
 
 import (
 	"errors"
@@ -50,7 +50,11 @@ func trainFailing(log, job string, max int) []string {
 	return marked
 }
 
-func (r *trainRun) redMessage(h trainHit) string {
+func (r *trainRun) ejectMessage(h trainHit) string {
+	if h.log == "" { // sayEjected only delivers logless conflicts
+		files := strings.TrimPrefix(h.jobs[0], "conflict:")
+		return fmt.Sprintf("The %s train ejected your task %s: it conflicts with %s.\nConflicting files: %s\nResolve the conflict on your branch, commit, and report with done-invoker.", r.proj, h.task, r.base, files)
+	}
 	log, _ := os.ReadFile(h.log)
 	var b strings.Builder
 	fmt.Fprintf(&b, "The %s train ejected your task %s: it is red ALONE on %s.\nRed job(s): %s\nFirst failing lines:\n", r.proj, h.task, r.base, strings.Join(h.jobs, ", "))
@@ -89,25 +93,25 @@ func (r *trainRun) tellExecutor(h trainHit) error {
 			return err
 		}
 	}
-	return hw("next", r.proj, h.task, r.redMessage(h))
+	return hw("next", r.proj, h.task, r.ejectMessage(h))
 }
 
-// sayEjected is one line per ejected task, after the train lock is let go. A task red alone is told first, and a `told` event
-// keeps auto-land's notice (done_land.go) to one line.
-func (r *trainRun) sayEjected(ejected []trainHit) {
-	for _, e := range ejected {
-		jobs := strings.Join(e.jobs, ",")
-		head := fmt.Sprintf("EJECTED %s (%s) from %s: its diff reaches the red job(s) %s", e.task, r.short(e.sha), r.t, jobs)
-		why := ""
-		if e.log != "" {
-			err := r.tellExecutor(e)
-			if err == nil {
-				r.event("told", e.task, e.sha)
-				r.say("%s — its executor was told (log %s); nothing for you to do", head, e.log)
-				continue
-			}
-			why = "its executor could NOT be told (" + err.Error() + "); "
-		}
-		r.say("%s — %sfix it, then hw train add %s %s", head, why, r.proj, e.task)
+// sayEjected tells the task's executor first. A `told` event keeps auto-land's notice (done_land.go) to one line.
+func (r *trainRun) sayEjected(e trainHit) {
+	head := fmt.Sprintf("EJECTED %s (%s) from %s: red job(s) %s", e.task, r.short(e.sha), r.t, strings.Join(e.jobs, ","))
+	conflict := len(e.jobs) == 1 && strings.HasPrefix(e.jobs[0], "conflict:")
+	if e.log == "" && !conflict {
+		r.say("%s — fix it, then hw train add %s %s", head, r.proj, e.task)
+		return
 	}
+	if err := r.tellExecutor(e); err != nil {
+		r.say("%s — its executor could NOT be told (%s); fix it, then hw train add %s %s", head, err, r.proj, e.task)
+		return
+	}
+	r.event("told", e.task, e.sha)
+	log := ""
+	if e.log != "" {
+		log = fmt.Sprintf(" (log %s)", e.log)
+	}
+	r.say("%s — its executor was told%s; nothing for you to do", head, log)
 }

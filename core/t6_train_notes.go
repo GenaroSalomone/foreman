@@ -98,8 +98,7 @@ func (r *trainRun) reviveDeadPush() {
 	r.say("push %s died with no verdict: `hw train push %s` started again (once; its output: %s.repush.log)", r.short(sha), r.proj, r.proj)
 }
 
-// strandedAfter and strandedUntil bound the age of a `try` with no `add` that is named: younger is an add still running
-// (its golden check can take minutes), older is history.
+// strandedAfter and strandedUntil bound the age of a `try` with no `add` that is named: younger may be an add still running, older is history.
 const (
 	strandedAfter = 10 * time.Minute
 	strandedUntil = 7 * 24 * time.Hour

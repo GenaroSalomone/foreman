@@ -2217,9 +2217,7 @@ export default function (pi: any) {
   let unread = 0; // prompts that arrived and have not entered the conversation yet
   let reportTurn: string | undefined;
   let closeProbe: ReturnType<typeof privateSocket> | undefined;
-  let rulingDoor: ReturnType<typeof privateSocket> | undefined;
   let reportDoor: ReturnType<typeof executorReportDoor>;
-  let recoverRuling: (() => void) | undefined;
   let unrecordedLaterInput: string | undefined;
   const clearReportTurn = () => {
     reportTurn = undefined;
@@ -2379,81 +2377,6 @@ export default function (pi: any) {
       });
       closeProbe.ensure();
     }
-    // Only an isolated provisioner writes this contract. Normal launches do
-    // not publish a capability or let the sender fall through into this path.
-    try {
-      const owner = JSON.parse(readFileSync(join(dir, "lifecycle-owner.json"), "utf8"));
-      if (owner.version === 1 && owner.run === dir && owner.terminal === process.env.HC_TERMINAL_ID &&
-          ctx.hasUI === true && isAbsolute(owner.socket) && isAbsolute(owner.core)) {
-        const capability = spawnSync(owner.core, ["ruling-receive", dir, "capability"], { timeout: 3000, encoding: "utf8" });
-        if (capability.status !== 0) {
-          receiptRow("pi_ruling_capability", `refused (${capability.status ?? capability.error?.name}): ${capability.stderr.trim()}`, "ruling-receive");
-          throw new Error("ruling capability refused");
-        }
-        let pending: string | undefined;
-        const shown = (id: string) => ctx.sessionManager.getEntries().some((e: any) =>
-          e.type === "custom_message" && e.customType === "hw-ruling" && e.details?.id === id);
-        const admit = (id: string, reply?: (id: string) => void) => {
-          if (!ctx.isIdle() || ctx.hasPendingMessages() || ctx.ui.getEditorText() !== "") return reply?.("");
-          // Do not let a different prompt run between the durable commit
-          // and handing the ruling to Pi. The local helper has a hard bound.
-          const result = spawnSync(owner.core, ["ruling-receive", dir, id], { timeout: 5000, encoding: "utf8" });
-          if (result.status !== 0) {
-            if (id !== "recover") queueMicrotask(() => recoverRuling?.());
-            return reply?.("");
-          }
-          try {
-            const { id: accepted, message } = JSON.parse(result.stdout);
-            if (!/^[0-9a-f]{32}$/.test(accepted) || typeof message !== "string") return reply?.("");
-            if (pending !== accepted && !shown(accepted)) {
-              pending = accepted;
-              clearReportTurn();
-              const seq = currentTask(dir);
-              if (seq) {
-                lastInput = `${seq}:${randomUUID()}`;
-                try { writeAtomic(join(taskDir(dir, seq), "pi-last-input"), `${lastInput}\n`); }
-                catch { unrecordedLaterInput = seq; }
-                unread++;
-              }
-              void Promise.resolve(pi.sendMessage({ customType: "hw-ruling", content: message, display: true, details: { id: accepted } },
-                { triggerTurn: true, deliverAs: "steer" })).catch(() => { pending = undefined; });
-            }
-            reply?.(accepted);
-          } catch { pending = undefined; reply?.(""); }
-        };
-        rulingDoor = privateSocket(owner.socket, socket => {
-          socket.setEncoding("utf8");
-          socket.setTimeout(8000, () => socket.destroy());
-          socket.write(JSON.stringify({ version: 1, terminal: owner.terminal, pid: process.pid, run: dir }) + "\n");
-          let data = "";
-          const take = (chunk: string) => {
-            data += chunk;
-            if (data.length > 128) return socket.destroy();
-            if (!data.includes("\n")) return;
-            socket.removeListener("data", take);
-            try {
-              const { id } = JSON.parse(data);
-              if (!/^[0-9a-f]{32}$/.test(id)) return socket.destroy();
-              admit(id, accepted => socket.end(JSON.stringify({ id: accepted }) + "\n"));
-            } catch { socket.destroy(); }
-          };
-          socket.on("data", take);
-        });
-        rulingDoor.ensure();
-        recoverRuling = () => {
-          pending = undefined;
-          try {
-            const seq = currentTask(dir);
-            const path = join(taskDir(dir, seq), "lifecycle-ruling.json");
-            // A prepared record cannot be recovered as admission, and must
-            // not contend with a receiver working on an explicit offer.
-            const ruling = JSON.parse(readFileSync(path, "utf8"));
-            if (ruling.phase === "admitted" && !shown(ruling.id)) admit("recover");
-          } catch { /* no committed ruling to recover */ }
-        };
-        recoverRuling();
-      }
-    } catch { /* no established owner means no ruling capability */ }
     reportDoor?.close();
     reportDoor = executorReportDoor(pi, ctx);
     publishRuntime(ctx);
@@ -2506,10 +2429,8 @@ export default function (pi: any) {
     }
     isRoot = false;
     closeProbe?.close();
-    rulingDoor?.close();
     reportDoor?.close();
     reportDoor = undefined;
-    recoverRuling = undefined;
     closeProbe = undefined;
     clearReportTurn();
     lastInput = undefined;
@@ -2621,7 +2542,7 @@ export default function (pi: any) {
     publishRuntime(ctx);
   });
   pi.on("turn_end", (_e: any, ctx: any) => { if (ensureRoot(ctx)) { turns++; reportDoor?.flush(); } publishRuntime(ctx); });
-  pi.on("agent_settled", (_e: any, ctx: any) => { if (ensureRoot(ctx)) { reportDoor?.flush(); recoverRuling?.(); } });
+  pi.on("agent_settled", (_e: any, ctx: any) => { if (ensureRoot(ctx)) { reportDoor?.flush(); } });
 
   pi.on("agent_before_settle", async (event: any, ctx: any) => {
     if (!ensureRoot(ctx)) return; // a child's boundary is not the executor's

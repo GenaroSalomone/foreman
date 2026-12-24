@@ -19,7 +19,6 @@ import (
 	"strings"
 	"time"
 
-	"hwcore/internal/lifecycle"
 	"hwcore/internal/mux"
 )
 
@@ -672,13 +671,6 @@ func (t *t3) resumeBlocked(pane, rundir, seq, text string, dry bool) int {
 		t.printf("  would RESUME %s: task %s reported BLOCKED and is waiting for a ruling (since %s); the ruling is sent to it now, the task reopens in the same session, and it reports again with its own done-invoker. Nothing is sent by this dry run\n",
 			pane, seq, when)
 		return 0
-	}
-	owner, err := lifecycle.Open(rundir, false)
-	if err != nil {
-		t.die("cannot establish the ruling writer: " + err.Error())
-	}
-	if owner != nil {
-		return t.resumeOwnedPi(owner, pane, taskdir, seq, text)
 	}
 	unlock, held, lockErr := tryLockExisting(taskdir)
 	if lockErr != nil || !held {

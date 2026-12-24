@@ -19,9 +19,6 @@ import (
 	"strings"
 )
 
-// agyBrainerDir is where a lane's agy brainer plugin and its records live.
-func (b *brainRun) agyBrainerDir() string { return b.dir + "/.hw-agy" }
-
 // agyExePath is agy on the PATH brain runs with, else where its installer puts it (~/.local/bin/agy); "" when neither has it.
 func agyExePath(path, home string) string {
 	if p := hsLookPath(agyExe, []string{"PATH=" + path}); p != "" {

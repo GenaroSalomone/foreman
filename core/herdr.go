@@ -87,9 +87,6 @@ func (h herdrClient) readPane(pane string, timeout time.Duration) (string, bool)
 
 // ── the socket: the pane.exited backlog ──────────────────────────────────────
 
-// exitedEvent is the part of a pane_exited event hw reads.
-type exitedEvent struct{ pane, workspace string }
-
 // drainExited connects to HERDR_SOCKET_PATH, subscribes to pane.exited and
 // reads the replayed backlog until the connection has been quiet for idle, or
 // total has passed — herdr-rpc's `subscribe pane.exited --drain` (bin/herdr-rpc

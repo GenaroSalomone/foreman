@@ -20,7 +20,6 @@ import (
 	"testing"
 	"time"
 
-	"hwcore/internal/lifecycle"
 	"hwcore/internal/mux"
 )
 
@@ -299,8 +298,7 @@ func (c *chanSend) markSettlerLanded(meta, envelope string) string {
 		return ""
 	}
 	defer unlock()
-	owner, err := lifecycle.Open(t3RunDir(state), false)
-	if err != nil || owner != nil || t3OutboxField(meta, "envelope") != envelope ||
+	if t3OutboxField(meta, "envelope") != envelope ||
 		t3OutboxField(meta, "state") != "uncertain" || !outboxCurrent(state, envelope) {
 		return ""
 	}

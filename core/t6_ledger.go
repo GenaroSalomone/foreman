@@ -516,15 +516,6 @@ type ledgerRow struct {
 	archived    bool
 }
 
-func (r *ledgerRow) get(k string) *jval {
-	for _, m := range r.m {
-		if m.k == k {
-			return m.v
-		}
-	}
-	return jnull
-}
-
 func (r *ledgerRow) json() string { return ledgerDump(&jval{kind: vObj, obj: r.m}) }
 
 func ledgerIso(sec int64) string { return time.Unix(sec, 0).UTC().Format("2006-01-02T15:04:05Z") }

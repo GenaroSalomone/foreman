@@ -238,9 +238,9 @@ OTHER COMMANDS
                                     · a diff with no code (docs, changelog, briefs): nothing owed
                                     · a guard, hook, secret, auth, send or install path: a full review
                                     The reviewer is told not to rerun a gate green on the head's tree.
-                                    The reviewer runs opus, effort medium on review tier S
-                                    (high with judgment-day) and high on review tier L;
-                                    --model and --effort override, checked by the dispatch.
+                                    Claude reviews default to opus at medium on every tier.
+                                    Other Claude models default to medium on plain tier S,
+                                    high on tier L or with judgment-day. --model and --effort override.
                                     --lift-cap "<why>" dispatches a 4th review of one build
                                     (3 is the cap); the reason goes in the receipt.
                                     --wait[=MIN] holds the reviewer's launch for the load cap
@@ -259,11 +259,14 @@ OTHER COMMANDS
                                     setup/suite-data/test-budgets.json conflict is resolved, any other
                                     is named with the task that should resolve it
     hw train status <lane>          the tasks the train carries over the base
-    hw train push <lane> [--cold]   full suite (setup/verify-for-push) on the train, then
-                                    advance the base keeping uncommitted edits in the
-                                    checkout; prints the remote pushes, does not run them.
-                                    --cold: the suite is the cold full gate the release cut
-                                    accepts (verify-for-push --full): no second one
+    hw train push <lane> [--cold]   takes the tasks one at a time, oldest first: base
+                                    plus that task runs the tests its diff reaches
+                                    (setup/verify-for-push), then the base advances to
+                                    it keeping uncommitted edits in the checkout. A red
+                                    sends only its own task back, with its red jobs;
+                                    prints the remote pushes, does not run them.
+                                    --cold: the whole train at once, on the cold full
+                                    gate the release cut accepts: no second one
     hw done <lane> <task> [--drop-db] [--force]
         Refuses a pane it cannot establish is free: a task that never reported,
         a pane WORKING right now, or turns that ended in it after its report
@@ -319,9 +322,11 @@ RECOVERY AND CLEANUP
 ```
 <!-- END GENERATED -->
 
-`hw train push` verifies and lands at most the 3 oldest tasks on the train, then takes the next ones in the same run until the train is empty (`--cold`, the release's suite, takes them all). A push that fails holds the train (`<lane>.held`). A hold stops only the pushes nobody typed (auto-land, the revival of a dead push): after a red that ejected nobody it names the tree that went red, and those pushes skip that tree alone, so an add or a moved base that changes what would be verified pushes again. A hold for any other failure, or one a person wrote into the file, stops them all until a green push clears it or the file is removed; a person's hold is removed only by a push you type or by hand. `hw train push` typed by hand works on a held train.
+`hw train push` takes the tasks on the train one at a time, oldest first, until none is left. It builds the base plus that task alone, runs the tests that task's diff reaches, and moves the base to exactly that commit. If the base moved meanwhile, the task is checked once more on the new base (not when only lane documentation moved); a second move holds. `--cold`, the release's suite, checks the whole train at once and holds on any red.
 
-`hw train push` on a red suite ejects. It matches the red jobs to the jobs each task's diff reaches, runs those jobs again on the base plus each such task alone, and takes off the train only the tasks that are red alone, or carry one that is. A job that is red on the base alone ejects nobody. If every reaching task is green alone (an interaction or a flake), all of them are ejected. It verifies the rest again and lands it. `hw train status` lists each ejected task (when, commit, red jobs) until `hw train add <lane> <task>` puts it back. When the red reaches no task (a flake, the base's own red), cannot be pinned to one, or a live `add` holds the train, nothing is taken off and the push holds. Each push stands on the verdict of the one before it and runs only what its own diff reaches; `HW_VERDICT_MAX_CHAIN` caps that chain (see [Environment variables](#environment-variables)), and a cold run restarts it.
+A red sends back only its own task. The red jobs run again alone on the same tree: one that is green there is a flake, named and ledgered, and blocks nothing. Those still red run on the base alone: one that is red there too is the base's own, is named, and holds nobody. If any is left, the task leaves the train with all its red jobs, its executor is told, and the push goes on with the next task. A task that no longer merges goes back the same way, with the conflicting files. `hw train status` lists each one (when, commit, red jobs) until `hw train add <lane> <task>` puts it back. The push exits 1 when it landed nothing.
+
+A push that fails for any other reason (the runner died, the base moved twice) holds the train (`<lane>.held`). A hold stops only the pushes nobody typed (auto-land, the revival of a dead push): one that names the tree that went red makes them skip that tree alone; any other, or one a person wrote into the file, stops them all until a green push clears it or the file is removed. A person's hold is removed only by a push you type or by hand. `hw train push` typed by hand works on a held train. Each check stands on the verdict of the landing before it; `HW_VERDICT_MAX_CHAIN` caps that chain (see [Environment variables](#environment-variables)), and a cold run restarts it.
 
 Whether `hw review` is sent is one decision, which `hw help commands` prints and [the review tier](CONCEPTS.md#review-tier) tabulates (`hw help review` is not a topic): no code, none; a clean rebase of an approved head, carried; a fix round of up to 40 code-only lines after an approve, not sent, closed with `hw done --accept-review "<why>"`; more than 40, named and not sent; after a `changes-needed`, an automatic re-review of the delta; a guard, hook, secret, auth, send or install path, a full review. A review launch skips the load1 cap; the live-executor cap and memguard still hold it.
 

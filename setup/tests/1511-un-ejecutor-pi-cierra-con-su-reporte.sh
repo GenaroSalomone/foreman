@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# gate-when: ^(setup/(pi/(hw-executor|hw-brainer)\.ts|pi/test-report-close\.mjs|e2e-cheap-executors|tests/1511-[^/]*\.sh)|core/(channel_send(_hc|_pi|_settle)?|wrappers_stall_watch|t3_stall|t3_outbox|t3_turnend|t3_ruling|t3_lifecycle_[^/]+|t4_done(_guard)?|t4_hc|t4_revive(_hc)?)\.go|core/(internal/lifecycle/[^/]+|invokers/(done|done_flush|done_lifecycle|state|route|close))\.go)$
+# gate-when: ^(setup/(pi/(hw-executor|hw-brainer)\.ts|pi/test-report-close\.mjs|e2e-cheap-executors|tests/1511-[^/]*\.sh)|core/(channel_send(_hc|_pi|_settle)?|wrappers_stall_watch|t3_stall|t3_outbox|t3_turnend|t3_ruling|t4_done(_guard)?|t4_hc|t4_revive(_hc)?)\.go|core/(invokers/(done|done_flush|state|route|close))\.go)$
 # A pi executor closes with its report the way a claude one does (setup/briefs/pi-claude-close-parity.md). Two REAL pi sessions, offline
 # (setup/pi/test-report-close.mjs), with the real done-invoker, channel-send, hw ruling, outbox flush and hw done. HC transport is stubbed.
 # RC_OLD_ROOT=<base tree>, HW_CORE and RC_INVOKERS=<same tree's binaries> drive the same assertions against OLD.
@@ -27,10 +27,7 @@ trap end_cases EXIT
 
 one() {  # <scenario> <short slot for the socket path>
   local s="$1" d="$TMP/$2" run=20261216-120000-101 task="pi-close-$1"
-  local wd="$d/work/setup/$task" core_for="$HW_CORE" invokers_for="$RC_INVOKERS"
-  if [[ "$s" == owned* && -n "${fixture_bin:-}" ]]; then
-    core_for="$fixture_bin/hwcore"; invokers_for="$fixture_bin/invokers"
-  fi
+  local wd="$d/work/setup/$task"
   mkdir -p "$d/brain/setup" "$d/bin" "$d/home" "$wd/.hw/$run/artifacts" "$d/hw-run-tmp/$run" "$d/agent-executor" "$d/agent-brainer"
   cp -Rl "$TMP/tools/." "$d/bin/"
   # The detached cockpit writer can outlive a successful fixture close and
@@ -83,7 +80,7 @@ print(json.dumps(doc))' "\$R/\$2.labels" ;;
     python3 -I -c 'import json, sys; print(json.dumps("<hc from=\"t9 x\">" + sys.argv[1] + "</hc>"))' "\$2" >> "\$R/\$1.typed" ;;
   kill)
     touch "\$R/\$2.killed"
-    if [ '$s' = ownedPID ] && [ "\$2" = t2 ]; then kill -TERM "\$(cat "\$R/t2.pid")"; fi ;;
+    ;;
   label) t="\$2"; shift 2; python3 -I -c 'import json, sys
 for kv in sys.argv[1:]:
     k, _, v = kv.partition("="); print(json.dumps([k, v]))' "\$@" >> "\$R/\$t.labels" ;;
@@ -96,26 +93,17 @@ STUB
   printf '{"key":"pane","value":"t2"}\n{"key":"session_vendor","value":"pi"}\n' > "$wd/.hw/$run/receipt.jsonl"
   printf 'setup %s t2\n' "$task" > "$wd/.hw/$run/hc"
   local proof=3000 grace=0 close_wait=5000
-  case "$s" in closeChildDies|protectedCloseIsFinal|ownedCloseCrash|ownedRefusal) close_wait=300 ;; esac
+  case "$s" in closeChildDies|protectedCloseIsFinal) close_wait=300 ;; esac
   [ "$s" != late ] && [ "$s" != rulingBeatsFlush ] || proof=1000
   [ "$s" != laterInput ] && [ "$s" != rulingLater ] || grace=5
   (cd "$wd" && env -u HERDR_PANE_ID -u HERDR_ENV -u HERDR_SOCKET_PATH -u HW_CHAINING_ENABLED -u HW_DONE_KEEP_PANE -u HW_PI_PROFILE -u PI_SUBAGENT_CHILD \
-    HW_CORE="$core_for" HW_INVOKERS="$invokers_for" PATH="$d/bin:$PATH" HOME="$d/home" TMPDIR="$d/hw-run-tmp/$run" HW_LOCK_DIR="$d" WORK="$d/work" HW_BRAIN_ROOT="$d" HW_PROJECTS_JSON="$d/projects.json" \
+    HW_CORE="$HW_CORE" HW_INVOKERS="$RC_INVOKERS" PATH="$d/bin:$PATH" HOME="$d/home" TMPDIR="$d/hw-run-tmp/$run" HW_LOCK_DIR="$d" WORK="$d/work" HW_BRAIN_ROOT="$d" HW_PROJECTS_JSON="$d/projects.json" \
     PI_TEST_CLI="$PI_BIN" RC_ROOT="$d" RC_ADAPTERS="$SRC/setup/pi" HC_TERMINAL_ID=t2 HW_PROJECT=setup HW_TASK="$task" HW_RUN="$run" HW_WORKDIR="$wd" \
     HW_INVOKER_PANE=t1 HW_ARTIFACTS="$wd/.hw/$run/artifacts" HW_EXECUTOR_VENDOR=pi ENGRAM_PORT=9 HW_HC_PROOF_MS="$proof" HW_CLOSE_GRACE_SECONDS="$grace" \
     HW_QUEUED_FLUSH_EVERY_S=1 HW_FLUSH_CLOSE_WAIT_MS="$close_wait" HW_DONE_TURN_POLL=0.1 HW_INVOKER_WAIT_MS=20000 \
     timeout 240 node --experimental-strip-types --no-warnings "$DRIVER" "$s") > "$TMP/$s.out" 2>&1
 }
-# Exact OLD/NEW selected runs supply both executables. The ordinary subject
-# builds a separate cohort for its new cases; installed binaries stay inactive.
-fixture_bin=""
-if [ -z "${RC_SCENARIOS:-}" ]; then
-  fixture_bin="$TMP/owned-bin"
-  mkdir -p "$fixture_bin"
-  gocache_seed_mutants "$TMP/gocache-fixture"
-  (cd "$SRC/core" && env GOCACHE="$MUT_GOCACHE" GOPROXY=off GOSUMDB=off GOTOOLCHAIN=local GOWORK=off go build -tags hw_lifecycle_fixture -o "$fixture_bin/" . ./cmd/invokers)
-fi
-scenarios="${RC_SCENARIOS:-backgroundWake stallLivePi executorReceipt executorReceiptLate executorReceiptHoldAtBoundary executorReceiptLateReplaced executorReceiptLateReused executorReceiptDuringSettle executorReceiptMiss executorReceiptDropThenClose executorReceiptFresh busy socketSwept brainerDirectorySwept claudeSender ruling rulingLater rulingQueued continued silent late senderDies reportWhileRulingInFlight reportWhileUncertainRulingInFlight rulingBeatsFlush settlementWriteFails flusherDies closeChildDies closeChildDiesEarly protectedCloseIsFinal staleGeneration brainerDies laterInput recoveredLaterInput recoveredDraft queuedInput noAdapter identityLookupFails ownedOrders ownedPrepared ownedMixed ownedPublicationFails ownedNoAdapter ownedUtf8 ownedPID ownedCloseCrash ownedRefusal}"
+scenarios="${RC_SCENARIOS:-backgroundWake stallLivePi executorReceipt executorReceiptLate executorReceiptHoldAtBoundary executorReceiptLateReplaced executorReceiptLateReused executorReceiptDuringSettle executorReceiptMiss executorReceiptDropThenClose executorReceiptFresh busy socketSwept brainerDirectorySwept claudeSender ruling rulingLater rulingQueued continued silent late senderDies reportWhileRulingInFlight reportWhileUncertainRulingInFlight rulingBeatsFlush settlementWriteFails flusherDies closeChildDies closeChildDiesEarly protectedCloseIsFinal staleGeneration brainerDies laterInput recoveredLaterInput recoveredDraft queuedInput noAdapter identityLookupFails}"
 pids=()
 i=0
 for s in $scenarios; do
@@ -128,7 +116,6 @@ for p in "${pids[@]}"; do wait "$p" || :; done
 red=0
 for s in $scenarios; do
   if grep -q "^ok - $s$" "$TMP/$s.out"; then
-    if [ "$s" = ownedPID ]; then grep '^observed guarded close:' "$TMP/$s.out"; fi
     pass "1511 $s"
   else
     red=1; printf 'not ok - 1511 %s\n' "$s"; tail -40 "$TMP/$s.out"

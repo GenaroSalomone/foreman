@@ -78,7 +78,6 @@ func pAlways(*promptFacts) bool { return true }
 func hasRetask(f *promptFacts) bool    { return f.retask }
 func hasAssets(f *promptFacts) bool    { return f.assetsNote != "" }
 func hasSecrets(f *promptFacts) bool   { return f.secrets != "" }
-func hasSession(f *promptFacts) bool   { return f.session != "" }
 func hasPiNote(f *promptFacts) bool    { return f.piNote != "" }
 func hasTier(f *promptFacts) bool      { return tierText(f) != "" }
 func isBuild(f *promptFacts) bool      { return f.build }

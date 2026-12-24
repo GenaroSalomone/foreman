@@ -18,7 +18,6 @@ import "strings"
 var executorAllowed = map[string]bool{
 	"help": true, "status": true, "receipt": true, "secret": true, "preflight": true, "suite": true, // # MUTATION-ANCHOR: 826-G30
 	"human-boundary": true, "review-range": true, "review-delta": true, "output": true, "executor-turn-end": true,
-	"ruling-receive": true, // private, ownership and Pi parent PID are checked by the handler before any write
 	"chaining-lease": true, "docker-hold": true, "reports": true, "stage": true,
 	"shadow": true, "wait": true, "_wait-one": true, "_wait-monitor": true,
 }

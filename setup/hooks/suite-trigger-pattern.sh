@@ -70,7 +70,8 @@ docs_only_path() { # <path> → 0 when the path is lane documentation the suite 
 decisions_header() { # <tree> <path> → the header, or fails if the blob is unreadable
   local blob
   blob="$(git cat-file blob "$1:$2" 2>/dev/null)" || return 1
-  printf '%s\n' "$blob" | awk 'NR > 1 && $0 == "---" { exit } { print }'
+  # Stop printing at the delimiter, but drain the blob so pipefail cannot see SIGPIPE.
+  printf '%s\n' "$blob" | awk 'NR > 1 && $0 == "---" { body = 1 } !body'
 }
 docs_only_diff_covers() { # <verdict-tree> <tree>
   local vtree="$1" tree="$2" diff status p h_old h_new paths=""

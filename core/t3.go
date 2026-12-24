@@ -27,7 +27,7 @@ func t3NowUTC() time.Time { return time.Now().UTC() }
 // run it (bin/hw's _executor_refuse gate, in Go since executor_gate.go: runWith refuses the others, with bash's words,
 // when HW_TASK or HW_RUN is set).
 var t3Verbs = map[string]bool{
-	"ruling": false, "ruling-receive": true, "human-boundary": true, "executor-turn-end": true,
+	"ruling": false, "human-boundary": true, "executor-turn-end": true,
 	"chaining-lease": true,
 	"outbox-flush":   false, "output": true, "stage": true, "docker-hold": true,
 }
@@ -214,8 +214,6 @@ func (a *app) cmdT3(verb string) int {
 		return t.stage()
 	case "ruling":
 		return t.ruling()
-	case "ruling-receive": // private Pi adapter protocol; not a bin/hw verb
-		return t.admitOwnedRuling()
 	case "executor-turn-end":
 		return t.executorTurnEnd()
 	case "chaining-lease":

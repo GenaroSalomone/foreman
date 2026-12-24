@@ -46,14 +46,7 @@ func (c *Ctx) flushWhenUnblocked(state, envelope, project string) {
 	cmd.Dir = c.Cwd
 	// `outbox` is a brainer verb: bin/hw refuses it where HW_TASK/HW_RUN are set (an executor's shell), and this process is the
 	// invoker's own, as done_review.go's. Caught by the real probe: the flush the executor's env started was refused.
-	exclude := []string{"HW_TASK=", "HW_RUN="}
-	if c.ownedCore != "" {
-		exclude = append(exclude, "HW_CORE=")
-	}
-	cmd.Env = append(c.environWithout(exclude...), "HW_BRAIN_ROOT="+filepath.Dir(filepath.Clean(c.BinDir)))
-	if c.ownedCore != "" {
-		cmd.Env = append(cmd.Env, "HW_CORE="+c.ownedCore)
-	}
+	cmd.Env = append(c.environWithout("HW_TASK=", "HW_RUN="), "HW_BRAIN_ROOT="+filepath.Dir(filepath.Clean(c.BinDir)))
 	cmd.Stdout, cmd.Stderr = logf, logf
 	cmd.SysProcAttr = detachedAttr()
 	if cmd.Start() != nil {

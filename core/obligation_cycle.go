@@ -19,10 +19,12 @@ const workLeaseTime = time.Minute
 type workEvidence struct {
 	Due     map[invokers.ReservationBuild]bool
 	Reviews map[string]invokers.AssignmentReviewVerdict
+	// Installed maps an awaited install event to the installed commit that has it.
+	Installed map[string]string
 }
 
 func readWorkEvidence(brain, lane string) workEvidence {
-	e := workEvidence{invokers.AssignmentReportDue(brain, lane), map[string]invokers.AssignmentReviewVerdict{}}
+	e := workEvidence{invokers.AssignmentReportDue(brain, lane), map[string]invokers.AssignmentReviewVerdict{}, installedEvents(brain, lane)}
 	invokers.AssignmentReviewReports(brain, lane, func(r invokers.AssignmentReviewVerdict) {
 		if r.Verdict == "approve" && r.NewerThan(e.Reviews[r.Task]) {
 			e.Reviews[r.Task] = r
@@ -116,11 +118,20 @@ func workInstallExpectation(event string) bool {
 	return ok && len(commit) == 40 && shaBase.MatchString(commit)
 }
 
-func (b *obligationBook) observeDispatchEvents(brain string) bool {
+// installedEvents asks git, so it runs before the book lock is taken.
+func installedEvents(brain, lane string) map[string]string {
+	b, err := readWorkBook(brain, lane)
+	if err != nil {
+		return nil
+	}
 	var installed struct{ Commit string }
-	var checked, changed bool
+	var checked bool
+	events := map[string]string{}
 	for _, s := range b.Steps {
 		if s.State != workPending || s.Kind != workDispatch || !workInstallExpectation(s.WaitEvent) {
+			continue
+		}
+		if events[s.WaitEvent] != "" {
 			continue
 		}
 		if !checked {
@@ -128,15 +139,25 @@ func (b *obligationBook) observeDispatchEvents(brain string) bool {
 			binary := filepath.Join(brain, "core", "dist", runtime.GOOS+"-"+runtime.GOARCH, "hw-core")
 			info, err := os.Stat(binary)
 			if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
-				return false
+				return nil
 			}
 			raw, err := os.ReadFile(filepath.Join(brain, ".brain-install.json"))
 			if err != nil || json.Unmarshal(raw, &installed) != nil || len(installed.Commit) != 40 || !shaBase.MatchString(installed.Commit) {
-				return false
+				return nil
 			}
 		}
 		if assignmentBaseIncludes(brain, strings.TrimPrefix(s.WaitEvent, "installed:"), installed.Commit) {
-			s.Evidence = "local .brain-install.json records installed commit " + installed.Commit + "; required " + s.WaitEvent
+			events[s.WaitEvent] = installed.Commit
+		}
+	}
+	return events
+}
+
+func (b *obligationBook) observeDispatchEvents(installed map[string]string) bool {
+	changed := false
+	for _, s := range b.Steps {
+		if commit := installed[s.WaitEvent]; commit != "" && s.State == workPending && s.Kind == workDispatch {
+			s.Evidence = "local .brain-install.json records installed commit " + commit + "; required " + s.WaitEvent
 			s.WaitEvent = ""
 			s.Version++
 			changed = true
@@ -222,7 +243,7 @@ func obligationCycle(brain, lane, owner string, now time.Time, idle bool) (turnC
 		}
 		recovered := b.reconcileProofs(brain, lane)
 		changed := b.applyEvidence(evidence) || recovered
-		changed = b.observeDispatchEvents(brain) || changed
+		changed = b.observeDispatchEvents(evidence.Installed) || changed
 		changed = b.authorityWait(orders, &answer) || changed
 		offer := func(id, action, token string, s *workStep) {
 			text := b.workWakeText(lane, id, action, token, s)

@@ -19,8 +19,8 @@ import (
 	"syscall"
 	"time"
 
-	"hwcore/internal/lifecycle"
 	"hwcore/internal/mux"
+	"hwcore/internal/runlock"
 )
 
 // holdWitnessWindow is how much of the transcript's tail is read: a prompt after the hold is recent, and a row larger than
@@ -94,7 +94,7 @@ func newestHumanRow(transcript string, notices bool) (time.Time, []byte) {
 // which names the session's transcript. Called at the turn end and at post-tool, the first boundary of the answered turn.
 func (t *t3) retireAnsweredHolds(taskDir, payload string) {
 	if !t.fs.readonly && mux.Backend(t.getenv) == mux.HC {
-		unlock, err := lifecycle.LockReply(taskDir)
+		unlock, err := runlock.LockReply(taskDir)
 		if err != nil {
 			return
 		}
@@ -169,7 +169,7 @@ func readSettleHold(path string) csSettleHold {
 // used to create or activate a hold and to publish a Pi turn end.
 func (c *chanSend) retirePiReply(hold csSettleHold, target string) {
 	dir := filepath.Dir(hold.Path)
-	unlock, err := lifecycle.LockReply(dir)
+	unlock, err := runlock.LockReply(dir)
 	if err != nil {
 		return
 	}

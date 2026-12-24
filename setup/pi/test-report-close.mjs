@@ -9,7 +9,7 @@ import { execFile, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { createConnection, createServer } from "node:net";
+import { createConnection } from "node:net";
 import { randomBytes } from "node:crypto";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -170,46 +170,15 @@ if (role === "brainer") {
 }
 
 const { HW_TASK: task, HW_RUN: run, HW_WORKDIR: wd } = process.env;
-if (scenario === "ownedPID" && role === "executor") {
-  // Observe the real offline Pi PID from outside it: an in-process assertion
-  // can only see hc's kill marker, not survive the signal it claims to send.
-  const child = spawn(process.execPath, [...process.execArgv, fileURLToPath(import.meta.url), scenario, "observed"],
-    { stdio: ["ignore", "inherit", "inherit"] });
-  try {
-    const [code, signal] = await once(child, "exit");
-    assert.equal(signal, "SIGTERM", `executor ${child.pid} exited ${code} without the guarded kill`);
-    assert.equal(read(at("t2.pid")), String(child.pid));
-    assert.throws(() => process.kill(child.pid, 0), { code: "ESRCH" });
-    const rd = join(wd, ".hw", run);
-    await until("the closer records its disposition", () => existsSync(join(rd, "closed-ok")));
-    assert.equal(read(join(rd, "transcript.log")).split("\n").filter(l => l.includes("  REPORT  envelope=")).length, 1);
-    console.log(`observed guarded close: Pi pid=${child.pid} signal=${signal} present=false audits=1`);
-    console.log(`ok - ${scenario}`);
-  } finally {
-    const pid = Number(read(at("t1.pid")));
-    if (pid > 1) try { process.kill(pid, "SIGTERM"); } catch (e) { if (e.code !== "ESRCH") throw e; }
-  }
-  process.exit(0);
-}
-
 // ── the executor ────────────────────────────────────────────────────────────
 const rd = join(wd, ".hw", run), bin = at("bin"), killed = () => existsSync(at("t2.killed"));
-const owned = scenario.startsWith("owned");
-const ownedDir = join(rd, "outbox-owned");
-const owner = owned ? { version: 1, run: rd, core: realpathSync(process.env.HW_CORE), invoker: realpathSync(process.env.HW_INVOKERS),
-  socket: at("r.sock"), terminal: "t2", initial: randomBytes(16).toString("hex") } : undefined;
-if (owned) {
-  for (const f of ["done", "outbox", "outbox-owned", "lifecycle-owner.json"]) assert(!existsSync(join(rd, f)), "fixture must provision a fresh run");
-  assert(!existsSync(at("t2.pid")), "fixture must not reuse a running Pi");
-  writeFileSync(join(rd, "lifecycle-owner.json"), JSON.stringify(owner), { mode: 0o600, flag: "wx" });
-}
 writeFileSync(at("t2.pid"), String(process.pid));
 let brainer;
-const startBrainer = (session = "", addressable = true) => {
+const startBrainer = (session = "") => {
   rmSync(at("t1.session"), { force: true });
   const env = { ...process.env, HC_TERMINAL_ID: "t1", RC_SESSION: session, HW_BRAINER_DIR: at("brain/setup") };
   for (const k of ["HW_TASK", "HW_RUN", "HW_WORKDIR", "HW_INVOKER_PANE", "HW_PI_REPORT_TURN"]) delete env[k];
-  if (!addressable || scenario === "noAdapter" || scenario === "identityLookupFails") delete env.HC_TERMINAL_ID; // a pi nobody can address opens no socket, as one from before this
+  if (scenario === "noAdapter" || scenario === "identityLookupFails") delete env.HC_TERMINAL_ID; // a pi nobody can address opens no socket, as one from before this
   brainer = spawn(process.execPath, [...process.execArgv, fileURLToPath(import.meta.url), scenario, "brainer"], { env, stdio: ["ignore", "inherit", "inherit"] });
   return until("the brainer", () => existsSync(at("t1.session")) && read(at("t1.state")) === "idle" && read(read(at("t1.session"))).includes("a person opens"));
 };
@@ -253,7 +222,7 @@ const loseSender = async () => {
 };
 
 if (!["backgroundWake", "stallLivePi", "executorReceipt", "executorReceiptLate", "executorReceiptLateReplaced", "executorReceiptMiss", "executorReceiptFresh"].includes(scenario))
-  await startBrainer("", scenario !== "ownedNoAdapter");
+  await startBrainer();
 const pi = await openPi({ adapter: "hw-executor.ts", cwd: wd, term: "t2", next: () => script.shift() });
 const busy = async () => { // the brainer is inside a long turn
   writeFileSync(at("brainer-busy"), "");
@@ -277,221 +246,7 @@ const behind = async (start) => {
   assert(!killed(), explain());
 };
 
-// Relay only the Unix transport. The Pi extension still commits through the
-// candidate core, and Pi itself decides when to make the ruling runnable.
-const relayRuling = async () => {
-  await until("the installed Pi exposes the owned ruling capability", () => existsSync(owner.socket));
-  const real = at("r-real.sock");
-  renameSync(owner.socket, real);
-  const peers = [];
-  let letOffer, letAck, gotOffer, gotAck;
-  const offer = new Promise(r => { letOffer = r; });
-  const ack = new Promise(r => { letAck = r; });
-  const offered = new Promise(r => { gotOffer = r; });
-  const admitted = new Promise(r => { gotAck = r; });
-  const srv = createServer(front => {
-    const back = createConnection(real);
-    peers.push(front, back);
-    for (const s of [front, back]) s.on("error", () => {});
-    front.once("data", b => { gotOffer(); void offer.then(() => { if (!back.destroyed) back.write(b); }); });
-    let hello = false, data = "";
-    back.on("data", chunk => {
-      data += chunk;
-      const end = data.indexOf("\n");
-      if (end < 0) return;
-      if (!hello) { front.write(data.slice(0, end + 1)); data = data.slice(end + 1); hello = true; }
-      if (data.includes("\n")) { gotAck(); void ack.then(() => { if (!front.destroyed) front.end(data); }); }
-    });
-  });
-  await new Promise((resolve, reject) => srv.once("error", reject).listen(owner.socket, resolve));
-  return { offered, admitted, letOffer, letAck, close: () => { for (const s of peers) s.destroy(); srv.close(); } };
-};
-const ownedPhase = () => JSON.parse(read(join(rd, "lifecycle-ruling.json")) || "{}");
-const ownedMetas = () => existsSync(ownedDir) ? readdirSync(ownedDir).filter(n => n.endsWith(".meta")).map(n => join(ownedDir, n)) : [];
-const ownedBlocked = async () => {
-  await tell("the brief", report("--blocked"), { text: "waiting" });
-  assert.equal(rc(), "0", explain());
-  await until("real owned blocked settlement", async () => {
-    if (!existsSync(join(rd, "blocked-waiting"))) await flush();
-    return existsSync(join(rd, "blocked-waiting")) && copies() === 1;
-  });
-};
 const scenarios = {
-  async ownedOrders() {
-    await ownedBlocked();
-    const relay = await relayRuling();
-    const realSend = replaceCommand("channel-send", real => `if [ -f '${at("owned-dialog")}' ]; then exit 7; fi; exec "${real}" "$@"`);
-    try {
-      const predecessor = read(join(rd, "blocked-waiting"));
-      let returned = false;
-      const ruling = brainerCli("ruling", "t2", "go on").then(result => { returned = true; return result; });
-      await relay.offered;
-      assert.equal(ownedPhase().phase, "prepared");
-      assert.equal(read(join(rd, "blocked-waiting")), predecessor, "preparation must not open the old report gate");
-      await tell("the old turn tries to report again before admission", report("--blocked"), { text: "waiting" });
-      assert.notEqual(rc(), "0", "pre-admission report escaped the old gate");
-      assert.equal(read(join(rd, "blocked-waiting")), predecessor);
-      assert.equal(copies(), 1);
-      writeFileSync(at("owned-dialog"), "");
-      rmSync(at("done.rc"));
-      script.push(report(), { text: "reported" });
-      relay.letOffer();
-      await relay.admitted;
-      assert.equal(ownedPhase().phase, "admitted", "Pi did not commit before replying on the real socket");
-      await until("successor publishes while the real sender cannot return", () => rc() === "0" && ownedMetas().length === 1);
-      const accepted = ownedPhase();
-      assert.equal(accepted.phase, "admitted");
-      assert(read(join(rd, "queued")).includes(`envelope=${accepted.after}\n`));
-      assert(!returned, "sender must still be in flight when the successor publishes");
-      relay.letAck();
-      assert.equal((await ruling).rc, 0);
-      assert(read(join(rd, "queued")).includes(`envelope=${accepted.after}\n`));
-      rmSync(at("owned-dialog"));
-      await until("exactly one successor lands, and the real guarded closer kills", async () => { await flush(); return copies() === 2 && killed(); });
-    } finally { relay.close(); realSend(); }
-  },
-  async ownedPrepared() {
-    await ownedBlocked();
-    const first = read(join(rd, "blocked-waiting")).match(/^envelope=(.*)$/m)[1];
-    const key = join(ownedDir, "interrupted");
-    const evidence = { msg: "old body", offer: "old receiver evidence", meta: `state=offering\nenvelope=${first}\nproject=setup\ntask=${task}\nrun=${run}\nstatus=blocked\nincarnation=${owner.initial}\n` };
-    for (const [ext, value] of Object.entries(evidence)) writeFileSync(`${key}.${ext}`, value);
-    const relay = await relayRuling();
-    try {
-      let child;
-      const ruling = startBrainerCli(["ruling", "t2", "go on"], p => { child = p; });
-      await relay.offered;
-      assert.equal(ownedPhase().phase, "prepared");
-      child.kill("SIGKILL");
-      await ruling;
-      const result = await flush();
-      assert.equal(result.rc, 1, result.out);
-      for (const [ext, value] of Object.entries(evidence)) assert.equal(read(`${key}.${ext}`), value, "unadmitted preparation discarded evidence");
-      assert(!read(at("t2.typed")).includes("go on"), "owned ruling guessed a legacy route");
-      assert.equal(copies(), 1);
-    } finally { relay.close(); }
-  },
-  async ownedPublicationFails() {
-    const queued = join(rd, "queued");
-    mkdirSync(queued); // rename of the queue marker must fail
-    await tell("report while queue marker cannot commit", report("--blocked"), { text: "refused" });
-    assert.equal(rc(), "1", explain());
-    assert.match(read(at("done.out")), /owned report was not published/);
-    const refused = await flush();
-    assert.equal(copies(), 0, "flush delivered a report whose publication was refused: " + refused.out);
-    assert.equal(ownedMetas().length, 0, "refused publication left a visible report");
-    assert(!existsSync(join(rd, "done")));
-    rmSync(queued, { recursive: true });
-    await ownedBlocked(); // the same generation must be retryable, and reaches the brainer once
-    assert.equal(copies(), 1);
-  },
-  async ownedNoAdapter() {
-    const blocked = report("--blocked");
-    blocked.bash = `HW_BLOCKED_WAIT_HOURS=0 ${blocked.bash}`; // the test drives the only flush
-    await tell("report while the adapter is missing", blocked, { text: "reported" });
-    assert.equal(rc(), "0", explain());
-    await flush();
-    assert.equal(read(at("t1.typed")), "", "owned report typed without a receipt adapter");
-    assert.equal(ownedMetas().length, 1);
-    assert.match(read(ownedMetas()[0]), /^state=pending$/m);
-    assert(!existsSync(join(rd, "done")));
-    brainer.kill("SIGTERM");
-    await once(brainer, "exit");
-    await startBrainer();
-    await until("pending report is admitted once when an adapter appears", async () => {
-      await flush();
-      return existsSync(join(rd, "blocked-waiting")) && copies() === 1 && ownedMetas().length === 0;
-    });
-  },
-  async ownedUtf8() {
-    const summary = at("summary");
-    const fromFile = flags => ({ bash: `${join(bin, "done-invoker")} --blocked ${flags} - < ${summary} > ${at("done.out")} 2>&1; echo $? > ${at("done.rc")}` });
-    writeFileSync(summary, Buffer.from([0x63, 0x61, 0x66, 0xe9]));
-    const inbox = read(read(at("t1.session")));
-    await tell("report invalid bytes", fromFile(""), { text: "refused" });
-    assert.equal(rc(), "1", explain());
-    assert.match(read(at("done.out")), /summary is not valid UTF-8/);
-    assert(!existsSync(ownedDir) && !existsSync(join(rd, "queued")) && !existsSync(join(rd, "done")));
-    // Only the refused report: an unrelated notice (the handback ceiling) may land here meanwhile.
-    assert.doesNotMatch(read(read(at("t1.session"))).slice(inbox.length), /Envelope: |caf\uFFFD/, "the refused report reached the receiver");
-    await tell("rehearse invalid bytes", fromFile("--check"), { text: "refused" });
-    assert.equal(rc(), "1", explain());
-    assert.match(read(at("done.out")), /summary is not valid UTF-8/);
-
-    writeFileSync(summary, "café");
-    await tell("report valid UTF-8", fromFile(""), { text: "reported" });
-    assert.equal(rc(), "0", explain());
-    await until("the exact UTF-8 payload settles once", async () => {
-      if (!existsSync(join(rd, "blocked-waiting"))) await flush();
-      return existsSync(join(rd, "blocked-waiting")) && copies() === 1 && ownedMetas().length === 0;
-    });
-    assert(entries().some(e => e.type === "custom" && e.customType === "hw-delivery" && e.data.text.includes("\ncafé\n")));
-    assert.match(read(join(rd, "transcript.log")), /café/);
-  },
-  async ownedPID() {
-    await tell("the task", report(), { text: "reported" });
-    assert.equal(rc(), "0", explain());
-    await until("the guarded close signals this Pi", () => false);
-  },
-  async ownedCloseCrash() {
-    const restore = replaceCommand("hw", real => `if [ "$1" = done ] && [ -f '${at("stop-closer")}' ]; then
-      echo $$ > '${at("owned-closer.pid")}'
-      while [ -f '${at("stop-closer")}' ]; do sleep .1; done
-    fi
-    exec '${real}' "$@"`);
-    try {
-      writeFileSync(at("stop-closer"), "");
-      await tell("the task", report(), { text: "reported" });
-      assert.equal(rc(), "0", explain());
-      await until("the detached closer owns close-pending", () =>
-        read(at("owned-closer.pid")) && ownedMetas().some(p => read(p).includes("state=close-pending\n")));
-      const pid = Number(read(at("owned-closer.pid")));
-      const before = read(join(rd, "transcript.log"));
-      await flush();
-      assert.equal(Number(read(at("owned-closer.pid"))), pid, "a second closer started while the claim was held");
-      process.kill(pid, "SIGKILL");
-      rmSync(at("stop-closer"));
-      await until("retry runs the real pinned guard and retires close-only", async () => { await flush(); return killed() && ownedMetas().length === 0; });
-      assert.equal(copies(), 1);
-      const count = s => s.split("\n").filter(l => l.includes("  REPORT  envelope=")).length;
-      assert.equal(count(before), 1);
-      assert.equal(count(read(join(rd, "transcript.log"))), 1);
-    } finally { rmSync(at("stop-closer"), { force: true }); restore(); }
-  },
-  async ownedRefusal() {
-    const restore = replaceCommand("channel-send", real => `if [ -f '${at("owned-dialog")}' ]; then exit 7; fi; exec "${real}" "$@"`);
-    try {
-      writeFileSync(at("owned-dialog"), "");
-      await tell("the task", report(), { text: "reported" });
-      pi.draft("do not close me");
-      rmSync(at("owned-dialog"));
-      await until("the real draft guard refuses", async () => {
-        await flush();
-        return read(join(rd, "close.log")).includes("unsent draft");
-      });
-      pi.draft("");
-      await until("terminal refusal retires without reopening close", async () => { await flush(); return ownedMetas().length === 0; });
-      assert(!killed() && copies() === 1, explain());
-    } finally { restore(); }
-  },
-  async ownedMixed() {
-    await ownedBlocked();
-    const before = read(join(rd, "blocked-waiting"));
-    writeFileSync(at("t2.app"), "unknown");
-    const refused = await brainerCli("ruling", "t2", "go on");
-    assert.equal(refused.rc, 1, refused.out);
-    assert(!existsSync(join(rd, "lifecycle-ruling.json")) && !read(at("t2.typed")).includes("go on"));
-    assert.equal(read(join(rd, "blocked-waiting")), before);
-    const legacy = join(rd, "outbox");
-    mkdirSync(legacy, { recursive: true });
-    writeFileSync(join(legacy, "legacy.msg"), "old evidence");
-    writeFileSync(join(legacy, "legacy.meta"), `state=pending\nproject=setup\ntask=${task}\nrun=${run}\nstatus=done\nenvelope=${run}:done\n`);
-    const mixed = await flush();
-    assert.equal(mixed.rc, 1, mixed.out);
-    assert.equal(read(join(legacy, "legacy.msg")), "old evidence");
-    assert.equal(copies(), 1);
-  },
-  // The brainer is mid-turn, the report is the executor's last act. OLD: exit 5, the report's own turn counted as somebody's, pane kept.
   async busy() {
     await busy();
     await tell("the brief", report(), { text: "reported" });
@@ -1042,8 +797,7 @@ catch (e) {
   console.log(`not ok - ${scenario}: ${saw}${e.message}`);
   if (e.message.startsWith("timed out")) console.log(explain());
   console.log("run dir: " + readdirSync(rd).join(" "));
-  if (owned) console.log(read(join(rd, "receipt.jsonl")).split("\n").filter(l => l.includes("pi_ruling_capability")).join("\n"));
-  console.log("executor: " + JSON.stringify(pi.session.messages.slice(-3)).slice(0, 1500));
+    console.log("executor: " + JSON.stringify(pi.session.messages.slice(-3)).slice(0, 1500));
 }
 brainer?.kill("SIGKILL");
 for (const socket of [`${read(at("t1.pid"))}.sock`, `${process.pid}-report.sock`]) rmSync(`/tmp/hw-pi-${process.getuid()}/${socket}`, { force: true });

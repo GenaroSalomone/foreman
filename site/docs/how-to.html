@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="foreman-source" content="docs/HOW-TO.md sha256:7e24996e37ff575b4fed5e0c39dd76c42a1dec243567be0aae3449e606777faa">
+<meta name="foreman-source" content="docs/HOW-TO.md sha256:f6da3a862d6051ee5258064d701292c880e841841b67a8303c9396b7bc35cee8">
 <title>How-to guides — foreman</title>
 <link rel="canonical" href="https://foremanhq.genarosalomone.workers.dev/docs/how-to.html">
 <link rel="icon" href="../favicon.svg" type="image/svg+xml">
@@ -105,7 +105,7 @@ hw suite myapp --status</code></pre>
 <p>A build reported done, and you want it checked before you merge.</p>
 <pre><code class="language-sh">hw review myapp first-task --dry-run   # what it would start
 hw review myapp first-task</code></pre>
-<p><code>hw review</code> starts a fresh reviewer (Claude Code, opus) on the branch tip, and its first line is the <a href="concepts.html#verdict">verdict</a>. Its <a href="concepts.html#review-tier">review tier</a> follows the build's code-only lines. Choose what it adds in the brief:</p>
+<p><code>hw review</code> starts a fresh reviewer (Opus at medium by default on Claude lanes) on the branch tip, and its first line is the <a href="concepts.html#verdict">verdict</a>. Its <a href="concepts.html#review-tier">review tier</a> follows the build's code-only lines. Choose what it adds in the brief:</p>
 <ul><li><code>review:</code> takes <code>judgment-day</code>, a list such as <code>[tests, qa]</code>, or <code>none</code>. In 2.0, replace <code>review: plugins</code> with a list such as <code>review: [thermo, tests]</code>. The key absent still owes the review. <code>qa</code> has the reviewer run the lane's <code>qa-tester</code> at 375 and 1440 pixels.</li><li>The one opt-out is <code>review: none</code> with a <code>review-skip: &lt;why&gt;</code> line. The reason lands in the manifest.</li><li>A brief that declares <code>boundary:</code> is not accepted as done without an APPROVED design judgment, which needs <a href="install.html#judgment-day">Judgment Day</a>. To use it, ask a session for "judgment day" over a diff.</li><li>A lane's <code>review_default</code> adds <a href="concepts.html#review-piece">review pieces</a> to every build's reviewer. To change one build's review after dispatch, edit its brief's <code>review:</code> before <code>hw review</code>.</li></ul>
 <p>A Claude reviewer starts lighter than a builder: skills are listed by name only, and it has no claude.ai connectors, no ponytail session mode and only the agents a review launches. It keeps the Judgment Day judges only when the review declares <code>judgment-day</code>.</p>
 <p>A re-check reports only new blockers, plus at most three lines for defects a user would meet. It does not open the earlier <code>should</code> and <code>follow-up</code> rows. It starts from the last judged head, also when that dispatch never reached the build's receipt or the reviewer was reaped.</p>
@@ -124,7 +124,7 @@ hw review myapp first-task</code></pre>
 hw train add myapp add-schema
 hw train status myapp
 hw train push myapp</code></pre>
-<p><code>add</code> merges a reported task's branch into <code>train-myapp</code>. Only a <code>setup/suite-data/test-budgets.json</code> conflict is resolved; any other is named with the task that should resolve it. <code>push</code> runs the full suite on the <a href="concepts.html#train">train</a> once, then moves the base to it, keeping uncommitted edits in your checkout. It pushes nothing to a remote. If the suite is red, <code>push</code> takes off the train only the tasks that turn a red job red on their own (all that reach it, if none does) and lands the rest; <code>hw train status myapp</code> lists the ejected ones until <code>hw train add</code> puts one back (<a href="reference.html">REFERENCE</a>).</p>
+<p><code>add</code> merges a reported task's branch into <code>train-myapp</code>. Only a <code>setup/suite-data/test-budgets.json</code> conflict is resolved; any other is named with the task that should resolve it. <code>push</code> takes the tasks on the <a href="concepts.html#train">train</a> one at a time: it runs the tests that task's diff reaches on your base plus the task, then moves the base to it, keeping uncommitted edits in your checkout. It pushes nothing to a remote. A red sends back only its own task, with its red jobs, and the rest land; <code>hw train status myapp</code> lists the ones sent back until <code>hw train add</code> puts one back (<a href="reference.html">REFERENCE</a>).</p>
 <h2 id="clean-up-after-merging-hw-reap">Clean up after merging (<code>hw reap</code>)</h2>
 <p>Merged tasks left worktrees, branches and databases behind.</p>
 <pre><code class="language-sh">hw reap myapp            # lists what is safe to remove

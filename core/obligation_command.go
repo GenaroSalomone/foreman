@@ -46,7 +46,7 @@ func obligationReady(brain, lane string, now time.Time) (workReadyAnswer, error)
 		}
 		recovered := b.reconcileProofs(brain, lane)
 		changed := b.applyEvidence(evidence) || recovered
-		changed = b.observeDispatchEvents(brain) || changed
+		changed = b.observeDispatchEvents(evidence.Installed) || changed
 		answer.Steps = b.ready(orders, now)
 		answer.Ready = len(answer.Steps) != 0
 		return changed, nil
