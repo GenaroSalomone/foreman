@@ -11,6 +11,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"hwcore/internal/runstate"
 	"io"
 	"os"
 	"os/exec"
@@ -30,25 +31,46 @@ const holdWitnessWindow = 2 << 20
 // humanPromptAfter reports whether the transcript holds a `human` user row stamped after `after`. The delivery settler's
 // notice is no prompt: it answers nothing.
 func humanPromptAfter(transcript string, after time.Time) bool {
-	at, row := newestHumanRow(transcript, false)
-	return row != nil && at.After(after)
+	at, _, found := newestHumanRow(transcript, false)
+	return found && at.After(after)
 }
 
 // lastPromptIsNotice: the newest human row is the delivery settler's notice, so the turn that just ended is its own.
 func lastPromptIsNotice(transcript string) bool {
-	_, row := newestHumanRow(transcript, true)
-	return bytes.Contains(row, []byte(csSettleMark))
+	_, notice, _ := newestHumanRow(transcript, true)
+	return notice
 }
 
-func newestHumanRow(transcript string, notices bool) (time.Time, []byte) {
+// isSettleNotice: a user row's content is text, and that text is the settler's notice and nothing else.
+func isSettleNotice(content json.RawMessage) bool {
+	if !bytes.Contains(content, []byte(csSettleMark)) {
+		return false
+	}
+	var text string
+	if json.Unmarshal(content, &text) != nil {
+		var parts []struct{ Type, Text string }
+		if json.Unmarshal(content, &parts) != nil {
+			return false
+		}
+		for _, p := range parts {
+			if p.Type != "text" {
+				return false
+			}
+			text += p.Text
+		}
+	}
+	return reSettleNotice.MatchString(text)
+}
+
+func newestHumanRow(transcript string, notices bool) (at time.Time, notice, found bool) {
 	f, err := os.Open(transcript)
 	if err != nil {
-		return time.Time{}, nil
+		return
 	}
 	defer f.Close()
 	st, err := f.Stat()
 	if err != nil {
-		return time.Time{}, nil
+		return
 	}
 	start := int64(0)
 	if st.Size() > holdWitnessWindow {
@@ -56,7 +78,7 @@ func newestHumanRow(transcript string, notices bool) (time.Time, []byte) {
 	}
 	buf := make([]byte, st.Size()-start)
 	if _, err := f.ReadAt(buf, start); err != nil && err != io.EOF {
-		return time.Time{}, nil
+		return
 	}
 	if start > 0 { // the first line of a tail is cut
 		if i := bytes.IndexByte(buf, '\n'); i >= 0 {
@@ -66,8 +88,7 @@ func newestHumanRow(transcript string, notices bool) (time.Time, []byte) {
 	lines := bytes.Split(buf, []byte("\n"))
 	for i := len(lines) - 1; i >= 0; i-- {
 		// the cheap filter before a parse; an older Claude Code recorded a Stop hook's block as a user row
-		if !bytes.Contains(lines[i], []byte(`"type":"user"`)) || bytes.Contains(lines[i], []byte("Stop hook feedback")) ||
-			!notices && bytes.Contains(lines[i], []byte(csSettleMark)) {
+		if !bytes.Contains(lines[i], []byte(`"type":"user"`)) || bytes.Contains(lines[i], []byte("Stop hook feedback")) {
 			continue
 		}
 		var row struct {
@@ -77,17 +98,23 @@ func newestHumanRow(transcript string, notices bool) (time.Time, []byte) {
 			Origin    struct {
 				Kind string `json:"kind"`
 			} `json:"origin"`
+			Message struct {
+				Content json.RawMessage `json:"content"`
+			} `json:"message"`
 		}
 		if json.Unmarshal(lines[i], &row) != nil || row.Type != "user" || row.IsMeta || row.Origin.Kind != "human" {
 			continue
 		}
-		at, err := time.Parse(time.RFC3339Nano, row.Timestamp)
+		if notice = isSettleNotice(row.Message.Content); notice && !notices {
+			continue
+		}
+		at, err = time.Parse(time.RFC3339Nano, row.Timestamp)
 		if err != nil {
 			continue
 		}
-		return at, lines[i] // rows run forward in time: the newest human row decides
+		return at, notice, true // rows run forward in time: the newest human row decides
 	}
-	return time.Time{}, nil
+	return
 }
 
 // retireAnsweredHolds removes a valid `pending-reply-N` hold that a human prompt followed. `payload` is the hook's input,
@@ -192,7 +219,7 @@ func (c *chanSend) retirePiReply(hold csSettleHold, target string) {
 	if filepath.Base(dir) != run {
 		runDir = filepath.Dir(dir)
 	}
-	if mkTaskDir(runDir) != dir {
+	if runstate.Current(runDir) != dir {
 		return // a retask owns the terminal now
 	}
 	if pendingReply(dir, func(file string) bool {

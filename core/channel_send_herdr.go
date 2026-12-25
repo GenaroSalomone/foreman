@@ -118,49 +118,14 @@ func (c *chanSend) rulingRefusal(target, state, pane string) {
 	c.exit(1)
 }
 
-// csExecState is witness_executor_state's line, with the two tokens the refusal quotes.
-type csExecState struct{ verdict, status, state, children string }
-
-func (c *chanSend) executorState(pane string) csExecState {
-	info, _ := c.agentGet(pane)
-	status := jqRawOr(info, "", "result", "agent", "agent_status")
-	if info == "" || status == "" {
-		return csExecState{verdict: "absent"}
-	}
-	state := jqRawOr(info, "", "result", "agent", "tokens", "turn_state")
-	children := jqRawOr(info, "", "result", "agent", "tokens", "children_running")
-	cwd := jqRawOr(info, "", "result", "agent", "cwd")
-	run := jqRawOr(info, "", "result", "agent", "tokens", "hw_run")
-	rundir, taskdir := "", ""
-	if cwd != "" {
-		rundir = t3WitnessRunDir(cwd, run)
-	}
-	if rundir != "" {
-		taskdir = mkTaskDir(rundir)
-	}
-	var verdict string
-	switch {
-	case taskdir != "" && t3ReportingLive(taskdir+"/reporting"):
-		verdict = "reporting"
-	case taskdir != "" && isFile(taskdir+"/done") && !isFile(taskdir+"/reopened"):
-		verdict = "reported"
-	case state == "ended_awaiting_child" && children != "":
-		verdict = "awaiting_child"
-	case status == "idle" || status == "done":
-		verdict = "idle"
-	default:
-		verdict = "working"
-	}
-	return csExecState{verdict, status, state, children}
-}
-
 // rulingGate is _ruling_gate: the classifier `hw ruling` asks; its answers are the complement of that verb's.
 func (c *chanSend) rulingGate(pane, desc string) {
-	es := c.executorState(pane)
+	info, _ := c.agentGet(pane) // by the vendor the caller named: hc may be asked from outside the app
+	es := executorStateOf(info)
 	switch es.verdict {
 	case "idle": // # MUTATION-ANCHOR: 41-G05
 		return
-	case "reported":
+	case "reported", "queued":
 		if es.status == "idle" || es.status == "done" {
 			return
 		}
@@ -169,9 +134,11 @@ func (c *chanSend) rulingGate(pane, desc string) {
 	case "absent":
 		c.rulingRefusal(desc, "", pane)
 	case "awaiting_child":
-		c.rulingRefusal(desc, fmt.Sprintf("awaiting_child (turn_state=%s, children_running=%s; herdr agent_status=%s flaps here, so it is not read)", es.state, es.children, es.status), pane)
+		c.rulingRefusal(desc, fmt.Sprintf("awaiting_child (turn_state=%s, children_running=%s; herdr agent_status=%s flaps here, so it is not read)", es.turnState, es.children, es.status), pane)
 	case "reporting":
 		c.rulingRefusal(desc, "reporting (its done-invoker is running and has already checked for rulings, so hw ruling will refuse too — the correction belongs in hw next)", pane)
+	case "queued": // hw ruling, the exit rulingRefusal names first, refuses this one too
+		c.die("--ruling REFUSED before delivery, and NOTHING was sent: " + t3RulingRefusal(es.verdict, es.status, es.seq, pane))
 	default:
 		c.rulingRefusal(desc, fmt.Sprintf("%s (herdr agent_status=%s)", es.verdict, es.status), pane)
 	}
@@ -499,7 +466,7 @@ func (c *chanSend) routeHerdr() {
 			c.setSent(csInflight)
 			skOut, skRC := c.herdr().capture("pane", "send-keys", c.tgt, "enter")
 			if skRC != 0 {
-				c.printf("channel-send: pane send-text reached %s after agent_blocked, but pane send-keys enter failed (exit %d: %s). The %s is in the input buffer, not confirmed yet; %s.\n", c.tgt, skRC, bashSub(skOut), fallback, csSettleNote)
+				c.printf("channel-send: pane send-text reached %s after agent_blocked, but pane send-keys enter failed (exit %d: %s). The %s is in the input buffer, not confirmed yet; %s.\n", c.tgt, skRC, bashSub(skOut), fallback, c.settleNote())
 				c.exit(5)
 			}
 			if fallback == "ruling" || fallback == "answer" {

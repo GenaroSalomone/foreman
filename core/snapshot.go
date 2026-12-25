@@ -7,11 +7,10 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"hwcore/internal/mux"
+	"hwcore/internal/runstate"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -46,13 +45,6 @@ func lastLine(outs []string) string {
 	}
 	return text
 }
-
-// paneOf is
-//
-//	jq -r 'select(.key=="pane") | .value' receipt.jsonl | tail -1
-//
-// The pane the run recorded, newest line, or "".
-func paneOf(receipt string) string { return receiptLast(receipt, "pane") }
 
 // receiptLast is
 //
@@ -99,13 +91,8 @@ func hasReportSummary(rundir, seq string) bool {
 // herdrAgent runs `herdr agent <args>` and returns what it printed, whatever
 // its status (the bash is `... 2>/dev/null || true`).
 func herdrOut(timeout time.Duration, args ...string) (string, bool) {
-	ctx := context.Background()
-	if timeout > 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, timeout)
-		defer cancel()
-	}
-	cmd := exec.CommandContext(ctx, "herdr", args...)
+	_, cmd, cancel := boundedCmd(timeout, 0, "herdr", args...)
+	defer cancel()
 	cmd.Env = childEnv()
 	var out bytes.Buffer
 	cmd.Stdout = &out
@@ -185,7 +172,7 @@ func (a *app) snapshotDoneReport(rundir string) {
 	if readableFile(rc) && hasReportSummary(rundir, seq) {
 		return
 	}
-	pane := paneOf(rc)
+	pane, _ := runstate.Pane(rundir)
 	if pane == "" {
 		return
 	}
@@ -219,7 +206,7 @@ func (a *app) snapshotDoneReport(rundir string) {
 	}
 	marker := rundir + "/done"
 	if seq != "1" {
-		marker = mkTaskDir(rundir) + "/done" // # MUTATION-ANCHOR: 816-G20
+		marker = runstate.Current(rundir) + "/done" // # MUTATION-ANCHOR: 816-G20
 	}
 	if seq != "1" && !isFile(marker) {
 		dat := doneAtEpoch(tokens)
@@ -459,7 +446,7 @@ func (a *app) ctxLineFor(pane string) string {
 
 // receiptContextLine is _receipt_context_line: silent without a recorded pane.
 func (a *app) receiptContextLine(receipt string) {
-	pane := paneOf(receipt)
+	pane, _ := runstate.Pane(filepath.Dir(receipt))
 	if pane == "" {
 		return
 	}

@@ -8,6 +8,7 @@ package main
 
 import (
 	"bytes"
+	"hwcore/internal/runstate"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -355,7 +356,7 @@ func (a *app) nextReportPaneContext(pane string) {
 
 // nextReportEvidence is _report_evidence: "marker", "token <status> <state>" or "none".
 func (a *app) nextReportEvidence(pane, rundir string) string {
-	if isFile(nextDoneMarker(rundir)) {
+	if isFile(doneMarker(rundir)) {
 		return "marker"
 	}
 	info := a.nextAgentGet(pane)
@@ -935,7 +936,7 @@ func (a *app) nextLiveExecutor(lane, task string) (pane, refusal string) {
 	}
 	var live, seen []string
 	for _, id := range RunIDs(base + "/.hw") {
-		p := paneOf(base + "/.hw/" + id + "/receipt.jsonl")
+		p, _ := runstate.Pane(base + "/.hw/" + id)
 		if p == "" || slices.Contains(seen, p) {
 			continue
 		}

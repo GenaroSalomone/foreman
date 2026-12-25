@@ -2,6 +2,7 @@ package invokers
 
 import (
 	"encoding/json"
+	"net/http"
 	neturl "net/url"
 	"os"
 	"strconv"
@@ -65,31 +66,34 @@ func (c *Ctx) engramVerdict(url string) (string, int) {
 }
 
 // engramObservationProject is engram_observation_project: the project of a live
-// observation, or "".
-func (c *Ctx) engramObservationProject(id, url string) string {
+// observation, or "" when engram has none (404). unread is why it could not be asked: any other failure is no answer.
+func (c *Ctx) engramObservationProject(id, url string) (project, unread string) {
 	body := c.engramGet(url + "/observations/" + id)
+	if body.Status == http.StatusNotFound {
+		return "", ""
+	}
 	if !body.OK {
-		return ""
+		return "", engramhealth.Refusal(url, body)
 	}
 	var o map[string]any
 	if json.Unmarshal([]byte(body.Body), &o) != nil {
-		return ""
+		return "", "the serve at " + url + " answered something that is not an observation"
 	}
 	if v, ok := o["project"]; ok && v != nil && v != false {
-		return jqRawString(v)
+		return jqRawString(v), ""
 	}
-	return ""
+	return "", ""
 }
 
 // engramSavedIDs is the ids of the observations saved under topic_key
 // <lane>/<task>/findings or <lane>/<task>/open-questions in project: the
-// search is fuzzy, so each row is held to the exact key and project.
-func (c *Ctx) engramSavedIDs(url, project, lane, task string) []string {
-	var ids []string
+// search is fuzzy, so each row is held to the exact key and project. unread is why a search could not be read.
+func (c *Ctx) engramSavedIDs(url, project, lane, task string) (ids []string, unread string) {
 	for _, suffix := range []string{"findings", "open-questions"} {
 		key := lane + "/" + task + "/" + suffix
 		r := c.engramGet(url + "/search?q=" + neturl.QueryEscape(key) + "&limit=50&project=" + neturl.QueryEscape(project))
 		if !r.OK {
+			unread = engramhealth.Refusal(url, r)
 			continue
 		}
 		var rows []struct {
@@ -98,6 +102,7 @@ func (c *Ctx) engramSavedIDs(url, project, lane, task string) []string {
 			TopicKey string `json:"topic_key"`
 		}
 		if json.Unmarshal([]byte(r.Body), &rows) != nil {
+			unread = "the serve at " + url + " answered something that is not a list"
 			continue
 		}
 		for _, row := range rows {
@@ -106,5 +111,5 @@ func (c *Ctx) engramSavedIDs(url, project, lane, task string) []string {
 			}
 		}
 	}
-	return ids
+	return ids, unread
 }

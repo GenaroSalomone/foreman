@@ -110,12 +110,16 @@ func TestChannelSendExecutorWithNoTurnEndToWaitForIsSentAtOnce(t *testing.T) {
 		{"pi mid-run", "pi", ""},
 		{"antigravity mid-run", "antigravity", ""},
 		{"idle", "claude-code", "idle"},
+		{"its report queued", "claude-code", "queued"}, // the turn end of a queued report hands nothing over
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cw, sw := queueWorld(t, "working")
 			status := "working"
 			if tc.turn == "idle" {
 				status = "idle"
+			}
+			if tc.turn == "queued" {
+				rtWrite(t, sw.work+"/.hw/run/queued", "envelope=run:done\nstatus=done\n")
 			}
 			b, _ := json.Marshal(map[string]any{"result": map[string]any{"agent": map[string]any{"agent_status": status, "agent": tc.vendor, "cwd": sw.work,
 				"tokens": map[string]string{"hw_task": "probe", "hw_run": "run", "turn_state": tc.turn, "children_running": "1 subagent"}}}})

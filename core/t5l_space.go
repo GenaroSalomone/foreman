@@ -10,6 +10,8 @@ package main
 // errors stops that input only, and `2>/dev/null || true` turns every failure into "nothing printed".
 
 import (
+	"bytes"
+	"hwcore/internal/mux"
 	"math"
 	"os"
 	"strconv"
@@ -33,21 +35,6 @@ func spPath(v *jval, keys ...string) (*jval, bool) {
 		}
 	}
 	return cur, true
-}
-
-// spIter is `.[]`: the elements of an array, the values of an object, ok == false for anything else.
-func spIter(v *jval) ([]*jval, bool) {
-	switch v.kind {
-	case vArr:
-		return v.arr, true
-	case vObj:
-		out := make([]*jval, 0, len(v.obj))
-		for _, m := range v.obj {
-			out = append(out, m.v)
-		}
-		return out, true
-	}
-	return nil, false
 }
 
 // spAlt is `jq -r 'p1 // p2 // … // <final>'` over a stream, final being "empty" or the last path's own value
@@ -78,14 +65,6 @@ func spHeadLines(s string, n int) string {
 		lines = lines[:n]
 	}
 	return strings.Join(lines, "")
-}
-
-// spFirstLine is `| head -1` of a jq output.
-func spFirstLine(s string) string {
-	if i := strings.IndexByte(s, '\n'); i >= 0 {
-		return s[:i]
-	}
-	return s
 }
 
 // ── _offset ─────────────────────────────────────────────────────────────────
@@ -122,93 +101,47 @@ func spCksum(data []byte) uint32 {
 
 // ── herdr lookups ───────────────────────────────────────────────────────────
 
-// spListIDs is `herdr <kind> list 2>/dev/null | jq -r '.result.<arr>[] | select(.label == $l) | .<idKey>' | head -1`.
-func (l *lch) spListIDs(kind, arr, idKey, label string) string {
-	out, _ := l.herdr(false, true, "", kind, "list")
-	vals, _ := parseStream([]byte(out))
-	for _, v := range vals {
-		list, ok := spPath(v, "result", arr)
-		if !ok {
-			continue
-		}
-		elems, ok := spIter(list)
-		if !ok {
-			continue
-		}
-		for _, e := range elems {
-			lab, ok := e.get("label")
-			if !ok {
-				break
-			}
-			if lab.kind == vStr && lab.s == label {
-				id, _ := e.get(idKey)
-				return spFirstLine(id.raw())
-			}
-		}
+// spListed is `herdr <kind> list`: its reply and rows, and why it could not be read ("" when it answered).
+func (l *lch) spListed(kind string) (r extResult, rows []any, why string) {
+	var errb bytes.Buffer
+	out, rc := l.sh(cmdSpec{name: "herdr", args: []string{kind, "list"}, errTo: &errb, limit: hcReadTimeout})
+	r = extResult{Out: out, Err: errb.String(), RC: rc}
+	if rows, why = herdrRows(r, kind+"s"); why != "" {
+		why = "herdr " + kind + " list " + why
 	}
-	return ""
+	return r, rows, why
 }
 
-func (l *lch) wsIDByLabel(label string) string {
-	return l.spListIDs("workspace", "workspaces", "workspace_id", label)
+// herdrLookup is the id of the herdr <kind> that carries the label in a `list` reply ("" when it answered without one), and why the
+// reply could not be read. A tab label is a real handle, unlike a pane's (`tab list` returns it).
+func herdrLookup(r extResult, kind, label string) (id, why string) {
+	if _, why = herdrRows(r, kind+"s"); why != "" {
+		return "", why
+	}
+	return doneJqSelectFirst(r.Out, kind+"s", label, kind+"_id"), ""
 }
 
-// tabIDByLabel: a tab label is a real handle, unlike a pane's (`tab list` returns it).
-func (l *lch) tabIDByLabel(label string) string {
-	return l.spListIDs("tab", "tabs", "tab_id", label)
+func (l *lch) spIDByLabel(kind, label string) (id, why string) {
+	r, _, _ := l.spListed(kind)
+	if id, why = herdrLookup(r, kind, label); why != "" {
+		why = "herdr " + kind + " list " + why
+	}
+	return id, why
 }
 
-// spLiveAgents is `herdr pane list 2>/dev/null | jq -r '[.result.panes[] | select(.<key> == $id and .agent != null)] | length' 2>/dev/null || printf '0'`.
-func (l *lch) spLiveAgents(key, id string) string {
-	out, rc := l.herdr(false, true, "", "pane", "list")
-	failed := rc != 0 // pipefail
-	vals, perr := parseStream([]byte(out))
-	if perr != nil {
-		failed = true
-	}
-	var printed []string
-	for _, v := range vals {
-		list, ok := spPath(v, "result", "panes")
-		var elems []*jval
-		if ok {
-			elems, ok = spIter(list)
-		}
-		n := 0
-		for _, e := range elems {
-			if !ok {
-				break
-			}
-			k, kok := e.get(key)
-			if !kok {
-				ok = false
-				break
-			}
-			if k.kind == vStr && k.s == id {
-				if a, _ := e.get("agent"); a.kind != vNull {
-					n++
-				}
-			}
-		}
-		if !ok {
-			failed = true
-			continue
-		}
-		printed = append(printed, strconv.Itoa(n))
-	}
-	res := strings.Join(printed, "\n")
-	if len(printed) > 0 {
-		res += "\n"
-	}
-	if failed {
-		res += "0"
-	}
-	return bashSub(res)
+// spAgentIn says whether a pane of the tab or workspace holds an agent: a tab is not an agent.
+func (l *lch) spAgentIn(kind, id string) (mux.Presence, string) {
+	_, rows, why := l.spListed("pane")
+	return mux.Find(rows, why == "", func(row any) bool {
+		m, _ := row.(jmap)
+		return m[kind+"_id"] == id && m["agent"] != nil
+	}), why
 }
 
-// liveAgentPanesInTab counts the panes herdr reports an `agent` for inside a tab: a tab is not an agent.
-func (l *lch) liveAgentPanesInTab(id string) string { return l.spLiveAgents("tab_id", id) }
-
-func (l *lch) liveAgentPanesInWorkspace(id string) string { return l.spLiveAgents("workspace_id", id) }
+// spCreate is `_capture herdr <args…>` of a step that builds: both streams in one text.
+func (l *lch) spCreate(synth string, args ...string) (string, int) {
+	return l.sh(cmdSpec{name: "herdr", args: args, mut: true, merge: true, synth: synth, limit: toolChangeLimit})
+}
 
 // paneByLabel is `jq -r 'first(.. | objects | select(.type == "pane" and .label == $l) | .pane_id) // empty'`:
 // pane ids come back BY LABEL, so hw never has to know the shape of the tree it sent.
@@ -252,7 +185,7 @@ func spFirstPane(v *jval, label string) *jval {
 // rightmostPaneInTab: the BIGGEST pane of the brainer's tab, tie-broken by rightmost. Splitting that instead of
 // the brainer's own pane is the whole fix for a shrinking brainer (see bin/hw for the measurements).
 func (l *lch) rightmostPaneInTab(pane string) string {
-	out, _ := l.herdr(false, true, "", "pane", "layout", "--pane", pane)
+	out, _ := l.sh(cmdSpec{name: "herdr", args: []string{"pane", "layout", "--pane", pane}, quiet: true, limit: hcReadTimeout})
 	if out == "" { // # MUTATION-ANCHOR: 847-B1-01
 		return ""
 	}
@@ -348,17 +281,22 @@ func (l *lch) projectWorkspaceFor(proj string) bool {
 		return false
 	}
 	label := l.c.t.get(proj, "space")
-	if ws := l.wsIDByLabel(label); ws != "" {
+	ws, why := l.spIDByLabel("workspace", label)
+	if why != "" { // creating one now could make a second workspace for the project
+		l.warn("could not read whether the workspace " + label + " exists: " + why)
+		return false
+	}
+	if ws != "" {
 		l.projectWorkspace = ws
 		return true
 	}
-	raw, rc := l.herdrCapture(true, spWsCreateSynth, "workspace", "create", "--cwd", l.workdir(), "--label", label, "--no-focus")
+	raw, rc := l.spCreate(spWsCreateSynth, "workspace", "create", "--cwd", l.workdir(), "--label", label, "--no-focus")
 	raw = bashSub(raw)
 	if rc != 0 { // # MUTATION-ANCHOR: 847-B1-04
 		l.warn("herdr workspace create failed for " + label + ": " + spHead1(raw))
 		return false
 	}
-	ws := spAlt(raw, false, []string{"result", "workspace", "workspace_id"}, []string{"result", "workspace_id"})
+	ws = spAlt(raw, false, []string{"result", "workspace", "workspace_id"}, []string{"result", "workspace_id"})
 	if ws == "" || ws == "null" {
 		l.warn("herdr workspace create returned no id for " + label)
 		return false
@@ -396,7 +334,7 @@ func (l *lch) layoutApply(tpl string) (string, int) {
 	if rc != 0 { // # MUTATION-ANCHOR: 847-B1-05
 		return "", 1
 	}
-	out, rc := l.sh(cmdSpec{name: l.binDir() + "/herdr-rpc", args: []string{"layout-apply", "-"}, stdin: doc, mut: true, merge: true, synth: spLayoutSynth(doc)})
+	out, rc := l.sh(cmdSpec{name: l.binDir() + "/herdr-rpc", args: []string{"layout-apply", "-"}, stdin: doc, mut: true, merge: true, synth: spLayoutSynth(doc), limit: toolChangeLimit})
 	return bashSub(out), rc
 }
 
@@ -805,14 +743,14 @@ func (l *lch) buildSpace(tpl string) {
 			wsRaw = l.projectWorkspaceCreateReply
 		} else {
 			// No --label: layout.apply replaces this tab and destroys its label; the name is set after the layout.
-			raw, rc := l.herdrCapture(true, `{"result":{"tab":{"tab_id":"shadow:t1"}}}`, "tab", "create", "--workspace", l.ws, "--cwd", l.workdir(), "--no-focus")
+			raw, rc := l.spCreate(`{"result":{"tab":{"tab_id":"shadow:t1"}}}`, "tab", "create", "--workspace", l.ws, "--cwd", l.workdir(), "--no-focus")
 			wsRaw = bashSub(raw)
 			if rc != 0 {
 				l.die("herdr tab create failed in " + l.ws + ": " + head3(wsRaw))
 			}
 		}
 	} else {
-		raw, rc := l.herdrCapture(true, spWsCreateSynth, "workspace", "create", "--cwd", l.workdir(), "--label", l.label, "--no-focus")
+		raw, rc := l.spCreate(spWsCreateSynth, "workspace", "create", "--cwd", l.workdir(), "--label", l.label, "--no-focus")
 		wsRaw = bashSub(raw)
 		if rc != 0 {
 			l.die("herdr workspace create failed: " + head3(wsRaw))
@@ -854,7 +792,7 @@ func (l *lch) buildSpace(tpl string) {
 		}
 		l.hwTab = live
 		l.setEnv("HW_TAB", live)
-		if _, rc := l.sh(cmdSpec{name: "herdr", args: []string{"tab", "rename", l.hwTab, l.label}, mut: true, merge: true}); rc != 0 {
+		if _, rc := l.spCreate("", "tab", "rename", l.hwTab, l.label); rc != 0 {
 			l.warn("could not name tab " + l.hwTab + " — `hw done` will fall back to the run record")
 		}
 		if wd != "" && run != "" {
@@ -914,7 +852,7 @@ func (l *lch) runHere(cwd string) {
 	args := []string{"pane", "split", target, "--direction", "right", "--ratio", "0.5", "--cwd", cwd}
 	args = append(args, l.hwEnvArgs(cwd)...)
 	args = append(args, "--no-focus")
-	raw, rc := l.herdrCapture(true, `{"result":{"pane":{"pane_id":"shadow:p1"}}}`, args...)
+	raw, rc := l.spCreate(`{"result":{"pane":{"pane_id":"shadow:p1"}}}`, args...)
 	raw = bashSub(raw)
 	if rc != 0 {
 		l.die("herdr pane split failed: " + head3(raw))
@@ -923,7 +861,7 @@ func (l *lch) runHere(cwd string) {
 	if pane == "" || pane == "null" {
 		l.die("herdr pane split returned no id: " + head3(raw))
 	}
-	if _, rc := l.herdr(true, false, "", "pane", "rename", pane, l.task); rc != 0 { // set -e: dies silently with herdr's status
+	if _, rc := l.sh(cmdSpec{name: "herdr", args: []string{"pane", "rename", pane, l.task}, mut: true, limit: toolChangeLimit}); rc != 0 { // set -e: dies silently with herdr's status
 		panic(exitNow{rc})
 	}
 	if target == herdrPane {
@@ -945,10 +883,10 @@ func (l *lch) runHere(cwd string) {
 		if l.brief != "" {
 			l.warn("brief NOT delivered (no agent to receive it)")
 		}
-		l.herdr(true, true, "", "pane", "focus", pane)
+		l.sh(cmdSpec{name: "herdr", args: []string{"pane", "focus", pane}, mut: true, quiet: true, limit: hcReadTimeout})
 		l.die(l.agent + " did NOT start in " + pane + ", so this task is NOT running: no agent, no brief delivered, and nothing to report back. Close that pane with `herdr pane close " + pane + "` and dispatch again.")
 	}
-	l.herdr(true, true, "", "pane", "focus", pane)
+	l.sh(cmdSpec{name: "herdr", args: []string{"pane", "focus", pane}, mut: true, quiet: true, limit: hcReadTimeout})
 
 	l.printf("\n  %s%s%s  %s\n  pane %s — no dev servers; close it with: herdr pane close %s\n\n",
 		l.cB, l.label, l.c0, cwd, pane, pane)

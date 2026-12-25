@@ -244,6 +244,7 @@ func (r *reapApplyRun) reapWorktree(proj, main, wt, branch, base string) bool {
 	if transcriptDir == "" {
 		transcriptDir = r.archiveRoot() + "/" + proj + "/" + reapApplyBasename(wt)
 	}
+	a.runsReaped(wt, r.archiveDir)
 	if r.deadLock {
 		reapApplyGitRC(main, "worktree", "unlock", wt)
 	}
@@ -592,32 +593,6 @@ func reapApplyAppend(file, text string) bool {
 }
 
 // ── blocked executors ──────────────────────────────────────────────────────────
-
-func reapApplyDoneMarker(rundir string) string { // _run_done_marker: the current task's
-	seq := ""
-	if data, err := os.ReadFile(rundir + "/task"); err == nil {
-		for _, c := range string(data) {
-			if c >= '0' && c <= '9' {
-				seq += string(c)
-			}
-		}
-	}
-	switch seq {
-	case "", "0", "1":
-		return rundir + "/done"
-	}
-	return rundir + "/t" + seq + "/done"
-}
-
-func reapApplyBlockedMarker(rundir string) string { // _run_blocked_marker
-	m := reapApplyDoneMarker(rundir)
-	return strings.TrimSuffix(m, "/done") + "/blocked-waiting"
-}
-
-func reapApplyReopenedMarker(rundir string) string { // _run_reopened_marker
-	m := reapApplyDoneMarker(rundir)
-	return strings.TrimSuffix(m, "/done") + "/reopened"
-}
 
 // reapApplyBlockedField is _blocked_field: awk -F= '$1==k {print substr($0, index($0,"=")+1); exit}'.
 func reapApplyBlockedField(marker, key string) string {

@@ -95,15 +95,16 @@ STUB
   local proof=3000 grace=0 close_wait=5000
   case "$s" in closeChildDies|protectedCloseIsFinal) close_wait=300 ;; esac
   [ "$s" != late ] && [ "$s" != rulingBeatsFlush ] || proof=1000
-  [ "$s" != laterInput ] && [ "$s" != rulingLater ] || grace=5
+  [ "$s" != rulingLater ] || grace=5
+  case "$s" in laterInput|quotedLater) grace=10 ;; esac
   (cd "$wd" && env -u HERDR_PANE_ID -u HERDR_ENV -u HERDR_SOCKET_PATH -u HW_CHAINING_ENABLED -u HW_DONE_KEEP_PANE -u HW_PI_PROFILE -u PI_SUBAGENT_CHILD \
     HW_CORE="$HW_CORE" HW_INVOKERS="$RC_INVOKERS" PATH="$d/bin:$PATH" HOME="$d/home" TMPDIR="$d/hw-run-tmp/$run" HW_LOCK_DIR="$d" WORK="$d/work" HW_BRAIN_ROOT="$d" HW_PROJECTS_JSON="$d/projects.json" \
     PI_TEST_CLI="$PI_BIN" RC_ROOT="$d" RC_ADAPTERS="$SRC/setup/pi" HC_TERMINAL_ID=t2 HW_PROJECT=setup HW_TASK="$task" HW_RUN="$run" HW_WORKDIR="$wd" \
     HW_INVOKER_PANE=t1 HW_ARTIFACTS="$wd/.hw/$run/artifacts" HW_EXECUTOR_VENDOR=pi ENGRAM_PORT=9 HW_HC_PROOF_MS="$proof" HW_CLOSE_GRACE_SECONDS="$grace" \
     HW_QUEUED_FLUSH_EVERY_S=1 HW_FLUSH_CLOSE_WAIT_MS="$close_wait" HW_DONE_TURN_POLL=0.1 HW_INVOKER_WAIT_MS=20000 \
-    timeout 240 node --experimental-strip-types --no-warnings "$DRIVER" "$s") > "$TMP/$s.out" 2>&1
+    timeout -k 5 240 node --experimental-strip-types --no-warnings "$DRIVER" "$s") > "$TMP/$s.out" 2>&1
 }
-scenarios="${RC_SCENARIOS:-backgroundWake stallLivePi executorReceipt executorReceiptLate executorReceiptHoldAtBoundary executorReceiptLateReplaced executorReceiptLateReused executorReceiptDuringSettle executorReceiptMiss executorReceiptDropThenClose executorReceiptFresh busy socketSwept brainerDirectorySwept claudeSender ruling rulingLater rulingQueued continued silent late senderDies reportWhileRulingInFlight reportWhileUncertainRulingInFlight rulingBeatsFlush settlementWriteFails flusherDies closeChildDies closeChildDiesEarly protectedCloseIsFinal staleGeneration brainerDies laterInput recoveredLaterInput recoveredDraft queuedInput noAdapter identityLookupFails}"
+scenarios="${RC_SCENARIOS:-backgroundWake stallLivePi executorReceipt executorReceiptLate executorReceiptHoldAtBoundary executorReceiptLateReplaced executorReceiptLateReused executorReceiptDuringSettle executorReceiptMiss executorReceiptDropThenClose executorReceiptFresh busy socketSwept brainerDirectorySwept claudeSender ruling rulingLater rulingQueued continued silent late senderDies reportWhileRulingInFlight reportWhileUncertainRulingInFlight reportThenSettlerNotice rulingBeatsFlush settlementWriteFails flusherDies closeChildDies closeChildDiesEarly protectedCloseIsFinal staleGeneration brainerDies laterInput quotedLater quotedBrief queuedNotice recoveredLaterInput recoveredDraft queuedInput noAdapter identityLookupFails}"
 pids=()
 i=0
 for s in $scenarios; do

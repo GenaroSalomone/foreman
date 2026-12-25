@@ -10,6 +10,7 @@ package main
 // security, python3 (the two walks bash runs in Python, run verbatim), bin/runenv for a damaged env.
 
 import (
+	"hwcore/internal/runstate"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -177,7 +178,7 @@ loop:
 	}
 
 	a.nextSetupIntake(s.brief, s.rundir, s.dry)
-	s.reopenedMarker = nextReopenedMarker(s.rundir)
+	s.reopenedMarker = runstate.Current(s.rundir) + "/reopened"
 	s.reopened = isFile(s.reopenedMarker) // hw revive takes the done marker away with the reopen, so the marker alone says it
 
 	s.wtdir = nextDirname(nextDirname(s.rundir))
@@ -220,7 +221,7 @@ loop:
 	if s.seq == "" || s.seq == "0" {
 		s.seq = "1"
 	}
-	s.marker = nextDoneMarker(s.rundir)
+	s.marker = doneMarker(s.rundir)
 
 	// An unreported task is not a finished one (_report_evidence: the marker, or the pane's done tokens).
 	unreported := !isFile(s.marker) && !s.reopened && !s.force

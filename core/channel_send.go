@@ -24,6 +24,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"hwcore/internal/mux"
 	"hwcore/internal/runlock"
@@ -101,6 +102,7 @@ type chanSend struct {
 	probeMS                                                        int64
 	settleSid, settleMark                                          string // the Claude transcript watch, for the settler
 	settlePi                                                       *csSettlePi
+	settleTyped                                                    time.Time // when the hc route typed it; zero on every other route
 	settleHold                                                     *csSettleHold
 	turnNotice                                                     *turnNoticeRef
 	settleNoticeOffer                                              piOffer
@@ -194,7 +196,7 @@ func csExitMeaning(rc int) string {
 	case 4: // # MUTATION-ANCHOR: 73-G01
 		return "DELIVERED and provably in the receiver, but its TURN failed — do NOT resend"
 	case 5: // # MUTATION-ANCHOR: 73-G02
-		return "ADMITTED, NOT CONFIRMED YET — the delivery settler reports landed or not landed; do NOT resend"
+		return "ADMITTED, NOT CONFIRMED YET — the delivery settler reports if it did not land; do NOT resend"
 	case 6: // # MUTATION-ANCHOR: 73-G03
 		return "RECEIVER UNUSABLE — nothing was sent, and retrying cannot succeed"
 	case 7:
@@ -259,7 +261,7 @@ func (c *chanSend) onSignal(sig string) {
 		c.printf("channel-send: SIG%s after %ds, but %s ALREADY HAS THIS MESSAGE — it was sent before the signal arrived. Do NOT resend and do not fall back to another route; that is how one ruling gets delivered twice. Exiting 0 because the delivery happened.\n", sig, elapsed, target)
 		rc = 0
 	case csInflight:
-		c.printf("channel-send: SIG%s after %ds WHILE THE SEND WAS IN FLIGHT to %s. The delivery had been issued and its result had not come back: not confirmed yet, and %s.\n", sig, elapsed, target, csSettleNote)
+		c.printf("channel-send: SIG%s after %ds WHILE THE SEND WAS IN FLIGHT to %s. The delivery had been issued and its result had not come back: not confirmed yet, and %s.\n", sig, elapsed, target, c.settleNote())
 		rc = 5
 	default:
 		c.printf("channel-send: SIG%s after %ds — THIS IS YOUR CALLER KILLING IT (a Bash/harness timeout), not a channel-send failure. NOTHING WAS SENT to %s and nothing was lost: retry the identical command.\n", sig, elapsed, target)

@@ -19,6 +19,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"hwcore/internal/runstate"
 )
 
 type taskRow struct {
@@ -26,10 +28,13 @@ type taskRow struct {
 }
 
 type statusData struct {
-	herdrOK    bool
-	workspaces []jmap
-	panes      []jmap
-	agents     []jmap
+	herdrOK     bool
+	herdrUnread string            // why herdr's lists could not be read; "" when they were, and when no herdr server runs
+	hcUnread    string            // the same of `hc ls`
+	hcUnreadBy  map[string]string // task key -> why its own terminals could not be read
+	workspaces  []jmap
+	panes       []jmap
+	agents      []jmap
 
 	projects     map[string]bool
 	wsLabelOrder []string
@@ -137,8 +142,8 @@ type orphanLine struct{ key, why string }
 // statusTable prints the table half of `hw status` and hands back the orphan queue as the orphans file holds it, so a
 // caller that composes the whole of `hw status` (status_full.go) need not write that file to read it back.
 func (a *app) statusTable(project string, all bool) (int, []orphanLine) {
-	h := herdrClient{getenv: a.getenv}
-	d := &statusData{}
+	h := herdrClient{getenv: a.getenv, limit: hcReadTimeout}
+	d := &statusData{hcUnreadBy: map[string]string{}}
 	// what does not depend on herdr's lists starts now and is joined where it is used: the process holding
 	// the socket (its start time), and the two read-only audits printed after the table
 	startedCh := make(chan string, 1)
@@ -148,12 +153,12 @@ func (a *app) statusTable(project string, all bool) (int, []orphanLine) {
 	type hcReply struct {
 		agents, panes []any
 		live          []string
-		answered      bool
+		why           string
 	}
 	hcCh := make(chan hcReply, 1)
 	go func() {
 		var r hcReply
-		r.agents, r.panes, r.live, r.answered = hcScan()
+		r.agents, r.panes, r.live, r.why = hcScan()
 		hcCh <- r
 	}()
 	type browserRuns struct {
@@ -174,35 +179,44 @@ func (a *app) statusTable(project string, all bool) (int, []orphanLine) {
 	herdrFirst := ""
 	if !d.herdrOK {
 		herdrFirst = firstLine(wsOut)
+		if rc == toolTimedOut {
+			herdrFirst = "herdr workspace list timed out"
+		}
 		wsOut = "{}"
 	} else {
 		var wg sync.WaitGroup
 		wg.Add(3)
-		go func() {
+		var unread [2]string
+		list := func(i int, kind string, into *string) {
 			defer wg.Done()
-			o, ok := h.stdout("pane", "list")
-			if ok {
-				panesJSON = bashSub(o)
+			r := h.read(kind, "list")
+			if r.RC == 0 {
+				*into = bashSub(r.Out)
 			}
-		}()
-		go func() {
-			defer wg.Done()
-			o, ok := h.stdout("agent", "list")
-			if ok {
-				agentsJSON = bashSub(o)
+			if _, why := herdrRows(r, kind+"s"); why != "" {
+				unread[i] = "herdr " + kind + " list " + why
 			}
-		}()
+		}
+		go list(0, "pane", &panesJSON)
+		go list(1, "agent", &agentsJSON)
 		go func() { defer wg.Done(); exited = h.drainExited(600*time.Millisecond, 8*time.Second) }()
 		wg.Wait()
+		if d.herdrUnread = strings.TrimSpace(unread[0] + " " + unread[1]); d.herdrUnread != "" {
+			a.warn("could not read " + d.herdrUnread + ": what runs in herdr is not known")
+		}
 	}
 	hcr := <-hcCh
-	hcAgents, hcPanes, hcAnswered := hcr.agents, hcr.panes, hcr.answered
+	hcAgents, hcPanes, hcAnswered := hcr.agents, hcr.panes, hcr.why == ""
+	d.hcUnread = hcr.why
 	d.hcLive = append(d.hcLive, hcr.live...)
 	// A herdr with no server is not an unreachable herdr when the app's core answers: it holds no space and no pane, and the
 	// terminals are in the core. A herdr that failed any other way keeps its warning, and so does a core that did not answer.
 	herdrAbsent := !d.herdrOK && hcAnswered && herdrNoServer(herdrFirst)
 	if !d.herdrOK && !herdrAbsent { // # MUTATION-ANCHOR: 826-G18
 		a.warn("herdr unreachable: " + herdrFirst)
+	}
+	if !d.herdrOK && !herdrNoServer(herdrFirst) {
+		d.herdrUnread = "herdr workspace list " + whyUnread(rc)
 	}
 	if len(hcAgents) > 0 || herdrAbsent {
 		d.herdrOK = true // the app's terminals are an answer: an app-only machine has no herdr to ask
@@ -255,7 +269,7 @@ func (s *statusRun) orphanLines(orphans []*orphanRec) []orphanLine {
 	live := s.livePanes()
 	var out []orphanLine
 	for _, o := range orphans {
-		out = append(out, orphanLine{o.key, orphanWhy(o, live)})
+		out = append(out, orphanLine{o.key, s.orphanWhy(o, live)})
 	}
 	return out
 }
@@ -495,7 +509,9 @@ func (s *statusRun) load(wsJSON, panesJSON, agentsJSON string, exited []jmap, se
 			d.panesByTask[key] = append(d.panesByTask[key], p)
 		}
 	}
-	d.addHCPanes()
+	if d.hcUnread == "" { // it would ask the same hc once per task
+		d.addHCPanes()
+	}
 	d.engramByLane = map[string]string{}
 	for _, l := range s.c.t.names {
 		lab := s.c.t.get(l, "engram")
@@ -807,7 +823,7 @@ func hcTerminalsOf(panes []string) []string {
 
 // orphanOf is orphan_of: finished, never reported, nothing running.
 func orphanOf(newest *runRec, hasAgent bool) *orphanRec {
-	if newest == nil || hasAgent || newest.done || newest.turns < 1 {
+	if newest == nil || hasAgent || newest.report != runstate.None || newest.turns < 1 {
 		return nil
 	}
 	return &orphanRec{run: newest.name, turns: newest.turns, at: newest.turnsAt, hasAt: newest.hasTurnsAt,
@@ -855,6 +871,18 @@ func unreportedRow(newest *runRec) (string, []string, bool) {
 	return "closed-unreported", notes, true // # MUTATION-ANCHOR: 826-G07
 }
 
+// orphanWhy is the package's orphanWhy, which knows only the panes that answered: a brainer's pane that could not be read is not gone.
+func (s *statusRun) orphanWhy(o *orphanRec, live map[string]bool) string {
+	unread := s.d.herdrUnread
+	if hcTerminal(o.invoker) {
+		unread = s.d.hcUnread
+	}
+	if unread != "" && o.hasEnv && !o.noReport && o.invoker != "" && !live[o.invoker] {
+		return "whether its brainer's pane " + o.invoker + " is still open could not be read (" + unread + ")"
+	}
+	return orphanWhy(o, live)
+}
+
 // orphanWhy is orphan_why.
 func orphanWhy(o *orphanRec, live map[string]bool) string {
 	switch {
@@ -868,6 +896,20 @@ func orphanWhy(o *orphanRec, live map[string]bool) string {
 		return "its brainer's pane " + o.invoker + " is gone, so done-invoker had nowhere to deliver"
 	}
 	return "its brainer " + o.invoker + " is still live, so nothing stopped it — done-invoker was simply never called"
+}
+
+// paneUnread is why a run with no live agent in the lists cannot be called gone: the backend that holds its pane could not be read.
+// "" when it could, and for a run whose end is on disk (closed by hand) or that has no record.
+func (d *statusData) paneUnread(key string, newest *runRec) string {
+	switch {
+	case newest == nil || newest.closed != nil:
+		return ""
+	case d.hcUnreadBy[key] != "":
+		return d.hcUnreadBy[key]
+	case newest.ownHC != "":
+		return d.hcUnread
+	}
+	return d.herdrUnread
 }
 
 // cleanupBacklogOf is cleanup_backlog_of.
@@ -904,7 +946,7 @@ func (s *statusRun) reportTasks(out *bufio.Writer) (map[string]bool, []*orphanRe
 		pl("  " + c.dim + "·" + c.z + " no work directories, no worktrees, no task panes")
 	}
 	limits := map[string]bool{}
-	suppressed, closedDone := 0, 0
+	suppressed, closedDone, closedUnread := 0, 0, 0
 	var orphans []*orphanRec
 	var cleanupBacklog []*cleanupRec
 	inScope := func(k string) bool { return s.project == "" || strings.HasPrefix(k, s.project+":") }
@@ -982,20 +1024,25 @@ func (s *statusRun) reportTasks(out *bufio.Writer) (map[string]bool, []*orphanRe
 		}
 		doneStatus := tok["done_status"]
 		doneState := tok["done_state"]
-		doneTok := eqStr(doneStatus, "done") || pyTruthy(tok["hw_done"]) || pyTruthy(tok["done"])
-		blockedTok := eqStr(doneStatus, "blocked")
-		blockedNow := blockedTok || newest.blockedTruthy()
-		doneDisk := false
-		for _, r := range runs {
-			if r.done {
-				doneDisk = true
-			}
+		doneTok := newest != nil && newest.report != runstate.None // no agent, no token: the newest run's disk answers
+		blockedNow := newest != nil && newest.waiting
+		if len(mine) > 0 {
+			doneTok = eqStr(doneStatus, "done") || pyTruthy(tok["hw_done"]) || pyTruthy(tok["done"])
+			blockedNow = eqStr(doneStatus, "blocked") || newest.blockedTruthy()
 		}
 		doneNewest := newest != nil && newest.done
 		turnEnded := eqStr(tok["turn_state"], "ended_unreported")
 		turnAt := s.strOr(tok["turn_ended_at"], "?")
 		turns := s.strOr(tok["turns"], "?")
-		orph := orphanOf(newest, len(mine) > 0)
+		unread := ""
+		if len(mine) == 0 {
+			unread = d.paneUnread(key, newest)
+		}
+		gone := placementGone(hereRun, ownTab, ownWs, ownHC)
+		if unread != "" {
+			gone = "pane could not be read (" + unread + ")"
+		}
+		orph := orphanOf(newest, len(mine) > 0 || unread != "")
 		if orph != nil {
 			orph.key = key
 			orph.workdir = t.workdir
@@ -1004,7 +1051,7 @@ func (s *statusRun) reportTasks(out *bufio.Writer) (map[string]bool, []*orphanRe
 			}
 			orphans = append(orphans, orph)
 		}
-		if cl := cleanupBacklogOf(newest, len(mine) > 0, livePanes, ownTab, ownWs); cl != nil {
+		if cl := cleanupBacklogOf(newest, len(mine) > 0 || unread != "", livePanes, ownTab, ownWs); cl != nil {
 			cl.key = key
 			cleanupBacklog = append(cleanupBacklog, cl)
 		}
@@ -1046,6 +1093,9 @@ func (s *statusRun) reportTasks(out *bufio.Writer) (map[string]bool, []*orphanRe
 					ids = append(ids, pyStr(p["pane_id"]))
 				}
 				detail = "pane " + strings.Join(ids, ", ") + " live, no agent detected in it"
+				if unread != "" {
+					detail = "pane " + strings.Join(ids, ", ") + " live; whether an agent is in it could not be read (" + unread + ")"
+				}
 			}
 			if !wsTruthy {
 				switch {
@@ -1245,36 +1295,39 @@ func (s *statusRun) reportTasks(out *bufio.Writer) (map[string]bool, []*orphanRe
 			default:
 				mark, state, tint = "!", wait, c.warn
 			}
-		} else if wsTruthy && len(dead) > 0 { // # MUTATION-ANCHOR: 826-G10
+		} else if unread != "" && !blockedNow && !doneTok {
+			mark, state, tint = "?", "unknown", c.warn
+			notes = append(notes, "its "+gone+": that is not the same as gone")
+		} else if unread == "" && wsTruthy && len(dead) > 0 { // # MUTATION-ANCHOR: 826-G10
 			mark, state, tint = "✗", "DIED", c.err
 			notes = append(notes, "space "+ws+" is open with no agent, and "+strings.Join(dead, ", ")+" exited")
 			notes = append(notes, "herdr reports no exit code, so this says died, not failed")
 			limits["exit"] = true
-		} else if wsTruthy { // # MUTATION-ANCHOR: 826-G23
+		} else if unread == "" && wsTruthy { // # MUTATION-ANCHOR: 826-G23
 			mark, state, tint = "!", "no agent", c.warn
 			notes = append(notes, "space "+ws+" is open but nothing in it is an agent — never started, or released")
 		} else if newest != nil && newest.reopened { // # MUTATION-ANCHOR: 826-G36
 			mark, state, tint = "!", "reopened, gone", c.warn
 			notes = append(notes, "hw revive reopened this run and its pane is gone with no new report — `hw done` it, or `hw revive` it again")
-		} else if blockedTok {
+		} else if blockedNow {
 			mark, state, tint = "!", "blocked", c.warn
-			notes = append(notes, "the executor reported BLOCKED and stopped, and its "+placementGone(hereRun, ownTab, ownWs, ownHC))
-		} else if doneTok || doneDisk {
+			notes = append(notes, "the executor reported BLOCKED and stopped, and its "+gone)
+		} else if doneTok {
 			mark, state, tint = "✓", "done", c.ok
-			notes = append(notes, "reported done, "+placementGone(hereRun, ownTab, ownWs, ownHC))
+			notes = append(notes, "reported done, "+gone)
 			if reportUnconfirmed(newest) {
 				mark, state, tint = "!", "reported-UNCONFIRMED", c.warn
 				notes = append(notes, unconfirmedNote)
 			}
 		} else if orph != nil {
 			mark, state, tint = "!", "finished, unreported", c.warn
-			notes = append(notes, "its "+placementGone(hereRun, ownTab, ownWs, ownHC)+" and no turn since — see `finished, never reported` below")
+			notes = append(notes, "its "+gone+" and no turn since — see `finished, never reported` below")
 			limits["orphan"] = true
 			if st, ns, ok := unreportedRow(newest); ok {
 				state = st
 				notes = append(notes, ns...)
 			}
-		} else if newest != nil && !newest.done && newest.turns < 1 && d.hasSession && newest.hasStarted && newest.started >= d.sessionStart {
+		} else if newest != nil && newest.turns < 1 && d.hasSession && newest.hasStarted && newest.started >= d.sessionStart {
 			var ur []string
 			urState, ok := "", false
 			if newest.closed != nil { // # MUTATION-ANCHOR: 826-G11
@@ -1282,12 +1335,12 @@ func (s *statusRun) reportTasks(out *bufio.Writer) (map[string]bool, []*orphanRe
 			}
 			if ok {
 				mark, state, tint = "!", urState, c.warn
-				notes = append(notes, "its "+placementGone(hereRun, ownTab, ownWs, ownHC)+", and no turn end was ever recorded")
+				notes = append(notes, "its "+gone+", and no turn end was ever recorded")
 				notes = append(notes, ur...)
 				limits["first-turn"] = true
 			} else {
 				mark, state, tint = "✗", "DIED-BEFORE-FIRST-TURN", c.err
-				notes = append(notes, "its "+placementGone(hereRun, ownTab, ownWs, ownHC)+", and no turn end was ever recorded — it died or was closed before finishing one (`hw done` closes a task without a report too, and leaves no mark of it)")
+				notes = append(notes, "its "+gone+", and no turn end was ever recorded — it died or was closed before finishing one (`hw done` closes a task without a report too, and leaves no mark of it)")
 				notes = append(notes, "look at: `hw log "+keyArg+"`, its engram findings, .hw/"+newest.name+"/ in its work directory; if it was closed on purpose, `hw done` leaves this row in place for the rest of this herdr session; otherwise dispatch it again")
 				limits["first-turn"] = true
 			}
@@ -1326,10 +1379,13 @@ func (s *statusRun) reportTasks(out *bufio.Writer) (map[string]bool, []*orphanRe
 			continue
 		}
 		// reported and closed: counted, unless something in it still asks for a person
-		blockedClosed := newest != nil && pyIsFile(filepath.Join(taskStateDir(newest.dir), "blocked-closed"))
+		blockedClosed := newest != nil && pyIsFile(filepath.Join(runstate.Dir(newest.dir, newest.task), "blocked-closed"))
 		asks := newest.blockedTruthy() || blockedClosed || (newest != nil && !newest.done) || (chain != nil && chain.expired && !leaseCleaned(chain))
 		if state == "done" && !asks && !s.all {
 			closedDone++
+			if unread != "" {
+				closedUnread++
+			}
 			continue
 		}
 		counts := []string{s.shape(t.project, t.workdir)}
@@ -1350,6 +1406,9 @@ func (s *statusRun) reportTasks(out *bufio.Writer) (map[string]bool, []*orphanRe
 	}
 	if suppressed > 0 {
 		pl("  " + c.dim + "·" + c.z + " " + itoa(suppressed) + " older task(s) with no information, hidden — run " + c.dim + "hw status --all" + c.z + " for them")
+	}
+	if closedUnread > 0 {
+		pl("  " + c.dim + "·" + c.z + " " + itoa(closedUnread) + " of the reported task(s) below may still have a pane open: it could not be read")
 	}
 	if closedDone > 0 {
 		pl("  " + c.dim + "·" + c.z + " " + itoa(closedDone) + " reported and closed task(s), hidden — run " + c.dim + "hw status --all" + c.z + " for them")
@@ -1374,7 +1433,7 @@ func leaseVal(l *leaseInfo, k, def string) string {
 const unconfirmedNote = "its report was not confirmed delivered — it may be with the brainer; the outbox flush settles it"
 
 func reportUnconfirmed(newest *runRec) bool {
-	return newest != nil && doneFirstKey(filepath.Join(taskStateDir(newest.dir), "done"), "state") == "uncertain"
+	return newest != nil && (newest.report == runstate.Held || newest.report == runstate.Queued || newest.report == runstate.Uncertain)
 }
 
 var reHoldID = regexp.MustCompile(`^(.*?)(?::t[0-9]+)?:(ask|challenge|secret):([1-9][0-9]*):reply$`)
@@ -1382,7 +1441,7 @@ var reHoldID = regexp.MustCompile(`^(.*?)(?::t[0-9]+)?:(ask|challenge|secret):([
 // holdOf is what the holds of the run's current task say: the state of an idle row ("" when no hold is valid for this pane, by the
 // same validator and the same pick as the turn end) and the note naming the newest ask still owed, delivered or not.
 func (s *statusRun) holdOf(newest *runRec, pane, askSeq string) (waiting, note string) {
-	dir := taskStateDir(newest.dir)
+	dir := runstate.Dir(newest.dir, newest.task)
 	files, _ := filepath.Glob(brEscapeGlob(dir) + "/pending-reply-*")
 	var latest time.Time
 	for _, f := range files {
@@ -1473,7 +1532,7 @@ func (s *statusRun) reportOrphans(out *bufio.Writer, orphans []*orphanRec) {
 			word = "turn"
 		}
 		pl("  " + c.warn + "!" + c.z + " " + keyCell(o.key) + c.warn + pyLjust(itoa(o.turns)+" "+word+", last ended "+when, 16) + c.z)
-		pl("      " + c.dim + "why it never reported: " + orphanWhy(o, live) + c.z)
+		pl("      " + c.dim + "why it never reported: " + s.orphanWhy(o, live) + c.z)
 		var alive []string
 		for _, p := range o.livePanes {
 			if p != "" {
@@ -1518,7 +1577,7 @@ func (s *statusRun) writeOrphansJSON(path string, orphans []*orphanRec) {
 		if o.hasAt {
 			at = o.at
 		}
-		list = append(list, jmapOrdered{{"key", o.key}, {"at", at}, {"turns", o.turns}, {"why", orphanWhy(o, live)}})
+		list = append(list, jmapOrdered{{"key", o.key}, {"at", at}, {"turns", o.turns}, {"why", s.orphanWhy(o, live)}})
 	}
 	body := pyJSONDump(list)
 	if list == nil {

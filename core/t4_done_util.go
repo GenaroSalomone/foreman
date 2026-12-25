@@ -38,13 +38,33 @@ func doneTool(dir string, env []string, name string, args ...string) (string, in
 	return r.Out, r.RC
 }
 
+// doneLimited is doneTool ended at a limit, with status toolTimedOut.
+func doneLimited(limit time.Duration, name string, args ...string) (string, int) {
+	r := extRun(extCall{Name: name, Args: args, Signal: true, Timeout: limit})
+	return r.Out, r.RC
+}
+
+// doneHasRef says whether the checkout holds the ref. why is set when git could not answer: show-ref says no with status 1 only,
+// and a directory with no repository holds no ref.
+func doneHasRef(dir, ref string) (has bool, why string) {
+	_, rc := doneLimited(hcReadTimeout, "git", "-C", dir, "show-ref", "--verify", "--quiet", ref)
+	if _, err := os.Lstat(dir + "/.git"); rc > 1 && (rc == toolTimedOut || !os.IsNotExist(err)) {
+		return false, "git show-ref " + ref + " " + whyUnread(rc)
+	}
+	return rc == 0, ""
+}
+
 func doneCmd(name string, args ...string) *exec.Cmd { return exec.Command(name, args...) }
 
 func doneLookPath(name string) (string, error) { return exec.LookPath(name) }
 
 // doneCapture is `_capture <cmd>`: stdout and stderr in one stream (`$(… 2>&1)`), and the status.
 func doneCapture(name string, args ...string) (string, int) {
-	r := extRun(extCall{Name: name, Args: args, Merge: true, Signal: true})
+	return doneCaptureLimited(0, name, args...)
+}
+
+func doneCaptureLimited(limit time.Duration, name string, args ...string) (string, int) {
+	r := extRun(extCall{Name: name, Args: args, Merge: true, Signal: true, Timeout: limit})
 	return bashSub(r.Out), r.RC
 }
 

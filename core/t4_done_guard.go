@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"hwcore/internal/runstate"
 )
 
 var doneReSessionResume = regexp.MustCompile(`"key": *"session_resume"`)
@@ -32,7 +34,7 @@ func doneWalkFiles(dir string, fn func(string)) {
 
 // reportEvidence is _report_evidence: `marker`, `token <status> <state>`, or `none`.
 func (d *doneRun) reportEvidence(pane, rundir string) string {
-	if isFile(doneMarker(rundir)) {
+	if isFile(doneMarker(rundir)) { // reopened or not (Reported() says no to a reopened one): closing clears that mark
 		return "marker"
 	}
 	info, _ := d.paneRead(pane, rundir)
@@ -274,14 +276,7 @@ func (d *doneRun) inUseGuard(proj, task, rundir string) *piCloseCheck {
 		a.info("no hw run record for " + proj + ":" + task + ", so there is no pane to establish ownership of")
 		return nil
 	}
-	pane := ""
-	if readableFile(rundir + "/receipt.jsonl") {
-		pane, _ = doneReceiptLast(rundir+"/receipt.jsonl", "pane")
-	}
-	revived, _ := doneReceiptLast(rundir+"/receipt.jsonl", "revived_pane")
-	if revived != "" {
-		pane = revived // `hw revive` started another terminal for this run
-	}
+	pane, revived := runstate.Pane(rundir)
 	if pane == "" {
 		a.info("run " + doneBasename(rundir) + " recorded no pane receipt, so hw cannot tell whose pane this was")
 		return nil
@@ -313,7 +308,7 @@ func (d *doneRun) inUseGuard(proj, task, rundir string) *piCloseCheck {
 			d.refuseClose("nothing was closed: could not establish that Pi pane " + pane + " is free")
 		}
 		// a revived run was opened again on purpose: only herdr saying the pane is not there lets this close go on
-		if revived != "" {
+		if revived {
 			if out, _ := doneCapture("herdr", "agent", "get", pane); !agentNotFound(out) {
 				d.refuseClose("nothing was closed: herdr did not say whether revived pane " + pane + " is free. Look at it — and then close it deliberately with: hw done " + proj + " " + task + " --force")
 			}
@@ -349,7 +344,7 @@ func (d *doneRun) inUseGuard(proj, task, rundir string) *piCloseCheck {
 			checkTask()
 			// Sample disk after the live probe too: a submitted prompt may have
 			// arrived while close was checking the editor.
-			if state == "input" || piInputAfterReport(doneTaskDir(rundir), "done") {
+			if state == "input" || piInputAfterReport(runstate.Current(rundir), "done") {
 				d.refuseClose("nothing was closed: Pi pane " + pane + " received input AFTER its report")
 			}
 			if post := d.postReportTurns(rundir, seq, info); post != "" {

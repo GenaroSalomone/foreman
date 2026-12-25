@@ -114,11 +114,17 @@ export function judge(toolName: string, input: any, cwd: string): string | null 
 }
 
 // ── 2/3. the ledger and the turn end: what bin/ answers ──────────────────────
-function run(file: string, args: string[], input: string): string {
-  const r = spawnSync(file, args, { input, encoding: "utf8", timeout: 55_000, env: { ...process.env, CLAUDE_PROJECT_DIR: LANE_DIR } });
-  return String(r.stdout || "");
+function run(file: string, args: string[], input: string) {
+  return spawnSync(file, args, { input, encoding: "utf8", timeout: 55_000, env: { ...process.env, CLAUDE_PROJECT_DIR: LANE_DIR } });
 }
-const ledgerText = (): string => run(join(BRAIN, "bin", "ledger"), ["hook"], "").trim();
+// A failed, timed-out or cut read is said, never taken for an empty ledger: the orders in force would vanish without a word.
+function ledgerText(): string {
+  const r = run(join(BRAIN, "bin", "ledger"), ["hook"], "");
+  const code = (r.error as any)?.code;  // a timeout also sets r.signal, so it is read first
+  const why = code === "ETIMEDOUT" ? "timed out" : code ?? r.signal ?? (r.status ? `exit ${r.status}` : "");
+  if (why) return `The ledger could not be read (${why}), so your orders in force are NOT in context. Run \`bin/ledger show\` to see it.`;  // # MUTATION-ANCHOR: 1425-M07
+  return String(r.stdout || "").trim();
+}
 
 function textOf(m: any): string {
   if (typeof m?.content === "string") return m.content;
@@ -840,7 +846,7 @@ export default function (pi: any) {
     try { transcript = ctx?.sessionManager?.getSessionFile?.() || ""; } catch { /* none */ }
     const payload = { hook_event_name: "Stop", cwd: ctx?.cwd || process.cwd(), last_assistant_message: lastAssistant, transcript_path: transcript,
       stop_hook_active: stopHookActive, ...(turnClose ? { turn_close: turnClose.payload(ctx) } : {}) };
-    const line = run(join(BRAIN, "bin", "hw-stop-hook.sh"), ["stop"], JSON.stringify(payload)).trim().split("\n").filter(Boolean).pop() || "";
+    const line = String(run(join(BRAIN, "bin", "hw-stop-hook.sh"), ["stop"], JSON.stringify(payload)).stdout || "").trim().split("\n").filter(Boolean).pop() || "";
     let reason = "", answer: any;
     try { answer = JSON.parse(line); if (answer?.decision === "block" && typeof answer.reason === "string") reason = answer.reason; } catch { /* no decision: the turn ends */ }
     await turnClose?.answered(ctx, answer);

@@ -11,6 +11,7 @@ package main
 // per-task line (written when each report is recorded) is more than a few lines here. The brainer sees that report anyway.
 
 import (
+	"hwcore/internal/runstate"
 	"os"
 	"regexp"
 	"strconv"
@@ -25,7 +26,7 @@ func (d *doneRun) ledgerOwed(proj, task, rundir string) {
 	if rundir == "" {
 		return
 	}
-	a, marker, rc := d.app, doneTaskDir(rundir)+"/ledger-owed", rundir+"/receipt.jsonl"
+	a, marker, rc := d.app, runstate.Current(rundir)+"/ledger-owed", rundir+"/receipt.jsonl"
 	asked := briefAskedOf(a.reviewBuildBrief(proj, task))
 	if asked == "build" { // the build is closed: the Owed lines of its reviews (and its fix rounds') were acted on
 		d.ledgerCall(proj, append([]string{"acted"}, reviewNamePrefixes(task)...)...) // bin/ledger names the lines it drops

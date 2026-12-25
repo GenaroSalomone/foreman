@@ -41,13 +41,9 @@ func doneTreePids(root int) []int {
 
 // doneRunGate is `out="$( cd "$dir" && timeout "$secs" bash -c "$cmd" 2>&1 )"`, with a ceiling (secs > 0) that reaches the whole tree.
 func doneRunGate(dir string, secs int64, cmd string, env []string) (string, int) {
-	ctx := context.Background()
-	if secs > 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, time.Duration(secs)*time.Second)
-		defer cancel()
-	}
-	c := exec.CommandContext(ctx, "bash", "-c", cmd)
+	// the delay: a survivor holding the output pipe must not hold hw done
+	ctx, c, cancel := boundedCmd(time.Duration(secs)*time.Second, 2*time.Second, "bash", "-c", cmd)
+	defer cancel()
 	c.Dir, c.Env, c.Stdin = dir, env, os.Stdin
 	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	var buf strings.Builder
@@ -59,7 +55,6 @@ func doneRunGate(dir string, secs int64, cmd string, env []string) (string, int)
 		}
 		return syscall.Kill(-pgid, syscall.SIGKILL)
 	}
-	c.WaitDelay = 2 * time.Second // a survivor holding the output pipe must not hold hw done
 	err := c.Start()
 	if err == nil {
 		release := doneWatch(c.Process.Pid)

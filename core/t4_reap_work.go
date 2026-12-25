@@ -31,26 +31,6 @@ func (r *reapApplyRun) artifactsDirFor(proj, wd string) string {
 	return wd + "/.artifacts"
 }
 
-// runReported is _run_reported: the newest run of the directory carries its current task's done marker, was not reopened
-// and is not a BLOCKED report still waiting for a ruling.
-func (r *reapApplyRun) runReported(dir string) bool {
-	ids := RunIDs(dir + "/.hw")
-	if len(ids) == 0 {
-		return false
-	}
-	newest := dir + "/.hw/" + ids[0]
-	if !isFile(reapApplyDoneMarker(newest)) {
-		return false
-	}
-	if isFile(reapApplyReopenedMarker(newest)) {
-		return false
-	}
-	if isFile(reapApplyBlockedMarker(newest)) {
-		return false
-	}
-	return true
-}
-
 // artifactFiles is what a task left under its artifact store (where it was TOLD to put it): the store, its files, how many, and fd's
 // exit status (an unreadable store is not an empty one). .hw is not an artifact, even when it sits inside the store.
 func (r *reapApplyRun) artifactFiles(proj, dir string) (string, string, int, int) {
@@ -84,7 +64,7 @@ func (r *reapApplyRun) artifactFiles(proj, dir string) (string, string, int, int
 // reportedPastRetention: would reap retire this loose work dir by retention? It is workdirDisposition's RETENTION gate (reported AND
 // every artifact past its own window), so a status that skips the walk of such a dir skips exactly what reap retires.
 func (r *reapApplyRun) reportedPastRetention(proj, dir string) bool {
-	if !r.runReported(dir) { // a few stats: asked first so an unreported dir costs no walk
+	if !runReported(dir) { // a few stats: asked first so an unreported dir costs no walk
 		return false
 	}
 	_, files, n, rc := r.artifactFiles(proj, dir)
@@ -190,7 +170,7 @@ func (r *reapApplyRun) workdirDisposition(proj, dir string) {
 	}
 	if n != 0 {
 		// RETENTION: reported AND every artifact past its window; anything else is the old verdict
-		if r.runReported(dir) && r.retentionExpired(files) { // # MUTATION-ANCHOR: 865-G33
+		if runReported(dir) && r.retentionExpired(files) { // # MUTATION-ANCHOR: 865-G33
 			expired = true
 		} else {
 			r.wdSet("artifacts", itoa(n)+" file(s) under its artifact store "+adir+" — artifacts are the one thing a work dir exists to hold, and nothing here can rebuild them")

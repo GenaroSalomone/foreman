@@ -62,7 +62,7 @@ build passes the review names it would get, truncation included: the rule lives 
 review is closed, so they were acted on. Nothing else is touched.
 
 THE HOOK prints for a brainer — neither HW_TASK nor HW_RUN set (core/stop_hook.go asks the same) — and never fails: a hook that crashed would cost the
-session. It does not look at ENGRAM_PROJECT: a lane's brainer carries its lane's label, not `brain`.
+session. A ledger it cannot read is said in one line. It does not look at ENGRAM_PROJECT: a lane's brainer carries its lane's label, not `brain`.
 Claude's generated brainer settings request four pages of up to 9500 bytes each; pages may arrive out of order.
 A cut within an entry is marked as a continuation. If more than four pages are needed, page four points to `ledger show`.
 Pi and agy request the full ledger without a page number.
@@ -196,6 +196,9 @@ def load(path):
             return parse(f.read())
     except FileNotFoundError:
         return empty()
+    except UnicodeDecodeError as e:
+        e.reason = path + ": not UTF-8"
+        raise
 
 
 def auto(line):
@@ -378,8 +381,11 @@ def hook(args):
                 pages = hook_pages(sections, now, head)
                 if number <= len(pages):
                     print(pages[number - 1])
-    except Exception:  # noqa: BLE001 — a hook that raises costs the session
-        pass
+    except Exception as e:  # noqa: BLE001 — a hook that raises costs the session, so it says so and exits 0
+        if args in ([], ["1"]):  # once, not on each of Claude's pages; never taken for an empty ledger
+            why = "not UTF-8" if isinstance(e, UnicodeDecodeError) else getattr(e, "strerror", None) or type(e).__name__
+            # setup/pi/hw-brainer.ts words it alike, for a hook it could not run
+            print(f"The ledger could not be read ({why}), so your orders in force are NOT in context. Run `bin/ledger show` to see it.")
 
 
 def usage_lines():
@@ -488,4 +494,7 @@ def main(argv):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1:])
+    try:
+        main(sys.argv[1:])
+    except UnicodeDecodeError as e:
+        sys.exit("ledger: cannot read " + e.reason)

@@ -6,9 +6,7 @@ package main
 // it, so the two implementations read and write one cache; the FLOOR is never cached.
 
 import (
-	"context"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -172,11 +170,11 @@ func (a *app) depsStatus(r depRow, bin string) (state, version string) {
 	}
 	if ver == "" {
 		// the 10 s ceiling is only there where `timeout` is (stock macOS has none), as in deps.sh
-		ctx, cancel := context.Background(), context.CancelFunc(func() {})
+		var limit time.Duration
 		if a.lookPath("timeout") != "" {
-			ctx, cancel = context.WithTimeout(ctx, 10*time.Second)
+			limit = 10 * time.Second
 		}
-		c := exec.CommandContext(ctx, bin, args...)
+		_, c, cancel := boundedCmd(limit, 0, bin, args...)
 		c.Stdin = nil // /dev/null: a tool that reads stdin must not wait on the caller's
 		out, _ := c.CombinedOutput()
 		cancel()

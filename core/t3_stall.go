@@ -194,6 +194,7 @@ func (t *t3) stallWatchStart(stateDir string, turns int64, why string, childWait
 		env = []string{swClaudeEnv + "=" + claude}
 	}
 	if childWait {
+		env = append(env, swChildWaitEnv+"=1")
 		if jobs := t3PiJobs(t.getenv("HW_TURN_END_PAYLOAD")); jobs != "" {
 			env = append(env, swPiJobsEnv+"="+jobs)
 		}

@@ -16,7 +16,6 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"os/exec"
 	"strings"
@@ -25,7 +24,8 @@ import (
 
 type herdrClient struct {
 	getenv func(string) string
-	env    []string // the child's environment when the caller has exported variables of its own (nil: the process's)
+	limit  time.Duration // of each call (0: none)
+	env    []string      // the child's environment when the caller has exported variables of its own (nil: the process's)
 }
 
 // capture is `_capture herdr <args>` (bin/hw:1501): stdout and stderr in one
@@ -36,19 +36,23 @@ func (h herdrClient) capture(args ...string) (string, int) {
 	if env == nil {
 		env = childEnv()
 	}
-	r := extRun(extCall{Name: "herdr", Args: args, Env: env, Merge: true})
+	r := extRun(extCall{Name: "herdr", Args: args, Env: env, Merge: true, Timeout: h.limit})
 	return r.Out, r.RC
 }
 
 // stdout is `herdr <args> 2>/dev/null`: what it printed, and whether it
 // succeeded. A caller that reads `... || x='{}'` discards the text on failure.
 func (h herdrClient) stdout(args ...string) (string, bool) {
+	r := h.read(args...)
+	return r.Out, r.RC == 0
+}
+
+func (h herdrClient) read(args ...string) extResult {
 	env := h.env
 	if env == nil {
 		env = childEnv()
 	}
-	r := extRun(extCall{Name: "herdr", Args: args, Env: env})
-	return r.Out, r.RC == 0
+	return extRun(extCall{Name: "herdr", Args: args, Env: env, KeepErr: true, Timeout: h.limit})
 }
 
 func exitStatus(err error) int {
@@ -67,18 +71,12 @@ func exitStatus(err error) int {
 // readPane is `herdr agent read <pane> --source visible`, bounded: its text, or
 // false when it failed, timed out or could not run.
 func (h herdrClient) readPane(pane string, timeout time.Duration) (string, bool) {
-	ctx := context.Background()
-	if timeout > 0 { // 0 is no bound, as herdrOut and hcOut read it (a test's stub herdr never hangs: setup/tests/690)
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, timeout)
-		defer cancel()
-	}
-	cmd := exec.CommandContext(ctx, "herdr", "agent", "read", pane, "--source", "visible")
+	// 0 is no bound, as herdrOut and hcOut read it (a test's stub herdr never hangs: setup/tests/690). The timeout kills herdr, not
+	// what herdr started, so the delay ends the wait on a pipe a child still holds.
+	_, cmd, cancel := boundedCmd(timeout, 100*time.Millisecond, "herdr", "agent", "read", pane, "--source", "visible")
+	defer cancel()
 	var buf bytes.Buffer
 	cmd.Stdout = &buf
-	// the timeout kills herdr, not what herdr started: a child that outlives it still holds the stdout pipe, and
-	// without a delay Wait would sit on that pipe until the child exits instead of at the bound
-	cmd.WaitDelay = 100 * time.Millisecond
 	if err := cmd.Run(); err != nil {
 		return "", false
 	}
@@ -226,9 +224,8 @@ func exitedPanes(events []jmap) (order []string, ws map[string]any) {
 // stdout: false when it could not run or did not finish in time. Its exit
 // status is not looked at, as subprocess.run without check=True.
 func runBounded(timeout time.Duration, name string, args ...string) (string, bool) {
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	ctx, cmd, cancel := boundedCmd(timeout, 0, name, args...)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, name, args...)
 	var buf bytes.Buffer
 	cmd.Stdout = &buf
 	err := cmd.Run()

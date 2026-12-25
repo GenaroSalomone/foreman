@@ -20,6 +20,8 @@ import (
 
 const swPiJobsEnv = "HW_STALL_PI_JOBS" // adapter PID followed by the job IDs named at this turn end
 
+const swChildWaitEnv = "HW_STALL_CHILD_WAIT" // "1" when the turn ended on a background child
+
 var swSlotRe = regexp.MustCompile(`^heavy\.lock(\.[0-9]+)?$`)
 
 var swLiveRe = regexp.MustCompile(`"state": *"live"`)
@@ -122,6 +124,15 @@ func swRun(w *wenv, args []string) int {
 	os.MkdirAll(dir, 0o755)
 	start := time.Now()
 	since := start // the limit counts from here: the turn end, or the last look that found its own heavy run working
+	childWait := w.getenv(swChildWaitEnv) == "1"
+	sample := func() swSample { // the background shells' trees; nothing to read when the turn did not end on one
+		if !childWait {
+			return swSample{}
+		}
+		return swSampleShells(w.getenv(swClaudeEnv))
+	}
+	base := sample() // as they were at `since`
+	rearm := func(now time.Time) { since, base = now, sample() }
 	for {
 		time.Sleep(time.Duration(poll * float64(time.Second)))
 		if swDigits(state+"/turns") != turns { // MUTATION-ANCHOR: s6-sw-turn (a new turn: the wait is over)
@@ -138,13 +149,18 @@ func swRun(w *wenv, args []string) int {
 		if !alive {
 			return 0
 		}
+		quiet := ""
 		if working { // MUTATION-ANCHOR: s6-sw-working (a long turn is no stall: look again in HW_STALL_MIN)
-			since = now
-			continue
+			// A background shell reads as working for as long as it lives, whether it does anything or not.
+			cur := sample()
+			if quiet = swQuietChild(w, state, base, cur, now, limit); quiet == "" {
+				since, base = now, cur // the sample that was compared: nothing between two looks goes unseen
+				continue
+			}
 		}
 		if jobs := w.getenv(swPiJobsEnv); jobs != "" {
 			if swLivePiJobs(state, jobs) {
-				since = now
+				rearm(now)
 				continue
 			}
 			// The job may have exited and woken Pi during the process-table read.
@@ -153,7 +169,7 @@ func swRun(w *wenv, args []string) int {
 			}
 		}
 		if swLiveHeavy(w, state, now, limit) {
-			since = now
+			rearm(now)
 			continue
 		}
 		// the marker is the claim (swClaim): exactly one of several watchers of one stall wins it. A marker of another turn is
@@ -181,10 +197,14 @@ func swRun(w *wenv, args []string) int {
 			return v
 		}
 		what = swAlertWhat(state, turns, what)
+		shows := "`hw status` shows it STALLED."
+		if quiet != "" {
+			shows = "Its quiet process is " + quiet + ": no CPU and no other sign of life; `hw status` still reads the pane as working."
+		}
 		msg := "stall: " + or(w.getenv("HW_PROJECT"), "?") + ":" + or(w.getenv("HW_TASK"), "?") + " (pane " + or(pane, "?") +
 			") ended its turn at " + start.Format("15:04") + ", waiting on " + what + ", and has had no new turn for " +
 			strconv.FormatInt(mins, 10) + " min (HW_STALL_MIN=" + strconv.FormatInt(limit/60, 10) +
-			"). `hw status` shows it STALLED. State now: " + swState(w, state) + ". Rule it, or `hw done` it."
+			"). " + shows + " State now: " + swState(w, state) + ". Rule it, or `hw done` it."
 		swAppend(alerts, swStamp(now)+" "+msg+"\n")
 		invoker := w.getenv("HW_INVOKER_PANE")
 		if invoker == "" {
@@ -276,6 +296,127 @@ func swLiveHeavy(w *wenv, state string, now time.Time, limit int64) bool {
 		}
 	}
 	return false
+}
+
+// swSample is every process under the background shells of claude: its CPU seconds so far, and the table they were found in.
+type swSample struct {
+	tab   map[int]t3Proc
+	roots []int
+	cpu   map[int]float64 // nil when there is no such shell or ps cannot say
+}
+
+// swSampleShells reads them; the same `ps` time column as setup/heavy's cpu_used.
+func swSampleShells(claude string) swSample {
+	pid, _ := strconv.Atoi(claude)
+	if pid <= 1 {
+		return swSample{}
+	}
+	tab := t3ProcTable()
+	kids, _ := t3ShellKidPids(tab, pid)
+	if len(kids) == 0 {
+		return swSample{}
+	}
+	out, err := exec.Command("ps", "-A", "-o", "pid=,time=").Output()
+	if err != nil {
+		return swSample{}
+	}
+	cpu := map[int]float64{}
+	for _, l := range strings.Split(string(out), "\n") {
+		f := strings.Fields(l)
+		if len(f) != 2 {
+			continue
+		}
+		p, err := strconv.Atoi(f[0])
+		if err != nil || swDepth(tab, p, kids) < 0 {
+			continue
+		}
+		var secs float64
+		for _, part := range strings.FieldsFunc(f[1], func(r rune) bool { return r == ':' || r == '-' }) {
+			n, _ := strconv.ParseFloat(part, 64)
+			secs = secs*60 + n
+		}
+		cpu[p] = secs
+	}
+	return swSample{tab, kids, cpu}
+}
+
+// swDepth is how far below one of roots pid is (0 for a root), -1 when it is under none.
+func swDepth(tab map[int]t3Proc, pid int, roots []int) int {
+	for d := 0; d < 64 && pid > 1; d++ {
+		for _, r := range roots {
+			if pid == r {
+				return d
+			}
+		}
+		pid = tab[pid].ppid
+	}
+	return -1
+}
+
+// swQuietChild names the process a turn waits on when it does nothing: the background shells' trees did not move since base and
+// the run gave no sign of life for the limit. "" when anything moved, or there was no shell to read.
+func swQuietChild(w *wenv, state string, base, cur swSample, now time.Time, limit int64) string {
+	if swMoved(base.cpu, cur.cpu) || swShowsLife(w, state, now, limit) {
+		return ""
+	}
+	return swInnermost(cur)
+}
+
+// swMoved: did the trees do anything between two samples? CPU used, a process that started and one that ended all count: the
+// CPU of a process that exited is no longer readable, so its absence is all that says it worked. A sample that could not be
+// read is movement too.
+func swMoved(base, cur map[int]float64) bool {
+	if base == nil || cur == nil || len(base) != len(cur) { // MUTATION-ANCHOR: s6-sw-gone
+		return true
+	}
+	for pid, secs := range cur {
+		if was, ok := base[pid]; !ok || secs > was {
+			return true
+		}
+	}
+	return false
+}
+
+// swShowsLife: did the run give a sign of life within the limit: the claude transcript or a subagent's (what a turn of the
+// model writes), or what `hw status` reads for STALE (staleOf)?
+func swShowsLife(w *wenv, state string, now time.Time, limit int64) bool {
+	// what the turn end itself writes and starts (hooks, the transcript's closing rows) lands just after `since`: not life
+	grace := min(float64(limit)/10, 60)
+	window := float64(limit) - grace
+	at := float64(now.UnixNano()) / 1e9
+	sid := lastLine(receiptValues(state, "session_id"))
+	if path, ok := claudeTranscript(claudeAccountDirs(w.getenv("HOME"), w.getenv("CLAUDE_CONFIG_DIR")), sid); ok && reUUID.MatchString(sid) {
+		subs, _ := filepath.Glob(brEscapeGlob(strings.TrimSuffix(path, ".jsonl")) + "/subagents/*.jsonl")
+		for _, f := range append(subs, path) {
+			if st, err := os.Stat(f); err == nil && at-mtimeOf(st) < window {
+				return true
+			}
+		}
+	}
+	run := &runRec{dir: state}
+	if st, err := os.Stat(state + "/turns"); err == nil {
+		run.turnsAt, run.hasTurnsAt = mtimeOf(st), true
+	}
+	workdir := ""
+	if hw := filepath.Dir(state); filepath.Base(hw) == ".hw" {
+		workdir = filepath.Dir(hw)
+	}
+	return staleOf(run, workdir, at, window/60) == nil
+}
+
+// swInnermost is `pid N` and the program of the deepest process of the sampled trees (the newest of equals).
+func swInnermost(cur swSample) string {
+	best, depth := 0, -1
+	for p := range cur.cpu {
+		if d := swDepth(cur.tab, p, cur.roots); d > depth || d == depth && p > best {
+			best, depth = p, d
+		}
+	}
+	f := strings.Fields(cur.tab[best].cmd) // the program's name only: a command line may carry a value that must not be repeated
+	if len(f) == 0 {
+		return ""
+	}
+	return "pid " + strconv.Itoa(best) + " `" + filepath.Base(f[0]) + "`"
 }
 
 // swState is what the alert says instead of asking the reader to look: the background shells of the claude the hook ran under, the

@@ -13,6 +13,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"hwcore/internal/runstate"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -182,26 +183,6 @@ func revivePersonalPi(rundir, cwd, sid, args string, env []KV) (string, []KV, er
 		KV{"HW_PI_ASKED_MODEL", runtime.Model}, KV{"HW_PI_FALLBACK_MODEL", ""}, KV{"HW_PI_FALLBACK_THINKING", ""}), nil
 }
 
-// reviveDoneMarker is _run_done_marker: the done marker of the run's CURRENT task.
-func reviveDoneMarker(rundir string) string {
-	seq := ""
-	if readableFile(rundir + "/task") {
-		if b, err := os.ReadFile(rundir + "/task"); err == nil {
-			seq = digitsOnly(string(b))
-		}
-	}
-	switch seq {
-	case "", "0", "1":
-		return rundir + "/done"
-	}
-	return rundir + "/t" + seq + "/done"
-}
-
-// reviveReopenedMarker is _run_reopened_marker: beside the done marker.
-func reviveReopenedMarker(rundir string) string {
-	return strings.TrimSuffix(reviveDoneMarker(rundir), "/done") + "/reopened"
-}
-
 func (a *app) reviveCmd(proj, task string, dry bool, wantRun string) {
 	chosen := "defaulted: the task's latest run"
 	if !a.c.t.known(proj) {
@@ -368,10 +349,10 @@ func (a *app) reviveCmd(proj, task string, dry bool, wantRun string) {
 	a.printf("\n")
 
 	st := &reviveRunState{proj: proj, task: task, rundir: rundir, cwd: cwd, piPersonal: personalPi}
-	marker := reviveDoneMarker(rundir)
+	marker := doneMarker(rundir)
 	if dry {
-		if isFile(marker) {
-			a.info("would mark the run reopened (" + reviveReopenedMarker(rundir) + "): it reported done, so a revived executor reports again without --retask")
+		if reviveReported(marker) {
+			a.info("would mark the run reopened (" + runstate.Current(rundir) + "/reopened" + "): it reported, so a revived executor reports again without --retask")
 		} else {
 			a.info("the run never reported, so nothing to reopen")
 		}

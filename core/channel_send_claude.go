@@ -369,7 +369,7 @@ func (c *chanSend) routeClaude() {
 	land.Stderr = c.err
 	if err := land.Run(); err != nil {
 		c.printf("channel-send: the Claude SendMessage sender's own report is not a receipt, and the payload bytes did NOT appear in receiver session %s's own transcript within %sms.\n", c.tgt, landMS)
-		c.printf("channel-send: that string is a language model reporting on itself; the transcript is the receiver reporting on itself, and only the second is a receipt. This is exit 5, NOT exit 1: not confirmed yet, and %s.\n", csSettleNote)
+		c.printf("channel-send: that string is a language model reporting on itself; the transcript is the receiver reporting on itself, and only the second is a receipt. This is exit 5, NOT exit 1: not confirmed yet, and %s.\n", c.settleNote())
 		c.exit(5)
 	}
 	c.setSent(csSent)

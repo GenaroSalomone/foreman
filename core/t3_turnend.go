@@ -15,8 +15,8 @@ package main
 import (
 	"bufio"
 	"bytes"
-	"context"
 	"encoding/json"
+	"hwcore/internal/runstate"
 	"io"
 	"os"
 	"os/exec"
@@ -341,10 +341,8 @@ func t3HerdrCall(sock, method string, params any, timeout time.Duration) {
 // t3HCLabel is `hc label <terminal> k=v...`, its answer ignored: one process,
 // and the label write the app's terminals expose instead of herdr's socket.
 func t3HCLabel(args []string, timeout time.Duration) {
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	_, cmd, cancel := boundedCmd(timeout, 100*time.Millisecond, "hc", args...)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "hc", args...)
-	cmd.WaitDelay = 100 * time.Millisecond
 	cmd.Run()
 }
 
@@ -703,7 +701,7 @@ func (t *t3) executorTurnEnd() int {
 	}
 	t.engramRenew(stateDir)
 
-	taskDir := mkTaskDir(stateDir)
+	taskDir := runstate.Current(stateDir)
 	var turns int64
 	readTurns := func() {
 		turns = 0

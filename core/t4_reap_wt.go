@@ -111,7 +111,7 @@ func (r *wtEngine) disposition(main, wt, branch, base string) {
 		}
 		r.evidence = "detached scratch tree, no branch"
 	}
-	statusOut, statusErr, rc := reapApplyGit(wt, "status", "--porcelain")
+	statusOut, statusErr, rc, agentsBlock := uncommittedStatus(wt)
 	if rc != 0 {
 		if reapApplyGitRC(wt, "rev-parse", "--git-dir") != 0 {
 			if branch != "" && reapApplyGitRC(main, "show-ref", "--verify", "--quiet", "refs/heads/"+branch) == 0 {
@@ -124,10 +124,7 @@ func (r *wtEngine) disposition(main, wt, branch, base string) {
 		r.set("undetermined", "git status exited "+itoa(rc)+" in "+wt+" — "+trimTR(statusErr, 200)+". Empty output from a FAILED status is the same bytes as a clean tree; it is not a clean tree.")
 		return
 	}
-	statusOut, r.agentsBlock = statusWithoutAgentsBlock(statusOut, func() string {
-		o, _, _ := reapApplyGit(wt, "diff", "--no-color", "--no-ext-diff", "--unified=0", "--", "AGENTS.md")
-		return o
-	})
+	r.agentsBlock = agentsBlock
 	if status := bashSub(statusOut); status != "" { // # MUTATION-ANCHOR: 865-G11
 		why := itoa(strings.Count(status, "\n")+1) + " uncommitted tracked change(s)"
 		if scratch { // never `closed`: nothing names what a scratch tree's changes are for
@@ -156,11 +153,7 @@ func (r *wtEngine) disposition(main, wt, branch, base string) {
 		var entries []string
 		other := false
 		for _, rel := range keep {
-			first := rel
-			if i := strings.IndexByte(rel, '/'); i >= 0 {
-				first = rel[:i]
-			}
-			if strings.Contains(rel, " (") || !inNameList(wtArchivable, first) {
+			if !archivableEntry(rel) {
 				other = true
 				break
 			}
@@ -186,6 +179,39 @@ func (r *wtEngine) disposition(main, wt, branch, base string) {
 	} else {
 		r.set("safe", "merged into "+base+", clean, nothing ignored that git cannot rebuild")
 	}
+}
+
+// uncommittedStatus is `git status --porcelain` as the verdict reads it: next dev's AGENTS.md block is not a change.
+func uncommittedStatus(wt string) (status, errText string, rc int, agentsBlock bool) {
+	status, errText, rc = reapApplyGit(wt, "status", "--porcelain")
+	if rc == 0 {
+		status, agentsBlock = statusWithoutAgentsBlock(status, func() string {
+			o, _, _ := reapApplyGit(wt, "diff", "--no-color", "--no-ext-diff", "--unified=0", "--", "AGENTS.md")
+			return o
+		})
+	}
+	return status, errText, rc, agentsBlock
+}
+
+// archivableEntry is an ignored entry that is a task output, read, so it is archived rather than kept.
+func archivableEntry(rel string) bool {
+	first, _, _ := strings.Cut(rel, "/")
+	return !strings.Contains(rel, " (") && inNameList(wtArchivable, first)
+}
+
+// refusesToLose is what keeps a removal from taking wt's uncommitted work: a change git reports, or an ignored file
+// nothing can rebuild and no archive takes.
+func (r *wtEngine) refusesToLose(wt string) bool {
+	status, _, rc, _ := uncommittedStatus(wt)
+	if rc != 0 || bashSub(status) != "" {
+		return true
+	}
+	for _, rel := range r.irreplaceable(wt) {
+		if !archivableEntry(rel) {
+			return true
+		}
+	}
+	return false
 }
 
 // setClosable is a dirty or unmerged verdict: it is `closed` (archived, then removed; the branch stays) when the task reported.

@@ -630,7 +630,7 @@ func (a *app) reviewRoundsOf(p *reviewPlan) int {
 				// a reviewer that ended without a report is no round: its re-dispatch is the same one
 				rt := strings.TrimSuffix(doneBasename(v), ".md")
 				if _, known := dead[rt]; !known && !has(seen, v) {
-					dead[rt] = a.reviewerEndedUnreported(p.lane, rt, "")
+					dead[rt], _ = a.reviewerEndedUnreported(p.lane, rt, "")
 				}
 				if !has(seen, v) && !dead[rt] {
 					seen = append(seen, v)

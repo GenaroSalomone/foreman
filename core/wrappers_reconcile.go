@@ -77,22 +77,6 @@ func errorsIsNotExist(err error) bool {
 	return os.IsNotExist(err) || strings.Contains(err.Error(), "no such file")
 }
 
-// hrCurrentDone is current_done: the done marker of the run's current task (the run dir, or t<N> from task 2 on).
-func hrCurrentDone(run string) bool {
-	task := int64(1)
-	if b, err := os.ReadFile(run + "/task"); err == nil {
-		if n, ok := pyInt64(string(b)); ok {
-			task = n
-		}
-	}
-	marker := run + "/done"
-	if task != 1 {
-		marker = run + "/t" + strconv.FormatInt(task, 10) + "/done"
-	}
-	st, err := os.Stat(marker)
-	return err == nil && st.Mode().IsRegular()
-}
-
 // hrTurns is turns: the durable turn counter, 0 when absent or not a whole number.
 func hrTurns(run string) int64 {
 	b, err := os.ReadFile(run + "/turns")
@@ -316,7 +300,7 @@ func hrOneHW(w *wenv, binDir, base string, repoLanes map[string]bool, now, holdS
 		task = filepath.Base(workdir)
 	}
 	noReport := env["HW_NO_REPORT"] == "1"
-	if hrCurrentDone(run) {
+	if isFile(doneMarker(run)) {
 		return
 	}
 	artDir := hrArtifactsDir(env, workdir, project, repoLanes)

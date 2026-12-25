@@ -64,19 +64,76 @@ func extRun(c extCall) extResult {
 	return r
 }
 
+// toolChangeLimit bounds a run that changes something (a close, a create, a worktree removal, DROP DATABASE): one killed half way
+// costs more than the wait. A read has hcReadTimeout. Both are vars so a test can move them.
+var toolChangeLimit = 2 * time.Minute
+
+// toolTimedOut is the status of a run that its limit ended (timeout(1)'s).
+const toolTimedOut = 124
+
+// boundedRC is rc, or toolTimedOut when the run failed because ctx's limit passed.
+func boundedRC(ctx context.Context, err error, rc int) int {
+	if err != nil && ctx.Err() == context.DeadlineExceeded {
+		return toolTimedOut
+	}
+	return rc
+}
+
+// whyUnread is why a run is no answer: it passed its limit, it failed, or it answered something that is no list.
+func whyUnread(rc int) string {
+	switch rc {
+	case 0:
+		return "unreadable reply"
+	case toolTimedOut:
+		return "timed out"
+	}
+	return "exited " + itoa(rc)
+}
+
+// herdrRows is the rows of a `herdr <kind> list` reply, and why it could not be read ("" when it answered). No server running is
+// an answer: nothing is there.
+func herdrRows(r extResult, key string) (rows []any, why string) {
+	if r.RC != 0 && r.RC != toolTimedOut && herdrNoServer(r.Out+r.Err) {
+		return nil, ""
+	}
+	v, parsed := bjParse(brTrimNL(r.Out))
+	rows, listed := bjGet(v, "result", key).([]any)
+	if r.RC != 0 || !parsed || !listed {
+		return nil, whyUnread(r.RC)
+	}
+	return rows, ""
+}
+
+// limitHook, when not nil, is the limit of one bounded run. Set only by tests, as extHook.
+var limitHook func(name string, args []string, limit time.Duration) time.Duration
+
+// boundedCmd is a run of name that limit ends (0: never). delay is how long after that (or after its exit) a descendant that still
+// holds a pipe is waited for (0: as long as it holds it). The caller cancels.
+func boundedCmd(limit, delay time.Duration, name string, args ...string) (context.Context, *exec.Cmd, context.CancelFunc) {
+	if h := limitHook; h != nil {
+		limit = h(name, args, limit)
+	}
+	ctx, cancel := context.Background(), context.CancelFunc(func() {})
+	if limit > 0 {
+		ctx, cancel = context.WithTimeout(ctx, limit)
+	}
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.WaitDelay = delay
+	return ctx, cmd, cancel
+}
+
+// pipeWait is the delay of a run whose limit is d: none without a limit.
+func pipeWait(d time.Duration) time.Duration {
+	if d > 0 {
+		return 2 * time.Second // a grandchild that holds the pipe does not outlive the bound
+	}
+	return 0
+}
+
 // extExec runs the program.
 func extExec(c extCall) extResult {
-	var cmd *exec.Cmd
-	ctx := context.Background()
-	if c.Timeout > 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, c.Timeout)
-		defer cancel()
-		cmd = exec.CommandContext(ctx, c.Name, c.Args...)
-		cmd.WaitDelay = 2 * time.Second // a grandchild that holds the pipe does not outlive the bound
-	} else {
-		cmd = exec.Command(c.Name, c.Args...)
-	}
+	ctx, cmd, cancel := boundedCmd(c.Timeout, pipeWait(c.Timeout), c.Name, c.Args...)
+	defer cancel()
 	if c.Dir != "" {
 		cmd.Dir = c.Dir
 	}
@@ -99,7 +156,7 @@ func extExec(c extCall) extResult {
 	if c.Signal {
 		rc = doneExit(err)
 	}
-	return extResult{Out: out.String(), Err: errb.String(), RC: rc}
+	return extResult{Out: out.String(), Err: errb.String(), RC: boundedRC(ctx, err, rc)}
 }
 
 // errOf is the error a helper that returns `error` hands back for a status.

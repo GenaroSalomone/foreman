@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"hwcore/internal/mux"
 )
 
 // routeForecastCheck is `_route_forecast_check`: a launch compares the route it resolved with the one the dry
@@ -81,28 +83,35 @@ func (l *lch) focusExisting() bool {
 	if l.hcRoute() {
 		return false
 	}
+	kind, name, note, flag := "workspace", "space", "", " --space"
 	if l.tab {
-		if existing := l.tabIDByLabel(l.label); existing != "" {
-			if l.liveAgentPanesInTab(existing) == "0" {
-				l.herdr(true, true, "", "tab", "focus", existing)
-				l.die("tab " + l.label + " exists (" + existing + ") but holds NO agent pane — herdr reports no agent in any of its panes, so there is nothing to reuse and nothing was started. This is not a running task. Close it and dispatch again:  hw done " + l.proj + " " + l.task + "  &&  <this same hw command>")
-			}
-			l.herdr(true, true, "", "tab", "focus", existing)
-			l.ok("tab " + l.label + " already exists (" + existing + ") — focused, nothing rebuilt (an agent is live in it)")
-			return true
-		}
-	} else if !l.here {
-		if existing := l.wsIDByLabel(l.label); existing != "" {
-			if l.liveAgentPanesInWorkspace(existing) == "0" {
-				l.herdr(true, false, "", "workspace", "focus", existing)
-				l.die("space " + l.label + " exists (" + existing + ") but holds NO agent pane — herdr reports no agent in any of its panes, so there is nothing to reuse and nothing was started. Close it and dispatch again:  hw done " + l.proj + " " + l.task + " --space  &&  <this same hw command>")
-			}
-			l.herdr(true, false, "", "workspace", "focus", existing)
-			l.ok("space " + l.label + " already exists (" + existing + ") — focused, nothing rebuilt (an agent is live in it)")
-			return true
-		}
+		kind, name, note, flag = "tab", "tab", " This is not a running task.", ""
+	} else if l.here {
+		return false
 	}
-	return false
+	existing, why := l.spIDByLabel(kind, l.label)
+	if why != "" {
+		if l.agent == "pi" && l.reviewerOf() != "" && filepath.Base(l.laneBuildHook(l.proj)) == "setup.sh" {
+			return false // laneBuildSetup refuses an occupied destination, so a reviewer already there is not doubled
+		}
+		l.die("could not read whether " + name + " " + l.label + " exists: " + why + ". Nothing was focused or started; dispatch again when herdr answers.")
+	}
+	if existing == "" {
+		return false
+	}
+	agent, why := l.spAgentIn(kind, existing)
+	if agent == mux.Unreadable {
+		l.die(name + " " + l.label + " exists (" + existing + ") and whether an agent is live in it could not be read: " + why + ". Nothing was focused or started; dispatch again when herdr answers.")
+	}
+	focused := "focused"
+	if _, rc := l.sh(cmdSpec{name: "herdr", args: []string{kind, "focus", existing}, mut: true, quiet: l.tab, limit: hcReadTimeout}); rc == toolTimedOut {
+		focused = "NOT focused (herdr timed out)"
+	}
+	if agent == mux.Absent {
+		l.die(name + " " + l.label + " exists (" + existing + ") but holds NO agent pane — herdr reports no agent in any of its panes, so there is nothing to reuse and nothing was started." + note + " Close it and dispatch again:  hw done " + l.proj + " " + l.task + flag + "  &&  <this same hw command>")
+	}
+	l.ok(name + " " + l.label + " already exists (" + existing + ") — " + focused + ", nothing rebuilt (an agent is live in it)")
+	return true
 }
 
 // run is bin/hw from "# ── --here" to the end.
@@ -185,7 +194,7 @@ func (l *lch) launchRollback(main string) {
 	}
 	l.warn("rolling back what this launch created")
 	removed := false
-	if _, rc := l.sh(cmdSpec{name: "git", args: []string{"-C", main, "worktree", "remove", "-f", "-f", l.launchWT}, mut: true, merge: true}); rc == 0 {
+	if _, rc := l.sh(cmdSpec{name: "git", args: []string{"-C", main, "worktree", "remove", "-f", "-f", l.launchWT}, mut: true, merge: true, limit: toolChangeLimit}); rc == 0 {
 		l.ok("removed worktree " + l.launchWT)
 		removed = true
 	} else {
@@ -193,7 +202,7 @@ func (l *lch) launchRollback(main string) {
 		l.warn("  git -C " + main + " worktree remove --force " + l.launchWT)
 	}
 	if l.launchBranchCreated && l.launchBranch != "" {
-		if _, rc := l.sh(cmdSpec{name: "git", args: []string{"-C", main, "branch", "-D", l.launchBranch}, mut: true, merge: true}); removed && rc == 0 {
+		if _, rc := l.sh(cmdSpec{name: "git", args: []string{"-C", main, "branch", "-D", l.launchBranch}, mut: true, merge: true, limit: toolChangeLimit}); removed && rc == 0 {
 			l.ok("deleted branch " + l.launchBranch)
 		} else {
 			l.warn("branch " + l.launchBranch + " was created by this launch and is still there:")

@@ -17,6 +17,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"hwcore/internal/runstate"
 )
 
 type closedInfo struct {
@@ -35,6 +37,8 @@ type leaseInfo struct {
 // runRec is one entry of runs_of(): a run directory with what status reads of it.
 type runRec struct {
 	name, dir     string
+	report        runstate.Report
+	waiting       bool // it reported --blocked and no ruling answered it
 	done          bool
 	task          int
 	reopened      bool
@@ -110,52 +114,12 @@ func runOwns(rundir, kind string) string {
 	return pyStrip(body)
 }
 
-// taskSeq is task_seq: which task the executor is on.
-func taskSeq(rundir string) int {
-	body, ok := readText(filepath.Join(rundir, "task"))
-	if !ok {
-		return 1
-	}
-	var digits []byte
-	for i := 0; i < len(body); i++ {
-		if body[i] >= '0' && body[i] <= '9' {
-			digits = append(digits, body[i])
-		}
-	}
-	if len(digits) == 0 {
-		return 1
-	}
-	n, ok := pyInt(string(digits))
-	if !ok || n <= 0 {
-		return 1
-	}
-	return n
-}
-
-func taskStateDir(rundir string) string {
-	n := taskSeq(rundir)
-	if n == 1 {
-		return rundir
-	}
-	return filepath.Join(rundir, "t"+itoa(n))
-}
-
 func itoa(n int) string { return strconv.Itoa(n) }
-
-func taskReopened(rundir string) bool {
-	d := taskStateDir(rundir)
-	return pyIsFile(filepath.Join(d, "done")) && pyIsFile(filepath.Join(d, "reopened"))
-}
-
-func taskDone(rundir string) bool {
-	d := taskStateDir(rundir)
-	return pyIsFile(filepath.Join(d, "done")) && !pyIsFile(filepath.Join(d, "reopened"))
-}
 
 // closedByHand is closed_by_hand: the closed-by-hand mark of the current task,
 // or the verify_run line a close left in receipt.jsonl before the mark existed.
 func closedByHand(rundir string) *closedInfo {
-	if body, ok := readText(filepath.Join(taskStateDir(rundir), "closed-by-hand")); ok {
+	if body, ok := readText(filepath.Join(runstate.Current(rundir), "closed-by-hand")); ok {
 		kv := map[string]string{}
 		for _, l := range pySplitlinesKeepEnds(body) {
 			l = pyStrip(l)
@@ -186,7 +150,7 @@ func closedByHand(rundir string) *closedInfo {
 		}
 	}
 	floor := 0.0
-	if taskSeq(rundir) > 1 {
+	if runstate.Task(rundir) > 1 {
 		if m, ok := pyMtime(filepath.Join(rundir, "task")); ok {
 			floor = m
 		} else {
@@ -247,12 +211,8 @@ func pySplitlinesKeepEnds(s string) []string {
 
 // priorReported is prior_reported: the last task before the current one with a done marker.
 func priorReported(rundir string) int {
-	for k := taskSeq(rundir) - 1; k > 0; k-- {
-		d := rundir
-		if k != 1 {
-			d = filepath.Join(rundir, "t"+itoa(k))
-		}
-		if pyIsFile(filepath.Join(d, "done")) {
+	for k := runstate.Task(rundir) - 1; k > 0; k-- {
+		if pyIsFile(filepath.Join(runstate.Dir(rundir, k), "done")) {
 			return k
 		}
 	}
@@ -261,7 +221,7 @@ func priorReported(rundir string) int {
 
 // blockedSince is blocked_since: when the --blocked report landed, if the executor is still kept waiting.
 func blockedSince(rundir string) (int, bool) {
-	p := filepath.Join(taskStateDir(rundir), "blocked-waiting")
+	p := filepath.Join(runstate.Current(rundir), "blocked-waiting")
 	if !pyIsFile(p) {
 		return 0, false
 	}
@@ -296,11 +256,6 @@ func blockedWaitHours(getenv func(string) string) int {
 		return 24
 	}
 	return n
-}
-
-func taskResumed(rundir string) bool {
-	d := taskStateDir(rundir)
-	return pyIsFile(filepath.Join(d, "blocked-resumed")) && !taskDone(rundir)
 }
 
 // turnsOf is turns_of: how many turns the harness watched end.
@@ -404,21 +359,6 @@ func receiptRecords(rundir string, skipBlank bool) ([]jmap, bool) {
 	return out, true
 }
 
-// receiptPane is receipt_pane.
-func receiptPane(rundir string) string {
-	recs, ok := receiptRecords(rundir, true)
-	if !ok {
-		return ""
-	}
-	pane := ""
-	for _, r := range recs {
-		if k, _ := r["key"].(string); k == "pane" && pyTruthy(r["value"]) {
-			pane = pyStr(r["value"])
-		}
-	}
-	return pane
-}
-
 // receiptValue is receipt_value: the last non-empty value recorded for key.
 func receiptValue(rundir, key string) string {
 	recs, ok := receiptRecords(rundir, false)
@@ -484,13 +424,16 @@ func (s *statusReader) runsOf(workdir string) []*runRec {
 				r.started, r.hasStarted = m, true
 			}
 		}
-		r.done = taskDone(d)
-		r.task = taskSeq(d)
-		r.reopened = taskReopened(d)
+		r.task = runstate.Task(d)
+		cur := runstate.Dir(d, r.task)
+		r.report, r.waiting = runstate.ReportOf(cur)
+		r.done = r.report.Reported()
+		r.reopened = !r.done && pyIsFile(filepath.Join(cur, "done"))
 		r.closed = closedByHand(d)
 		r.priorReported = priorReported(d)
 		r.blockedSince, r.hasBlocked = blockedSince(d)
-		r.resumed = taskResumed(d)
+		rows := runstate.Resumes(cur)
+		r.resumed = !r.done && pyIsFile(filepath.Join(cur, "blocked-resumed")) && !runstate.Revived(rows, len(rows)-1)
 		r.here = runIsHere(d)
 		r.mode = s.envField(d, "HW_LAUNCH_MODE")
 		r.turns = turnsOf(d)
@@ -501,7 +444,7 @@ func (s *statusReader) runsOf(workdir string) []*runRec {
 		r.invoker = s.envField(d, "HW_INVOKER_PANE")
 		r.noReport = s.envField(d, "HW_NO_REPORT") == "1"
 		r.hasEnv = hasEnv(d)
-		r.execPane = receiptPane(d)
+		r.execPane, _ = runstate.Pane(d)
 		r.modelRunning = receiptValue(d, "model_running")
 		r.modelVerdict = receiptValue(d, "model_verdict")
 		r.lease = chainingLeaseOf(d)

@@ -19,15 +19,15 @@
 // mcp      connect real Pi to scratch stdio and HTTP servers; list only, never execute a server tool.
 // Prints `ok - …` / `not ok - …` and exits 1 if any check failed; `[result <tool>] …` lines carry what each tool answered.
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
-import { createServer } from "node:http";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { createServer, request } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { startStubProvider } from "./stub-provider.mjs";
 
 const [adapter, arm] = process.argv.slice(2);
-if (!adapter || !["guard", "ledger", "mid-ledger", "threshold-ledger", "tool-ledger", "turnend", "okend", "mcp"].includes(arm)) {
+if (!adapter || !["guard", "ledger", "ledger-broken", "mid-ledger", "threshold-ledger", "tool-ledger", "turnend", "okend", "mcp"].includes(arm)) {
   console.error("usage: test-hw-brainer.mjs <adapter.ts|none> guard|ledger|mid-ledger|threshold-ledger|tool-ledger|turnend|okend|mcp");
   process.exit(2);
 }
@@ -102,7 +102,7 @@ const respond = (body) => {
   return { text: "LEDGER-ARM-REPLY" };
 };
 const stub = await startStubProvider({ respond });
-if (arm === "ledger" || arm === "mid-ledger" || arm === "threshold-ledger" || arm === "tool-ledger") {
+if (arm.includes("ledger")) {
   writeFileSync(join(stub.agentDir, "settings.json"), JSON.stringify({ compaction: { keepRecentTokens: 1 } }));
 }
 
@@ -132,8 +132,9 @@ function startPi(extra = [], { extension = withAdapter ? adapter : "", overrides
   const p = { child, records: [], stderr: "" };
   let buf = "";
   child.stderr.on("data", (d) => { p.stderr += String(d); });
+  child.stdout.setEncoding("utf8");
   child.stdout.on("data", (d) => {
-    buf += String(d);
+    buf += d;
     let i;
     while ((i = buf.indexOf("\n")) >= 0) {
       const line = buf.slice(0, i).replace(/\r$/, "");
@@ -180,6 +181,7 @@ async function mcpArm() {
   const http = createServer(async (req, res) => {
     if (req.method !== "POST") { res.writeHead(405).end(); return; }
     let body = "";
+    req.setEncoding("utf8");
     for await (const part of req) body += part;
     const response = reply(JSON.parse(body), "list_voices");
     if (!response) { res.writeHead(202).end(); return; }
@@ -292,7 +294,68 @@ try {
     want("MARKER-LEDGER-COMPACT-C2V7", from, "after compaction");
     await p2.stop();
   }
+  // its own arm: every brain here is a scratch one, so 1425 runs it beside the arms that write the shared one
+  if (arm === "ledger-broken") {
+    const FAILED = "The ledger could not be read";
+    // a lane with no ledger.md, read by the real bin/ledger: nothing about a failed read
+    const none = mkdtempSync(join(work, "none-"));
+    mkdirSync(join(none, "setup"));
+    symlinkSync(join(env("HW_BRAIN_ROOT"), "bin"), join(none, "bin"));
+    const bare = startPi([], { cwd: join(none, "setup"), overrides: { HW_BRAIN_ROOT: none } });
+    try {
+      await prompt(bare, "Hola.");
+      ok(!JSON.stringify(stub.requests).includes(FAILED), "a lane without a ledger gets no failed-read message");
+    } finally { await bare.stop(); }
+    // a read that fails, is cut, or hangs, over a stand-in bin/ledger. Only the hang runs a copy of the adapter with a short
+    // time limit: a read that answers keeps the real one, so load cannot turn its exit 1 into a timeout.
+    let short = "";
+    if (withAdapter) {
+      short = join(work, "short", "hw-brainer.ts");
+      mkdirSync(dirname(short));
+      const source = readFileSync(adapter, "utf8"), limited = source.replace("timeout: 55_000", "timeout: 500");
+      if (limited === source) throw new Error("the adapter's time limit was not found to shorten");
+      writeFileSync(short, limited);
+      copyFileSync(join(dirname(adapter), "hw-executor.ts"), join(dirname(short), "hw-executor.ts"));
+    }
+    for (const [label, script, why] of [
+      ["a ledger that exits 1", "exit 1", "exit 1"],
+      ["a ledger that prints part and exits 1", "echo PARTIAL-LEDGER-LINE; exit 1", "exit 1"],
+      ["a ledger that hangs past the limit", "exec sleep 60", "timed out"],
+    ]) {
+      const root = mkdtempSync(join(work, "broken-"));
+      mkdirSync(join(root, "bin"));
+      writeFileSync(join(root, "bin", "ledger"), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+      const told = (from, when) => {
+        const got = stub.requests.slice(from).flatMap((b) => b.messages ?? []).map((m) => text(m.content));
+        const hit = got.some((c) => c.includes(`[ledger, ${when}`) && c.includes(`${FAILED} (${why})`) && c.includes("bin/ledger show"));
+        ok(withAdapter ? hit && !got.some((c) => c.includes("PARTIAL-LEDGER-LINE")) : !hit, `${label}, ${when}: ${withAdapter ? "the model is told" : "no message (control)"}`);
+      };
+      let at = stub.requests.length;
+      const p = startPi([], { ...(why === "timed out" && { extension: short }), overrides: { HW_BRAIN_ROOT: root } });
+      try {
+        await prompt(p, "Hola.");
+        told(at, "session startup");
+        p.send({ id: "c2", type: "compact" });
+        const done = await p.until((r) => r.type === "response" && r.command === "compact", "the compaction", 120_000);
+        ok(done.success, `${label}: compaction completed${done.error ? `: ${done.error}` : ""}`);
+        at = stub.requests.length;
+        await prompt(p, "¿Qué sigue?");
+        told(at, "after compaction");
+      } finally { await p.stop(); }
+    }
+  }
   if (arm === "mid-ledger") {
+    // The stub must read a request whose chunks cut a character in two, or a whole ledger reads as absent.
+    const sent = Buffer.from(JSON.stringify({ messages: [{ role: "user", content: "ñ" }] }));
+    const cut = sent.indexOf(0xc3) + 1;
+    await new Promise((done, fail) => {
+      const req = request(`${stub.url}/chat/completions`, { method: "POST" }, (res) => res.resume().on("end", done));
+      req.on("error", fail);
+      req.write(sent.subarray(0, cut));
+      setTimeout(() => req.end(sent.subarray(cut)), 100);
+    });
+    const got = stub.requests.at(-1)?.messages?.[0]?.content;
+    ok(got === "ñ", `the stub reads a character split between two chunks whole (got ${JSON.stringify(got)})`);
     const p = startPi();
     try {
       await prompt(p, "A finished earlier turn for compaction.");

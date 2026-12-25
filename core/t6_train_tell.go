@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 )
 
@@ -96,16 +97,19 @@ func (r *trainRun) tellExecutor(h trainHit) error {
 	return hw("next", r.proj, h.task, r.ejectMessage(h))
 }
 
-// sayEjected tells the task's executor first. A `told` event keeps auto-land's notice (done_land.go) to one line.
+// sayEjected tells the task's executor first. A `told` event keeps auto-land's notice (done_land.go) to one line, and an
+// `owed` one (tellBrainer) keeps it from saying the same ejection twice.
 func (r *trainRun) sayEjected(e trainHit) {
 	head := fmt.Sprintf("EJECTED %s (%s) from %s: red job(s) %s", e.task, r.short(e.sha), r.t, strings.Join(e.jobs, ","))
 	conflict := len(e.jobs) == 1 && strings.HasPrefix(e.jobs[0], "conflict:")
 	if e.log == "" && !conflict {
 		r.say("%s — fix it, then hw train add %s %s", head, r.proj, e.task)
+		r.tellBrainer(e, errors.New("its rerun left no log to send it"))
 		return
 	}
 	if err := r.tellExecutor(e); err != nil {
 		r.say("%s — its executor could NOT be told (%s); fix it, then hw train add %s %s", head, err, r.proj, e.task)
+		r.tellBrainer(e, err)
 		return
 	}
 	r.event("told", e.task, e.sha)
@@ -114,4 +118,24 @@ func (r *trainRun) sayEjected(e trainHit) {
 		log = fmt.Sprintf(" (log %s)", e.log)
 	}
 	r.say("%s — its executor was told%s; nothing for you to do", head, log)
+}
+
+// tellBrainer is the one notice of an ejection whose executor was not told: to the brainer's pane when this push knows it, and
+// owed in the lane ledger for a closed or unknown one.
+func (r *trainRun) tellBrainer(e trainHit, why error) {
+	log := ""
+	if e.log != "" {
+		log = ", log " + e.log
+	}
+	msg := fmt.Sprintf("%s: %s was ejected from the train (red %s%s) and its executor could NOT be told (%s). Fix it, then `hw train add %s %s`.", r.proj, e.task, strings.Join(e.jobs, ","), log, why, r.proj, e.task)
+	sent := false
+	if pane := r.getenv("HW_INVOKER_PANE"); pane != "" { // channel-send turns `herdr` into `hc` for an app's address
+		sent = extRun(extCall{Name: filepath.Join(r.binDir(), "channel-send"), Args: []string{"--report", "herdr", pane, "-", msg}}).RC == 0
+	}
+	owed := extRun(extCall{Name: r.c.brain + "/bin/ledger", Args: []string{"--lane", r.proj, "add", "owed", msg + " task:" + e.task}}).RC == 0
+	if !sent && !owed { // no `owed` event: auto-land still tells
+		r.say("WARNING: nobody was told and the ledger could not be marked: %s", msg)
+		return
+	}
+	r.event("owed", e.task, e.sha)
 }

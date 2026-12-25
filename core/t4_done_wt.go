@@ -85,6 +85,7 @@ func (d *doneRun) reapWorktree(proj, main, wt, branch, base string) bool {
 	if transcriptDir == "" {
 		transcriptDir = d.archiveRoot() + "/" + proj + "/" + doneBasename(wt)
 	}
+	a.runsReaped(wt, d.archiveDir)
 	a.dockerReapTask(wt, true) // the task's Docker containers and their volumes die with its worktree
 	if d.deadLock { // # MUTATION-ANCHOR: 861-G08
 		if _, rc := doneTool("", nil, "git", "-C", main, "worktree", "unlock", wt); rc == 0 {

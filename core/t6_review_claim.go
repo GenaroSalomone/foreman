@@ -1,6 +1,10 @@
 package main
 
-import "os"
+import (
+	"os"
+
+	"hwcore/internal/mux"
+)
 
 // reviewLockPath is the lock of one reviewer task (a lane, a build and a head), held while an `hw review` dispatches it.
 func (a *app) reviewLockPath(lane, rtask string) string {
@@ -32,9 +36,13 @@ func (a *app) reviewClaim(p *reviewPlan, dry bool) (release func(), owned, inFli
 			continue
 		}
 		rtask := reviewerTaskOf(dir)
-		if a.reviewerEndedUnreported(p.lane, rtask, p.head) {
+		ended, unread := a.reviewerEndedUnreported(p.lane, rtask, p.head)
+		if ended {
 			a.ok("the reviewer " + rtask + " of " + reviewShort(p.head) + " ended without a report: re-dispatching, same round")
 			continue
+		}
+		if unread != "" {
+			a.warn("whether the reviewer " + rtask + " still runs could not be read (" + unread + "): it keeps its round")
 		}
 		a.ok(p.lane + ":" + rtask + " already owns the review of " + p.lane + ":" + p.task + " at " + reviewShort(p.head) + " (review_run " + p.briefPath + "): this review dispatches and records nothing.")
 		return release, true, false
@@ -43,25 +51,38 @@ func (a *app) reviewClaim(p *reviewPlan, dry bool) (release func(), owned, inFli
 }
 
 // reviewerEndedUnreported is true when the reviewer's worktree is still there with no review.md of this head and no live terminal
-// of it (`hc` answers none, and its pane, if the receipt names one, does not answer): it ended before it reported, so it owns nothing.
+// of it (`hc` answers none, and its pane, if the receipt names one, holds no agent): it ended before it reported, so it owns nothing.
 // A re-tasked reviewer's review.md of an older head is no report of this one; head "" takes any review.md as a report. A reaped
-// worktree (its report was taken), an unanswered `hc` or a live terminal or pane are not that: they still own the round.
-func (a *app) reviewerEndedUnreported(lane, rtask, head string) bool {
+// worktree (its report was taken), an unanswered `hc` or a live terminal or pane are not that: they still own the round;
+// unread is why its liveness could not be read.
+func (a *app) reviewerEndedUnreported(lane, rtask, head string) (ended bool, unread string) {
 	if rtask == "" || !isDir(a.workTree(lane, rtask)) {
-		return false
+		return false, ""
 	}
 	md := a.reviewerArtifactsOf(lane, rtask) + "/review.md"
 	if head == "" && isFile(md) {
-		return false
+		return false, ""
 	}
 	if raw, err := os.ReadFile(md); err == nil {
 		if _, sha, ok := reviewVerdictOf(string(raw)); !ok || reviewSameSHA(sha, head) {
-			return false
+			return false, ""
 		}
 	}
-	if pane, _ := a.reviewReviewerPane(lane, rtask); pane != "" && a.nextAgentGet(pane) != "" {
-		return false
+	if pane, _ := a.reviewReviewerPane(lane, rtask); pane != "" && !a.nextHC(pane) { // an app terminal is in hcOwned's list
+		rows, why := herdrRows(herdrClient{getenv: a.getenv, limit: hcReadTimeout}.read("pane", "list"), "panes")
+		switch mux.Find(rows, why == "", func(row any) bool {
+			m, _ := row.(jmap)
+			return m["pane_id"] == pane && m["agent"] != nil
+		}) {
+		case mux.Unreadable:
+			return false, "herdr pane list " + why
+		case mux.Present:
+			return false, ""
+		}
 	}
 	addrs, ok := hcOwned(lane, rtask)
-	return ok && len(addrs) == 0
+	if !ok {
+		return false, "hc ls could not answer"
+	}
+	return len(addrs) == 0, ""
 }

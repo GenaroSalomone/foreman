@@ -9,6 +9,7 @@ package main
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"hwcore/internal/runstate"
 	"os"
 	"os/exec"
 	"strconv"
@@ -29,14 +30,6 @@ func t3LeaseField(rundir, key string) string {
 		}
 	}
 	return v
-}
-
-// t3LeaseTaskMarker is _chaining_task_marker.
-func t3LeaseTaskMarker(rundir, seq string) string {
-	if n, err := strconv.Atoi(seq); err == nil && n > 1 {
-		return rundir + "/t" + seq + "/done"
-	}
-	return rundir + "/done"
 }
 
 // t3Arith is `$((n))` of a digit string: a leading 0 makes it octal, and a digit 8 or 9 in it is an error.
@@ -84,7 +77,7 @@ func (t *t3) leaseStart() int {
 	if reason == "" {
 		t.die("delivered, but chaining lease reason is absent")
 	}
-	if !isFile(t3LeaseTaskMarker(rundir, seq)) { // # MUTATION-ANCHOR: 841-L01
+	if !isFile(doneMarker(rundir)) { // # MUTATION-ANCHOR: 841-L01
 		t.die("refusing to start a chaining lease before task " + seq + " has a done marker")
 	}
 	var tok [16]byte
@@ -183,7 +176,7 @@ func (t *t3) leaseExpire() int {
 	release := func() { nextLockRelease(lock) }
 	// # MUTATION-ANCHOR: 841-L04
 	if t3LeaseField(rundir, "token") != token || t3LeaseField(rundir, "task") != seq ||
-		mkTaskSeq(rundir) != seq || !isFile(t3LeaseTaskMarker(rundir, seq)) {
+		mkTaskSeq(rundir) != seq || !isFile(doneMarker(rundir)) {
 		release()
 		return 0
 	}
@@ -194,7 +187,8 @@ func (t *t3) leaseExpire() int {
 		t.fs.appendTo(lease, []byte("cleanup=no-owned-container\n"), 0o666) // # MUTATION-ANCHOR: 841-E05
 	case paneClosed:
 		t.fs.appendTo(lease, []byte("cleanup=closed\n"), 0o666) // # MUTATION-ANCHOR: 841-E03
-		endBlockedWait(mkTaskDir(rundir))
+		endBlockedWait(runstate.Current(rundir))
+		t.runEnded(rundir, "closed", "")
 	default:
 		t.fs.appendTo(lease, []byte("cleanup=failed\n"), 0o666) // # MUTATION-ANCHOR: 841-E04
 		release()

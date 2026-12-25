@@ -15,6 +15,7 @@ package main
 
 import (
 	"errors"
+	"hwcore/internal/runstate"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -313,6 +314,7 @@ func (r *reapApplyRun) cmdReap() int {
 						a.reapBrowsersOfDir(wd) // a browser of a run in this directory dies with it, whatever profile its launcher picked
 						a.dockerReapTask(wd, true)
 						a.reapChannel(proj, reapApplyBasename(wd))
+						a.runsReaped(wd, "")
 						if removeWithRunTmps(a.getenv, wd, r.archiveRoot()+"/"+proj+"/"+reapApplyBasename(wd), a.warn, a.info, func() bool { return r.rmWorkdir(wd) }) {
 							totalRemoved++
 							if r.wdRetAge != "" {
@@ -391,7 +393,7 @@ func (r *reapApplyRun) cmdReap() int {
 	hours := r.blockedWaitHours()
 	seenB := false
 	for _, rd := range r.runDirsEveryLane() {
-		mk := reapApplyBlockedMarker(rd)
+		mk := runstate.Current(rd) + "/blocked-waiting"
 		if !isFile(mk) {
 			continue
 		}

@@ -80,7 +80,7 @@ func (l *lch) hcSpace() {
 // A failed `hc ls` is not "none": reading it so launches a duplicate. The task's dev-server terminals carry the same
 // two labels (so `hw done` ends them) and are not its executor: hcNotDev leaves them out.
 func (l *lch) hcLive() (addr string, ok bool) {
-	raw, rc := l.sh(cmdSpec{name: "hc", args: []string{"ls", "--json", "--label", "hw_project=" + l.proj, "--label", "hw_task=" + l.task}, quiet: true, synth: `{"terminals":[]}`})
+	raw, rc := l.sh(cmdSpec{name: "hc", limit: hcReadTimeout, args: []string{"ls", "--json", "--label", "hw_project=" + l.proj, "--label", "hw_task=" + l.task}, quiet: true, synth: `{"terminals":[]}`})
 	v, parsed := bjParse(raw)
 	list, isList := bjGet(v, "terminals").([]any)
 	if rc != 0 || !parsed || !isList {
@@ -94,7 +94,7 @@ func (l *lch) hcLive() (addr string, ok bool) {
 	}
 	runOf := map[string]string{}
 	agents, ok := hcNotDev(addrs, func(a string) (string, bool) {
-		out, rc := l.sh(cmdSpec{name: "hc", args: []string{"get", a, "--json"}, quiet: true, synth: `{"labels":{}}`})
+		out, rc := l.sh(cmdSpec{name: "hc", limit: hcReadTimeout, args: []string{"get", a, "--json"}, quiet: true, synth: `{"labels":{}}`})
 		if v, _ := bjParse(brTrimNL(out)); v != nil {
 			labels, _ := bjGet(v, "labels").(jmap) // absent labels read as no run, never a panic
 			runOf[a] = hcStr(labels, "hw_run")
@@ -260,7 +260,7 @@ func (l *lch) hcAgentStep() {
 	if err != nil {
 		l.die("assignment gate: " + err.Error() + "; NOTHING was sent")
 	}
-	raw, rc := l.sh(cmdSpec{name: "hc", args: l.hcRunArgs(l.workdir()), mut: true, merge: true, synth: `{"address":"shadow:t1"}`})
+	raw, rc := l.sh(cmdSpec{name: "hc", limit: toolChangeLimit, args: l.hcRunArgs(l.workdir()), mut: true, merge: true, synth: `{"address":"shadow:t1"}`})
 	v, _ := bjParse(brTrimNL(raw))
 	addr := ""
 	if m, isMap := v.(jmap); isMap {
@@ -272,6 +272,16 @@ func (l *lch) hcAgentStep() {
 				l.warn("work receipt not committed: " + err.Error())
 			}
 			l.die("hc did not confirm the launch; reconcile the reserved attempt, do not start another")
+		}
+		// only the task's own list says that nothing runs, and a run ended at its limit may still start its terminal
+		if found, read := l.hcLive(); !read || found != "" || rc == toolTimedOut {
+			seen := "whether it started one could not be read"
+			if found != "" {
+				seen = "the task has the live terminal " + found
+			}
+			l.receipt("agent_ready", "unknown — `hc run` did not confirm the launch", "hc run exit status, then hc ls")
+			l.receiptVerdict()
+			l.die("`hc run` did not confirm the launch of " + l.agent + " for " + l.label + " (" + whyUnread(rc) + "): " + head3(raw) + " — " + seen + hcDevLeft(l.hcDevAddrs, l.proj, l.task) + ". The worktree is intact; look at `hc ls` before you dispatch again.")
 		}
 		if rollback != nil && rc != 0 && addr == "" {
 			if err := rollback(); err != nil {
@@ -342,7 +352,7 @@ func (l *lch) hcAgentStep() {
 // hcApp runs `herdr-app <args>`: (stdout, exit status).
 func (l *lch) hcApp() func(args ...string) (string, int) {
 	return func(a ...string) (string, int) {
-		return l.sh(cmdSpec{name: "herdr-app", args: a, mut: len(a) > 1, quiet: true, synth: `{"spaces":[]}`})
+		return l.sh(cmdSpec{name: "herdr-app", limit: hcReadTimeout, args: a, mut: len(a) > 1, quiet: true, synth: `{"spaces":[]}`})
 	}
 }
 
@@ -374,7 +384,7 @@ func (l *lch) hcSession(addr string) {
 	sid := ""
 	var waited int64
 	for {
-		out, _ := l.sh(cmdSpec{name: "hc", args: []string{"get", addr, "--json"}, quiet: true, synth: `{"state":"live"}`})
+		out, _ := l.sh(cmdSpec{name: "hc", limit: hcReadTimeout, args: []string{"get", addr, "--json"}, quiet: true, synth: `{"state":"live"}`})
 		if v, ok := bjParse(brTrimNL(out)); ok {
 			m, _ := v.(jmap)
 			sid = claudeSessionOf(bjRaw(m["pid"]), hcStr(m, "cwd"), l.accountConfigDir, l.env("CLAUDE_CONFIG_DIR"), home+"/.claude")
@@ -433,7 +443,7 @@ func sameSessionID(payload, registered string) bool {
 // the cockpit; the brainer to report to is the one fact left to write.
 func (l *lch) dispatchPublishHC(addr string) {
 	if inv := l.invokerPane(); inv != "" {
-		l.sh(cmdSpec{name: "hc", args: []string{"label", addr, "hw_invoker=" + inv}, mut: true, quiet: true})
+		l.sh(cmdSpec{name: "hc", limit: hcReadTimeout, args: []string{"label", addr, "hw_invoker=" + inv}, mut: true, quiet: true})
 	}
 }
 
@@ -453,7 +463,7 @@ func hcWorkingTitle(title string) bool {
 func (l *lch) hcBriefProved(addr string) string {
 	budget := lrcMillis(l.env("HW_HC_PROOF_MS"), 30000)
 	for waited := int64(0); ; waited += 1000 {
-		out, rc := l.sh(cmdSpec{name: "hc", args: []string{"get", addr, "--json"}, quiet: true, synth: `{"state":"live","turn":1}`})
+		out, rc := l.sh(cmdSpec{name: "hc", limit: hcReadTimeout, args: []string{"get", addr, "--json"}, quiet: true, synth: `{"state":"live","turn":1}`})
 		v, ok := bjParse(brTrimNL(out))
 		if m, isMap := v.(jmap); rc == 0 && ok && isMap && hcStr(m, "state") == "live" {
 			turn := pyStr(m["turn"])
@@ -489,7 +499,7 @@ const hcScreenLines = 15
 
 // hcScreen is what the terminal shows now (`hc read`), or why it could not be read.
 func (l *lch) hcScreen(addr string) string {
-	out, rc := l.sh(cmdSpec{name: "hc", args: []string{"read", addr}, quiet: true, merge: true})
+	out, rc := l.sh(cmdSpec{name: "hc", limit: hcReadTimeout, args: []string{"read", addr}, quiet: true, merge: true})
 	out = strings.TrimRight(out, " \n")
 	if rc != 0 {
 		return "`hc read " + addr + "` failed (exit " + strconv.Itoa(rc) + "): " + strings.SplitN(out, "\n", 2)[0]
@@ -640,7 +650,7 @@ func (l *lch) hcDevStart(tpl, role, cmd string) {
 		l.die("layout " + tpl + " names no " + role + " pane with a cwd: nothing to start the " + role + " terminal in")
 	}
 	labels := []string{"--label", "hw_project=" + l.proj, "--label", "hw_task=" + l.task, "--label", "hw_role=" + role}
-	raw, rc := l.sh(cmdSpec{name: "hc", args: append([]string{"ls", "--json"}, labels...), quiet: true, synth: `{"terminals":[]}`})
+	raw, rc := l.sh(cmdSpec{name: "hc", limit: hcReadTimeout, args: append([]string{"ls", "--json"}, labels...), quiet: true, synth: `{"terminals":[]}`})
 	v, parsed := bjParse(raw)
 	list, isList := bjGet(v, "terminals").([]any)
 	if rc != 0 || !parsed || !isList {
@@ -658,7 +668,7 @@ func (l *lch) hcDevStart(tpl, role, cmd string) {
 		"--name", hcDevName(l.task, role), "--cwd", cwd,
 		"--label", "hw_project=" + l.proj, "--label", "hw_task=" + l.task, "--label", "hw_run=" + l.hwRun, "--label", "hw_role=" + role,
 		"--label", "herdr.space=" + l.c.t.get(l.proj, "space")}
-	if head, rc := l.git(false, cwd, "rev-parse", "HEAD"); rc == 0 && trimNL(head) != "" { // the head it serves: `hw next` restarts it when the worktree moves (nextRestartDevServers)
+	if head, rc := l.sh(cmdSpec{name: "git", limit: hcReadTimeout, args: []string{"-C", cwd, "rev-parse", "HEAD"}, quiet: true}); rc == 0 && trimNL(head) != "" { // the head it serves: `hw next` restarts it when the worktree moves (nextRestartDevServers)
 		args = append(args, "--label", "hw_head="+trimNL(head))
 	}
 	args = append(args, "--", "env",
@@ -669,7 +679,7 @@ func (l *lch) hcDevStart(tpl, role, cmd string) {
 	space := l.c.t.get(l.proj, "space")
 	app := l.hcApp()
 	spaceNew := hcSpaceIsNew(app, space) // the dev terminal may be the first of the lane: it is then what makes the space, and what names it
-	out, rc := l.sh(cmdSpec{name: "hc", args: args, mut: true, merge: true, synth: `{"address":"shadow:d1"}`})
+	out, rc := l.sh(cmdSpec{name: "hc", limit: toolChangeLimit, args: args, mut: true, merge: true, synth: `{"address":"shadow:d1"}`})
 	rv, _ := bjParse(brTrimNL(out))
 	addr := ""
 	if m, isMap := rv.(jmap); isMap {

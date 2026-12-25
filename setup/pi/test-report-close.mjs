@@ -52,8 +52,14 @@ async function openPi({ adapter, cwd, file, next, term }) {
   let n = 0;
   runtime.registerProvider("openai", { api: "openai-completions", baseUrl: "http://offline.invalid", apiKey: "fixture-only",
     models: [{ id: "offline", name: "Offline", input: ["text"], contextWindow: 65536, maxTokens: 2048, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }],
-    streamSimple(model) {
-      const step = next() ?? { text: "ok" };
+    streamSimple(model, context) {
+      // the real settler's notice gets a reply of its own, and so does the turn-end nag its turn may draw while a ruling is in
+      // flight: neither takes the step scripted for somebody's prompt
+      const said = (i) => JSON.stringify(context?.messages?.at(i)?.content ?? "");
+      let last = -1;
+      while (said(last).includes("no legal handoff fact")) last -= 2;
+      const heard = term === "t2" && said(last).includes(`[delivery-settler] envelope ${run}:`);
+      const step = (!heard && next()) || { text: "ok" };
       if (step.started) writeFileSync(step.started, "");
       const command = step.background ?? step.bash;
       const message = { role: "assistant", timestamp: Date.now(), api: model.api, provider: model.provider, model: model.id,
@@ -424,9 +430,13 @@ exec "${real}" "$@"`);
     }
   },
   async reportWhileUncertainRulingInFlight() {
-    await scenarios.reportWhileRulingInFlight(true);
+    await scenarios.reportWhileRulingInFlight({ uncertain: true });
   },
-  async reportWhileRulingInFlight(uncertain = false) {
+  // The settler of the retired blocked report speaks into the executor after its successor reported: not a turn after the report.
+  async reportThenSettlerNotice() {
+    await scenarios.reportWhileRulingInFlight({ uncertain: true, lateNotice: true });
+  },
+  async reportWhileRulingInFlight({ uncertain = false, lateNotice = false } = {}) {
     // The ruling's real transport types into the real executor. Hold its return
     // after admission, while the executor reports and the brainer answers exit 7.
     const restore = replaceCommand("channel-send", (real) => `
@@ -435,7 +445,12 @@ if [ "$1" = --wait ]; then
   while [ ! -f "${at("ruling-may-return")}" ]; do sleep .05; done
   exit "$rc"
 fi
+${lateNotice ? `case "$*" in *'[delivery-settler]'*) while [ -f "${pending("meta")}" ]; do sleep .05; done ;; esac` : ""}
 if [ -f "${at("brainer-dialog")}" ]; then exit 7; fi
+exec "${real}" "$@"`);
+    // the close waits for the notice's turn, so the order does not depend on who is faster
+    const restoreHw = !lateNotice ? () => {} : replaceCommand("hw", (real) => `
+if [ "$1" = done ]; then while [ ! -f "${at("notice-settled")}" ]; do sleep .05; done; fi
 exec "${real}" "$@"`);
     try {
       const blocked = report("--blocked");
@@ -460,11 +475,17 @@ exec "${real}" "$@"`);
       assert(read(join(rd, "queued")).includes(`envelope=${run}:done:r1`), "acknowledging the ruling discarded the new report's queue marker");
       assert(!existsSync(join(rd, "delivery-uncertain")), "the predecessor's uncertainty still fences the successor");
       rmSync(at("brainer-dialog"));
-      await until("the queued successor closes", async () => { await flush(); return killed(); });
+      await until("the queued successor closes", async () => {
+        await flush();
+        if (lateNotice && reportShown("[delivery-settler]") && pi.session.isIdle) writeFileSync(at("notice-settled"), "");
+        return killed();
+      });
       await until("one blocked and one successor copy", () => copies() === 2);
     } finally {
       writeFileSync(at("ruling-may-return"), "");
+      writeFileSync(at("notice-settled"), "");
       restore();
+      restoreHw();
     }
   },
   async rulingBeatsFlush() {
@@ -514,9 +535,22 @@ exec "${real}" "$@"`);
   // Somebody speaks to the executor after its report (the subject holds the close's own grace open for it): never closed.
   async laterInput() {
     await tell("the brief", report(), { text: "reported" });
+    await tell("[delivery-settler] envelope x to t1: landed at 00:00.", { text: "noted" }); // the notice does not hide what follows
     await tell("wait, one more thing", { text: "yes?" });
     assert.equal(await closedByItself(), "1", explain());
     assert(!killed() && read(join(rd, "close.log")).includes("AFTER its report"), explain());
+  },
+  // The mark quoted by a person, or by the brief itself, is somebody speaking.
+  async quotedLater() {
+    await tell("the brief", report(), { text: "reported" });
+    await tell("wait: why did you get a [delivery-settler] line? do not close, one more thing", { text: "yes?" });
+    assert.equal(await closedByItself(), "1", explain());
+    assert(!killed(), explain());
+  },
+  async quotedBrief() {
+    await tell("the brief: when the settler types `[delivery-settler] ... landed`, fix it", report(), { text: "reported" });
+    assert.equal(await closedByItself(), "0", explain());
+    assert(existsSync(join(rd, "pi-last-input")), "the brief left no input id" + explain());
   },
   async recoveredLaterInput() {
     await loseSender();
@@ -531,6 +565,21 @@ exec "${real}" "$@"`);
     const result = await flush();
     assert.equal(result.rc, 0, result.out);
     await retired("the editor draft vetoes the recovered close", () => !killed() && read(join(rd, "close.log")).includes("unsent draft"));
+  },
+  // A prompt and a notice both wait behind a running tool; pi hands them over one at a time, so the report that answers the
+  // prompt can run while the notice is still queued.
+  async queuedNotice() {
+    const go = at("notice-go");
+    spawnSync("mkfifo", [go]);
+    script.push({ bash: `cat ${go}` }, report(), { text: "reported" }, { text: "noted" });
+    const turn = pi.session.prompt("the brief");
+    await until("the tool runs", () => pi.session.messages.at(-1)?.content?.[0]?.arguments?.command?.includes(go));
+    await pause(300);
+    await pi.session.prompt("also do the other half", { streamingBehavior: "steer" });
+    await pi.session.prompt("[delivery-settler] envelope x to t1: landed at 00:00.", { streamingBehavior: "steer" });
+    writeFileSync(go, "");
+    await turn;
+    assert.equal(await closedByItself(), "0", explain());
   },
   // A person's prompt waits in the queue while the report runs: the report does not answer it.
   async queuedInput() {

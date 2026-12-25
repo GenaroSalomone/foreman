@@ -1780,9 +1780,8 @@ func (w *hsWorld) sendReport(args []string, stdin string, out io.Writer) (found 
 	if cs == "" {
 		return false, nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Second) // channel-send's own wait for a busy pane is 90 s
+	_, c, cancel := boundedCmd(150*time.Second, 0, cs, append([]string{"--report"}, args...)...) // channel-send's own wait for a busy pane is 90 s
 	defer cancel()
-	c := exec.CommandContext(ctx, cs, append([]string{"--report"}, args...)...)
 	c.Env = w.alertEnv()
 	if stdin != "" {
 		c.Stdin = strings.NewReader(stdin)

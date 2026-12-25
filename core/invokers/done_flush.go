@@ -7,8 +7,9 @@ import (
 )
 
 // flushScript is what delivers a report queued for a brainer stuck on a dialog: after the invoker exits, `hw outbox flush` is
-// retried every $every seconds until the outbox entry is gone (delivered, or the brainer's reopen delivered it), held as
-// uncertain (a retry could duplicate it; one offered to a pi adapter cannot, its id is known there), or $max tries pass. A flush into a pane still on its dialog sends nothing (channel-send
+// retried every $every seconds until the outbox entry is gone (delivered, or the brainer's reopen delivered it), its one
+// redelivery is spent (one offered to a pi adapter may go again, its id is known there), or $max tries pass. An uncertain entry is
+// retried: the flush reads the brainer's transcript before it sends one. A flush into a pane still on its dialog sends nothing (channel-send
 // exit 7) and leaves the entry, so the pane being free again is exactly what lets the next try land.
 const flushScript = `
 pid="$1"; meta="$2"; hw="$3"; lane="$4"; pane="$5"; every="$6"; max="$7"
@@ -18,7 +19,7 @@ n=0
 while [ -f "$meta" ] && [ "$n" -lt "$max" ]; do
   "$hw" outbox flush "$lane" --to "$pane" || :
   [ -f "$meta" ] || break
-  ! grep -q '^state=uncertain' "$meta" || grep -q '^session=/' "${meta%.meta}.offer" 2>/dev/null || break
+  ! grep -q '^redelivered=' "$meta" || grep -q '^session=/' "${meta%.meta}.offer" 2>/dev/null || break
   sleep "$every"; n=$((n + 1))
 done
 `

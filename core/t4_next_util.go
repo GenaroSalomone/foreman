@@ -147,21 +147,6 @@ func nextTaskDigits(rundir string) string {
 	return digitsOnly(string(b))
 }
 
-// nextDoneMarker is _run_done_marker: task 1 keeps the run directory, task N is t<N>/.
-func nextDoneMarker(rundir string) string {
-	switch seq := nextTaskDigits(rundir); seq {
-	case "", "0", "1":
-		return rundir + "/done"
-	default:
-		return rundir + "/t" + seq + "/done"
-	}
-}
-
-// nextReopenedMarker is _run_reopened_marker: beside the done marker.
-func nextReopenedMarker(rundir string) string {
-	return strings.TrimSuffix(nextDoneMarker(rundir), "/done") + "/reopened"
-}
-
 // nextCurrentTask is _chaining_current_task.
 func nextCurrentTask(rundir string) string {
 	n := nextTaskDigits(rundir)

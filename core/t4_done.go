@@ -16,6 +16,8 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+
+	"hwcore/internal/runstate"
 )
 
 // doneRun is cmd_done's state: its arguments, the flags bin/hw parsed, and the globals the bash shares between
@@ -181,32 +183,10 @@ func (d *doneRun) latestRunRecord(proj, task, kind string) string {
 	return ""
 }
 
-// doneMarker is _run_done_marker: the done marker of the run's CURRENT task.
-func doneMarker(rundir string) string {
-	seq := ""
-	if b, err := os.ReadFile(rundir + "/task"); err == nil {
-		seq = doneDigits(string(b))
-	}
-	switch seq {
-	case "", "0", "1":
-		return rundir + "/done"
-	}
-	return rundir + "/t" + seq + "/done"
-}
+// doneMarker is the done marker of the run's CURRENT task.
+func doneMarker(rundir string) string { return runstate.Current(rundir) + "/done" }
 
-func doneTaskDir(rundir string) string { return strings.TrimSuffix(doneMarker(rundir), "/done") }
-
-// doneCurrentTask is _chaining_current_task.
-func doneCurrentTask(rundir string) string {
-	n := ""
-	if b, err := os.ReadFile(rundir + "/task"); err == nil && readableFile(rundir+"/task") {
-		n = doneDigits(string(b))
-	}
-	if n == "" || n == "0" {
-		n = "1"
-	}
-	return n
-}
+func doneCurrentTask(rundir string) string { return itoa(runstate.Task(rundir)) }
 
 // ── cmd_done ────────────────────────────────────────────────────────────────
 
@@ -247,7 +227,7 @@ func (d *doneRun) run(proj, task string) int {
 		if expected := a.getenv("HW_OUTBOX_CLOSE_STATE"); expected != "" {
 			want, err := os.Stat(expected)
 			current := d.newestRundir(proj, task)
-			got, statErr := os.Stat(doneTaskDir(current))
+			got, statErr := os.Stat(runstate.Current(current))
 			if err != nil || current == "" || statErr != nil || !os.SameFile(want, got) {
 				d.refuseClose("nothing was closed: the task no longer matches the settled outbox report")
 			}
@@ -298,24 +278,30 @@ func (d *doneRun) run(proj, task string) int {
 			return 1
 		}
 	}
+	tab, ws := d.latestRunRecord(proj, task, "tab"), ""
+	if tab == "" && !onHC {
+		var why string
+		if tab, why = d.listed("tab", proj+":"+task); tab == "" && why == "" {
+			ws, why = d.listed("workspace", proj+":"+task)
+		}
+		if why != "" { // a refusal, so nothing is written: its executor may be live
+			d.warn("NOT CLOSED: could not read " + why + ", so whether " + proj + ":" + task + " is still open is UNKNOWN. Nothing was closed or recorded; run it again when herdr answers")
+			return 1
+		}
+	}
 	d.ledgerOwed(proj, task, rundir)
 	d.ledgerReported(proj, task, rundir)
-	if rundir != "" && isFile(doneTaskDir(rundir)+"/reopened") {
-		os.Remove(doneTaskDir(rundir) + "/reopened")
+	if rundir != "" && isFile(runstate.Current(rundir)+"/reopened") {
+		os.Remove(runstate.Current(rundir) + "/reopened")
 		a.info("run was reopened by hw revive; closing it clears that marker")
 	}
 
-	if rundir != "" && endBlockedWait(doneTaskDir(rundir)) {
+	if rundir != "" && endBlockedWait(runstate.Current(rundir)) {
 		a.info("it had reported BLOCKED and was waiting for a ruling; closing it ends the wait")
 	}
 	d.cancelLease(rundir)
 	d.markClosedByHand(rundir)
 
-	tab := d.latestRunRecord(proj, task, "tab")
-	if tab == "" && !onHC {
-		out, _ := doneTool("", nil, "herdr", "tab", "list")
-		tab = doneJqSelectFirst(out, "tabs", proj+":"+task, "tab_id")
-	}
 	if note := d.reviveLine(proj, task, rundir); note != "" {
 		a.info(note) // # MUTATION-ANCHOR: 861-G06
 	}
@@ -330,8 +316,6 @@ func (d *doneRun) run(proj, task string) int {
 		}
 		d.outcome(proj, task, "tab "+tab)
 	} else {
-		out, _ := doneTool("", nil, "herdr", "workspace", "list")
-		ws := doneJqSelectFirst(out, "workspaces", proj+":"+task, "workspace_id")
 		if ws != "" {
 			if !d.closeObject("workspace", ws, "space "+ws+" closed", "space "+ws+" is already gone") {
 				closeFailed = 1
@@ -350,7 +334,8 @@ func (d *doneRun) run(proj, task string) int {
 	}
 	if closeFailed == 0 {
 		if rundir != "" {
-			os.WriteFile(doneTaskDir(rundir)+"/closed-ok", nil, 0o666) // what alreadyClosed trusts: the pane close itself succeeded
+			os.WriteFile(runstate.Current(rundir)+"/closed-ok", nil, 0o666) // what alreadyClosed trusts: the pane close itself succeeded
+			a.runEnded(rundir, d.endedHow(), "")
 		}
 		d.outboxCloseReceipt("closed")
 	}
@@ -378,10 +363,13 @@ func (d *doneRun) run(proj, task string) int {
 
 	base := a.c.t.baseOrMain(proj)
 	ahead, aheadRef, aheadNote := int64(0), base, ""
-	if _, rc := doneGit(main, "show-ref", "--verify", "--quiet", "refs/heads/"+branch); rc == 0 {
-		if _, rc := doneGit(main, "show-ref", "--verify", "--quiet", "refs/remotes/origin/"+base); rc == 0 {
+	hasBranch, uncounted := doneHasRef(main, "refs/heads/"+branch) // uncounted: why the commits to merge could not be counted
+	if hasBranch {
+		var hasOrigin bool
+		hasOrigin, uncounted = doneHasRef(main, "refs/remotes/origin/"+base)
+		if hasOrigin {
 			aheadRef = "origin/" + base
-			fh, _ := doneGit(main, "rev-parse", "--git-path", "FETCH_HEAD")
+			fh, _ := doneLimited(hcReadTimeout, "git", "-C", main, "rev-parse", "--git-path", "FETCH_HEAD")
 			fh = bashSub(fh)
 			if fh != "" {
 				fh = main + "/" + fh
@@ -398,18 +386,18 @@ func (d *doneRun) run(proj, task string) int {
 		} else {
 			aheadNote = " (no origin/" + base + " — counted against the local checkout, which may be behind origin)"
 		}
-		out, rc := doneGit(main, "rev-list", "--count", aheadRef+".."+branch)
-		s := bashSub(out)
-		if rc != 0 {
-			s = bashSub(out + "0\n")
-		}
-		if doneAllDigits(s) {
-			ahead = doneAtoi(s)
+		if uncounted == "" {
+			out, rc := doneLimited(hcReadTimeout, "git", "-C", main, "rev-list", "--count", aheadRef+".."+branch)
+			if s := bashSub(out); rc == 0 && doneAllDigits(s) {
+				ahead = doneAtoi(s)
+			} else {
+				uncounted = "git rev-list " + aheadRef + ".." + branch + " " + whyUnread(rc)
+			}
 		}
 	}
 	dirty := "0"
 	if isDir(wt) {
-		out, rc := doneGit(wt, "status", "--porcelain")
+		out, rc := doneLimited(hcReadTimeout, "git", "-C", wt, "status", "--porcelain")
 		if rc != 0 {
 			dirty = "unknown"
 		} else if s := bashSub(out); s != "" {
@@ -422,7 +410,7 @@ func (d *doneRun) run(proj, task string) int {
 	} else {
 		syncLines = "  git checkout " + base + "\n  " + a.cDim + "# no origin in " + main + " — nothing to fetch or pull" + a.c0
 	}
-	if _, rc := doneGit(main, "show-ref", "--verify", "--quiet", "refs/heads/"+branch); rc == 0 && ahead > 0 {
+	if hasBranch && ahead > 0 {
 		if gate := d.reviewGate(proj, task, main, wt, branch, rundir, d.acceptReview); gate.allow {
 			a.printf("\n%sMerge it:%s\n\n  cd %s\n%s\n  git merge --no-ff %s          # %d commit(s) against %s%s — or open a PR and squash-merge it\n\n",
 				a.cB, a.c0, main, syncLines, branch, ahead, aheadRef, aheadNote)
@@ -439,9 +427,14 @@ func (d *doneRun) run(proj, task string) int {
 			}
 			a.printf("\n")
 		}
-	} else if _, rc := doneGit(main, "show-ref", "--verify", "--quiet", "refs/heads/"+branch); rc == 0 {
+	} else if hasBranch || uncounted != "" {
 		a.printf("\n")
-		a.warn("NOTHING TO MERGE: " + branch + " exists but is level with " + aheadRef + " — 0 commits." + aheadNote)
+		if uncounted != "" {
+			a.warn("COULD NOT COUNT the commits of " + branch + ": " + uncounted + ". That is not the same as none — look before you remove anything:")
+			a.printf("\n  git -C %s log --oneline %s..%s\n\n", main, aheadRef, branch)
+		} else {
+			a.warn("NOTHING TO MERGE: " + branch + " exists but is level with " + aheadRef + " — 0 commits." + aheadNote)
+		}
 		switch {
 		case dirty == "unknown":
 			a.warn("and whether the worktree holds uncommitted changes could NOT be read (git status failed). That is not the same as none — look before you remove anything.")
@@ -451,7 +444,7 @@ func (d *doneRun) run(proj, task string) int {
 			a.warn("Commit it there before anything else, or it is one `git worktree remove` from gone:")
 			a.printf("\n  git -C %s add -A && git -C %s commit -m \"<what this is>\"\n\n", wt, wt)
 			a.warn("`hw reap` already refuses this worktree while it is dirty, so nothing is lost right now.")
-		default:
+		case uncounted == "":
 			a.info("the worktree is clean too, so this task produced no committed change")
 		}
 	} else {
@@ -459,8 +452,12 @@ func (d *doneRun) run(proj, task string) int {
 		a.info("no branch " + branch + " in " + main + " — nothing to merge")
 		a.info("that is expected for a --worktree none task: it ran in a work directory, not a worktree")
 	}
+	unlisted := ""
 	if !isDir(wt) && branch != "" {
-		out, _ := doneGit(main, "worktree", "list", "--porcelain")
+		out, rc := doneLimited(hcReadTimeout, "git", "-C", main, "worktree", "list", "--porcelain")
+		if rc != 0 {
+			unlisted = "git worktree list " + whyUnread(rc)
+		}
 		// awk -v b="refs/heads/$branch" '/^worktree /{w=$2} /^branch /{if ($2==b) print w}' | head -1
 		found, w, printed := "", "", false
 		for _, l := range strings.Split(out, "\n") {
@@ -482,7 +479,11 @@ func (d *doneRun) run(proj, task string) int {
 		}
 	}
 	if !isDir(wt) {
-		a.printf("  %sno worktree for %s — already removed, or it never had one%s\n\n", a.cDim, branch, a.c0)
+		if unlisted != "" {
+			a.warn("no worktree at " + wt + ", and whether " + branch + " has one elsewhere could not be read: " + unlisted)
+		} else {
+			a.printf("  %sno worktree for %s — already removed, or it never had one%s\n\n", a.cDim, branch, a.c0)
+		}
 		if dbLive != "" {
 			a.warn("database " + dbLive + " is STILL LIVE — drop it with: hw done " + proj + " " + task + " --drop-db")
 		}
@@ -490,14 +491,20 @@ func (d *doneRun) run(proj, task string) int {
 		return closeFailed
 	}
 	wtBranch := branch
-	if _, rc := doneGit(wt, "rev-parse", "--git-dir"); rc == 0 {
-		if out, rc := doneGit(wt, "symbolic-ref", "--short", "HEAD"); rc == 0 {
+	_, wtRC := doneLimited(hcReadTimeout, "git", "-C", wt, "rev-parse", "--git-dir")
+	if wtRC == 0 {
+		var out string
+		if out, wtRC = doneLimited(hcReadTimeout, "git", "-C", wt, "symbolic-ref", "--short", "HEAD"); wtRC == 0 {
 			wtBranch = bashSub(out)
 		} else {
 			wtBranch = bashSub(out + "detached\n")
 		}
 	}
-	d.disposition(main, wt, wtBranch, base)
+	if wtRC == toolTimedOut { // which branch it holds decides whether it may go
+		d.set("undetermined", "git timed out in "+wt)
+	} else {
+		d.disposition(main, wt, wtBranch, base)
+	}
 	if d.verdict == "safe" || d.verdict == "archivable" { // # MUTATION-ANCHOR: 861-G09
 		if rundir != "" && readableFile(rundir+"/receipt.jsonl") {
 			if v, _ := doneReceiptLast(rundir+"/receipt.jsonl", "session_resume"); v != "" {
@@ -565,18 +572,8 @@ func (d *doneRun) alreadyClosed(rundir, wt string) bool {
 	if rundir == "" || d.force || d.dropDB {
 		return false
 	}
-	dir := doneTaskDir(rundir)
-	if !isFile(doneMarker(rundir)) || !isFile(dir+"/closed-ok") || isFile(dir+"/reopened") {
-		return false
-	}
-	// a revived run that reported again wrote a NEWER done marker: the closed-ok of its first close is stale
-	dn, e1 := os.Stat(doneMarker(rundir))
-	ok, e2 := os.Stat(dir + "/closed-ok")
-	if e1 != nil || e2 != nil || ok.ModTime().Before(dn.ModTime()) {
-		return false
-	}
 	_, err := os.Lstat(wt + "/.git")
-	return err != nil
+	return err != nil && runstate.Closed(runstate.Current(rundir))
 }
 
 // markClosedByHand is _done_mark_closed_by_hand: written once, beside the task's done marker.
@@ -631,10 +628,19 @@ func (d *doneRun) outcome(proj, task, what string) {
 	}
 }
 
+// listed is herdrLookup over its own run of `herdr <kind> list`.
+func (d *doneRun) listed(kind, label string) (id, why string) {
+	r := extRun(extCall{Name: "herdr", Args: []string{kind, "list"}, KeepErr: true, Signal: true, Timeout: hcReadTimeout})
+	if id, why = herdrLookup(r, kind, label); why != "" {
+		why = "herdr " + kind + " list (" + why + ")"
+	}
+	return id, why
+}
+
 // closeObject is _close_herdr_object: closed, absent (herdr's own list proves it gone), or failed.
 func (d *doneRun) closeObject(kind, id, success, absent string) bool {
 	d.closeResult = "failed"
-	out, rc := doneCapture("herdr", kind, "close", id)
+	out, rc := doneCaptureLimited(toolChangeLimit, "herdr", kind, "close", id)
 	if rc == 0 {
 		d.closeResult = "closed"
 		d.ok(success)
@@ -673,9 +679,12 @@ func (d *doneRun) objectExists(kind, id string) int {
 		d.closeReason = "unknown herdr object kind: " + kind
 		return 2
 	}
-	out, rc := doneCapture("herdr", kind, "list")
+	out, rc := doneCaptureLimited(hcReadTimeout, "herdr", kind, "list")
+	if rc != 0 && rc != toolTimedOut && herdrNoServer(out) {
+		return 1 // no server holds nothing
+	}
 	if rc != 0 {
-		d.closeReason = "list exited " + itoa(rc) + ": " + doneHeadTr(out, 3)
+		d.closeReason = "list " + whyUnread(rc) + ": " + doneHeadTr(out, 3)
 		return 2
 	}
 	r := doneListHas(out, array, fieldName, id)
@@ -724,19 +733,27 @@ func (d *doneRun) database(wt string) string {
 	a := d.app
 	db := strings.NewReplacer("-", "_", "/", "_").Replace(doneBasename(wt))
 	user := doneWhoami()
-	out, rc := doneTool("", nil, "psql", "-U", user, "-d", "postgres", "-Atc", "select 1 from pg_database where datname = '"+db+"'")
-	if rc != 0 || !strings.Contains(out, "1") {
+	out, rc := doneLimited(hcReadTimeout, "psql", "-U", user, "-d", "postgres", "-Atc", "select 1 from pg_database where datname = '"+db+"'")
+	if rc != 0 {
+		a.warn("could not read whether the database " + db + " exists: psql " + whyUnread(rc))
+		return ""
+	}
+	if !strings.Contains(out, "1") {
 		a.info("no database named " + db)
 		return ""
 	}
-	sizeOut, src := doneTool("", nil, "psql", "-U", doneWhoami(), "-d", "postgres", "-Atc", "select pg_size_pretty(pg_database_size('"+db+"'))")
-	if src != 0 {
+	sizeOut, src := doneLimited(hcReadTimeout, "psql", "-U", doneWhoami(), "-d", "postgres", "-Atc", "select pg_size_pretty(pg_database_size('"+db+"'))")
+	if src == toolTimedOut {
+		sizeOut = "size unread"
+	} else if src != 0 {
 		panic(exitNow{src}) // `size="$(psql …)"` under set -e: a failed size query ends hw done, silently
 	}
 	size := bashSub(sizeOut)
 	if d.dropDB { // # MUTATION-ANCHOR: 861-G13
-		if _, rc := doneTool("", nil, "psql", "-U", doneWhoami(), "-d", "postgres", "-q", "-c", "DROP DATABASE \""+db+"\""); rc == 0 {
+		if _, rc := doneLimited(toolChangeLimit, "psql", "-U", doneWhoami(), "-d", "postgres", "-q", "-c", "DROP DATABASE \""+db+"\""); rc == 0 {
 			a.ok("database " + db + " dropped (was " + size + ")")
+		} else if rc == toolTimedOut {
+			a.warn("could not confirm the drop of " + db + ": psql timed out after " + toolChangeLimit.String() + ". Look before you try again: psql -l")
 		} else {
 			a.warn("could not drop " + db + " — open connections? try again once the panes are gone")
 		}

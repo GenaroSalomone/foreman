@@ -1,7 +1,7 @@
 package main
 
 // Train T5, area C (reuse): launch-time discovery of a live executor to re-task, and the route a dispatch takes
-// when it finds one. bin/hw `_next_run_dir`, `_run_done_marker`, `_run_env_value`, `_chaining_lease_*`,
+// when it finds one. bin/hw `_next_run_dir`, `_run_env_value`, `_chaining_lease_*`,
 // `_check_reusable_executor`, `_reuse_*`, `_lease_seconds`, the reuse block that follows `_dispatch_manifest`, and
 // the route forecast (`_route_forecast_path/_write/_drop`; `_route_forecast_check` is the launch's).
 
@@ -18,6 +18,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"hwcore/internal/runstate"
 )
 
 const rtLeaseMaxH = 24 // _LEASE_MAX_H // # MUTATION-ANCHOR: 844-37-M04
@@ -61,30 +63,6 @@ func (d *dsp) leaseSeconds(arg string) string {
 }
 
 // ── the run directory ───────────────────────────────────────────────────────
-
-// rtDigits is `tr -dc '0-9'`.
-func rtDigits(s string) string {
-	var sb strings.Builder
-	for i := 0; i < len(s); i++ {
-		if s[i] >= '0' && s[i] <= '9' {
-			sb.WriteByte(s[i])
-		}
-	}
-	return sb.String()
-}
-
-// runDoneMarker is `_run_done_marker`: the done marker of a run's CURRENT task.
-func (d *dsp) runDoneMarker(rundir string) string {
-	seq := ""
-	if text, ok := rtReadable(rundir + "/task"); ok {
-		seq = rtDigits(text)
-	}
-	switch seq {
-	case "", "0", "1":
-		return rundir + "/done"
-	}
-	return rundir + "/t" + seq + "/done" // # MUTATION-ANCHOR: 844-R15
-}
 
 // rtStrerror is Python's e.strerror: the C library's text, capitalised.
 func rtStrerror(err error) string {
@@ -388,11 +366,8 @@ func (d *dsp) checkReusableExecutor(proj string) {
 		if rundir == "" {
 			continue
 		}
-		marker := d.runDoneMarker(rundir)
-		if !isFile(marker) { // # MUTATION-ANCHOR: 844-R26
-			continue
-		}
-		if isFile(beside(marker, "blocked-waiting")) { // it waits for a ruling: only an explicit `hw next` abandons that
+		// one that waits for a ruling is not free: only an explicit `hw next` abandons that
+		if r, waiting := runstate.ReportOf(runstate.Current(rundir)); !r.Reported() || waiting { // # MUTATION-ANCHOR: 844-R26
 			continue
 		}
 		mode, _ := d.runEnvValue(rundir, "HW_LAUNCH_MODE") // # MUTATION-ANCHOR: 844-R27
@@ -652,37 +627,14 @@ func (d *dsp) reuseRoute() {
 		}
 	}
 	d.rtCmdNext(args)
-	seq := rtDigits(d.rtReuseTaskText())
-	if seq == "" || seq == "0" { // # MUTATION-ANCHOR: 844-R70
-		seq = "1"
-	}
-	n := rtArith(seq)
+	n := runstate.Task(d.reuseRundir)
 	if d.dispatchDry {
 		n++ // # MUTATION-ANCHOR: 844-R71
-		d.ok("would reuse pane " + d.reusePane + " as task " + strconv.FormatInt(n, 10) + "; no new executor would be built, and this session keeps its prior " + d.proj + " lane context (" + d.reuseWhy + ")")
+		d.ok("would reuse pane " + d.reusePane + " as task " + itoa(n) + "; no new executor would be built, and this session keeps its prior " + d.proj + " lane context (" + d.reuseWhy + ")")
 	} else {
-		d.ok("reused pane " + d.reusePane + " as task " + strconv.FormatInt(n, 10) + "; no new executor was built, and this session keeps its prior " + d.proj + " lane context (" + d.reuseWhy + ")")
+		d.ok("reused pane " + d.reusePane + " as task " + itoa(n) + "; no new executor was built, and this session keeps its prior " + d.proj + " lane context (" + d.reuseWhy + ")")
 	}
 	(&lch{dsp: d}).closeReplaced() // `hw next` admitted it: rtCmdNext ends the run otherwise
-}
-
-// rtReuseTaskText is the text of <rundir>/task, empty when it cannot be read (a run on its first task has none).
-func (d *dsp) rtReuseTaskText() string {
-	data, _ := os.ReadFile(d.reuseRundir + "/task")
-	return string(data)
-}
-
-// rtArith is `$(( s ))` for a string of digits: a leading zero reads as octal, a digit that is not one ends hw.
-func rtArith(s string) int64 {
-	base := 10
-	if len(s) > 1 && s[0] == '0' {
-		base = 8
-	}
-	n, err := strconv.ParseInt(s, base, 64)
-	if err != nil {
-		panic(exitNow{1})
-	}
-	return n
 }
 
 // rtCmdNext is `cmd_next <args>` run as `<HW_CORE_BIN_DIR>/hw next <args>`: output passed through, a non-zero

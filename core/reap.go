@@ -4,6 +4,7 @@ package main
 // git call and the shell glob. The dry run of reap is the --apply run without its removals (t4_reap.go), not a second survey.
 
 import (
+	"hwcore/internal/runstate"
 	"os"
 	"regexp"
 	"strings"
@@ -170,5 +171,5 @@ func runReported(dir string) bool {
 		return false
 	}
 	newest := dir + "/.hw/" + ids[0]
-	return isFile(runDoneMarker(newest)) && !isFile(runReopenedMarker(newest)) && !isFile(runBlockedMarker(newest))
+	return isFile(doneMarker(newest)) && !isFile(runstate.Current(newest)+"/reopened") && !isFile(runstate.Current(newest)+"/blocked-waiting")
 }

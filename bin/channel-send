@@ -7,8 +7,8 @@
 #   4  delivered and provably in the receiver's session; its TURN failed.
 #      Do not resend and do not re-task: the receiver has the message.
 #   5  ADMITTED or terminal-submitted, NOT CONFIRMED YET. A detached settler
-#      tells the sender's terminal once whether it landed (channel_send_settle.go).
-#      Do NOT resend.
+#      tells the sender's terminal once whether it landed (channel_send_settle.go);
+#      a done report that landed is not announced. Do NOT resend.
 #   7  BLOCKED on a person's dialog (hc route: `hc send` refused with kind
 #      "blocked", exit 9). Nothing was sent, so nothing was lost; it clears when
 #      the person answers. done-invoker queues its report on this instead of
@@ -34,7 +34,8 @@
 # have prevented it; only not putting the text on argv can.
 # THE SHIM (go-060 S5): this file keeps the name (the interface, setup/release-standard.md «Versioning») and execs
 # `hw-core channel-send` with the same argv, stdin and environment; the behaviour is core/channel_send*.go. hw-core is HW_CORE (a
-# seam of the suite, never rebuilt), else beside this file, else core/dist/<os>-<arch>/ (setup/build-core builds it). A hw-core
+# seam of the suite, never rebuilt), else beside this file, else core/dist/<os>-<arch>/ (setup/build-core builds it), else the
+# main checkout's core/dist (a fresh worktree has none; not rebuilt). A hw-core
 # not built dies naming setup/build-core --native; one older than core/'s sources is rebuilt (bin/core-rebuild) with a Go
 # toolchain on PATH.
 set -euo pipefail
@@ -57,5 +58,10 @@ else
 fi
 if [ -n "$_cs_core" ]; then [ -n "${HW_CORE:-}" ] || [ ! -d "$_cs_bin/../core" ] || [ -z "$(find "$_cs_bin/../core" -path '*/dist' -prune -o \( -name '*.go' -o -name '*.txt' -o -name go.mod \) -newer "$_cs_core" -print -quit 2>/dev/null)" ] || { _cs_msg="$("$_cs_bin/core-rebuild" "$_cs_bin" "$_cs_core" channel-send 2>&1)" || :; [ -z "$_cs_msg" ] || printf 'channel-send: %s\n' "$_cs_msg" >&2; }   # stale: rebuilt (bin/core-rebuild), or the old one runs with one line
   HW_CORE_BIN_DIR="$_cs_bin" exec "$_cs_core" channel-send "$@"
+fi
+# a fresh worktree has no core/dist of its own: the main checkout's build serves it (that build can be older than this tree's core/)
+if [ -z "${HW_CORE:-}" ]; then
+  _cs_main="$(cd "$_cs_bin" && _gc="$(env -u GIT_DIR -u GIT_COMMON_DIR git rev-parse --git-common-dir 2>/dev/null)" && [ -n "$_gc" ] && cd "$_gc/.." 2>/dev/null && pwd -P)" || _cs_main=""
+  [ -z "$_cs_main" ] || [ ! -x "$_cs_main/core/dist/$_cs_os-$_cs_arch/hw-core" ] || HW_CORE_BIN_DIR="$_cs_bin" exec "$_cs_main/core/dist/$_cs_os-$_cs_arch/hw-core" channel-send "$@"
 fi
 printf 'channel-send: hw-core is not built: run setup/build-core --native (it needs Go 1.22 or newer, https://go.dev/dl)\n' >&2; exit 1

@@ -29,6 +29,7 @@ package main
 // Docker absent, or its daemon down: one line, and the close goes on.
 
 import (
+	"hwcore/internal/runstate"
 	"os"
 	"regexp"
 	"strings"
@@ -282,7 +283,7 @@ func (a *app) dockerRunClosed(c dockerCtr) bool {
 		return false
 	}
 	rd := a.dockerRunDir(c.run)
-	return rd == "" || isFile(doneTaskDir(rd)+"/closed-ok") && !isFile(doneTaskDir(rd)+"/reopened")
+	return rd == "" || isFile(runstate.Current(rd)+"/closed-ok") && !isFile(runstate.Current(rd)+"/reopened")
 }
 
 // orphanWhy is why nothing will ever collect c, or "": the label of a closed run, or a compose working_dir that is gone from under

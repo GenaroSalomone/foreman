@@ -236,12 +236,13 @@ func hcCwdOccupants(dir string, win bool) (addrs, unplaced []string, answered bo
 // One `hc ls --label` per task, 285 of them in a busy world: asked side by side (their answers are independent), applied in task order.
 func (d *statusData) addHCPanes() {
 	owned := make([][]string, len(d.taskOrder))
-	answered := make([]bool, len(d.taskOrder))
+	why := make([]string, len(d.taskOrder))
 	forEachWide(warmWidth, len(d.taskOrder), func(i int) {
-		owned[i], answered[i], _ = hcOwnedIn(d.tasks[d.taskOrder[i]].workdir)
+		owned[i], _, why[i] = hcOwnedIn(d.tasks[d.taskOrder[i]].workdir)
 	})
 	for i, key := range d.taskOrder {
-		if !answered[i] {
+		if why[i] != "" {
+			d.hcUnreadBy[key] = why[i]
 			continue
 		}
 		t := d.tasks[key]

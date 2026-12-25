@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="foreman-source" content="docs/REFERENCE.md sha256:fb7fd633e55d8672bb919b5f35eaf7c86fa015325c8eb28d594e4cfc5887096f">
+<meta name="foreman-source" content="docs/REFERENCE.md sha256:3772ba5b8769eb9664c31cb2a1f9af2d97072813e0df4e49012fe2289788f442">
 <title>foreman reference — foreman</title>
 <link rel="canonical" href="https://foremanhq.genarosalomone.workers.dev/docs/reference.html">
 <link rel="icon" href="../favicon.svg" type="image/svg+xml">
@@ -544,7 +544,7 @@ EXIT CODES, because callers branch on them:
   0   reported (done, or blocked with the pane kept); with --check, every gate accepts
   1   NOT reported: a gate refused. Nothing was sent and no marker written; the message says what clears it.
   4   reported and SAFE, but the task's tab could not be closed. Do NOT re-run; close it with hw done.
-  5   delivery PENDING: admitted, not confirmed yet. Do NOT re-run; the delivery settler says landed or not.
+  5   delivery PENDING: admitted, not confirmed yet. Do NOT re-run; the delivery settler says if it did not land.
   6   HELD FOR A RULING: the brainer queued one with hw ruling. Nothing was reported; act on it, then run again.
   64  no argument at all: the usage is printed
   130 killed by SIGINT, 143 by SIGTERM</code></pre>

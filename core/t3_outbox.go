@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"hwcore/internal/mux"
+	"hwcore/internal/runstate"
 	"hwcore/invokers"
 )
 
@@ -207,14 +208,13 @@ func (t *t3) outboxFlushOne(m, proj, to string, closeBy time.Time) (fails int) {
 		t.outboxRetire(key, m)
 		return 0
 	}
-	if claims, _ := filepath.Glob(state + "/.blocked-waiting.resuming.*"); len(claims) != 0 {
-		// A ruling died after claiming the report. Its delivery may have happened; do not reopen its wait.
-		t.warn("a ruling for " + p + ":" + task + " left an unresolved claim; settlement held")
+	if err := t.endDeadRulings(state); err != nil {
+		t.warn("a ruling for " + p + ":" + task + " died midway and what it left could not be put right: " + err.Error() + "; settlement held")
 		return 1
 	}
-	// A report hw next left behind that never landed is still owed to its brainer, once. It settles and closes nothing.
-	moved := outboxMoved(state)
-	if !outboxLatest(state, envelope) || (moved && (st == "landed" || closeOnly || st == "confirmed")) {
+	// A report hw next or hw revive left behind that never landed is still owed to its brainer, once. It settles and closes nothing.
+	moved, revived := outboxMoved(state), runstate.RevivedPast(state, envelope)
+	if (runstate.Stale(state, envelope) && !revived) || (moved && (st == "landed" || closeOnly || st == "confirmed")) {
 		t.outboxRetire(key, m)
 		t.printf("  %s:%s  retired superseded envelope %s without settling it\n", p, task, envelope)
 		return 0
@@ -244,7 +244,7 @@ func (t *t3) outboxFlushOne(m, proj, to string, closeBy time.Time) (fails int) {
 		t.printf("  %s:%s  still being sent by done-invoker (pid %d) — left alone\n", p, task, pid)
 		return
 	}
-	if lost {
+	if lost && !revived { // the close or the ledger row after a revive is about the later report
 		why, err := t.outboxSettled(state, p, key+".msg")
 		if err != nil {
 			t.warn("could not read whether " + p + ":" + task + " is already settled (" + err.Error() + "): redelivering it as before")
@@ -270,7 +270,10 @@ func (t *t3) outboxFlushOne(m, proj, to string, closeBy time.Time) (fails int) {
 		_, seq := t3StateRunSeq(state)
 		written += ", for task " + seq + " of its run (hw next has since moved on)"
 	}
-	msg := "[redelivered from the outbox: written by " + p + ":" + task + written + "; the pane it was first sent to was gone or unreachable]\n" + mkReadSub(key+".msg")
+	if revived {
+		written += ", before hw revive reopened its task"
+	}
+	msg := outboxRedelivered + "written by " + p + ":" + task + written + "; the pane it was first sent to was gone or unreachable]\n" + mkReadSub(key+".msg")
 	rc, delivered, uncertain := 0, landed, false
 	if !landed {
 		cmd := exec.Command(t.binDir()+"/channel-send", "--report", vendor, to, "-", msg)
@@ -376,7 +379,7 @@ func (t *t3) outboxFlushOne(m, proj, to string, closeBy time.Time) (fails int) {
 			}
 		}
 		t.fs.writeAtomic(m, append(body, turn...), 0o666)
-		t.warn("redelivering " + p + ":" + task + " to " + to + " is not confirmed yet (channel-send exit 5); held: " + csSettleNote)
+		t.warn("redelivering " + p + ":" + task + " to " + to + " is not confirmed yet (channel-send exit 5); held: " + csSettleNoteFor(msg))
 		fails++
 	default:
 		t.warn("could not redeliver " + p + ":" + task + " to " + to + " (channel-send exit " + strconv.Itoa(rc) + "); it stays in the outbox")
@@ -440,39 +443,13 @@ func t3StateRunSeq(state string) (run, seq string) {
 // well as the exact envelope of any pending marker. Legacy entries without a
 // generation-qualified envelope still use the task directory and marker checks.
 func outboxCurrent(state, envelope string) bool {
-	return !outboxMoved(state) && outboxLatest(state, envelope)
+	return !outboxMoved(state) && !runstate.Stale(state, envelope)
 }
 
 // outboxMoved says hw next has taken the run past the task in `state`.
-func outboxMoved(state string) bool { return mkTaskDir(t3RunDir(state)) != state }
+func outboxMoved(state string) bool { return runstate.Current(t3RunDir(state)) != state }
 
-// outboxLatest says no later report of the SAME task replaced this envelope, wherever the run's counter is.
-func outboxLatest(state, envelope string) bool {
-	run := t3RunDir(state)
-	if strings.HasPrefix(envelope, filepath.Base(run)+":") && envelope != outboxGeneration(state) {
-		return false
-	}
-	for _, name := range []string{"done", "blocked-waiting", "queued", "delivery-uncertain"} {
-		if e := doneFirstKey(state+"/"+name, "envelope"); e != "" && e != envelope {
-			return false
-		}
-	}
-	return true
-}
-
-func outboxGeneration(state string) string {
-	run := t3RunDir(state)
-	id := filepath.Base(run) + ":"
-	if state != run {
-		id += filepath.Base(state) + ":"
-	}
-	id += "done"
-	history, _ := os.ReadFile(state + "/blocked-resumed")
-	if n := bytes.Count(history, []byte("\n")); n > 0 {
-		id += ":r" + strconv.Itoa(n)
-	}
-	return id
-}
+func outboxGeneration(state string) string { return runstate.Generation(state) }
 
 func (t *t3) outboxSettleLocal(state, status, envelope, project, task, turn string, meta ...string) error {
 	if len(meta) == 1 {
@@ -498,8 +475,12 @@ func (t *t3) outboxSettleLocal(state, status, envelope, project, task, turn stri
 			return err
 		}
 	}
+	var older error
+	if status == "done" {
+		older = t.fs.remove(state + "/blocked-waiting") // an older blocked report of this task: this done replaced it
+	}
 	err = t.fs.remove(state + "/reopened") // # MUTATION-ANCHOR: 841-O07
-	for _, e := range []error{err, t.fs.remove(state + "/delivery-uncertain"), t.fs.remove(state + "/queued")} {
+	for _, e := range []error{older, err, t.fs.remove(state + "/delivery-uncertain"), t.fs.remove(state + "/queued")} {
 		if e != nil && !os.IsNotExist(e) {
 			return e
 		}
@@ -682,14 +663,7 @@ func (t *t3) outboxClose(state, receipt, status, proj, task string, by time.Time
 	return false, nil
 }
 
-// t3RunDir is the run directory of a state directory: a chained task keeps its state in `<run>/t<N>`, and the run's own files
-// (env, hc-core) stay in the run directory itself.
-func t3RunDir(state string) string {
-	if b := filepath.Base(state); len(b) > 1 && b[0] == 't' && strings.Trim(b[1:], "0123456789") == "" {
-		return filepath.Dir(state)
-	}
-	return state
-}
+func t3RunDir(state string) string { return runstate.RunDir(state) }
 
 func t3AtoiOr(v string, def int) int {
 	if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && n >= 0 {

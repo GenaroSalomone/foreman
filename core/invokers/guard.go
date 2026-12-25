@@ -22,7 +22,7 @@ func (c *Ctx) exitMeaning(rc int) string {
 	case 4:
 		return "DELIVERED AND SAFE, but the owned tab/workspace could not be closed — do NOT re-run this, close it by hand"
 	case 5:
-		return "DELIVERY PENDING — the report is not confirmed yet; do NOT re-run this, the delivery settler says landed or not"
+		return "DELIVERY PENDING — the report is not confirmed yet; do NOT re-run this, the delivery settler says if it did not land"
 	case 6:
 		return "HELD FOR A RULING — nothing was reported; act on the ruling printed above, THEN run done-invoker again (not before)"
 	}

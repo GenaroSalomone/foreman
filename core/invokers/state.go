@@ -8,6 +8,8 @@ import (
 	"io"
 	"os"
 	"strings"
+
+	"hwcore/internal/runstate"
 )
 
 // runDir is invoker_run_dir.
@@ -43,13 +45,7 @@ func atoi10(s string) int {
 }
 
 // stateDir is invoker_state_dir: the run dir for task 1, t<N> after it.
-func (c *Ctx) stateDir() string {
-	seq := c.taskSeq()
-	if atoi10(seq) > 1 {
-		return c.runDir() + "/t" + seq
-	}
-	return c.runDir()
-}
+func (c *Ctx) stateDir() string { return runstate.Current(c.runDir()) }
 
 // envelopePrefix is invoker_envelope_prefix.
 func (c *Ctx) envelopePrefix() string {
@@ -227,10 +223,20 @@ func (c *Ctx) outboxConfirmed(envelope string) bool {
 	return false
 }
 
-// outboxHoldsDone: a done report waits in the outbox under this envelope.
-func (c *Ctx) outboxHoldsDone(envelope string) bool {
+// outboxAttempt records that the send begins, so a sender that dies in it leaves an unconfirmed report and not an unsent one.
+// The answer takes it back, for a send that did not happen; an entry an earlier attempt left uncertain stays so.
+func (c *Ctx) outboxAttempt(envelope string) (undo func()) {
+	if !c.outboxSays(envelope, "state=pending") {
+		return func() {}
+	}
+	c.outboxWriteMeta(envelope, "uncertain", "", "")
+	return func() { c.outboxWriteMeta(envelope, "pending", "", "") }
+}
+
+// outboxSays: a report waits in the outbox under this envelope, and its record has this line.
+func (c *Ctx) outboxSays(envelope, line string) bool {
 	b, err := os.ReadFile(c.outboxDir() + "/" + outboxKey(envelope) + ".meta")
-	return err == nil && strings.Contains(string(b), "\nstatus=done\n")
+	return err == nil && strings.Contains(string(b), "\n"+line+"\n")
 }
 
 // outboxSettle: admitted, nothing left to redeliver.
@@ -242,13 +248,8 @@ func (c *Ctx) outboxSettle(envelope string) {
 	os.Remove(d + "/" + key + ".offer")
 }
 
-// deliveryUncertain: channel-send exit 5, said on disk.
+// deliveryUncertain: channel-send exit 5, said on disk. The entry already says it (outboxAttempt), maybe with its settler's `landed=`.
 func (c *Ctx) deliveryUncertain(envelope, route string) {
-	d := c.outboxDir()
-	key := outboxKey(envelope)
 	os.WriteFile(c.stateDir()+"/delivery-uncertain",
 		[]byte("envelope="+envelope+"\nroute="+route+"\nat="+c.stamp()+"\nchannel_send_exit=5\n"), 0o666)
-	if _, err := os.Stat(d + "/" + key + ".meta"); err == nil {
-		c.outboxWriteMeta(envelope, "uncertain", "", "")
-	}
 }

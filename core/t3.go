@@ -285,20 +285,6 @@ func mkTaskSeq(rundir string) string {
 	return n
 }
 
-// mkTaskDir is witness_task_dir (and _run_done_marker's directory): the run
-// directory for task 1, t<N>/ after it.
-func mkTaskDir(rundir string) string {
-	n := ""
-	if b, err := os.ReadFile(rundir + "/task"); err == nil {
-		n = t3Digits(string(b))
-	}
-	switch n {
-	case "", "0", "1":
-		return rundir
-	}
-	return rundir + "/t" + n
-}
-
 // mkReadSub is `$(cat file)`: NULs dropped, trailing newlines stripped.
 func mkReadSub(p string) string {
 	b, err := os.ReadFile(p)

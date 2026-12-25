@@ -21,20 +21,17 @@ var hcReadTimeout = 5 * time.Second // a var so a test on a loaded machine can r
 // hcRunEntries is the live hc executors as herdr agent entries and pane entries; answered is false when
 // `hc ls` could not answer (absent or down), which is "unknown", never "none".
 func hcRunEntries() (agents, panes []any, answered bool) {
-	agents, panes, _, answered = hcScan()
-	return agents, panes, answered
+	agents, panes, _, why := hcScan()
+	return agents, panes, why == ""
 }
 
 // hcScan also returns every live hc terminal address, executors or not: a lane's brainer pane has no hw_task, yet an
-// orphan whose invoker is that address is not an orphan because its brainer is gone.
-func hcScan() (agents, panes []any, live []string, answered bool) {
-	raw, ok := hcOut(hcReadTimeout, "ls", "--json")
-	if !ok {
-		return nil, nil, nil, false
-	}
-	list, listed := hcLsTerminals(raw)
-	if !listed {
-		return nil, nil, nil, false
+// orphan whose invoker is that address is not an orphan because its brainer is gone. why is "" when `hc ls` answered.
+func hcScan() (agents, panes []any, live []string, why string) {
+	r := hcRun(hcReadTimeout, "ls", "--json")
+	list, listed := hcLsTerminals(r.Out)
+	if r.RC != 0 || !listed {
+		return nil, nil, nil, "hc ls " + whyUnread(r.RC)
 	}
 	gets := make([]jmap, len(list)) // one slot per terminal: the gets run side by side and the entries keep `hc ls`'s order
 	addrs := make([]string, len(list))
@@ -80,7 +77,7 @@ func hcScan() (agents, panes []any, live []string, answered bool) {
 		agents = append(agents, jmap{"pane_id": id, "agent": "hc", "agent_status": status, "tokens": tokens, "cwd": hcStr(g, "cwd")})
 		panes = append(panes, jmap{"pane_id": id, "cwd": hcStr(g, "cwd"), "agent": "hc"})
 	}
-	return agents, panes, live, true
+	return agents, panes, live, ""
 }
 
 func bjParseMap(s string, ok bool) (jmap, bool) {

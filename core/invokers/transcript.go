@@ -533,12 +533,6 @@ func textOfContent(raw json.RawMessage) string {
 	return strings.Join(out, "\n")
 }
 
-// ProofFromFiles scans claude jsonl transcripts for assistant tool_use blocks named Skill, Agent or Task.
-func ProofFromFiles(files []string, since time.Time) *TranscriptProof {
-	p, _ := scanTranscripts(files, since, func() transcriptExtractor { return &claudeExtractor{} })
-	return p
-}
-
 // receiptAt is the `at` of the last receipt line with this key: when the task's closing was written. Zero when absent.
 func receiptAt(path, key string) time.Time {
 	b, err := os.ReadFile(path)

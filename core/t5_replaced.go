@@ -5,6 +5,7 @@ package main
 // (worktree, branch, database, report, receipt), so `hw revive` still works. A close that fails is a warning.
 
 import (
+	"hwcore/internal/runstate"
 	"io"
 	"path/filepath"
 	"sort"
@@ -94,12 +95,13 @@ func (t *t3) closeReported(run string) bool {
 		t.fs.appendTo(run+"/chaining-lease", []byte("state=expired-cleanup\nexpired_at="+t3IsoNow()+"\ncleanup="+paneClosed+"\n"), 0o666)
 		cancelLeaseTimers(run)
 	}
+	t.runEnded(run, "replaced", "")
 	return true
 }
 
 // paneReported is: the current task has its report, was not reopened by a ruling, and is not waiting for one.
 func paneReported(run string) bool {
-	dir := mkTaskDir(run)
+	dir := runstate.Current(run)
 	return isFile(dir+"/done") && !isFile(dir+"/reopened") && !isFile(dir+"/blocked-waiting") && !t3ReportingLive(dir+"/reporting")
 }
 

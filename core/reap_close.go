@@ -92,7 +92,7 @@ func closedTaskAt(dir string, now time.Time) bool {
 	if len(ids) == 0 {
 		return false
 	}
-	st, err := os.Stat(runDoneMarker(dir + "/.hw/" + ids[0]))
+	st, err := os.Stat(doneMarker(dir + "/.hw/" + ids[0]))
 	return err == nil && now.Sub(st.ModTime()) > closedTaskGrace
 }
 

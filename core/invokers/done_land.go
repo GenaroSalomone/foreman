@@ -64,17 +64,12 @@ func (c *Ctx) landAfterDelivery(hwBin, reviewOf, artifacts, status string) {
 	var out bytes.Buffer
 	rc := c.run(runOpts{stdout: &out, stderr: &out, env: env}, hwBin, "train", "add", lane, task)
 	// The add can eject another task before landScript starts counting events. Keep its delivery result, not the status recap; one its
-	// executor did not get is the brainer's: told and owed, as a push does.
+	// executor did not get, the train itself already told the brainer.
 	for _, line := range strings.Split(out.String(), "\n") {
-		ejected, ok := strings.CutPrefix(line, "hw train: EJECTED ")
-		if !ok || !strings.Contains(line, " from train-") {
+		if !strings.HasPrefix(line, "hw train: EJECTED ") || !strings.Contains(line, " from train-") {
 			continue
 		}
 		c.printf(c.Stdout, "%s\n", line)
-		if strings.Contains(line, "could NOT be told") {
-			other, _, _ := strings.Cut(ejected, " ")
-			c.owe(lane, lane+": "+line, sprintf("%s EJECTED from the %s train by adding %s: fix it, then hw train add %s %s task:%s", other, lane, task, lane, other, other))
-		}
 	}
 	if rc != 0 {
 		why := strings.TrimSpace(out.String())
@@ -121,6 +116,7 @@ printf '%s\n' "$new" | awk '$2 == "eject"' | while read -r _ _ t _ jobs _; do
     "$cs" --report "$route" "$pane" - "$lane: $t was ejected from the train (red $jobs) and its executor was told."
     continue
   fi
+  printf '%s\n' "$new" | grep -qF " owed $t " && continue   # the push already told the brainer: its executor was not told
   tell "$lane: a red auto-land push took $t off the train: red $jobs (log $log); the rest of the train went on. Fix it, then ${bt}hw train add $lane $t${bt}." \
        "$t EJECTED from the $lane train (red $jobs, log $log): fix it, then hw train add $lane $t task:$t"
 done

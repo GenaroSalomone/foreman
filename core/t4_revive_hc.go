@@ -10,30 +10,52 @@ package main
 // 2026-12-23 on pi 1.10.0: the resumed session recalled a word from before the close, on the model its session records).
 
 import (
-	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
+
+	"hwcore/internal/runstate"
 )
 
 // clearCloseStatus drops the predecessor's close markers before a replacement is spawned.
 func (a *app) clearCloseStatus(rundir string) {
+	a.runRevived(rundir)
 	for _, name := range []string{"closed-ok", "closed-by-hand"} {
-		if err := os.Remove(filepath.Join(doneTaskDir(rundir), name)); err != nil && !os.IsNotExist(err) {
+		if err := os.Remove(filepath.Join(runstate.Current(rundir), name)); err != nil && !os.IsNotExist(err) {
 			a.reviveDie("cannot clear predecessor close status: " + err.Error())
 		}
 	}
 }
 
+// reviveReported: the run's task reported. A report still in the outbox counts before its done marker: the flush would settle the
+// revived task with it, and close it.
+func reviveReported(marker string) bool {
+	r, _ := runstate.ReportOf(filepath.Dir(marker))
+	return isFile(marker) || r != runstate.None
+}
+
 // reviveReopen is the end of a revive of a run that had reported: the reopened marker replaces the done marker.
 func (a *app) reviveReopen(rundir, marker string) {
-	if !isFile(marker) { // # MUTATION-ANCHOR: 863-G09
+	if !reviveReported(marker) { // # MUTATION-ANCHOR: 863-G09
 		return
 	}
-	if f, err := os.Create(reviveReopenedMarker(rundir)); err == nil {
+	// The next report is another one: under the first one's envelope it would read as already delivered. First, so no reopened task lacks it.
+	dir := filepath.Dir(marker)
+	first := runstate.Generation(dir)
+	row := strconv.FormatInt(time.Now().Unix(), 10) + runstate.RevivedRow + "\n"
+	if err := newFsx(a.getenv).appendTo(dir+"/blocked-resumed", []byte(row), 0o666); err != nil {
+		a.warn("could not start a new report generation (" + err.Error() + "): the next report may be taken for the earlier one")
+	} else {
+		for _, mark := range []string{"/delivery-uncertain", "/queued"} { // left, they make the next report read as replaced; the outbox still owes the first
+			if doneFirstKey(dir+mark, "envelope") == first {
+				os.Remove(dir + mark)
+			}
+		}
+	}
+	if f, err := os.Create(runstate.Current(rundir) + "/reopened"); err == nil {
 		f.Close()
 	}
 	// THE DONE MARKER GOES WITH THE REOPEN. channel-send's --report-state refuses EVERY report while it stands ("task
@@ -41,7 +63,8 @@ func (a *app) reviveReopen(rundir, marker string) {
 	// and the executor moved the marker by hand (2026-11-04). The earlier report stays on record — it is in the
 	// receipt and in the ledger — and the reopened marker is what says this task is open again.
 	os.Remove(marker)
-	a.receiptInto(rundir, "reopened", "yes", "the run had "+filepath.Base(marker)+" and hw revive gave it a live pane; its done marker was cleared so the next done-invoker can deliver (the earlier report stays in the receipt and the ledger)")
+	os.Remove(runstate.Current(rundir) + "/blocked-waiting") // hw ruling resumes from it only beside a done marker, and it would outlive a later done report
+	a.receiptInto(rundir, "reopened", "yes", "the run had reported and hw revive gave it a live pane; it is open again so the next done-invoker can deliver (the earlier report stays in the receipt and the ledger)")
 	a.ok("run marked reopened — its earlier report stands, a new done-invoker is expected (no --retask), and hw status shows it as reopened")
 }
 
@@ -295,10 +318,8 @@ func hcSessionProcess(m jmap, addr string) (verdict, what string) {
 
 // herdrAppOut is `herdr-app <args>` as hcNameTab takes it: (stdout, exit status); a call that cannot run is status 1.
 func herdrAppOut(args ...string) (string, int) {
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	_, cmd, cancel := boundedCmd(20*time.Second, 100*time.Millisecond, "herdr-app", args...)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "herdr-app", args...)
-	cmd.WaitDelay = 100 * time.Millisecond
 	cmd.Env = childEnv()
 	out, err := cmd.Output()
 	if err != nil {

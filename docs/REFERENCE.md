@@ -568,7 +568,7 @@ EXIT CODES, because callers branch on them:
   0   reported (done, or blocked with the pane kept); with --check, every gate accepts
   1   NOT reported: a gate refused. Nothing was sent and no marker written; the message says what clears it.
   4   reported and SAFE, but the task's tab could not be closed. Do NOT re-run; close it with hw done.
-  5   delivery PENDING: admitted, not confirmed yet. Do NOT re-run; the delivery settler says landed or not.
+  5   delivery PENDING: admitted, not confirmed yet. Do NOT re-run; the delivery settler says if it did not land.
   6   HELD FOR A RULING: the brainer queued one with hw ruling. Nothing was reported; act on it, then run again.
   64  no argument at all: the usage is printed
   130 killed by SIGINT, 143 by SIGTERM

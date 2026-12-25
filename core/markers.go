@@ -1,9 +1,9 @@
 package main
 
-// The run-directory markers as bin/hw reads them in bash (`_run_done_marker`, `_run_reopened_marker`,
-// `_run_blocked_marker`, `_blocked_*`, `_chaining_lease_*`, bin/hw:8894-8940, 8550-8590). statusdata.go holds the
+// The run-directory markers as bin/hw reads them in bash (`_blocked_*`, `_chaining_lease_*`, bin/hw:8894-8940, 8550-8590). statusdata.go holds the
 // Python-flavoured readers `hw status` uses; these keep the shell's arithmetic and field rules, which differ at the
-// edges (a task counter of `02`, a `since` that is not digits), and the verbs of train T2 are held to bash.
+// edges (a `since` that is not digits), and the verbs of train T2 are held to bash. Where the current task keeps its
+// markers is not one of them: that is internal/runstate's answer.
 
 import (
 	"os"
@@ -25,21 +25,6 @@ func bashTaskSeq(rundir string) string {
 	}
 	return string(d)
 }
-
-// runDoneMarker is _run_done_marker: the done marker of the run's CURRENT task.
-func runDoneMarker(rundir string) string {
-	switch seq := bashTaskSeq(rundir); seq {
-	case "", "0", "1":
-		return rundir + "/done"
-	default:
-		return rundir + "/t" + seq + "/done"
-	}
-}
-
-func beside(marker, name string) string { return strings.TrimSuffix(marker, "/done") + "/" + name }
-
-func runReopenedMarker(rundir string) string { return beside(runDoneMarker(rundir), "reopened") }
-func runBlockedMarker(rundir string) string  { return beside(runDoneMarker(rundir), "blocked-waiting") }
 
 // blockedWaitHoursBash is _blocked_wait_hours: HW_BLOCKED_WAIT_HOURS as written when it is all digits, else 24.
 func blockedWaitHoursBash(getenv func(string) string) string {

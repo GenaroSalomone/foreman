@@ -4,6 +4,7 @@ package main
 // cmd_sweep's dry run (bin/hw:11647-11723) and of _hw_run_dirs. `--apply` closes herdr objects, so it stays bash.
 
 import (
+	"hwcore/internal/runstate"
 	"os"
 	"path/filepath"
 	"sort"
@@ -94,16 +95,16 @@ func (a *app) cmdSweep() int {
 		}
 		found++
 		task := shBasename(shDirname(shDirname(rundir)))
-		if !isFile(runDoneMarker(rundir)) {
+		if !isFile(doneMarker(rundir)) {
 			a.info("keeping " + kind + " " + id + " — " + task + " never reported")
 			continue
 		}
 		// Reported, then revived: the marker says a live pane is expected and the task is open again.
-		if isFile(runReopenedMarker(rundir)) {
+		if isFile(runstate.Current(rundir) + "/reopened") {
 			a.info("keeping " + kind + " " + id + " — " + task + " was reopened by hw revive and has not reported since")
 			continue
 		}
-		if bm := runBlockedMarker(rundir); isFile(bm) && a.blockedSecondsLeft(bm) > 0 {
+		if bm := runstate.Current(rundir) + "/blocked-waiting"; isFile(bm) && a.blockedSecondsLeft(bm) > 0 {
 			a.info("keeping " + kind + " " + id + " — " + task + " reported BLOCKED and is waiting for a ruling (hw ruling resumes it; hw reap closes it after " + blockedWaitHoursBash(a.getenv) + "h)")
 			continue
 		}

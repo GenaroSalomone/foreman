@@ -12,6 +12,7 @@ package main
 // Only what hw stopped is started: a container that had already exited (a seed job) or that a human stopped is not re-run.
 
 import (
+	"hwcore/internal/runstate"
 	"os"
 	"strings"
 	"time"
@@ -112,7 +113,7 @@ func (a *app) dockerKeptUp(list []dockerCtr) (kept []dockerCtr, why string) {
 		}
 		w := ""
 		switch {
-		case isFile(doneTaskDir(rd) + "/closed-ok"):
+		case isFile(runstate.Current(rd) + "/closed-ok"):
 			w = "its pane is closed"
 		case isFile(doneMarker(rd)):
 			w = "its run " + c.run + " reported"

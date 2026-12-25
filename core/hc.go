@@ -12,10 +12,8 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -23,29 +21,29 @@ import (
 
 // hcOut is herdrOut's hc twin: what `hc <args>` printed, and whether it succeeded.
 func hcOut(timeout time.Duration, args ...string) (string, bool) {
+	r := hcRun(timeout, args...)
+	return r.Out, r.RC == 0
+}
+
+// hcRun is hcOut with the status, for a caller that says why hc did not answer.
+func hcRun(timeout time.Duration, args ...string) extResult {
 	run := func() extResult { return hcExec(timeout, args) }
 	r, shared := memoRun("hc", args, func() string { return callKey(extCall{Name: "hc", Args: args, Timeout: timeout}) }, run)
 	if !shared {
 		r = run()
 	}
-	return r.Out, r.RC == 0
+	return r
 }
 
 func hcExec(timeout time.Duration, args []string) extResult {
-	ctx := context.Background()
-	if timeout > 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, timeout)
-		defer cancel()
-	}
-	cmd := exec.CommandContext(ctx, "hc", args...)
-	// a child that outlives the deadline still holds the stdout pipe (herdrOut's reason)
-	cmd.WaitDelay = 100 * time.Millisecond
+	// a child that outlives the deadline still holds the stdout pipe
+	ctx, cmd, cancel := boundedCmd(timeout, 100*time.Millisecond, "hc", args...)
+	defer cancel()
 	cmd.Env = childEnv()
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	if err := cmd.Run(); err != nil {
-		return extResult{Out: out.String(), RC: 1}
+		return extResult{Out: out.String(), RC: boundedRC(ctx, err, exitStatus(err))}
 	}
 	return extResult{Out: out.String()}
 }

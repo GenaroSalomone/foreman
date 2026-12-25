@@ -847,6 +847,12 @@ function turnEndTimeoutMs(): number {
   return Number.isFinite(n) && n > 0 ? n : 20_000;
 }
 
+// The delivery settler's own line is not somebody speaking: core's reSettleNotice (core/channel_send_settle.go), the same
+// expression. 1511's forced order runs the real settler, so a changed mark or `landed` form turns it red.
+const SETTLE_NOTICE = /^\s*(?:<hc from="[^"]*">)?\[delivery-settler\] (?:your message|envelope \S+) to \S+: (?:(?:landed|seen in the receiver's session) at \d\d:\d\d|NOT (?:landed|confirmed) after \d+ (?:s|min): [^.\n]*)\.(?:<\/hc>)?\s*$/;
+const isSettleNotice = (content: unknown) => SETTLE_NOTICE.test(typeof content === "string" ? content
+  : Array.isArray(content) && content.every((c) => c?.type === "text") ? content.map((c) => c.text).join("") : "");
+
 export function runTurnEnd(hadInput: boolean, extra: Record<string, unknown> = {}): Promise<string | null> {
   return new Promise((done) => {
     const hw = join(BRAIN, "bin", "hw");
@@ -2215,6 +2221,7 @@ export default function (pi: any) {
   // through continuations and wakes, which are the same request. `hw done` compares the two: equal, nobody spoke after the report.
   let lastInput: string | undefined;
   let unread = 0; // prompts that arrived and have not entered the conversation yet
+  let notices = 0; // the settler's, queued the same way: nobody is speaking in them, so one that waits holds no id back
   let reportTurn: string | undefined;
   let closeProbe: ReturnType<typeof privateSocket> | undefined;
   let reportDoor: ReturnType<typeof executorReportDoor>;
@@ -2434,7 +2441,7 @@ export default function (pi: any) {
     closeProbe = undefined;
     clearReportTurn();
     lastInput = undefined;
-    unread = 0;
+    unread = notices = 0;
     inputSinceSettle = false;
     modelAdmitted = !personalRoot;
     try { stopBackgroundJobs(); } catch { /* nothing left to stop */ }
@@ -2457,24 +2464,28 @@ export default function (pi: any) {
     if (subagentChild || foregroundChild) return;
     if (!modelAdmitted) return { action: "handled" };
     if (!ensureRoot(ctx)) return;
-    clearReportTurn(); // a report running right now does not answer this prompt
-    const seq = currentTask(dir);
-    lastInput = seq && `${seq}:${randomUUID()}`;
-    unread++;
-    if (seq) {
-      // A submitted prompt owns this task even if Esc or a provider error prevents settle.
-      const state = taskDir(dir, seq);
-      try {
-        mkdirSync(state, { recursive: true });
-        writeAtomic(join(state, "pi-last-input"), `${lastInput}\n`);
-        unrecordedLaterInput = undefined;
-      } catch { unrecordedLaterInput = seq; }
-    }
-    inputSinceSettle = true;
-    clearTimeout(quotaRetry); // the executor works again: the old stop is not owed
-    quotaReported = false; // a new prompt (a re-task, a resume) is a new chance to be told
     const text = typeof event?.text === "string" ? event.text : "";
-    noExploration = explorationForbidden(text) ?? noExploration;
+    // after the settler's notice the report still answers the latest input, and its turn had none
+    if (isSettleNotice(text)) notices++;
+    else {
+      clearReportTurn(); // a report running right now does not answer this prompt
+      const seq = currentTask(dir);
+      lastInput = seq && `${seq}:${randomUUID()}`;
+      unread++;
+      if (seq) {
+        // A submitted prompt owns this task even if Esc or a provider error prevents settle.
+        const state = taskDir(dir, seq);
+        try {
+          mkdirSync(state, { recursive: true });
+          writeAtomic(join(state, "pi-last-input"), `${lastInput}\n`);
+          unrecordedLaterInput = undefined;
+        } catch { unrecordedLaterInput = seq; }
+      }
+      inputSinceSettle = true;
+      clearTimeout(quotaRetry); // the executor works again: the old stop is not owed
+      quotaReported = false; // a new prompt (a re-task, a resume) is a new chance to be told
+      noExploration = explorationForbidden(text) ?? noExploration;
+    }
     try {
       mkdirSync(dir, { recursive: true });
       appendFileSync(join(dir, "pi-inputs.jsonl"), JSON.stringify({
@@ -2532,9 +2543,13 @@ export default function (pi: any) {
       recordInput({ text: m.content, source: "extension" }, ctx);
       setImmediate(() => reportDoor?.flush()); // the SDK persists after message_end
     }
-    if ((m?.role === "user" || (m?.role === "custom" && m.customType === "hw-ruling") || receivedReport) && unread > 0 &&
-        ensureRoot(ctx) && --unread === 0 && lastInput && ctx.hasPendingMessages?.() === false) {
-      process.env.HW_PI_REPORT_TURN = reportTurn = lastInput;
+    if ((m?.role === "user" || (m?.role === "custom" && m.customType === "hw-ruling") || receivedReport) && ensureRoot(ctx)) {
+      // a notice was never counted, but it may be what still waited when the last real input was read
+      const notice = isSettleNotice(m.content);
+      if (notice && notices > 0) notices--;
+      const caughtUp = notice ? unread === 0 : unread > 0 && --unread === 0;
+      // pi hands queued messages over one at a time: the report may run while only a notice still waits
+      if (caughtUp && lastInput && (notices > 0 || ctx.hasPendingMessages?.() === false)) process.env.HW_PI_REPORT_TURN = reportTurn = lastInput;
     }
     if (m?.role === "assistant" && m.stopReason === "error") {
       lastError = { message: String(m.errorMessage ?? ""), model: m.provider && m.model ? `${m.provider}/${m.model}` : modelOf(ctx) };
@@ -2548,7 +2563,7 @@ export default function (pi: any) {
     if (!ensureRoot(ctx)) return; // a child's boundary is not the executor's
     const turn = reportTurn;
     closeProbe?.ensure(); // `hw done` asks it as soon as this turn ends
-    if (ctx.hasPendingMessages?.() !== true) unread = 0; // what is still unread here was handed back to the editor or handled elsewhere: its id stays the last, unanswered
+    if (ctx.hasPendingMessages?.() !== true) unread = notices = 0; // what is still unread here was handed back to the editor or handled elsewhere: its id stays the last, unanswered
     // A MODEL ERROR IS THE ROSTER'S WAY OUT; A SPENT QUOTA IS NOT (see modelErrorFallback): the cap is
     // shared dollars, so there is no other Go model to go to. The executor is told, in the receipt, and
     // the run ends: reporting it blocked is the brainer's/executor's call, not a silent switch.

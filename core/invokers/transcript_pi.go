@@ -17,7 +17,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"time"
 )
 
 // piSessionsRoot is where pi keeps its sessions: <agent dir>/sessions. The agent dir is $PI_CODING_AGENT_DIR when
@@ -332,13 +331,4 @@ func piCallNames(name string, args json.RawMessage) []string {
 		return []string{a.SubagentType}
 	}
 	return nil
-}
-
-// ProofFromPiFiles scans pi session jsonl for toolCall blocks whose own toolResult answered them without an error,
-// from `since` on.
-func ProofFromPiFiles(files []string, since time.Time) *TranscriptProof {
-	p, _ := scanTranscripts(files, since, func() transcriptExtractor {
-		return &piExtractor{pending: map[string][]string{}, args: map[string]string{}}
-	})
-	return p
 }

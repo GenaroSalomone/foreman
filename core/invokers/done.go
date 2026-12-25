@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"hwcore/internal/mux"
+	"hwcore/internal/runstate"
 )
 
 // RunTmpDir is the name of a per-run scratch directory directly under $HW_ARTIFACTS that the done count skips. hw no longer
@@ -54,14 +55,17 @@ EXIT CODES, because callers branch on them:
   0   reported (done, or blocked with the pane kept); with --check, every gate accepts
   1   NOT reported: a gate refused. Nothing was sent and no marker written; the message says what clears it.
   4   reported and SAFE, but the task's tab could not be closed. Do NOT re-run; close it with hw done.
-  5   delivery PENDING: admitted, not confirmed yet. Do NOT re-run; the delivery settler says landed or not.
+  5   delivery PENDING: admitted, not confirmed yet. Do NOT re-run; the delivery settler says if it did not land.
   6   HELD FOR A RULING: the brainer queued one with hw ruling. Nothing was reported; act on it, then run again.
   64  no argument at all: the usage is printed
   130 killed by SIGINT, 143 by SIGTERM
 `
 
+// DoneReportHead opens a done report and nothing else: the delivery settler announces no landing of one.
+const DoneReportHead = "[executor finished "
+
 // reportMarkerNote names the marker the "already notified" refusal found: a `done` marker (blocked-waiting, the other kind, has its own
-// refusal above) and when it was written, and, when a `hw ruling` resumed this task before it, that the report is the one filed AFTER the
+// refusal above) and when it was written, and, when `hw ruling` or `hw revive` reopened this task before it, that the report is the one filed AFTER the
 // ruling (a blocked -> ruling -> done cycle read as a second completion cost an ask and three calls, retro 2026-12-02).
 func reportMarkerNote(stateDir string) string {
 	const stamp = "2006-01-02T15:04:05Z"
@@ -72,13 +76,17 @@ func reportMarkerNote(stateDir string) string {
 	if st, err := os.Stat(stateDir + "/done"); err == nil {
 		note += " written " + st.ModTime().UTC().Format(stamp)
 	}
-	if b, err := os.ReadFile(stateDir + "/blocked-resumed"); err == nil {
-		lines := strings.Split(strings.TrimSpace(string(b)), "\n")
-		last := ""
-		if sec, err := strconv.ParseInt(strings.Fields(lines[len(lines)-1] + " ")[0], 10, 64); err == nil {
-			last = ", the last at " + time.Unix(sec, 0).UTC().Format(stamp)
+	rows := runstate.Resumes(stateDir)
+	if n := len(rows); n > 0 {
+		epoch, _, _ := strings.Cut(rows[n-1], " ")
+		sec, _ := strconv.ParseInt(epoch, 10, 64)
+		at := time.Unix(sec, 0).UTC().Format(stamp)
+		if runstate.Revived(rows, n-1) {
+			note += "; hw revive reopened this task at " + at + ", so this is the report filed after it"
+		} else {
+			rulings := n - strings.Count(strings.Join(rows, "\n"), runstate.RevivedRow)
+			note += "; a ruling resumed this task " + itoa(rulings) + " time(s), the last at " + at + ", so this is the report filed after it, not a --blocked one"
 		}
-		note += "; a ruling resumed this task " + itoa(len(lines)) + " time(s)" + last + ", so this is the report filed after it, not a --blocked one"
 	}
 	return note
 }
@@ -274,8 +282,12 @@ loop:
 				url := c.engramServeURL()
 				saved := false
 				if len(ids) == 0 { // findings saved under the briefed topic_key count as named
-					ids = c.engramSavedIDs(url, label, project, task)
+					var unread string
+					ids, unread = c.engramSavedIDs(url, label, project, task)
 					saved = len(ids) > 0
+					if !saved && unread != "" {
+						return die("the summary names no engram observation, and whether one is saved under %s/%s could not be read: %s. Name it as #<id>, or run this again when engram answers. NOTHING was sent or marked.", project, task, unread)
+					}
 				}
 				if len(ids) == 0 {
 					return die("the summary names no engram observation. Name each one as #<id> (the id mem_save returned, saved with project: %s and session_id: %s). If every save was refused, that is a blocker: report it with --blocked and quote the refusal. NOTHING was sent or marked.", label, sess)
@@ -285,17 +297,23 @@ loop:
 					return die("cannot verify the observations you named: %s. A report whose engram ids cannot be checked is not accepted as done — report it with --blocked, naming this line. NOTHING was sent or marked.", verdict)
 				}
 				ok := false
-				seenNote := ""
+				seenNote, unread := "", ""
 				for _, id := range ids {
-					proj := c.engramObservationProject(id, url)
+					proj, why := c.engramObservationProject(id, url)
 					if proj == label {
 						ok = true
 						break
 					}
 					if proj == "" {
 						proj = "missing"
+						if why != "" {
+							proj, unread = "unread", why
+						}
 					}
 					seenNote += " #" + id + "=" + proj
+				}
+				if !ok && unread != "" {
+					return die("could not read the observations you named (project %s:%s): %s. That is not the same as missing: do not save them again, run this again when engram answers. NOTHING was sent or marked.", label, seenNote, unread)
 				}
 				if !ok {
 					return die("none of the observations you named exists under project %s:%s. A save that landed elsewhere (manual-save-*, another project) is not this lane's report. Save again with project: %s and session_id: %s, name the returned id as #<id>, and re-run. NOTHING was sent or marked.", label, seenNote, label, sess)
@@ -555,7 +573,7 @@ loop:
 	nfiles := itoa(files)
 	switch {
 	case status == "done":
-		head = "[executor finished — " + project + ":" + task + ", pane " + herdrPane + "]"
+		head = DoneReportHead + "— " + project + ":" + task + ", pane " + herdrPane + "]"
 		tail = "Report: in engram under project `" + engramLabel + "` — search it, or\n" +
 			"mem_get_observation the ids named above.\n" +
 			"Artifacts: " + nfiles + " file(s) in " + artifacts + filesNote + checksNote + "\n\n" +
@@ -584,10 +602,8 @@ loop:
 	}
 
 	envelope := c.envelopePrefix() + ":done"
-	if b, err := os.ReadFile(stateDir + "/blocked-resumed"); err == nil {
-		if n := bytes.Count(b, []byte("\n")); n > 0 {
-			envelope += ":r" + itoa(n)
-		}
+	if n := len(runstate.Resumes(stateDir)); n > 0 {
+		envelope += ":r" + itoa(n)
 	}
 	reservationReport := turnClose && status == "done" && (approval != "" || reviewOf == "" && NoReviewReceipt(receipt, seq))
 	if c.outboxConfirmed(envelope) || turnClose && HasAssignmentReport(c.brainRoot(), project, envelope) {
@@ -628,7 +644,7 @@ loop:
 	}
 
 	route := c.route()
-	if status == "blocked" && isRegular(stateDir+"/queued") && c.outboxHoldsDone(envelope) { // only a done QUEUED for a closed brainer
+	if status == "blocked" && isRegular(stateDir+"/queued") && c.outboxSays(envelope, "status=done") { // only a done QUEUED for a closed brainer
 		return die("your done report is QUEUED in %s for the brainer's reopen (same envelope %s). A --blocked now would replace it and the brainer would read finished work as blocked. Nothing was sent.", c.outboxDir(), envelope)
 	}
 	// Pi's root adapter exports the id of the input this turn answers. It says whose turn reported, never that the report landed, so
@@ -638,9 +654,10 @@ loop:
 			c.piReportTurn = "pi_report_turn=" + turn + "\n"
 		}
 	}
-	if err := c.outboxPut(envelope, msg, status, approval); err != nil {
+	putErr := c.outboxPut(envelope, msg, status, approval)
+	if putErr != nil {
 		if reservationReport {
-			return die("could not preserve the reservation report before delivery: %v. Nothing was sent.", err)
+			return die("could not preserve the reservation report before delivery: %v. Nothing was sent.", putErr)
 		}
 		c.errf("done-invoker: warning: could not write the outbox copy under %s; the report is only in the message and the tokens.\n", c.outboxDir())
 	}
@@ -652,6 +669,9 @@ loop:
 	// queueReport holds the report in the outbox for a brainer that cannot take it NOW (closed, or stuck on a dialog): it stays what it
 	// is (done or blocked), pending, and the caller says who delivers it. The pane is kept (the outbox lives in this run's worktree).
 	queueReport := func(why, deliveredBy string) error {
+		if putErr != nil {
+			return die("%s and the report could not be written to the outbox (%v). Nothing was reported; retry.", why, putErr)
+		}
 		if err := os.WriteFile(stateDir+"/queued", []byte("envelope="+envelope+"\nstatus="+status+"\nat="+c.stamp()+"\n"+c.piReportTurn), 0o666); err != nil {
 			return die("%s and the report could not be marked queued (%v). Nothing was reported; retry.", why, err)
 		}
@@ -673,9 +693,17 @@ loop:
 			"pane=" + herdrPane + "\nproject=" + project + "\ntask=" + task + "\nenvelope=" + envelope + "\n"
 	}
 	offer := c.outboxDir() + "/" + outboxKey(envelope) + ".offer"
+	undo := c.outboxAttempt(envelope)
 	rc := c.deliverOutcome(msg, stateDir, status, fmt.Sprintf("%x", sha256.Sum256([]byte(summary))), offer)
+	if rc != 0 && rc != 5 && rc != mux.ReportProjectionPending {
+		undo()
+	}
 	if rc == 7 { // channel-send: the brainer's pane sits on a permission/auth dialog and nothing was sent; retrying by hand idled executors 35-50 min
-		if err := queueReport("the brainer at "+pane+" is blocked on a dialog (channel-send exit 7)", "a detached `hw outbox flush` delivers it within "+itoa(c.flushEvery())+"s of the dialog being answered"); err != nil {
+		sends := "a detached `hw outbox flush` delivers it within " + itoa(c.flushEvery()) + "s of the dialog being answered"
+		if c.outboxSays(envelope, "state=uncertain") { // outboxResolve decides
+			sends += ", but only if the brainer's transcript shows an earlier attempt did not land; where there is none to read (a herdr pane) it stays held"
+		}
+		if err := queueReport("the brainer at "+pane+" is blocked on a dialog (channel-send exit 7)", sends); err != nil {
 			return err
 		}
 		c.flushWhenUnblocked(stateDir, envelope, project)
@@ -693,7 +721,11 @@ loop:
 			os.WriteFile(stateDir+"/blocked-waiting", []byte(blockedWaiting()), 0o666)
 		}
 		c.leaseByVerdict(hwBin, reviewOf, status) // the verdict is on disk and does not depend on the delivery proof
-		return &Die{Code: exitDeliveryUncertain, Msg: "delivery PENDING via " + route + " (channel-send exit 5): envelope " + envelope + " was admitted and is not confirmed yet. Do NOT re-run done-invoker: the delivery settler tells this terminal when it landed in " + pane + " (HH:MM), or that it did not after 30 min, and then the outbox redelivers it. The done marker is written with state=uncertain (recorded in " + stateDir + "/delivery-uncertain). " + pubNote}
+		told := "only if it has not landed in " + pane + " after 30 min"
+		if status == "blocked" {
+			told = "when it landed in " + pane + " (HH:MM), or that it did not after 30 min"
+		}
+		return &Die{Code: exitDeliveryUncertain, Msg: "delivery PENDING via " + route + " (channel-send exit 5): envelope " + envelope + " was admitted and is not confirmed yet. Do NOT re-run done-invoker: the delivery settler tells this terminal " + told + ", and then the outbox redelivers it. The done marker is written with state=uncertain (recorded in " + stateDir + "/delivery-uncertain). " + pubNote}
 	}
 	if rc == mux.ReportProjectionPending {
 		retaskKept = true
@@ -731,6 +763,10 @@ loop:
 
 	// -- account only after the receiver admitted it
 	retaskKept = true // the report landed: whatever fails from here on, the counter it claimed stays
+	if putErr == nil {
+		os.Remove(c.outboxDir() + "/" + outboxKey(envelope) + ".close") // an interrupted retirement can leave the old one beside a reused key
+		c.outboxWriteMeta(envelope, "landed", status, approval)         // from here the flush finishes what this process leaves undone
+	}
 	if reservationReport {
 		if err := ConfirmAssignmentReport(c.brainRoot(), project, c.runDir(), seq, envelope, approval); err != nil {
 			if metaErr := c.outboxWriteMeta(envelope, "confirmed", status, approval); metaErr != nil {
@@ -742,7 +778,6 @@ loop:
 	if err := os.WriteFile(stateDir+"/done", []byte(c.piReportTurn), 0o666); err != nil {
 		return die("the brainer was told, but %s/done could not be written, so a second report would not be refused. Do NOT re-run done-invoker; tell %s in this pane.", stateDir, c.operator())
 	}
-	c.outboxSettle(envelope)
 	os.Remove(stateDir + "/delivery-uncertain")
 	os.Remove(stateDir + "/reopened")
 	os.Remove(stateDir + "/queued") // a direct delivery after the reopen supersedes the queued one
@@ -762,6 +797,9 @@ loop:
 		stdout.WriteTo(c.Stdout)
 		stderr.WriteTo(c.Stderr)
 	} else {
+		if err := os.Remove(stateDir + "/blocked-waiting"); err != nil && !errors.Is(err, os.ErrNotExist) { // this done replaced an older blocked report
+			c.errf("done-invoker: warning: %v, so this done still reads as blocked.\n", err)
+		}
 		holdContainers(c.Stdout, c.Stderr)
 		c.ledgerReported(project, task, status)
 	}
@@ -799,6 +837,7 @@ loop:
 		}
 		*kickBlocked = true
 	}
+	c.outboxSettle(envelope) // last: until here a flush finishes what a death leaves undone
 	if chainingLease {
 		lrc := c.run(runOpts{stdin: c.Stdin, stdout: c.Stdout, stderr: c.Stderr}, hwBin, "chaining-lease", "start")
 		if lrc != 0 {

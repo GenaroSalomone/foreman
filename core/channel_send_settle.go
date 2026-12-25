@@ -7,6 +7,7 @@ package main
 // which it never has to ask for. An outbox entry the send left `uncertain` is settled by the same verdict.
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"errors"
@@ -21,19 +22,47 @@ import (
 	"time"
 
 	"hwcore/internal/mux"
+	"hwcore/invokers"
 )
 
 const (
 	csSettleEnv  = "HW_SETTLE"      // the detached copy's job (JSON): how it knows it is the settler
 	csSettleMeta = "HW_SETTLE_META" // the outbox entry of this send, for a caller whose environment does not locate it
-	// csSettleMark opens the notice typed into the sender's terminal. A prompt carrying it answers no reply hold, is not a
-	// turn somebody else started after a report (core/t3_holdwitness.go), and starts no settler of its own.
+	// csSettleMark opens the notice typed into the sender's terminal. A message containing it starts no settler of its own.
 	csSettleMark   = "[delivery-settler]"
 	csSettleBoundS = 1800
 )
 
+// reSettleNotice: the whole message is one notice as settle writes it, alone or in the `<hc from=…>` wrapper. Only that answers
+// no reply hold and is no turn somebody else started after a report (core/t3_holdwitness.go). A message that
+// quotes the mark, or holds more than the notice, is somebody speaking. setup/pi/hw-executor.ts keeps the same expression.
+var reSettleNotice = regexp.MustCompile(`^\s*(?:<hc from="[^"]*">)?` + regexp.QuoteMeta(csSettleMark) + ` (?:your message|envelope \S+) to \S+: ` +
+	`(?:(?:landed|seen in the receiver's session) at \d\d:\d\d|NOT (?:landed|confirmed) after \d+ (?:s|min): [^.\n]*)\.(?:</hc>)?\s*$`)
+
 // csSettleNote is what every exit-5 message says in place of a guess.
 const csSettleNote = "a delivery settler is watching the receiver's transcript and tells the sender's terminal once: landed at HH:MM, or not landed after 30 min. Do NOT resend"
+
+// outboxRedelivered opens the line `hw outbox flush` writes above the report it redelivers (t3_outbox.go).
+const outboxRedelivered = "[redelivered from the outbox: "
+
+// csDoneReport: the message is a done report itself, sent or redelivered, not one that quotes either head. A blocked report
+// shares its envelope.
+func csDoneReport(message string) bool {
+	if rest, ok := strings.CutPrefix(message, outboxRedelivered); ok {
+		_, message, _ = strings.Cut(rest, "\n")
+	}
+	return strings.HasPrefix(message, invokers.DoneReportHead)
+}
+
+// A done report that landed is not announced: its sender has nothing left to do, and the pane is about to close.
+func (c *chanSend) settleNote() string { return csSettleNoteFor(c.message) }
+
+func csSettleNoteFor(message string) string {
+	if csDoneReport(message) {
+		return "a delivery settler is watching the receiver's transcript and tells the sender's terminal only if the report has not landed after 30 min. Do NOT resend"
+	}
+	return csSettleNote
+}
 
 type csSettlePi struct{ ID, Session, Text string }
 
@@ -44,6 +73,7 @@ func (p *csSettlePi) landed() bool {
 type csSettleJob struct {
 	Target, Sid, Mark, Message, Sender, SenderVendor, Meta, Out string
 	Parent                                                      int
+	Typed                                                       int64          `json:",omitempty"` // unix ms of a send typed on the hc route
 	Pi                                                          *csSettlePi    `json:",omitempty"`
 	Hold                                                        *csSettleHold  `json:",omitempty"`
 	TurnNotice                                                  *turnNoticeRef `json:",omitempty"`
@@ -80,6 +110,9 @@ func (c *chanSend) startSettler() {
 		Meta: c.getenv(csSettleMeta), Parent: os.Getppid(), Pi: c.settlePi, TurnNotice: c.turnNotice,
 		NoticeOfferID: c.settleNoticeOffer.id, NoticeSession: c.settleNoticeOffer.session,
 		Out: fmt.Sprintf("%s/hw-settle-%d-%d.out", sharedLockDir(c.getenv), time.Now().Unix(), os.Getpid())}
+	if !c.settleTyped.IsZero() {
+		job.Typed = c.settleTyped.UnixMilli()
+	}
 	if job.Pi != nil && c.holdProven {
 		job.Hold = c.settleHold
 	}
@@ -116,7 +149,7 @@ func (c *chanSend) startSettler() {
 		c.printf("channel-send: the delivery settler could not be started (%v): nothing will report this delivery later.\n", err)
 		return
 	}
-	c.printf("channel-send: %s. Its log: %s\n", csSettleNote, job.Out)
+	c.printf("channel-send: %s. Its log: %s\n", c.settleNote(), job.Out)
 }
 
 var reEnvelope = regexp.MustCompile(`Envelope: (\S+?)\.(?:\s|$)`)
@@ -145,10 +178,13 @@ func (c *chanSend) settle(raw string) {
 	offer := piOffer{id: job.NoticeOfferID, session: job.NoticeSession}
 	watchable := job.Pi != nil || claude || offer.id != "" && offer.session != ""
 	landed := false
+	session, seen := "", time.Time{}
 	for deadline := time.Now().Add(time.Duration(bound) * time.Second); ; {
 		if _, err := os.Stat(job.Out); err != nil { // the log is gone (a test's tree, a cleaned tmp): nobody is left to tell
 			return
 		}
+		// Read before the look: a verdict rests on one that STARTED after the bound, never on a slow one that only ended after it.
+		last := !time.Now().Before(deadline)
 		if job.Pi != nil && job.Pi.landed() || offer.landed() {
 			landed = true
 			break
@@ -159,7 +195,16 @@ func (c *chanSend) settle(raw string) {
 				break
 			}
 		}
-		if !time.Now().Before(deadline) {
+		if !watchable && job.Typed > 0 { // a Pi launched a moment ago has no session at send time: ask again each turn
+			if session == "" {
+				session = csPiSession(job.Target)
+			}
+			if at, ok := piTypedSeen(session, job.Message, job.Typed); ok {
+				seen = at
+				break
+			}
+		}
+		if last {
 			break
 		}
 		c.sleep(float64(poll) / 1000)
@@ -173,8 +218,13 @@ func (c *chanSend) settle(raw string) {
 	verdict := fmt.Sprintf("landed at %s", time.Now().Format("15:04"))
 	if !landed && watchable {
 		verdict = fmt.Sprintf("NOT landed after %s: it is not in the receiver's transcript", csBoundText(bound))
+	} else if !landed && session != "" {
+		verdict = fmt.Sprintf("NOT confirmed after %s: it has not been seen in the receiver's session", csBoundText(bound))
 	} else if !landed {
 		verdict = fmt.Sprintf("NOT confirmed after %s: the receiver has no transcript that can be read", csBoundText(bound))
+	}
+	if !seen.IsZero() {
+		verdict = "seen in the receiver's session at " + seen.Local().Format("15:04")
 	}
 	line := fmt.Sprintf("%s %s to %s: %s.", csSettleMark, what, job.Target, verdict)
 	c.printf("%s\n", line)
@@ -186,9 +236,53 @@ func (c *chanSend) settle(raw string) {
 		}
 		return // Pi observes the receipt on its existing idle tick, not through another prompt
 	}
-	c.settleTell(job, line)
-	if job.Pi == nil { // Pi outboxes already resolve against the original offer, never a legacy landed stamp.
+	c.settleTell(job, line, landed)
+	// Text in a Pi session is not adapter proof (channel_send_pi.go): a sighting is a verdict line and settles nothing.
+	if job.Pi == nil && seen.IsZero() { // Pi outboxes already resolve against the original offer, never a legacy landed stamp.
 		c.settleOutbox(job, envelope, landed)
+	}
+}
+
+// csPiSession is the session file the adapter of hc terminal target names now, "" while it has none.
+func csPiSession(target string) string {
+	conn, _, offer, _ := piAdapter(hcDoc(target), false)
+	if conn != nil {
+		conn.Close()
+	}
+	return offer.session
+}
+
+// piTypedSeen: a user message of exactly the sent text, bare or in hc's wrapper, recorded in session at or after sent (unix ms).
+func piTypedSeen(session, message string, sent int64) (time.Time, bool) {
+	f, err := os.Open(session)
+	if err != nil {
+		return time.Time{}, false
+	}
+	defer f.Close()
+	for r := bufio.NewReader(f); ; {
+		line, err := r.ReadBytes('\n')
+		var e struct {
+			Type      string
+			Timestamp time.Time
+			Message   struct {
+				Role    string
+				Content []struct{ Type, Text string }
+			}
+		}
+		if json.Unmarshal(line, &e) == nil && e.Type == "message" && e.Message.Role == "user" && e.Timestamp.UnixMilli() >= sent {
+			text := ""
+			for _, block := range e.Message.Content {
+				if block.Type == "text" {
+					text += block.Text
+				}
+			}
+			if _, wrapped, ok := strings.Cut(text, `">`); text == message || ok && strings.HasPrefix(text, `<hc from="`) && wrapped == message+"</hc>" {
+				return e.Timestamp, true
+			}
+		}
+		if err != nil {
+			return time.Time{}, false
+		}
 	}
 }
 
@@ -201,8 +295,8 @@ func csBoundText(s int64) string {
 
 // settleTell types the verdict into the sender's terminal. Only a terminal running an agent: a person's shell would
 // execute the line. A sender on a dialog is retried; any other outcome of the send is final (never told twice).
-func (c *chanSend) settleTell(job csSettleJob, line string) {
-	if job.Sender == "" || job.Sender == job.Target {
+func (c *chanSend) settleTell(job csSettleJob, line string, landed bool) {
+	if job.Sender == "" || job.Sender == job.Target || landed && csDoneReport(job.Message) {
 		return
 	}
 	c.vendor = job.SenderVendor // the settler owns this value: it sends nothing else
@@ -216,7 +310,8 @@ func (c *chanSend) settleTell(job csSettleJob, line string) {
 		}
 		cmd := exec.Command(c.binDir+"/channel-send", "--report", job.SenderVendor, job.Sender, "-", line)
 		cmd.Stdout, cmd.Stderr = c.err, c.err
-		cmd.Env = envWithout(os.Environ(), isSettleVar)
+		// the offer file belongs to the report: the notice about it never takes it
+		cmd.Env = envWithout(os.Environ(), func(n string) bool { return isSettleVar(n) || n == deliveryOfferEnv })
 		if rc := exitStatus(cmd.Run()); rc != 7 && rc != 1 {
 			return
 		}

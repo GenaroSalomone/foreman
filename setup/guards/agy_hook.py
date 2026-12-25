@@ -430,8 +430,13 @@ def ledger_text(project):
     try:
         r = subprocess.run(["python3", "-I", os.path.join(BRAIN, "bin", "ledger"), "hook"], capture_output=True, text=True,
                            cwd=project if os.path.isdir(project) else None, env=dict(env, CLAUDE_PROJECT_DIR=project), timeout=20)
-    except (OSError, subprocess.SubprocessError):
-        return ""
+        why = "exit %d" % r.returncode if r.returncode else ""
+    except subprocess.TimeoutExpired:
+        why = "timed out"
+    except (OSError, subprocess.SubprocessError) as exc:
+        why = type(exc).__name__
+    if why:  # setup/pi/hw-brainer.ts and bin/ledger word it alike: never taken for an empty ledger
+        return "The ledger could not be read (%s), so your orders in force are NOT in context. Run `bin/ledger show` to see it." % why
     return r.stdout.strip()
 
 

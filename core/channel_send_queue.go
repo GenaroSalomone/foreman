@@ -60,7 +60,7 @@ func (c *chanSend) queueToExecutor() bool {
 		}
 	case "reporting":
 		c.die(t3RulingRefusal(st.verdict, st.status, st.seq, c.tgt) + " Send it again once it has reported.")
-	default: // awaiting_child, reported: no turn end is coming that would drain a queue
+	default: // awaiting_child, reported, queued: no turn end is coming that would drain a queue
 		return true
 	}
 	if st.vendor == "pi" || st.vendor == agyVendor { // steered mid-call, or drained before every model call: neither is a turn end

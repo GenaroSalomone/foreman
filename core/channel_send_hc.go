@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 func (c *chanSend) agentGet(t string) (string, bool) {
@@ -266,6 +267,7 @@ func (c *chanSend) routeHC() {
 	}
 	c.settleSid, c.settleMark = sid, since
 	c.setSent(csInflight)
+	c.settleTyped = time.Now()
 	r := extRun(extCall{Name: "hc", Args: []string{"send", "--", c.tgt, c.message}, Env: childEnv(), Merge: true})
 	if r.RC != 0 {
 		c.setSent(csNotSent)
@@ -329,6 +331,6 @@ func (c *chanSend) routeHC() {
 		}
 	}
 	c.printf("channel-send: hc send to %s went in (exit 0), but none of its own signals moved within %dms (status was %q, turn %s, hw_turns %q): ADMITTED, NOT CONFIRMED YET; %s.\n",
-		c.tgt, proofMS, strings.TrimSpace(before.status), before.turn, before.turns, csSettleNote)
+		c.tgt, proofMS, strings.TrimSpace(before.status), before.turn, before.turns, c.settleNote())
 	c.exit(5)
 }

@@ -899,7 +899,7 @@ func TestChannelSendExitMeanings(t *testing.T) {
 		want string
 	}{
 		{4, "DELIVERED and provably in the receiver, but its TURN failed — do NOT resend"},
-		{5, "ADMITTED, NOT CONFIRMED YET — the delivery settler reports landed or not landed; do NOT resend"},
+		{5, "ADMITTED, NOT CONFIRMED YET — the delivery settler reports if it did not land; do NOT resend"},
 		{6, "RECEIVER UNUSABLE — nothing was sent, and retrying cannot succeed"},
 	} {
 		got := csExitMeaning(c.rc)

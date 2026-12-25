@@ -45,6 +45,8 @@ case "$1 ${2:-}" in
     printf '{"result":{"agent":{"pane_id":"w1:pIU","cwd":"%s","agent_status":"%s","focused":false,"agent":"claude","tokens":%s}}}\n' \
       "${STUB_CWD-/x}" "${STUB_STATUS:-idle}" "${STUB_TOKENS:-null}" ;;
   "agent list") printf '{"result":{"agents":[]}}\n' ;;
+  "tab list") printf '{"result":{"tabs":[]}}\n' ;;
+  "workspace list") printf '{"result":{"workspaces":[]}}\n' ;;
   *) printf '{"result":{}}\n' ;;
 esac
 STUB

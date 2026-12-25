@@ -12,19 +12,22 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"time"
 )
 
 type cmdSpec struct {
 	name  string
 	args  []string
-	env   []string // KEY=VALUE, added to the process environment (and d.envOver)
-	dir   string   // working directory ("" = the process's)
-	stdin string   // ""  = the terminal's stdin is NOT passed on (bash's `< /dev/null` is the default of the helpers)
-	mut   bool     // changes the world (a pane, a worktree, a database, a file outside the fsx): never run read-only
-	merge bool     // `2>&1` into the returned text (bin/hw `_capture`)
-	pass  bool     // stdout and stderr go to the dispatch's own (the child prints what the user sees)
-	quiet bool     // stderr discarded (`2>/dev/null`); ignored with merge
-	synth string   // what a read-only run answers for a mut call (stdout), status 0
+	env   []string      // KEY=VALUE, added to the process environment (and d.envOver)
+	dir   string        // working directory ("" = the process's)
+	stdin string        // ""  = the terminal's stdin is NOT passed on (bash's `< /dev/null` is the default of the helpers)
+	mut   bool          // changes the world (a pane, a worktree, a database, a file outside the fsx): never run read-only
+	merge bool          // `2>&1` into the returned text (bin/hw `_capture`)
+	pass  bool          // stdout and stderr go to the dispatch's own (the child prints what the user sees)
+	quiet bool          // stderr discarded (`2>/dev/null`); ignored with merge
+	limit time.Duration // ended after this long, with status toolTimedOut (0: never)
+	errTo *bytes.Buffer // stderr goes here
+	synth string        // what a read-only run answers for a mut call (stdout), status 0
 }
 
 // sh runs one program and returns its stdout (and stderr with merge) with the status. The environment is the
@@ -42,7 +45,8 @@ func (l *lch) sh(c cmdSpec) (string, int) {
 			}
 		}
 	}
-	cmd := exec.Command(c.name, c.args...)
+	ctx, cmd, cancel := boundedCmd(c.limit, pipeWait(c.limit), c.name, c.args...)
+	defer cancel()
 	cmd.Dir = c.dir
 	cmd.Env = append(l.environ(), c.env...)
 	if c.stdin != "" {
@@ -54,13 +58,19 @@ func (l *lch) sh(c cmdSpec) (string, int) {
 		cmd.Stdout, cmd.Stderr = l.out, l.err
 	case c.merge:
 		cmd.Stdout, cmd.Stderr = &buf, &buf
+	case c.errTo != nil:
+		cmd.Stdout, cmd.Stderr = &buf, c.errTo
 	case c.quiet:
 		cmd.Stdout = &buf
 	default:
 		cmd.Stdout, cmd.Stderr = &buf, l.err
 	}
 	err := cmd.Run()
-	return buf.String(), exitStatus(err)
+	rc := boundedRC(ctx, err, exitStatus(err))
+	if rc == toolTimedOut && c.limit > 0 && c.mut && c.merge {
+		buf.WriteString(c.name + " did not answer within " + c.limit.String() + ": it may have happened all the same\n")
+	}
+	return buf.String(), rc
 }
 
 // environ is os.Environ() with what the dispatch assigned (d.setEnv) laid over it.

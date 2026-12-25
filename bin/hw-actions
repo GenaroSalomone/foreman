@@ -66,6 +66,10 @@ def ruling_refusal(verdict, status, seq, pane):
     if verdict == "reported":
         return ("%s has already reported task %s, so there is no turn end left to deliver into. Nothing was written. "
                 "A correction for its NEXT task belongs in the brief you hand it with hw next." % (pane, seq))
+    if verdict == "queued":
+        return ("%s's report of task %s is queued: no turn end hands over a ruling until `hw outbox flush` settles it. "
+                "Nothing was written. Once it is settled, a --blocked report takes this ruling; "
+                "a correction for its NEXT task belongs in the brief you hand it with hw next." % (pane, seq))
     if verdict == "reporting":
         return ("%s is reporting task %s right now — its done-invoker is running and has already checked for rulings. "
                 "Nothing was written. A correction for its NEXT task belongs in the brief you hand it with hw next." % (pane, seq))
@@ -237,6 +241,8 @@ def witness_verdict(status, state, children, taskdir):
         return "reporting"
     if taskdir and os.path.isfile(os.path.join(taskdir, "done")) and not os.path.isfile(os.path.join(taskdir, "reopened")):
         return "reported"
+    if taskdir and os.path.isfile(os.path.join(taskdir, "queued")):
+        return "queued"
     if state == "ended_awaiting_child" and children:
         return "awaiting_child"
     return "idle" if status in ("idle", "done") else "working"

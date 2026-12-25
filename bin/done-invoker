@@ -68,7 +68,7 @@
 #      not confirmed yet. The done marker is written with `state=uncertain` (so `hw done` and
 #      status see the report) and the pane is kept, but a blind retry may be a
 #      second report for one task: do NOT re-run done-invoker. The delivery
-#      settler says landed or not landed; `<state dir>/delivery-uncertain`
+#      settler says if it did not land; `<state dir>/delivery-uncertain`
 #      records it and the outbox entry is held back until that verdict.
 #   6  HELD FOR A RULING — a correction queued with `hw ruling` was waiting.
 #      It is printed on stdout and stderr and consumed; NOTHING was reported.

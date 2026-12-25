@@ -26,7 +26,8 @@ export async function startStubProvider({ command, final = "FINISHED", port = 0,
   const base = { id: "stub-1", object: "chat.completion.chunk", created: 1, model: "stub" };
   const server = createServer((req, res) => {
     let body = "";
-    req.on("data", (d) => { body += String(d); });
+    req.setEncoding("utf8");  // a chunk may end inside a character
+    req.on("data", (d) => { body += d; });
     req.on("end", () => {
       let json = {};
       try { json = JSON.parse(body); } catch { /* not JSON */ }

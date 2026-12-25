@@ -10,6 +10,7 @@ package main
 // another verb). A failed close is not evidence of absence: herdr's own list says whether the object is gone.
 
 import (
+	"hwcore/internal/runstate"
 	"os"
 	"os/exec"
 	"regexp"
@@ -154,16 +155,16 @@ func (s *sweepApplyRun) run() int {
 		}
 		found++
 		task := reapApplyBasename(reapApplyDirname(reapApplyDirname(rundir)))
-		if !isFile(reapApplyDoneMarker(rundir)) { // # MUTATION-ANCHOR: 866-G02
+		if !isFile(doneMarker(rundir)) { // # MUTATION-ANCHOR: 866-G02
 			a.info("keeping " + kind + " " + id + " — " + task + " never reported")
 			continue
 		}
 		// Reported, then revived: the marker says a live pane is expected and the task is open again
-		if isFile(reapApplyReopenedMarker(rundir)) { // # MUTATION-ANCHOR: 866-G03
+		if isFile(runstate.Current(rundir) + "/reopened") { // # MUTATION-ANCHOR: 866-G03
 			a.info("keeping " + kind + " " + id + " — " + task + " was reopened by hw revive and has not reported since")
 			continue
 		}
-		if mk := reapApplyBlockedMarker(rundir); isFile(mk) && r.blockedSecondsLeft(mk) > 0 { // # MUTATION-ANCHOR: 866-G04
+		if mk := runstate.Current(rundir) + "/blocked-waiting"; isFile(mk) && r.blockedSecondsLeft(mk) > 0 { // # MUTATION-ANCHOR: 866-G04
 			a.info("keeping " + kind + " " + id + " — " + task + " reported BLOCKED and is waiting for a ruling (hw ruling resumes it; hw reap closes it after " + r.blockedWaitHours() + "h)")
 			continue
 		}
@@ -174,6 +175,9 @@ func (s *sweepApplyRun) run() int {
 		if apply { // # MUTATION-ANCHOR: 866-G06
 			if s.closeObject(kind, id, "closed "+kind+" "+id+" (reported done)", kind+" "+id+" is already gone") {
 				closed++
+				if !isFile(runstate.Current(rundir)+"/ended") && !a.closedUnrecorded(rundir) {
+					a.runEnded(rundir, "closed", "")
+				}
 			} else {
 				failed++
 			}

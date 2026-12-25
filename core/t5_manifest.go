@@ -175,7 +175,7 @@ func (d *dsp) depsContendingOthers(proj string) (string, bool) {
 		if rundir == "" {
 			continue
 		}
-		if isFile(d.runDoneMarker(rundir)) {
+		if isFile(doneMarker(rundir)) {
 			continue
 		}
 		task := c.task

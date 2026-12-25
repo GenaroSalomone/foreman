@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"hwcore/internal/runstate"
 	"hwcore/invokers"
 )
 
@@ -516,7 +517,7 @@ func (b *obligationBook) reportEnvelope(identity workIdentity, report workReport
 			a.ReportEnvelope = envelope // attach an existing receipt without another evaluation
 			return true, nil
 		}
-		if a.Report.Status != "blocked" || !workRulingSuccessor(identity, envelope, a.ReportEnvelope) {
+		if a.Report.Status != "blocked" && !runstate.RevivedPast(workReportState(identity), a.ReportEnvelope) || !workRulingSuccessor(identity, envelope, a.ReportEnvelope) {
 			return false, errors.New("new report envelope has no authorized ruling predecessor")
 		}
 		if a.PriorReports == nil {
