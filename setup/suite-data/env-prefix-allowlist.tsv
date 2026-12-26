@@ -3,11 +3,12 @@
 BRAIN	UNSWEPT ON PURPOSE, A DEBT: BRAIN_ENGRAM_SESSION is a brainer pane's identity (`brain` exports it, the stop hook reads it) and BRAIN_AWAIT_* are knobs. A leak of the session id is the HC_* shape; adding `${!BRAIN_@}` to _common.sh moves every subject's environment, so it waits for a task that runs the whole gate
 BROWSER	BROWSER_CLOSE_AGENT_BROWSER / BROWSER_CLOSE_SLEEP are test seams of bin/browser-close that its subject sets on its own command line; no pane exports them
 CHANNEL	CHANNEL_*_TIMEOUT_MS are channel-send knobs and CHANNEL_TARGET is set by channel-send for its own child process; no pane exports them
+COMMIT	COMMIT_TREE_SUBJECT_WALL_S is the wall of a commit's touched check, the knob setup/commit-tree already read; its subject sets it on its own call and no pane exports it
 DEPS	DEPS_NO_CACHE is a debugging switch of `hw deps` that a person sets by hand
 FOREMAN	FOREMAN_NO_UPDATE_CHECK (bin/release-check opt-out) and FOREMAN_COCKPIT are set by a person's shell, not by hw
-GH	GH_SESSION_TOKEN is bin/gh-attach's optional credential, from a person's shell; absent it the script says so and stops
 LC	LC_ALL / LC_CTYPE: the suite itself sets LC_ALL where a subject depends on it
 NO	NO_COLOR only switches colour off, and the suite's assertions read uncoloured text
 PI	PI_CODING_AGENT_DIR is pi's agent directory; transcript_archive reads it and the subjects that archive a transcript set it themselves
 SG	SG_WORK is a local of bin/suite-gate, assigned from WORK inside the script
+TEST	TEST_HW_NESTED is the runner's own mark on the jobs it starts, not HW_* on purpose: it must survive _common.sh's sweep to reach a runner a subject starts
 WITNESS	WITNESS_* are tuning knobs of `hw wait` (poll interval, read lines); a leak only changes how often it polls

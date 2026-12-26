@@ -5,8 +5,13 @@ package main
 // _dispatch_publish; the startup dialog and its advice). OWNER: the B2 track.
 
 import (
+	"hwcore/internal/claudecfg"
 	"strings"
 	"time"
+
+	"hwcore/internal/jsonval"
+
+	"hwcore/internal/proc"
 )
 
 // lSleep is bash's `sleep`; a package variable so a test can set it to nothing. bash has no scale knob, so the
@@ -47,29 +52,15 @@ func claudeStartupDialog(screen string) string {
 	return ""
 }
 
-func claudeFirstRunCommand(cfgDir string) string {
-	if cfgDir != "" {
-		return "CLAUDE_CONFIG_DIR=" + cfgDir + " claude --dangerously-skip-permissions"
-	}
-	return "claude --dangerously-skip-permissions"
-}
-
-func claudeAccountJSON(cfgDir, home string) string {
-	if cfgDir != "" {
-		return cfgDir + "/.claude.json"
-	}
-	return home + "/.claude.json"
-}
-
 // claudeDialogAdvice: what the person does about each screen, in one line.
 func claudeDialogAdvice(dialog, cfgDir, home string) string {
 	switch dialog {
 	case "bypass":
-		return "the Bypass Permissions warning is waiting, and accepting it is yours: run `" + claudeFirstRunCommand(cfgDir) + "` once in a terminal, accept it, /exit, and try again"
+		return "the Bypass Permissions warning is waiting, and accepting it is yours: run `" + claudecfg.FirstRunCommand(cfgDir) + "` once in a terminal, accept it, /exit, and try again"
 	case "onboarding":
-		return "Claude Code's welcome (theme, then login) has never been completed in this account: run `" + claudeFirstRunCommand(cfgDir) + "` once in a terminal, finish it and accept the Bypass Permissions warning, /exit, and try again — `claude auth login` alone does not complete it"
+		return "Claude Code's welcome (theme, then login) has never been completed in this account: run `" + claudecfg.FirstRunCommand(cfgDir) + "` once in a terminal, finish it and accept the Bypass Permissions warning, /exit, and try again — `claude auth login` alone does not complete it"
 	case "trust":
-		return "the folder-trust question is waiting: this directory is not marked trusted in " + claudeAccountJSON(cfgDir, home)
+		return "the folder-trust question is waiting: this directory is not marked trusted in " + claudecfg.AccountJSON(cfgDir, home)
 	case "fullscreen-offer":
 		return "the fullscreen-renderer offer is waiting; \"Not now\" (Esc) keeps the renderer as it is"
 	}
@@ -92,14 +83,14 @@ func (l *lch) claudeStartupReady(target string) bool {
 	case "":
 		return true
 	case "fullscreen-offer":
-		l.info("claude opened on its fullscreen-renderer offer — answering \"Not now\" (Esc), which keeps the renderer as it is")
+		l.Info("claude opened on its fullscreen-renderer offer — answering \"Not now\" (Esc), which keeps the renderer as it is")
 		if _, rc := l.herdr(true, true, "", "agent", "send-keys", target, "esc"); rc != 0 { // # MUTATION-ANCHOR: 847-B2-04
 			return false
 		}
 		lSleep(2 * time.Second)
 		return true
 	}
-	l.errf("claude is waiting on a first-run screen (%s): %s\n", dialog, claudeDialogAdvice(dialog, l.accountConfigDir, l.env("HOME")))
+	l.Errf("claude is waiting on a first-run screen (%s): %s\n", dialog, claudeDialogAdvice(dialog, l.accountConfigDir, l.env("HOME")))
 	return false // # MUTATION-ANCHOR: 847-B2-05
 }
 
@@ -109,7 +100,7 @@ func (l *lch) claudeStartFailureScreen(target string) {
 	if screen == "" {
 		return
 	}
-	l.errf("what the pane was showing when hw gave up (last lines):\n")
+	l.Errf("what the pane was showing when hw gave up (last lines):\n")
 	var keep []string
 	for _, ln := range strings.Split(screen, "\n") {
 		if strings.Trim(ln, " \t\n\v\f\r") == "" { // sed '/^[[:space:]]*$/d'
@@ -121,21 +112,21 @@ func (l *lch) claudeStartFailureScreen(target string) {
 		keep = keep[len(keep)-8:]
 	}
 	for _, ln := range keep {
-		l.errf("    %s\n", ln)
+		l.Errf("    %s\n", ln)
 	}
 }
 
 // ── agent start ─────────────────────────────────────────────────────────────────────────────────────────────
 
 // jqPath follows keys the way jq's `.a.b.c` does; ok is false when jq would have errored.
-func jqPathVal(text string, path ...string) (*jval, bool) {
-	vals, err := parseStream([]byte(text))
+func jqPathVal(text string, path ...string) (*jsonval.Jval, bool) {
+	vals, err := jsonval.ParseStream([]byte(text))
 	if err != nil || len(vals) == 0 {
 		return nil, false
 	}
 	cur := vals[len(vals)-1]
 	for _, p := range path {
-		next, ok := cur.get(p)
+		next, ok := cur.Get(p)
 		if !ok {
 			return nil, false
 		}
@@ -147,14 +138,14 @@ func jqPathVal(text string, path ...string) (*jval, bool) {
 // startReady is `jq -e '.result.agent.interactive_ready == true'`.
 func startReady(out string) bool {
 	v, ok := jqPathVal(out, "result", "agent", "interactive_ready")
-	return ok && v.kind == vBool && v.b
+	return ok && v.Kind == jsonval.VBool && v.B
 }
 
 // probeIsAgent is `jq -e --arg pane --arg name --arg kind '.result.agent | .pane_id == $pane and .name == $name and .agent == $kind'`.
 func probeIsAgent(probe, pane, name, kind string) bool {
 	eq := func(key, want string) bool {
 		v, ok := jqPathVal(probe, "result", "agent", key)
-		return ok && v.kind == vStr && v.s == want
+		return ok && v.Kind == jsonval.VStr && v.S == want
 	}
 	return eq("pane_id", pane) && eq("name", name) && eq("agent", kind)
 }
@@ -162,11 +153,11 @@ func probeIsAgent(probe, pane, name, kind string) bool {
 // probeReady is `jq -e '.result.agent as $a | $a.interactive_ready == true and (["idle","done"] | index($a.agent_status) != null)'`.
 func probeReady(probe string) bool {
 	r, ok := jqPathVal(probe, "result", "agent", "interactive_ready")
-	if !ok || r.kind != vBool || !r.b {
+	if !ok || r.Kind != jsonval.VBool || !r.B {
 		return false
 	}
 	st, ok := jqPathVal(probe, "result", "agent", "agent_status")
-	return ok && st.kind == vStr && (st.s == "idle" || st.s == "done")
+	return ok && st.Kind == jsonval.VStr && (st.S == "idle" || st.S == "done")
 }
 
 // explorerClaudeArm is `_explorer_claude_arm "${EXPLORER_RUNDIR:-$HW_WORKDIR/.hw/$HW_RUN}"` when EXPLORER_ARM=1: the
@@ -180,7 +171,7 @@ func (l *lch) explorerClaudeArm(pane string) string {
 	json := l.explorer().claudeJSON()
 	file := explorerClaudeFile(rundir)
 	if !explorerRundirOK(rundir) || json == "" || l.fs.mkdirAll(rundir) != nil || l.fs.write(file, []byte(json+"\n"), 0o600) != nil {
-		l.warn("the cheap explorer could not be armed for " + pane + " (no run directory, or the role is unreadable): this executor starts without it")
+		l.Warn("the cheap explorer could not be armed for " + pane + " (no run directory, or the role is unreadable): this executor starts without it")
 		return ""
 	}
 	return explorerClaudeFunction(file)
@@ -193,7 +184,7 @@ func (l *lch) settingsArm() {
 		return
 	}
 	if l.fs.mkdirAll(l.settingsFile[:strings.LastIndexByte(l.settingsFile, '/')]) != nil || l.fs.write(l.settingsFile, []byte(l.settingsDoc+"\n"), 0o600) != nil {
-		l.die("could not write the executor's settings file " + l.settingsFile + ": claude would not start on the --settings the launch line names")
+		l.Die("could not write the executor's settings file " + l.settingsFile + ": claude would not start on the --settings the launch line names")
 	}
 }
 
@@ -214,7 +205,7 @@ func (l *lch) agentStart(pane, name, kind string) bool {
 			out, _ := l.herdr(false, true, "", "agent", "get", pane)
 			probe := bashSub(out)
 			if !probeIsAgent(probe, pane, name, kind) {
-				l.errf("%s\n", probe)
+				l.Errf("%s\n", probe)
 				return false
 			}
 			if kind == "claude" && !l.claudeStartupReady(pane) {
@@ -257,7 +248,7 @@ func (l *lch) agentStart(pane, name, kind string) bool {
 			// A busted BUDGET, not a busted agent: herdr keeps the name, exactly as agent_not_ready does.
 			registered = true // # MUTATION-ANCHOR: 847-B2-15
 		default:
-			l.errf("%s\n", out)
+			l.Errf("%s\n", out)
 			return false
 		}
 		lSleep(2 * time.Second)
@@ -326,7 +317,7 @@ func (l *lch) agentStep() {
 		return
 	}
 	if l.agentStart(l.pAgent, l.task, l.agent) { // # MUTATION-ANCHOR: 847-B2-21
-		l.info(l.agent + " registered in " + l.pAgent + "; vendor runtime readiness is unestablished")
+		l.Info(l.agent + " registered in " + l.pAgent + "; vendor runtime readiness is unestablished")
 		// MEASURED AFTERWARDS, not inferred from the call returning 0.
 		l.receipt("agent_ready", l.agentReadyState(l.pAgent), "herdr agent get "+l.pAgent)
 		l.receipt("pane", l.pAgent, "layout.apply output")
@@ -352,21 +343,21 @@ func (l *lch) agentStep() {
 		l.receipt("requested_by", trimNL(l.requestedLine()), "_check_requested: "+src)
 		l.dispatchPublish(l.pAgent)
 		if rc := l.sendBrief(l.pAgent); rc != 0 { // set -e: a failing _send_brief ends hw with its status
-			panic(exitNow{rc}) // # MUTATION-ANCHOR: 847-B2-22
+			panic(proc.ExitNow{Code: rc}) // # MUTATION-ANCHOR: 847-B2-22
 		}
 	} else {
 		// A launch with no agent is a failed launch. The receipt and its verdict are written first: what hw
 		// measured is worth keeping precisely then.
-		l.warn(l.agent + " did NOT start in " + l.pAgent + " — the pane is a plain shell; start it by hand")
+		l.Warn(l.agent + " did NOT start in " + l.pAgent + " — the pane is a plain shell; start it by hand")
 		if l.brief != "" {
-			l.warn("brief NOT delivered (no agent to receive it)")
+			l.Warn("brief NOT delivered (no agent to receive it)")
 		}
 		l.receipt("agent_ready", "no — _agent_start failed", "hw _agent_start exit status")
 		l.receiptVerdict()
-		l.die(l.agent + " did NOT start in " + l.pAgent + ", so this task is NOT running: no agent, no brief delivered, and nothing to report back. The pane and its worktree are intact — read the receipt with `hw receipt " + l.proj + " " + l.task + "`, then close it with `hw done " + l.proj + " " + l.task + "` and dispatch again.") // # MUTATION-ANCHOR: 847-B2-23
+		l.Die(l.agent + " did NOT start in " + l.pAgent + ", so this task is NOT running: no agent, no brief delivered, and nothing to report back. The pane and its worktree are intact — read the receipt with `hw receipt " + l.proj + " " + l.task + "`, then close it with `hw done " + l.proj + " " + l.task + "` and dispatch again.") // # MUTATION-ANCHOR: 847-B2-23
 	}
 	l.receiptVerdict()
 	if _, rc := l.herdr(true, false, "", "workspace", "focus", l.ws); rc != 0 { // `herdr workspace focus >/dev/null` under set -e
-		panic(exitNow{rc}) // # MUTATION-ANCHOR: 847-B2-24
+		panic(proc.ExitNow{Code: rc}) // # MUTATION-ANCHOR: 847-B2-24
 	}
 }

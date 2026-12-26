@@ -24,6 +24,11 @@ import (
 	"time"
 
 	"hwcore/internal/runlock"
+
+	"hwcore/internal/jsonval"
+
+	"hwcore/internal/lanes"
+	"hwcore/internal/proc"
 )
 
 type reapApplyRun struct {
@@ -46,11 +51,11 @@ func (a *app) cmdReapApply() int {
 	// bin/hw: `need herdr; need git` come before any verb
 	for _, tool := range []string{"herdr", "git"} {
 		if _, err := exec.LookPath(tool); err != nil {
-			a.die("missing required command: " + tool)
+			a.Die("missing required command: " + tool)
 		}
 	}
-	if !hasApply(a.args) { // the plan asks git the same question of a worktree more than once. --apply re-reads on purpose, right before it removes (ext_memo.go)
-		defer memoReads()()
+	if !hasApply(a.args) { // the plan asks git the same question of a worktree more than once. --apply re-reads on purpose, right before it removes (internal/proc/ext_memo.go)
+		defer proc.MemoReads()()
 	}
 	r := &reapApplyRun{wtEngine: newWtEngine(a, true)}
 	return r.cmdReap()
@@ -62,14 +67,14 @@ func (r *reapApplyRun) archiveRoot() string { // _archive_root
 	if v := r.a.getenv("HW_ARCHIVE_ROOT"); v != "" {
 		return v
 	}
-	return reapApplyDirname(r.a.c.work) + "/archive"
+	return reapApplyDirname(r.a.c.Work) + "/archive"
 }
 
 func (r *reapApplyRun) logFile() string { // _reap_log_file
 	if v := r.a.getenv("HW_REAP_LOG"); v != "" {
 		return v
 	}
-	return r.a.c.brain + "/.hw-reap-retention.log"
+	return r.a.c.Brain + "/.hw-reap-retention.log"
 }
 
 func (r *reapApplyRun) logReady() bool { // _reap_log_ready: `: >> "$(_reap_log_file)"`
@@ -87,7 +92,7 @@ func (r *reapApplyRun) logReady() bool { // _reap_log_ready: `: >> "$(_reap_log_
 		}
 		bin := r.a.getenv("HW_CORE_BIN_DIR")
 		if bin == "" {
-			bin = r.a.c.brain + "/bin"
+			bin = r.a.c.Brain + "/bin"
 		}
 		r.a.printErr(bin + "/../lib/hw/reap.sh: line 560: " + r.logFile() + ": " + why)
 		return false
@@ -97,7 +102,7 @@ func (r *reapApplyRun) logReady() bool { // _reap_log_ready: `: >> "$(_reap_log_
 }
 
 func (r *reapApplyRun) canonicalRoot(proj string) (string, bool) { // _wt_canonical_root
-	d := r.a.c.lanePath(proj, "worktree", "__probe__")
+	d := r.a.c.LanePath(proj, "worktree", "__probe__")
 	if d == "" {
 		return "", false
 	}
@@ -111,7 +116,7 @@ func (r *reapApplyRun) retentionDays(def, value string) string { // _retention_d
 	if len(value) > 9 {
 		value = value[:9]
 	}
-	return itoa(int(reapApplyAtoi(value)))
+	return proc.Itoa(int(reapApplyAtoi(value)))
 }
 
 func (r *reapApplyRun) windowDays(envName, table, def string) string {
@@ -126,7 +131,7 @@ func (r *reapApplyRun) windowDays(envName, table, def string) string {
 }
 
 func (r *reapApplyRun) buildWindow() string {
-	return r.windowDays("HW_BUILD_OUTPUT_DAYS", r.a.c.t.retBuild, "7")
+	return r.windowDays("HW_BUILD_OUTPUT_DAYS", r.a.c.T.RetBuild, "7")
 }
 
 func (r *reapApplyRun) blockedWaitHours() string { // _blocked_wait_hours
@@ -144,10 +149,10 @@ func (r *reapApplyRun) blockedWaitHours() string { // _blocked_wait_hours
 
 func (r *reapApplyRun) usage() {
 	a := r.a
-	a.printErr("usage: hw reap [<lane>] [--apply] — surveys the lane's git worktrees, its merged task branches no worktree holds, AND the loose work dirs beside them (" + a.c.work + "/<lane>). --apply removes what is safe; a merged worktree whose only ignored content is .artifacts/qa-report/test-results/playwright-report has it copied to " + r.archiveRoot() + "/<lane>/<task>/ and verified first, and a db.provisioned lane's database is pg_dump'ed there before it is dropped. A worktree whose hw lock outlived its executor (no pane in it) a detached tree under the cache (a gate, a cut, a triage base) over 24h old, and a clean detached worktree named hwscratch-* are removed too. A dirty or unmerged worktree of a task that reported over 24h ago has its uncommitted diff, untracked and unrebuildable ignored files copied and verified to " + r.archiveRoot() + "/<lane>/<date>/<task>/ first, then is removed; its branch is kept. Occupied (a live pane, a live lease), open and recent ones stay. What reap archived is pruned after 30 days. Retention: a loose work dir whose task REPORTED (done, or blocked and closed) and not occupied is safe once every artifact is older than artifact_retention_days (14), a backup (*.tgz, *.tar.gz, *.tar, or a name containing backup) older than backup_retention_days (60) — both in projects.json under retention, 0 disables a window, HW_ARTIFACT_RETENTION_DAYS/HW_BACKUP_RETENTION_DAYS override; the dry run says «retention: Nd > 14d», and every removal by retention appends a line (time, lane, path, task, age, size, reason) to " + r.logFile() + " (HW_REAP_LOG). A task that never reported or has a live pane is kept at any age. A kept worktree idle past build_output_days (7; 0 disables) has its .next/.turbo freed (dry run lists them with sizes; --apply logs each); never one with a live pane or process in it. It also closes an executor kept after a --blocked report and left unanswered past HW_BLOCKED_WAIT_HOURS (default 24).")
+	a.printErr("usage: hw reap [<lane>] [--apply] — surveys the lane's git worktrees, its merged task branches no worktree holds, AND the loose work dirs beside them (" + a.c.Work + "/<lane>). --apply removes what is safe; a merged worktree whose only ignored content is .artifacts/qa-report/test-results/playwright-report has it copied to " + r.archiveRoot() + "/<lane>/<task>/ and verified first, and a db.provisioned lane's database is pg_dump'ed there before it is dropped. A worktree whose hw lock outlived its executor (no pane in it) a detached tree under the cache (a gate, a cut, a triage base) over 24h old, and a clean detached worktree named hwscratch-* are removed too. A dirty or unmerged worktree of a task that reported over 24h ago has its uncommitted diff, untracked and unrebuildable ignored files copied and verified to " + r.archiveRoot() + "/<lane>/<date>/<task>/ first, then is removed; its branch is kept. Occupied (a live pane, a live lease), open and recent ones stay. What reap archived is pruned after 30 days. Retention: a loose work dir whose task REPORTED (done, or blocked and closed) and not occupied is safe once every artifact is older than artifact_retention_days (14), a backup (*.tgz, *.tar.gz, *.tar, or a name containing backup) older than backup_retention_days (60) — both in projects.json under retention, 0 disables a window, HW_ARTIFACT_RETENTION_DAYS/HW_BACKUP_RETENTION_DAYS override; the dry run says «retention: Nd > 14d», and every removal by retention appends a line (time, lane, path, task, age, size, reason) to " + r.logFile() + " (HW_REAP_LOG). A task that never reported or has a live pane is kept at any age. A kept worktree idle past build_output_days (7; 0 disables) has its .next/.turbo freed (dry run lists them with sizes; --apply logs each); never one with a live pane or process in it. It also closes an executor kept after a --blocked report and left unanswered past HW_BLOCKED_WAIT_HOURS (default 24).")
 }
 
-func (a *app) printErr(s string) { a.term.err.Write([]byte(s + "\n")) }
+func (a *app) printErr(s string) { a.Term.Err.Write([]byte(s + "\n")) }
 
 func (r *reapApplyRun) cmdReap() int {
 	a := r.a
@@ -161,19 +166,19 @@ func (r *reapApplyRun) cmdReap() int {
 			r.usage()
 			return 0
 		case strings.HasPrefix(arg, "-"):
-			a.die("unknown option: " + arg)
+			a.Die("unknown option: " + arg)
 		default:
-			projFilter = a.c.t.canonProject(arg)
+			projFilter = a.c.T.CanonProject(arg)
 		}
 	}
 	r.apply = apply
 
 	var totalSafe, totalKept, totalRemoved, buildKBTotal int64
-	for _, proj := range a.c.t.survey {
-		main := a.c.checkout(proj)
+	for _, proj := range a.c.T.Survey {
+		main := a.c.Checkout(proj)
 		// _repo_lanes: a lane with a checkout; a repoless lane has no git to survey, but its loose work dirs
 		// are retired by the same retention below (one such lane held 149 never-reaped dirs)
-		if main == "" && a.c.t.get(proj, "repoless") == "" {
+		if main == "" && a.c.T.Get(proj, "repoless") == "" {
 			continue
 		}
 		if projFilter != "" && projFilter != proj {
@@ -182,12 +187,12 @@ func (r *reapApplyRun) cmdReap() int {
 		if main != "" && !isDir(main) {
 			continue
 		}
-		base := a.c.t.baseOrMain(proj)
-		a.printf("\n  %s%s%s  (base %s)\n", a.cB, proj, a.c0, base)
+		base := a.c.T.BaseOrMain(proj)
+		a.Printf("\n  %s%s%s  (base %s)\n", a.CB, proj, a.C0, base)
 		laneSafe0, laneRemoved0 := totalSafe, totalRemoved
-		if seedFrom := a.c.t.get(proj, "reap_copies_from"); seedFrom != "" {
+		if seedFrom := a.c.T.Get(proj, "reap_copies_from"); seedFrom != "" {
 			note, _, _ := r.seedPatterns(main + "/" + seedFrom)
-			a.info(note)
+			a.Info(note)
 		}
 
 		var wts []string
@@ -213,7 +218,7 @@ func (r *reapApplyRun) cmdReap() int {
 			if o, _, rc := reapApplyGit(wt, "symbolic-ref", "--short", "HEAD"); rc == 0 {
 				branch = bashSub(o)
 			}
-			if a.c.t.get(proj, "db_provisioned") != "" {
+			if a.c.T.Get(proj, "db_provisioned") != "" {
 				for _, rdb := range r.receiptDatabases(wt) {
 					r.dbLedgerAdd(proj, rdb, wt)
 				}
@@ -226,27 +231,27 @@ func (r *reapApplyRun) cmdReap() int {
 						totalRemoved++
 					}
 				} else {
-					a.ok(reapApplyBasename(wt) + "  " + a.cDim + r.why + a.c0)
+					a.Ok(reapApplyBasename(wt) + "  " + a.CDim + r.why + a.C0)
 					if r.verdict == "archivable" {
-						a.printf("      %sarchive to %s/%s/%s, then remove%s\n", a.cDim, r.archiveRoot(), proj, reapApplyBasename(wt), a.c0)
+						a.Printf("      %sarchive to %s/%s/%s, then remove%s\n", a.CDim, r.archiveRoot(), proj, reapApplyBasename(wt), a.C0)
 					}
 					if r.verdict == "closed" {
-						a.printf("      %sarchive to %s/%s/<date>/%s, then remove — the branch stays%s\n", a.cDim, r.archiveRoot(), proj, reapApplyBasename(wt), a.c0)
+						a.Printf("      %sarchive to %s/%s/<date>/%s, then remove — the branch stays%s\n", a.CDim, r.archiveRoot(), proj, reapApplyBasename(wt), a.C0)
 					}
 					a.dockerReapTask(wt, false)
 				}
 				continue
 			}
 			totalKept++
-			a.printf("  %s!%s %s %s%s: %s%s\n", a.cWarn, a.c0, reapApplyPad(reapApplyBasename(wt), 42), a.cDim, r.verdict, r.why, a.c0)
+			a.Printf("  %s!%s %s %s%s: %s%s\n", a.CWarn, a.C0, reapApplyPad(reapApplyBasename(wt), 42), a.CDim, r.verdict, r.why, a.C0)
 			if r.buildIdle(proj, wt) {
 				bwin := r.buildWindow()
-				r.wdRetAge = itoa(int(r.buildAge))
+				r.wdRetAge = proc.Itoa(int(r.buildAge))
 				r.wdWhy = "build output retention: " + r.wdRetAge + "d > " + bwin + "d"
 				dirs := r.buildDirsShown(wt)
 				if !apply {
 					buildKBTotal += r.buildKB
-					a.printf("      %sbuild output of %s idle %dd > %sd, would free %d MB: %s%s\n", a.cDim, reapApplyBasename(wt), r.buildAge, bwin, r.buildKB/1024, dirs, a.c0)
+					a.Printf("      %sbuild output of %s idle %dd > %sd, would free %d MB: %s%s\n", a.CDim, reapApplyBasename(wt), r.buildAge, bwin, r.buildKB/1024, dirs, a.C0)
 				} else if r.logReady() { // # MUTATION-ANCHOR: 865-G38
 					buildKBTotal += r.buildKB
 					for _, bd := range reapApplyLines(r.buildDirs) {
@@ -255,9 +260,9 @@ func (r *reapApplyRun) cmdReap() int {
 							reapApplyRC("rm", "-rf", bd)
 						}
 					}
-					a.printf("      %sbuild output of %s idle %dd > %sd, freed %d MB: %s%s\n", a.cDim, reapApplyBasename(wt), r.buildAge, bwin, r.buildKB/1024, dirs, a.c0)
+					a.Printf("      %sbuild output of %s idle %dd > %sd, freed %d MB: %s%s\n", a.CDim, reapApplyBasename(wt), r.buildAge, bwin, r.buildKB/1024, dirs, a.C0)
 				} else {
-					a.warn("kept the build output of " + reapApplyBasename(wt) + " — " + r.logFile() + " cannot be written, and an unlogged removal is the one this log forbids")
+					a.Warn("kept the build output of " + reapApplyBasename(wt) + " — " + r.logFile() + " cannot be written, and an unlogged removal is the one this log forbids")
 				}
 			}
 		}
@@ -272,17 +277,17 @@ func (r *reapApplyRun) cmdReap() int {
 			if apply {
 				if r.deleteBranch(main, ob, base) {
 					totalRemoved++
-					a.ok("deleted " + ob + "  " + a.cDim + "(merged, no worktree)" + a.c0)
+					a.Ok("deleted " + ob + "  " + a.CDim + "(merged, no worktree)" + a.C0)
 				} else {
-					a.warn("kept " + ob + " — git refused a safe delete, so git does not see it as merged")
+					a.Warn("kept " + ob + " — git refused a safe delete, so git does not see it as merged")
 				}
 			} else {
-				a.ok(ob + "  " + a.cDim + "branch merged into " + base + ", no worktree holds it" + a.c0)
+				a.Ok(ob + "  " + a.CDim + "branch merged into " + base + ", no worktree holds it" + a.C0)
 			}
 		}
 
 		// ── second pass: the loose work dirs ──
-		wdRoot := a.c.work + "/" + proj
+		wdRoot := a.c.Work + "/" + proj
 		looseSeen := 0
 		if isDir(wdRoot) {
 			listed, _ := reapApplyFd("-H", "-t", "d", "-d", "1", ".", wdRoot)
@@ -306,7 +311,7 @@ func (r *reapApplyRun) cmdReap() int {
 						var retKB int64
 						if r.wdRetAge != "" {
 							if !r.logReady() { // # MUTATION-ANCHOR: 865-G04
-								a.warn("kept " + reapApplyBasename(wd) + " — it is past retention but " + r.logFile() + " cannot be written, and a removal by retention is never unlogged")
+								a.Warn("kept " + reapApplyBasename(wd) + " — it is past retention but " + r.logFile() + " cannot be written, and a removal by retention is never unlogged")
 								continue
 							}
 							retKB = r.duKB(wd)
@@ -315,37 +320,37 @@ func (r *reapApplyRun) cmdReap() int {
 						a.dockerReapTask(wd, true)
 						a.reapChannel(proj, reapApplyBasename(wd))
 						a.runsReaped(wd, "")
-						if removeWithRunTmps(a.getenv, wd, r.archiveRoot()+"/"+proj+"/"+reapApplyBasename(wd), a.warn, a.info, func() bool { return r.rmWorkdir(wd) }) {
+						if removeWithRunTmps(a.getenv, wd, r.archiveRoot()+"/"+proj+"/"+reapApplyBasename(wd), a.Warn, a.Info, func() bool { return r.rmWorkdir(wd) }) {
 							totalRemoved++
 							if r.wdRetAge != "" {
 								if !r.logRetention(proj, wd, retKB) {
-									a.warn("removed " + wd + " by retention but could not append to " + r.logFile() + " — record it by hand: " + r.wdRetAge + "d, " + itoa(int(retKB)) + "KB, " + r.wdWhy)
+									a.Warn("removed " + wd + " by retention but could not append to " + r.logFile() + " — record it by hand: " + r.wdRetAge + "d, " + proc.Itoa(int(retKB)) + "KB, " + r.wdWhy)
 								}
 							}
 							why := ""
 							if r.wdRetAge != "" {
 								why = ", " + r.wdWhy
 							}
-							a.ok("removed " + reapApplyBasename(wd) + "  " + a.cDim + "(loose work dir" + why + ")" + a.c0)
+							a.Ok("removed " + reapApplyBasename(wd) + "  " + a.CDim + "(loose work dir" + why + ")" + a.C0)
 						} else {
-							a.warn("could not remove " + wd + " — it read as safe and the delete failed, which is the one outcome worse than keeping it. Run it by hand and read what rm says.")
+							a.Warn("could not remove " + wd + " — it read as safe and the delete failed, which is the one outcome worse than keeping it. Run it by hand and read what rm says.")
 						}
 					} else {
-						a.ok(reapApplyBasename(wd) + "  " + a.cDim + "loose work dir: " + r.wdWhy + a.c0)
+						a.Ok(reapApplyBasename(wd) + "  " + a.CDim + "loose work dir: " + r.wdWhy + a.C0)
 						a.dockerReapTask(wd, false)
 					}
 				} else {
 					totalKept++
-					a.printf("  %s!%s %s %s%s: %s%s\n", a.cWarn, a.c0, reapApplyPad(reapApplyBasename(wd), 42), a.cDim, r.wdVerdict, r.wdWhy, a.c0)
+					a.Printf("  %s!%s %s %s%s: %s%s\n", a.CWarn, a.C0, reapApplyPad(reapApplyBasename(wd), 42), a.CDim, r.wdVerdict, r.wdWhy, a.C0)
 				}
 			}
 		}
 		if looseSeen == 0 {
-			a.info("no loose work dirs under " + wdRoot)
+			a.Info("no loose work dirs under " + wdRoot)
 		}
 
 		// ── the databases hw recorded whose worktree is gone ──
-		if a.c.t.get(proj, "db_provisioned") != "" {
+		if a.c.T.Get(proj, "db_provisioned") != "" {
 			safe, removed := r.reapDBLedger(proj, main, apply)
 			totalSafe += safe
 			totalRemoved += removed
@@ -355,22 +360,22 @@ func (r *reapApplyRun) cmdReap() int {
 		for _, e := range archiveExpired(r.archiveRoot()+"/"+proj, time.Now()) {
 			totalSafe++
 			if !apply {
-				a.ok(e.path + "  " + a.cDim + e.why() + a.c0)
+				a.Ok(e.path + "  " + a.CDim + e.why() + a.C0)
 				continue
 			}
 			if !r.logReady() {
-				a.warn("kept " + e.path + " — it is past retention but " + r.logFile() + " cannot be written, and a removal by retention is never unlogged")
+				a.Warn("kept " + e.path + " — it is past retention but " + r.logFile() + " cannot be written, and a removal by retention is never unlogged")
 				continue
 			}
 			kb := r.duKB(e.path)
 			if !r.rmWorkdir(e.path) {
-				a.warn("could not remove " + e.path + " — run it by hand and read what rm says")
+				a.Warn("could not remove " + e.path + " — run it by hand and read what rm says")
 				continue
 			}
 			totalRemoved++
-			r.wdRetAge, r.wdWhy = itoa(int(e.age)), e.why()
+			r.wdRetAge, r.wdWhy = proc.Itoa(int(e.age)), e.why()
 			r.logRetention(proj, e.path, kb)
-			a.ok("removed " + e.path + "  " + a.cDim + "(" + r.wdWhy + ")" + a.c0)
+			a.Ok("removed " + e.path + "  " + a.CDim + "(" + r.wdWhy + ")" + a.C0)
 		}
 
 		// ── build output: the weight `df` actually gets back ──
@@ -384,9 +389,9 @@ func (r *reapApplyRun) cmdReap() int {
 					bkb += reapApplyLeadingInt(f[0])
 				}
 			}
-			a.info("build output (.next/.turbo) under " + broot + ": " + itoa(int(bkb/1048576)) + " GB")
+			a.Info("build output (.next/.turbo) under " + broot + ": " + proc.Itoa(int(bkb/1048576)) + " GB")
 		}
-		_ = os.WriteFile(a.c.brain+"/.hw-reap-"+proj, []byte(itoa(int(bkb))+" "+itoa(int(reapApplyNow()))+" "+itoa(int(totalSafe-laneSafe0-(totalRemoved-laneRemoved0)))+"\n"), 0o666)
+		_ = os.WriteFile(a.c.Brain+"/.hw-reap-"+proj, []byte(proc.Itoa(int(bkb))+" "+proc.Itoa(int(reapApplyNow()))+" "+proc.Itoa(int(totalSafe-laneSafe0-(totalRemoved-laneRemoved0)))+"\n"), 0o666)
 	}
 
 	// ── third pass: executors that reported BLOCKED and are still waiting ──
@@ -405,7 +410,7 @@ func (r *reapApplyRun) cmdReap() int {
 			continue
 		}
 		if !seenB {
-			a.printf("\n  %sblocked, waiting for a ruling%s  (closed after %sh unanswered — HW_BLOCKED_WAIT_HOURS)\n", a.cB, a.c0, hours)
+			a.Printf("\n  %sblocked, waiting for a ruling%s  (closed after %sh unanswered — HW_BLOCKED_WAIT_HOURS)\n", a.CB, a.C0, hours)
 			seenB = true
 		}
 		left := r.blockedSecondsLeft(mk)
@@ -415,41 +420,41 @@ func (r *reapApplyRun) cmdReap() int {
 			if pane == "" {
 				pane = "<pane>"
 			}
-			a.printf("  %s·%s %s %swaiting, %dh%02dm left — hw ruling %s \"<the unblock>\" resumes it%s\n", a.cDim, a.c0, reapApplyPad(bproj+":"+btask, 42), a.cDim, left/3600, left%3600/60, pane, a.c0)
+			a.Printf("  %s·%s %s %swaiting, %dh%02dm left — hw ruling %s \"<the unblock>\" resumes it%s\n", a.CDim, a.C0, reapApplyPad(bproj+":"+btask, 42), a.CDim, left/3600, left%3600/60, pane, a.C0)
 		case apply:
 			if r.closeBlocked(bproj, btask) {
-				a.ok("closed " + bproj + ":" + btask + " — reported BLOCKED and unanswered for over " + hours + "h")
+				a.Ok("closed " + bproj + ":" + btask + " — reported BLOCKED and unanswered for over " + hours + "h")
 			} else {
-				a.warn("could not close " + bproj + ":" + btask + " (blocked, unanswered for over " + hours + "h) — run hw done " + bproj + " " + btask + " --blocked by hand and read what it says")
+				a.Warn("could not close " + bproj + ":" + btask + " (blocked, unanswered for over " + hours + "h) — run hw done " + bproj + " " + btask + " --blocked by hand and read what it says")
 			}
 		default:
-			a.ok(bproj + ":" + btask + "  " + a.cDim + "reported BLOCKED, unanswered for over " + hours + "h" + a.c0)
-			a.printf("      %shw done %s %s --blocked%s\n", a.cDim, bproj, btask, a.c0)
+			a.Ok(bproj + ":" + btask + "  " + a.CDim + "reported BLOCKED, unanswered for over " + hours + "h" + a.C0)
+			a.Printf("      %shw done %s %s --blocked%s\n", a.CDim, bproj, btask, a.C0)
 		}
 	}
 
 	if projFilter == "" { // a container belongs to no lane: only the pass over every lane looks for the ones nobody closed
 		a.dockerReapOrphans(apply)
 	}
-	a.printf("\n")
+	a.Printf("\n")
 	if buildKBTotal != 0 {
 		verb := "would be freed by --apply"
 		if apply {
 			verb = "freed"
 		}
-		a.info("build output of idle kept worktrees: " + itoa(int(buildKBTotal/1024)) + " MB " + verb + " (build_output_days)")
+		a.Info("build output of idle kept worktrees: " + proc.Itoa(int(buildKBTotal/1024)) + " MB " + verb + " (build_output_days)")
 	}
 	if apply {
 		suffix := ""
 		if totalRemoved != totalSafe {
-			suffix = " — " + itoa(int(totalSafe-totalRemoved)) + " disposable could not be removed, read the lines above"
+			suffix = " — " + proc.Itoa(int(totalSafe-totalRemoved)) + " disposable could not be removed, read the lines above"
 		}
-		a.ok(itoa(int(totalRemoved)) + " removed, " + itoa(int(totalKept)) + " kept" + suffix)
+		a.Ok(proc.Itoa(int(totalRemoved)) + " removed, " + proc.Itoa(int(totalKept)) + " kept" + suffix)
 	} else {
-		a.info(itoa(int(totalSafe)) + " safe to remove, " + itoa(int(totalKept)) + " kept. Add --apply to remove the safe ones.")
+		a.Info(proc.Itoa(int(totalSafe)) + " safe to remove, " + proc.Itoa(int(totalKept)) + " kept. Add --apply to remove the safe ones.")
 		if totalKept != 0 {
-			a.info("nothing kept is ever removed by --apply, whatever the reason says")
-			a.info("an ignored path that IS disposable here: HW_WT_REGENERABLE='<name> <name>' hw reap")
+			a.Info("nothing kept is ever removed by --apply, whatever the reason says")
+			a.Info("an ignored path that IS disposable here: HW_WT_REGENERABLE='<name> <name>' hw reap")
 		}
 	}
 	return 0
@@ -479,7 +484,7 @@ func reapApplyDBName(s string) string { // tr '\-/' '__'
 	return strings.NewReplacer("-", "_", "/", "_").Replace(s)
 }
 
-func (r *reapApplyRun) dbLedger(proj string) string { return r.a.c.brain + "/.hw-db-ledger-" + proj } // _db_ledger
+func (r *reapApplyRun) dbLedger(proj string) string { return r.a.c.Brain + "/.hw-db-ledger-" + proj } // _db_ledger
 
 func (r *reapApplyRun) dbLedgerAdd(proj, db, wt string) { // _db_ledger_add
 	if proj != "" {
@@ -512,7 +517,7 @@ func appendDBLedger(fs *fsx, path, db, wt string) {
 func (r *reapApplyRun) reapDBLedger(proj, main string, apply bool) (totalSafe, totalRemoved int64) {
 	a := r.a
 	lf := r.dbLedger(proj)
-	if !readable(lf) {
+	if !lanes.Readable(lf) {
 		return 0, 0
 	}
 	data, err := os.ReadFile(lf)
@@ -540,7 +545,7 @@ func (r *reapApplyRun) reapDBLedger(proj, main string, apply bool) (totalSafe, t
 			continue // already gone: the row goes too
 		}
 		if ldb != reapApplyDBName(reapApplyBasename(lwt)) { // # MUTATION-ANCHOR: 865-G05
-			a.warn("kept database " + ldb + " — recorded for " + lwt + ", whose name does not derive it; drop it by hand if it is disposable")
+			a.Warn("kept database " + ldb + " — recorded for " + lwt + ", whose name does not derive it; drop it by hand if it is disposable")
 			continue
 		}
 		totalSafe++
@@ -551,7 +556,7 @@ func (r *reapApplyRun) reapDBLedger(proj, main string, apply bool) (totalSafe, t
 				totalRemoved++
 			}
 		} else {
-			a.ok("database " + ldb + "  " + a.cDim + "its worktree " + reapApplyBasename(lwt) + " is gone; pg_dump into the archive, then drop" + a.c0)
+			a.Ok("database " + ldb + "  " + a.CDim + "its worktree " + reapApplyBasename(lwt) + " is gone; pg_dump into the archive, then drop" + a.C0)
 		}
 	}
 	if apply {
@@ -592,15 +597,15 @@ func (r *reapApplyRun) receiptDatabases(wt string) []string {
 			all = append(all, b...)
 		}
 	}
-	vals, _ := parseStream(all)
+	vals, _ := jsonval.ParseStream(all)
 	var outs []string
 	for _, v := range vals {
-		k, ok := v.get("key")
-		if !ok || k.kind != vStr || k.s != "database" {
+		k, ok := v.Get("key")
+		if !ok || k.Kind != jsonval.VStr || k.S != "database" {
 			continue
 		}
-		val, _ := v.get("value")
-		outs = append(outs, val.raw())
+		val, _ := v.Get("value")
+		outs = append(outs, val.Raw())
 	}
 	if len(outs) == 0 {
 		return nil
@@ -632,7 +637,7 @@ func (r *wtEngine) seedPatterns(wtSh string) (string, []string, bool) {
 		pat = pat[:i]
 	}
 	if pat == "" {
-		return "could not parse the case pattern at " + wtSh + ":" + itoa(lineno) + " — falling back to the hand-maintained allowlist", nil, false
+		return "could not parse the case pattern at " + wtSh + ":" + proc.Itoa(lineno) + " — falling back to the hand-maintained allowlist", nil, false
 	}
-	return "seeded from " + wtSh + ":" + itoa(lineno) + " (" + pat + ")", strings.Split(pat, "|"), true
+	return "seeded from " + wtSh + ":" + proc.Itoa(lineno) + " (" + pat + ")", strings.Split(pat, "|"), true
 }

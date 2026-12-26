@@ -18,6 +18,10 @@ import (
 	"time"
 
 	"hwcore/internal/mux"
+
+	"hwcore/internal/jsonval"
+
+	"hwcore/internal/proc"
 )
 
 // ── the dry run ─────────────────────────────────────────────────────────────
@@ -28,30 +32,30 @@ func (a *app) nextDryRun(s *nextState, nextSeq string, waitMS int64) int {
 	seconds = bashSub(seconds)
 	if seconds != "" && !s.reopened {
 		if st := nextLeaseEligibility(s.rundir, s.seq); st != "live" { // # MUTATION-ANCHOR: 862-G20
-			a.die(nextLeaseIneligible(st, s.seq, s.rundir))
+			a.Die(nextLeaseIneligible(st, s.seq, s.rundir))
 		}
 	}
-	a.ok("dry run: " + s.pane + " is reachable, on task " + s.seq + " of " + nextBasename(s.rundir) + " — NOTHING was sent and the pane was not touched")
+	a.Ok("dry run: " + s.pane + " is reachable, on task " + s.seq + " of " + nextBasename(s.rundir) + " — NOTHING was sent and the pane was not touched")
 	ep := ""
 	if s.endpoint != "" {
 		ep = " (endpoint " + s.endpoint + ")"
 	}
-	a.info("route " + s.route + " -> " + s.target + ep)
+	a.Info("route " + s.route + " -> " + s.target + ep)
 	msg := bashSub(a.nextMessage(s, nextSeq))
-	a.info("would create " + s.rundir + "/t" + nextSeq + " and deliver " + nextWc(msg) + " bytes as task " + nextSeq + " (" + nextWc(s.text) + " of them the task text; the rest is the preamble hw prepends)")
+	a.Info("would create " + s.rundir + "/t" + nextSeq + " and deliver " + nextWc(msg) + " bytes as task " + nextSeq + " (" + nextWc(s.text) + " of them the task text; the rest is the preamble hw prepends)")
 	if s.reopened {
-		a.info("run was revived (reopened): hw revive is the authority for this re-task, so its spent chaining lease is not consulted; task " + nextSeq + " gets its own done-invoker with no --retask")
+		a.Info("run was revived (reopened): hw revive is the authority for this re-task, so its spent chaining lease is not consulted; task " + nextSeq + " gets its own done-invoker with no --retask")
 	}
 	if seconds != "" && !s.reopened {
-		a.info("this one use would be consumed only after successful delivery; dry-run lease state is volatile and was not touched")
+		a.Info("this one use would be consumed only after successful delivery; dry-run lease state is volatile and was not touched")
 	}
 	switch {
 	case nextFinishedStaleStuck(s.info):
-		a.ok("the delivery gate WOULD OPEN: " + s.pane + " has authoritative delivered completion tokens; its blocked/stuck lifecycle token is stale (budget " + s.waitMS + "ms, unspent)")
+		a.Ok("the delivery gate WOULD OPEN: " + s.pane + " has authoritative delivered completion tokens; its blocked/stuck lifecycle token is stale (budget " + s.waitMS + "ms, unspent)")
 	case s.status == "idle" || s.status == "done":
-		a.ok("the delivery gate WOULD OPEN: herdr reports " + s.pane + " " + s.status + ", so a prompt would be read now (budget " + s.waitMS + "ms, unspent)")
+		a.Ok("the delivery gate WOULD OPEN: herdr reports " + s.pane + " " + s.status + ", so a prompt would be read now (budget " + s.waitMS + "ms, unspent)")
 	default:
-		a.info("herdr reports " + s.pane + " " + s.status + ", so the gate would wait (budget " + s.waitMS + "ms). Cross-checking whether that state can still change — this does not send, dismiss or wait:")
+		a.Info("herdr reports " + s.pane + " " + s.status + ", so the gate would wait (budget " + s.waitMS + "ms). Cross-checking whether that state can still change — this does not send, dismiss or wait:")
 		var w nextWitness
 		if a.nextHC(s.pane) { // the screen witness reads herdr; an app terminal has only `hc get`
 			w.detail = "an app terminal has no screen witness; `hc get` is the only reading."
@@ -60,9 +64,9 @@ func (a *app) nextDryRun(s *nextState, nextSeq string, waitMS int64) int {
 		}
 		switch w.verdict {
 		case "live":
-			a.info("gate verdict: WOULD WAIT, and correctly. " + w.detail)
+			a.Info("gate verdict: WOULD WAIT, and correctly. " + w.detail)
 		default:
-			a.info("gate verdict: UNDETERMINED. " + w.detail)
+			a.Info("gate verdict: UNDETERMINED. " + w.detail)
 		}
 	}
 	return 0
@@ -75,7 +79,7 @@ func (a *app) nextAssignmentPlan(s *nextState) (d *dsp, physical string, reviewe
 		return nil, "", false
 	}
 	lane := a.nextEnvVal(s.rundir, "HW_PROJECT")
-	if a.c.t.get(lane, "turn_close") != "enforce" && !obligationEnabled(a.c.brain, lane) {
+	if a.c.T.Get(lane, "turn_close") != "enforce" && !obligationEnabled(a.c.Brain, lane) {
 		return nil, "", false
 	}
 	physical = a.nextEnvVal(s.rundir, "HW_TASK")
@@ -89,10 +93,10 @@ func (a *app) nextAssignmentPlan(s *nextState) (d *dsp, physical string, reviewe
 }
 
 func (a *app) nextAssignmentBeforeBrief(s *nextState, seq string, d *dsp, physical string, reviewer bool) (func() error, error) {
-	if d == nil || a.getenv("HW_CORE_READONLY") == "1" || d.nextTask == "" && d.task == physical && !reviewer || obligationEnabled(a.c.brain, d.proj) {
+	if d == nil || a.getenv("HW_CORE_READONLY") == "1" || d.nextTask == "" && d.task == physical && !reviewer || obligationEnabled(a.c.Brain, d.proj) {
 		return nil, nil
 	}
-	return assignmentStage(a.c.brain, d.proj, filepath.Base(s.rundir), seq, s.rundir, s.pane, a.nextEnvVal(s.rundir, "HW_INVOKER_PANE"), d.task, physical, a.getenv, d.nextTask, d.nextOrder, reviewer)
+	return assignmentStage(a.c.Brain, d.proj, filepath.Base(s.rundir), seq, s.rundir, s.pane, a.nextEnvVal(s.rundir, "HW_INVOKER_PANE"), d.task, physical, a.getenv, d.nextTask, d.nextOrder, reviewer)
 }
 
 func (a *app) nextDeliver(s *nextState, nextSeq string) int {
@@ -110,7 +114,7 @@ func (a *app) nextDeliver(s *nextState, nextSeq string) int {
 	// Always under the run's lock (the invokers' own spelling of it): two `hw next`, or one and a `--retask`, cannot both claim task N+1.
 	lock, ok := a.nextLockTake(s.rundir)
 	if !ok {
-		a.die("could not acquire the run/task lock before delivering the next task")
+		a.Die("could not acquire the run/task lock before delivering the next task")
 	}
 	release := func() {
 		if lock != "" {
@@ -121,41 +125,41 @@ func (a *app) nextDeliver(s *nextState, nextSeq string) int {
 	defer release()
 	if cur := mkTaskSeq(s.rundir); cur != s.seq {
 		release()
-		a.die("task " + cur + " was claimed on this run while this call waited (the counter was " + s.seq + "). NOTHING was sent; read the pane and re-run if it still needs this task.")
+		a.Die("task " + cur + " was claimed on this run while this call waited (the counter was " + s.seq + "). NOTHING was sent; read the pane and re-run if it still needs this task.")
 	}
 	if seconds != "" {
 		if st := nextLeaseEligibility(s.rundir, s.seq); st != "live" {
 			release()
-			a.die(nextLeaseIneligible(st, s.seq, s.rundir))
+			a.Die(nextLeaseIneligible(st, s.seq, s.rundir))
 		}
 	}
 
 	if os.MkdirAll(tdir, 0o777) != nil { // after the lease gate: a refusal leaves the run directory untouched
 		release()
-		a.die("cannot create " + tdir)
+		a.Die("cannot create " + tdir)
 	}
 	lane := a.nextEnvVal(s.rundir, "HW_PROJECT")
 	identity := workIdentity{filepath.Base(s.rundir), nextSeq, s.rundir, s.pane, a.nextEnvVal(s.rundir, "HW_INVOKER_PANE"), a.nextEnvVal(s.rundir, "HW_TASK")}
 	slug := strings.TrimSuffix(filepath.Base(s.brief), ".md")
 	opts := workLaunchOptions{}
-	if dispatch != nil && obligationEnabled(a.c.brain, lane) {
-		opts.Base, opts.RoundOf, opts.Checkout = dispatch.taskBase(), dispatch.briefDecl("round_of"), a.c.checkout(lane)
+	if dispatch != nil && obligationEnabled(a.c.Brain, lane) {
+		opts.Base, opts.RoundOf, opts.Checkout = dispatch.taskBase(), dispatch.briefDecl("round_of"), a.c.Checkout(lane)
 		opts.ReviewOf, opts.Reviewer = dispatch.independentReviewer(), reviewer
 		if dispatch.nextTask != "" {
 			opts.Next = &workPlan{dispatch.nextTask, dispatch.nextOrder}
 		}
 	}
-	ticket, err := prepareWorkDispatch(a.c.brain, lane, slug, identity, s.brief != "", opts, obligationNow(), a.getenv)
+	ticket, err := prepareWorkDispatch(a.c.Brain, lane, slug, identity, s.brief != "", opts, obligationNow(), a.getenv)
 	if err != nil {
 		os.Remove(tdir)
 		release()
-		a.die("work reservation: " + err.Error() + "; NOTHING was sent")
+		a.Die("work reservation: " + err.Error() + "; NOTHING was sent")
 	}
 	rollback, err := a.nextAssignmentBeforeBrief(s, nextSeq, dispatch, physical, reviewer)
 	if err != nil {
 		os.Remove(tdir)
 		release()
-		a.die("assignment gate: " + err.Error() + "; NOTHING was sent")
+		a.Die("assignment gate: " + err.Error() + "; NOTHING was sent")
 	}
 	a.dockerResumeTask(s.wtdir) // the database of the task it reported is up before the brief lands
 	fs := newFsx(a.getenv)
@@ -166,14 +170,14 @@ func (a *app) nextDeliver(s *nextState, nextSeq string) int {
 	if ticket != nil {
 		refuseBeforeSend := func(reason string) {
 			if err := ticket.save("not-sent", reason); err != nil {
-				a.warn("work receipt not committed: " + err.Error())
+				a.Warn("work receipt not committed: " + err.Error())
 			}
 			if rollback != nil {
 				if err := rollback(); err != nil {
-					a.warn("assignment gate: " + err.Error())
+					a.Warn("assignment gate: " + err.Error())
 				}
 			}
-			a.die(reason + "; NOTHING was sent")
+			a.Die(reason + "; NOTHING was sent")
 		}
 		// Expose the reserved generation and its report contract before the
 		// receiver can process the prompt. A crash is not proof of non-send.
@@ -196,21 +200,21 @@ func (a *app) nextDeliver(s *nextState, nextSeq string) int {
 	if ticket != nil {
 		cmd.Env = append(os.Environ(), deliveryOfferEnv+"="+filepath.Join(tdir, "next-prompt.offer"))
 	}
-	cmd.Stderr = a.err
-	sendRC := exitStatus(cmd.Run()) // stdout to /dev/null, as bash sends it
+	cmd.Stderr = a.Err
+	sendRC := proc.ExitStatus(cmd.Run()) // stdout to /dev/null, as bash sends it
 	delivered, uncertain := mux.DeliveredRC(s.route, sendRC)
 	if ticket != nil {
-		kind, evidence := "not-sent", "hw next transport refused submission (exit "+itoa(sendRC)+")"
+		kind, evidence := "not-sent", "hw next transport refused submission (exit "+proc.Itoa(sendRC)+")"
 		switch {
 		case uncertain:
 			// The receiver may already have task N+1. Publish its generation
 			// below so its authenticated report can reach the reserved attempt.
-			kind, evidence = "uncertain", "hw next did not confirm admission (exit "+itoa(sendRC)+")"
+			kind, evidence = "uncertain", "hw next did not confirm admission (exit "+proc.Itoa(sendRC)+")"
 		case delivered:
 			kind, evidence = "admitted", "hw next admitted to "+s.pane+"; prompt_sha256="+digest
 		}
 		if err := ticket.save(kind, evidence); err != nil {
-			a.warn("work receipt not committed: " + err.Error() + "; reconcile the attempt; do not resend")
+			a.Warn("work receipt not committed: " + err.Error() + "; reconcile the attempt; do not resend")
 			if kind == "not-sent" {
 				// An authenticated t2 report may have won the race. Never
 				// rewind its public generation on conflicting evidence.
@@ -220,14 +224,14 @@ func (a *app) nextDeliver(s *nextState, nextSeq string) int {
 	}
 	switch {
 	case uncertain:
-		a.warn("delivery to " + s.pane + " is not confirmed yet (channel-send exit 5), so the task is counted as dispatched: " + csSettleNote + ".")
+		a.Warn("delivery to " + s.pane + " is not confirmed yet (channel-send exit 5), so the task is counted as dispatched: " + csSettleNote + ".")
 	case delivered && sendRC != 0:
-		a.warn("delivery to " + s.pane + " reached its session but its turn failed (channel-send exit " + itoa(sendRC) + "): the executor HAS the task, so it is counted as dispatched. Do not send it again.")
+		a.Warn("delivery to " + s.pane + " reached its session but its turn failed (channel-send exit " + proc.Itoa(sendRC) + "): the executor HAS the task, so it is counted as dispatched. Do not send it again.")
 	}
 	if !delivered && !uncertain {
 		if rollback != nil {
 			if err := rollback(); err != nil {
-				a.warn("assignment gate: " + err.Error())
+				a.Warn("assignment gate: " + err.Error())
 			}
 		}
 		if ticket != nil {
@@ -238,15 +242,15 @@ func (a *app) nextDeliver(s *nextState, nextSeq string) int {
 				err = fs.writeAtomic(counter, oldCounter, 0o666)
 			}
 			if err != nil {
-				a.die("delivery did not land, but restoring the prior task counter failed: " + err.Error())
+				a.Die("delivery did not land, but restoring the prior task counter failed: " + err.Error())
 			}
 		}
 		os.Remove(tdir) // rmdir: only an empty directory goes
 		release()
 		if ticket != nil {
-			a.die("delivery did not land (exit " + itoa(sendRC) + "); the task counter was not advanced. Use a fresh run for any re-dispatch after checking the work book.")
+			a.Die("delivery did not land (exit " + proc.Itoa(sendRC) + "); the task counter was not advanced. Use a fresh run for any re-dispatch after checking the work book.")
 		}
-		a.die("delivery to " + s.pane + " failed via " + s.route + " (exit " + itoa(sendRC) + "). The task counter was NOT advanced, so the executor is still on task " + s.seq + " and its next done-invoker still refers to the task it actually ran. The pane is untouched and still usable — a failed delivery is not a reason to close an executor; fix the transport and retry.")
+		a.Die("delivery to " + s.pane + " failed via " + s.route + " (exit " + proc.Itoa(sendRC) + "). The task counter was NOT advanced, so the executor is still on task " + s.seq + " and its next done-invoker still refers to the task it actually ran. The pane is untouched and still usable — a failed delivery is not a reason to close an executor; fix the transport and retry.")
 	}
 	clearReport()
 
@@ -259,19 +263,19 @@ func (a *app) nextDeliver(s *nextState, nextSeq string) int {
 		}
 		if err != nil {
 			release()
-			a.die("task delivered, but its chaining lease could not be marked consumed; refusing to advance the counter")
+			a.Die("task delivered, but its chaining lease could not be marked consumed; refusing to advance the counter")
 		}
 		// A consumed lease has nothing left to expire: its timer (a bash and a 3600 s sleep) is ended now, not left until
 		// `hw done` (herdr-app-gaps-fix N-D). The lease file keeps its state=consumed, which is what `hw next` reads.
 		for _, pid := range cancelLeaseTimers(s.rundir) {
-			a.info("ended the chaining lease timer of task " + s.seq + " (pid " + itoa(pid) + "): its lease is consumed")
+			a.Info("ended the chaining lease timer of task " + s.seq + " (pid " + proc.Itoa(pid) + "): its lease is consumed")
 		}
 	}
 	if ticket == nil {
 		a.nextRecordContract(s, nextSeq)
 		if err := os.WriteFile(s.rundir+"/task", []byte(nextSeq+"\n"), 0o666); err != nil { // # MUTATION-ANCHOR: 862-G24
 			release()
-			a.die("delivered, but could not write " + s.rundir + "/task — the executor is on task " + nextSeq + " and its invokers still think " + s.seq + ". Write that file by hand before it reports.")
+			a.Die("delivered, but could not write " + s.rundir + "/task — the executor is on task " + nextSeq + " and its invokers still think " + s.seq + ". Write that file by hand before it reports.")
 		}
 	}
 	os.Remove(s.rundir + "/clock-due") // the done of the last task parked it far out; the new task's clock starts due
@@ -285,11 +289,11 @@ func (a *app) nextDeliver(s *nextState, nextSeq string) int {
 		v = "unknown"
 	}
 	if ticket != nil && uncertain {
-		a.info("task " + nextSeq + " reserved for " + s.pane + "; reconcile admission without resending")
+		a.Info("task " + nextSeq + " reserved for " + s.pane + "; reconcile admission without resending")
 	} else {
-		a.ok("task " + nextSeq + " dispatched to " + s.pane + " via " + s.route + " (" + v + " executor, " + nextWc(msg) + " bytes)")
+		a.Ok("task " + nextSeq + " dispatched to " + s.pane + " via " + s.route + " (" + v + " executor, " + nextWc(msg) + " bytes)")
 	}
-	a.info("state for it: " + tdir + " — fresh ask budget, no done marker")
+	a.Info("state for it: " + tdir + " — fresh ask budget, no done marker")
 	return 0
 }
 
@@ -309,7 +313,7 @@ func (a *app) nextRecordContract(s *nextState, nextSeq string) {
 	a.nextJdAgentsReceipt(s.rundir, "jd_agents_t"+nextSeq, s.brief, s.vendor, s.wtdir)
 	a.nextReviewReceipt(s.rundir, "review_t"+nextSeq, s.brief)
 	a.nextReviewerReceipts(s.rundir, nextSeq, s.brief)
-	if parent := nextFmValue("round_of", s.brief); parent != "" && a.c.t.get(a.nextEnvVal(s.rundir, "HW_PROJECT"), "turn_close") == "enforce" {
+	if parent := nextFmValue("round_of", s.brief); parent != "" && a.c.T.Get(a.nextEnvVal(s.rundir, "HW_PROJECT"), "turn_close") == "enforce" {
 		a.receiptInto(s.rundir, "round_of_t"+nextSeq, parent, "brief frontmatter at hw next")
 	}
 }
@@ -339,18 +343,18 @@ func (a *app) nextReportPaneContext(pane string) {
 			if pct != "" {
 				ps = " (" + pct + "% of its window)"
 			}
-			a.warn("this session has already burned " + tok + " tokens of context" + ps + ". " + a.nextOperator() + "'s rule is not to re-task past " + warnAt + ": the next task would start compacted, which costs more than a fresh executor. Re-tasking anyway is a deliberate choice, not a default.")
+			a.Warn("this session has already burned " + tok + " tokens of context" + ps + ". " + a.nextOperator() + "'s rule is not to re-task past " + warnAt + ": the next task would start compacted, which costs more than a fresh executor. Re-tasking anyway is a deliberate choice, not a default.")
 		} else {
 			ps := ""
 			if pct != "" {
 				ps = " (" + pct + "% of the window)"
 			}
-			a.info("context: " + tok + " tokens used" + ps + ", under the " + warnAt + " re-task threshold")
+			a.Info("context: " + tok + " tokens used" + ps + ", under the " + warnAt + " re-task threshold")
 		}
 	case "no-statusline":
-		a.warn("context: NOT MEASURED — the pane responded but rendered no `Ctx:` statusline row (no statusline configured, or it is scrolled out of the viewport). This is not 'a fresh session'; it is no reading at all, and the +" + warnAt + " rule cannot be applied to this pane from here.")
+		a.Warn("context: NOT MEASURED — the pane responded but rendered no `Ctx:` statusline row (no statusline configured, or it is scrolled out of the viewport). This is not 'a fresh session'; it is no reading at all, and the +" + warnAt + " rule cannot be applied to this pane from here.")
 	default:
-		a.warn("context: NOT MEASURED — `herdr agent read " + pane + " --source visible` returned nothing readable. This is not 'a fresh session'; it is no reading at all.")
+		a.Warn("context: NOT MEASURED — `herdr agent read " + pane + " --source visible` returned nothing readable. This is not 'a fresh session'; it is no reading at all.")
 	}
 }
 
@@ -393,7 +397,7 @@ func (a *app) holdReport(pane string) (clear func()) {
 			}
 		}
 		if failed {
-			a.warn("could not clear the done_* labels of the earlier report on " + pane + ": it may still read as finished")
+			a.Warn("could not clear the done_* labels of the earlier report on " + pane + ": it may still read as finished")
 		}
 	}
 }
@@ -407,8 +411,8 @@ func (a *app) nextReportEvidenceExplain(pane, verdict, marker string) {
 	for len(f) < 3 {
 		f = append(f, "")
 	}
-	a.warn("no " + marker + ", but " + pane + "'s own tokens say the executor reported: done_status=" + f[1] + ", done_state=" + f[2])
-	a.warn("the report was made and its delivery to you failed — that is a transport fact, not an unfinished task")
+	a.Warn("no " + marker + ", but " + pane + "'s own tokens say the executor reported: done_status=" + f[1] + ", done_state=" + f[2])
+	a.Warn("the report was made and its delivery to you failed — that is a transport fact, not an unfinished task")
 }
 
 // ── the missing pane ────────────────────────────────────────────────────────
@@ -420,7 +424,7 @@ func (a *app) nextMissingPaneMessage(pane string) string {
 	}
 	generic := "herdr does not know pane " + pane + " (or herdr is unreachable on $HERDR_SOCKET_PATH)"
 	panes, _ := herdrOut(0, "pane", "list")
-	vals, perrE := parseStream([]byte(panes))
+	vals, perrE := jsonval.ParseStream([]byte(panes))
 	perr := perrE != nil
 	if perr || len(vals) == 0 {
 		return generic
@@ -429,12 +433,12 @@ func (a *app) nextMissingPaneMessage(pane string) string {
 	found := false
 	for _, v := range vals { // jq -e: the status is the last output's
 		arr, ok := nextPath(v, "result", "panes")
-		isArr = ok && arr.kind == vArr
+		isArr = ok && arr.Kind == jsonval.VArr
 		if !isArr {
 			continue
 		}
-		for _, p := range arr.arr {
-			if id, ok := p.get("pane_id"); ok && id.kind == vStr && id.s == pane {
+		for _, p := range arr.Arr {
+			if id, ok := p.Get("pane_id"); ok && id.Kind == jsonval.VStr && id.S == pane {
 				found = true
 			}
 		}
@@ -521,9 +525,9 @@ for root in roots:
 func (a *app) nextAutoclosedRun(pane string) string {
 	roots := a.getenv("HW_NEXT_EVIDENCE_ROOTS")
 	if roots == "" {
-		roots = a.c.work
+		roots = a.c.Work
 		if derived := a.nextLaneRoots(); len(derived) > 0 {
-			roots = a.c.work + "\n" + strings.Join(derived, "\n")
+			roots = a.c.Work + "\n" + strings.Join(derived, "\n")
 		}
 	}
 	cmd := exec.Command("python3", "-")
@@ -612,9 +616,9 @@ func (a *app) nextRefuseIfStaleHooks(wt string) {
 	cmd.Stdin = strings.NewReader(nextStaleHookScript)
 	var out bytes.Buffer
 	cmd.Stdout = &out
-	cmd.Stderr = a.err
+	cmd.Stderr = a.Err
 	if err := cmd.Run(); err != nil {
-		panic(exitNow{exitStatus(err)}) // `report="$(…)"` under set -e
+		panic(proc.ExitNow{Code: proc.ExitStatus(err)}) // `report="$(…)"` under set -e
 	}
 	report := bashSub(out.String())
 	if report == "" {
@@ -633,17 +637,17 @@ func (a *app) nextRefuseIfStaleHooks(wt string) {
 			for len(f) < 3 {
 				f = append(f, "")
 			}
-			a.warn("  " + f[0] + ": '" + f[1] + "' -> '" + f[2] + "' not found")
+			a.Warn("  " + f[0] + ": '" + f[1] + "' -> '" + f[2] + "' not found")
 		}
 	}
-	a.warn("this worktree's VERSIONED hook settings invoke a binary hw cannot find on this machine:")
+	a.Warn("this worktree's VERSIONED hook settings invoke a binary hw cannot find on this machine:")
 	each()
 	if _, err := os.Stat(wt + "/.git"); err != nil {
-		a.die("refusing to hand a brief to " + wt + ": its versioned hook settings (" + list + ") invoke a binary that is not on PATH — see above. " + wt + " is not a git worktree (no .git), so there is no branch to merge and nothing to remove with `git worktree remove`. Fix the file(s) directly, or dispatch under a task name with no existing directory so hw builds a real worktree.")
+		a.Die("refusing to hand a brief to " + wt + ": its versioned hook settings (" + list + ") invoke a binary that is not on PATH — see above. " + wt + " is not a git worktree (no .git), so there is no branch to merge and nothing to remove with `git worktree remove`. Fix the file(s) directly, or dispatch under a task name with no existing directory so hw builds a real worktree.")
 	}
 	branch, _ := nextGitOut(wt, "symbolic-ref", "--short", "HEAD")
 	_ = branch
-	a.die("refusing to hand a brief to " + wt + ": its versioned hook settings (" + list + ") invoke a binary that is not on PATH — see above. This branch predates the cleanup that dropped it. Fix: git -C '" + wt + "' merge <this lane's base branch> — brings the base's current settings into this branch. Or start over: remove the worktree AND its branch — both, or the next dispatch reuses the branch and hits this same refusal again — then dispatch again so hw builds a fresh worktree off the base.")
+	a.Die("refusing to hand a brief to " + wt + ": its versioned hook settings (" + list + ") invoke a binary that is not on PATH — see above. This branch predates the cleanup that dropped it. Fix: git -C '" + wt + "' merge <this lane's base branch> — brings the base's current settings into this branch. Or start over: remove the worktree AND its branch — both, or the next dispatch reuses the branch and hits this same refusal again — then dispatch again so hw builds a fresh worktree off the base.")
 }
 
 // ── the ledger (lib/hw/ledger.sh) ───────────────────────────────────────────
@@ -661,7 +665,7 @@ func nextBriefSha(brief string) string {
 }
 
 func (a *app) nextLedgerDir() string {
-	return a.nextEnvOr("HW_LEDGER_DIR", nextOr(a.c.work, a.c.home+"/work")+"/.hw-ledger")
+	return a.nextEnvOr("HW_LEDGER_DIR", nextOr(a.c.Work, a.c.Home+"/work")+"/.hw-ledger")
 }
 
 // nextDeliveredBriefSha is the brief_sha the ledger holds for the run's current task (s.seq) — what that task was handed
@@ -675,9 +679,9 @@ func (a *app) nextDeliveredBriefSha(s *nextState) string {
 	run := nextBasename(s.rundir)
 	for i := len(rows) - 1; i >= 0; i-- { // the last line for this run and seq is what the task was handed
 		r := rows[i]
-		if v := ledgerGet(r, "run"); v.kind == vStr && v.s == run && ledgerSeq(r).s == s.seq {
-			if v := ledgerGet(r, "brief_sha"); v.kind == vStr {
-				return v.s
+		if v := ledgerGet(r, "run"); v.Kind == jsonval.VStr && v.S == run && ledgerSeq(r).S == s.seq {
+			if v := ledgerGet(r, "brief_sha"); v.Kind == jsonval.VStr {
+				return v.S
 			}
 			return ""
 		}
@@ -708,36 +712,36 @@ func (a *app) nextLedger(pane, rundir, seq, brief string, delivered bool) {
 	commit := a.nextCommitBrief(brief, proj, task)
 	// _ledger_dispatch
 	sha := nextBriefSha(brief)
-	base := a.c.t.get(proj, "base")
+	base := a.c.T.Get(proj, "base")
 	dir := a.nextLedgerDir()
 	f := dir + "/" + proj + ".jsonl"
 	if os.MkdirAll(dir, 0o777) != nil {
-		a.warn("ledger: cannot create " + dir + "; this dispatch is NOT recorded")
+		a.Warn("ledger: cannot create " + dir + "; this dispatch is NOT recorded")
 		return
 	}
 	n, _ := strconv.ParseInt(seq, 10, 64)
-	nul := func(s string) *jval {
+	nul := func(s string) *jsonval.Jval {
 		if s == "" {
-			return &jval{kind: vNull}
+			return &jsonval.Jval{Kind: jsonval.VNull}
 		}
-		return jstr(s)
+		return jsonval.Jstr(s)
 	}
-	obj := &jval{kind: vObj, obj: []member{
-		{"v", &jval{kind: vNum, s: "1"}}, {"ts", jstr(nextDateUTC())}, {"lane", jstr(proj)}, {"task", jstr(task)},
-		{"run", jstr(run)}, {"seq", &jval{kind: vNum, s: strconv.FormatInt(n, 10)}},
-		{"brief", nul(brief)}, {"brief_sha", nul(sha)}, {"brief_commit", nul(commit)},
-		{"account", jstr(a.getenv("ACCOUNT"))}, {"model", jstr(model)}, {"effort", jstr(effort)}, {"vendor", jstr(vendor)},
-		{"base", jstr(base)}, {"subagent_model", jstr(nextSubagentModelReceipt(vendor, subagent))},
-		{"pane", jstr(pane)}, {"rundir", jstr(rundir)},
-		{"delivered", &jval{kind: vBool, b: delivered}},
+	obj := &jsonval.Jval{Kind: jsonval.VObj, Obj: []jsonval.Member{
+		{K: "v", V: &jsonval.Jval{Kind: jsonval.VNum, S: "1"}}, {K: "ts", V: jsonval.Jstr(nextDateUTC())}, {K: "lane", V: jsonval.Jstr(proj)}, {K: "task", V: jsonval.Jstr(task)},
+		{K: "run", V: jsonval.Jstr(run)}, {K: "seq", V: &jsonval.Jval{Kind: jsonval.VNum, S: strconv.FormatInt(n, 10)}},
+		{K: "brief", V: nul(brief)}, {K: "brief_sha", V: nul(sha)}, {K: "brief_commit", V: nul(commit)},
+		{K: "account", V: jsonval.Jstr(a.getenv("ACCOUNT"))}, {K: "model", V: jsonval.Jstr(model)}, {K: "effort", V: jsonval.Jstr(effort)}, {K: "vendor", V: jsonval.Jstr(vendor)},
+		{K: "base", V: jsonval.Jstr(base)}, {K: "subagent_model", V: jsonval.Jstr(nextSubagentModelReceipt(vendor, subagent))},
+		{K: "pane", V: jsonval.Jstr(pane)}, {K: "rundir", V: jsonval.Jstr(rundir)},
+		{K: "delivered", V: &jsonval.Jval{Kind: jsonval.VBool, B: delivered}},
 	}}
 	fh, err := os.OpenFile(f, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o666)
 	if err != nil {
-		a.warn("ledger: could not append to " + f + "; this dispatch is NOT recorded")
+		a.Warn("ledger: could not append to " + f + "; this dispatch is NOT recorded")
 		return
 	}
 	defer fh.Close()
-	fh.WriteString(obj.toJSON() + "\n")
+	fh.WriteString(obj.ToJSON() + "\n")
 }
 
 // nextSubagentModelReceipt is _subagent_model_receipt_value as _ledger_next calls it, with AGENT the run's vendor and
@@ -794,7 +798,7 @@ func (a *app) nextCommitBrief(brief, proj, task string) string {
 		return ""
 	}
 	abs := dir + "/" + nextBasename(brief)
-	brain, err := nextPhysDir(a.c.brain)
+	brain, err := nextPhysDir(a.c.Brain)
 	if err != nil {
 		brain = ""
 	}
@@ -802,7 +806,7 @@ func (a *app) nextCommitBrief(brief, proj, task string) string {
 	if brain == "" || rel0 == abs || !nextBriefShape(rel0) {
 		return ""
 	}
-	topOut, err := nextGitOut(a.c.brain, "rev-parse", "--show-toplevel")
+	topOut, err := nextGitOut(a.c.Brain, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return ""
 	}
@@ -829,7 +833,7 @@ func (a *app) nextCommitBrief(brief, proj, task string) string {
 		if b == "" {
 			b = "a detached HEAD"
 		}
-		a.warn("brief " + rel + " is not committed and the brain checkout is on '" + b + "', not main: left uncommitted")
+		a.Warn("brief " + rel + " is not committed and the brain checkout is on '" + b + "', not main: left uncommitted")
 		return ""
 	}
 	oldOut, err := nextGitOut(top, "rev-parse", "-q", "--verify", "refs/heads/main")
@@ -847,7 +851,7 @@ func (a *app) nextCommitBrief(brief, proj, task string) string {
 	blobOut, err := nextGitOut(top, "hash-object", "-w", "--", rel)
 	if err != nil {
 		os.Remove(idx)
-		a.warn("brief commit: could not hash " + rel)
+		a.Warn("brief commit: could not hash " + rel)
 		return ""
 	}
 	blob := bashSub(blobOut)
@@ -879,33 +883,33 @@ func (a *app) nextCommitBrief(brief, proj, task string) string {
 	}
 	if !built {
 		os.Remove(idx)
-		a.warn("brief commit: could not build the private index for " + rel + "; left uncommitted")
+		a.Warn("brief commit: could not build the private index for " + rel + "; left uncommitted")
 		return ""
 	}
 	os.Remove(idx)
 	changed, _ := nextGitOut(top, "diff-tree", "-r", "--name-only", old+"^{tree}", newtree)
 	if bashSub(changed) != rel {
-		a.warn("brief commit REFUSED: the tree it built differs from HEAD in more than " + rel + "; left uncommitted")
+		a.Warn("brief commit REFUSED: the tree it built differs from HEAD in more than " + rel + "; left uncommitted")
 		return ""
 	}
 	cOut, err := nextGitOut(top, "commit-tree", newtree, "-p", old, "-m", "docs(briefs): "+nextOr(proj, "lane")+"/"+nextOr(task, "task")+" brief, committed at dispatch")
 	if err != nil {
-		a.warn("brief commit: commit-tree failed (is user.name/user.email set?); " + rel + " left uncommitted")
+		a.Warn("brief commit: commit-tree failed (is user.name/user.email set?); " + rel + " left uncommitted")
 		return ""
 	}
 	c := bashSub(cOut)
 	if nextGit(top, "update-ref", "refs/heads/main", c, old) != nil {
-		a.warn("brief commit: main moved while the commit was being written; " + rel + " left uncommitted (nothing was undone)")
+		a.Warn("brief commit: main moved while the commit was being written; " + rel + " left uncommitted (nothing was undone)")
 		return ""
 	}
 	if nextGit(top, "reset", "-q", "--", rel) != nil {
-		a.warn("brief commit: committed, but 'git reset -- " + rel + "' failed on the real index; run it by hand")
+		a.Warn("brief commit: committed, but 'git reset -- " + rel + "' failed on the real index; run it by hand")
 	}
 	short := c
 	if len(short) > 8 {
 		short = short[:8]
 	}
-	a.ok("brief committed at dispatch: " + short + " (" + rel + ")")
+	a.Ok("brief committed at dispatch: " + short + " (" + rel + ")")
 	return c
 }
 
@@ -930,9 +934,9 @@ func nextPhysDir(d string) (string, error) {
 // nextLiveExecutor is the one live executor pane of <lane> <task>: the pane each of the task's runs recorded, kept when the
 // mux still knows it. "" and a refusal naming the candidates when there are none or more than one.
 func (a *app) nextLiveExecutor(lane, task string) (pane, refusal string) {
-	base := a.c.lanePath(lane, "worktree", task)
+	base := a.c.LanePath(lane, "worktree", task)
 	if base == "" || !isDir(base+"/.hw") {
-		base = a.c.work + "/" + lane + "/" + task
+		base = a.c.Work + "/" + lane + "/" + task
 	}
 	var live, seen []string
 	for _, id := range RunIDs(base + "/.hw") {

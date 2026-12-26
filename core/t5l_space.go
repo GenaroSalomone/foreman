@@ -5,7 +5,7 @@ package main
 // _rightmost_pane_in_tab, _run_here, _ws_id_by_label, _tab_id_by_label, _live_agent_panes_in_tab/_workspace,
 // _offset). OWNER: the B1 track.
 //
-// Every herdr lookup the bash pipes through `jq` is read here with the jval reader (jsonjq.go), with the jq
+// Every herdr lookup the bash pipes through `jq` is read here with the jsonval.Jval reader (internal/jsonval/jsonjq.go), with the jq
 // behaviours the bash relied on: `//` swallows an error on its left, `-r` prints null as "null", a value that
 // errors stops that input only, and `2>/dev/null || true` turns every failure into "nothing printed".
 
@@ -16,6 +16,10 @@ import (
 	"os"
 	"strconv"
 	"strings"
+
+	"hwcore/internal/jsonval"
+
+	"hwcore/internal/proc"
 )
 
 type lspState struct {
@@ -26,11 +30,11 @@ type lspState struct {
 // ── small jq stand-ins ──────────────────────────────────────────────────────
 
 // spPath is `.a.b.c` over one value: the member, or ok == false where jq would raise.
-func spPath(v *jval, keys ...string) (*jval, bool) {
+func spPath(v *jsonval.Jval, keys ...string) (*jsonval.Jval, bool) {
 	cur := v
 	for _, k := range keys {
 		var ok bool
-		if cur, ok = cur.get(k); !ok {
+		if cur, ok = cur.Get(k); !ok {
 			return nil, false
 		}
 	}
@@ -40,14 +44,14 @@ func spPath(v *jval, keys ...string) (*jval, bool) {
 // spAlt is `jq -r 'p1 // p2 // … // <final>'` over a stream, final being "empty" or the last path's own value
 // (null prints as "null"). Errors on the left of a `//` fall through to the next alternative.
 func spAlt(text string, finalEmpty bool, paths ...[]string) string {
-	vals, _ := parseStream([]byte(text))
+	vals, _ := jsonval.ParseStream([]byte(text))
 	var outs []string
 	for _, v := range vals {
 		for i, p := range paths {
 			cur, ok := spPath(v, p...)
 			last := i == len(paths)-1
-			if ok && (cur.truthy() || (last && !finalEmpty)) {
-				outs = append(outs, cur.raw())
+			if ok && (cur.Truthy() || (last && !finalEmpty)) {
+				outs = append(outs, cur.Raw())
 				break
 			}
 		}
@@ -102,11 +106,11 @@ func spCksum(data []byte) uint32 {
 // ── herdr lookups ───────────────────────────────────────────────────────────
 
 // spListed is `herdr <kind> list`: its reply and rows, and why it could not be read ("" when it answered).
-func (l *lch) spListed(kind string) (r extResult, rows []any, why string) {
+func (l *lch) spListed(kind string) (r proc.ExtResult, rows []any, why string) {
 	var errb bytes.Buffer
 	out, rc := l.sh(cmdSpec{name: "herdr", args: []string{kind, "list"}, errTo: &errb, limit: hcReadTimeout})
-	r = extResult{Out: out, Err: errb.String(), RC: rc}
-	if rows, why = herdrRows(r, kind+"s"); why != "" {
+	r = proc.ExtResult{Out: out, Err: errb.String(), RC: rc}
+	if rows, why = proc.HerdrRows(r, kind+"s"); why != "" {
 		why = "herdr " + kind + " list " + why
 	}
 	return r, rows, why
@@ -114,8 +118,8 @@ func (l *lch) spListed(kind string) (r extResult, rows []any, why string) {
 
 // herdrLookup is the id of the herdr <kind> that carries the label in a `list` reply ("" when it answered without one), and why the
 // reply could not be read. A tab label is a real handle, unlike a pane's (`tab list` returns it).
-func herdrLookup(r extResult, kind, label string) (id, why string) {
-	if _, why = herdrRows(r, kind+"s"); why != "" {
+func herdrLookup(r proc.ExtResult, kind, label string) (id, why string) {
+	if _, why = proc.HerdrRows(r, kind+"s"); why != "" {
 		return "", why
 	}
 	return doneJqSelectFirst(r.Out, kind+"s", label, kind+"_id"), ""
@@ -133,25 +137,25 @@ func (l *lch) spIDByLabel(kind, label string) (id, why string) {
 func (l *lch) spAgentIn(kind, id string) (mux.Presence, string) {
 	_, rows, why := l.spListed("pane")
 	return mux.Find(rows, why == "", func(row any) bool {
-		m, _ := row.(jmap)
+		m, _ := row.(jsonval.Jmap)
 		return m[kind+"_id"] == id && m["agent"] != nil
 	}), why
 }
 
 // spCreate is `_capture herdr <args…>` of a step that builds: both streams in one text.
 func (l *lch) spCreate(synth string, args ...string) (string, int) {
-	return l.sh(cmdSpec{name: "herdr", args: args, mut: true, merge: true, synth: synth, limit: toolChangeLimit})
+	return l.sh(cmdSpec{name: "herdr", args: args, mut: true, merge: true, synth: synth, limit: proc.ToolChangeLimit})
 }
 
 // paneByLabel is `jq -r 'first(.. | objects | select(.type == "pane" and .label == $l) | .pane_id) // empty'`:
 // pane ids come back BY LABEL, so hw never has to know the shape of the tree it sent.
 func (l *lch) paneByLabel(doc, label string) string {
-	vals, _ := parseStream([]byte(doc))
+	vals, _ := jsonval.ParseStream([]byte(doc))
 	var outs []string
 	for _, v := range vals {
 		if p := spFirstPane(v, label); p != nil {
-			if id, _ := p.get("pane_id"); id.truthy() {
-				outs = append(outs, id.raw())
+			if id, _ := p.Get("pane_id"); id.Truthy() {
+				outs = append(outs, id.Raw())
 			}
 		}
 	}
@@ -159,21 +163,21 @@ func (l *lch) paneByLabel(doc, label string) string {
 }
 
 // spFirstPane is the first object, in `..` order, with type "pane" and the label.
-func spFirstPane(v *jval, label string) *jval {
-	if v.kind == vObj {
-		t, _ := v.get("type")
-		lab, _ := v.get("label")
-		if t.kind == vStr && t.s == "pane" && lab.kind == vStr && lab.s == label {
+func spFirstPane(v *jsonval.Jval, label string) *jsonval.Jval {
+	if v.Kind == jsonval.VObj {
+		t, _ := v.Get("type")
+		lab, _ := v.Get("label")
+		if t.Kind == jsonval.VStr && t.S == "pane" && lab.Kind == jsonval.VStr && lab.S == label {
 			return v
 		}
-		for _, m := range v.obj {
-			if r := spFirstPane(m.v, label); r != nil {
+		for _, m := range v.Obj {
+			if r := spFirstPane(m.V, label); r != nil {
 				return r
 			}
 		}
 	}
-	if v.kind == vArr {
-		for _, e := range v.arr {
+	if v.Kind == jsonval.VArr {
+		for _, e := range v.Arr {
 			if r := spFirstPane(e, label); r != nil {
 				return r
 			}
@@ -189,19 +193,19 @@ func (l *lch) rightmostPaneInTab(pane string) string {
 	if out == "" { // # MUTATION-ANCHOR: 847-B1-01
 		return ""
 	}
-	vals, _ := parseStream([]byte(out))
+	vals, _ := jsonval.ParseStream([]byte(out))
 	var outs []string
 	for _, v := range vals {
 		panes, ok := spPath(v, "result", "layout", "panes")
-		var elems []*jval
-		if ok && panes.kind == vArr { // `[…[]?]`: anything else is no panes
-			elems = panes.arr
+		var elems []*jsonval.Jval
+		if ok && panes.Kind == jsonval.VArr { // `[…[]?]`: anything else is no panes
+			elems = panes.Arr
 		}
-		var best *jval
+		var best *jsonval.Jval
 		var bestArea, bestX float64
 		bestXNull, bad := false, false
 		for _, e := range elems {
-			rect, ok := e.get("rect")
+			rect, ok := e.Get("rect")
 			if !ok {
 				bad = true
 				break
@@ -209,12 +213,12 @@ func (l *lch) rightmostPaneInTab(pane string) string {
 			w, wok := spPath(rect, "width")
 			h, hok := spPath(rect, "height")
 			x, xok := spPath(rect, "x")
-			if !wok || !hok || !xok || w.kind != vNum || h.kind != vNum || (x.kind != vNum && x.kind != vNull) {
+			if !wok || !hok || !xok || w.Kind != jsonval.VNum || h.Kind != jsonval.VNum || (x.Kind != jsonval.VNum && x.Kind != jsonval.VNull) {
 				bad = true
 				break
 			}
 			area := spNum(w) * spNum(h)
-			xn := x.kind == vNull
+			xn := x.Kind == jsonval.VNull
 			var xv float64
 			if !xn {
 				xv = spNum(x)
@@ -230,15 +234,15 @@ func (l *lch) rightmostPaneInTab(pane string) string {
 		if bad || best == nil {
 			continue
 		}
-		if id, _ := best.get("pane_id"); id.truthy() {
-			outs = append(outs, id.raw())
+		if id, _ := best.Get("pane_id"); id.Truthy() {
+			outs = append(outs, id.Raw())
 		}
 	}
 	return bashSub(strings.Join(outs, "\n"))
 }
 
-func spNum(v *jval) float64 {
-	f, _ := strconv.ParseFloat(v.s, 64)
+func spNum(v *jsonval.Jval) float64 {
+	f, _ := strconv.ParseFloat(v.S, 64)
 	return f
 }
 
@@ -276,14 +280,14 @@ func (l *lch) layoutFailedAdvice() string {
 // by hw. The creation reply is retained because its forced first tab belongs to the first task.
 func (l *lch) projectWorkspaceFor(proj string) bool {
 	l.projectWorkspace, l.projectWorkspaceCreateReply = "", ""
-	if !l.c.t.known(proj) {
-		l.warn("no workspace label for lane '" + proj + "'")
+	if !l.c.T.Known(proj) {
+		l.Warn("no workspace label for lane '" + proj + "'")
 		return false
 	}
-	label := l.c.t.get(proj, "space")
+	label := l.c.T.Get(proj, "space")
 	ws, why := l.spIDByLabel("workspace", label)
 	if why != "" { // creating one now could make a second workspace for the project
-		l.warn("could not read whether the workspace " + label + " exists: " + why)
+		l.Warn("could not read whether the workspace " + label + " exists: " + why)
 		return false
 	}
 	if ws != "" {
@@ -293,12 +297,12 @@ func (l *lch) projectWorkspaceFor(proj string) bool {
 	raw, rc := l.spCreate(spWsCreateSynth, "workspace", "create", "--cwd", l.workdir(), "--label", label, "--no-focus")
 	raw = bashSub(raw)
 	if rc != 0 { // # MUTATION-ANCHOR: 847-B1-04
-		l.warn("herdr workspace create failed for " + label + ": " + spHead1(raw))
+		l.Warn("herdr workspace create failed for " + label + ": " + spHead1(raw))
 		return false
 	}
 	ws = spAlt(raw, false, []string{"result", "workspace", "workspace_id"}, []string{"result", "workspace_id"})
 	if ws == "" || ws == "null" {
-		l.warn("herdr workspace create returned no id for " + label)
+		l.Warn("herdr workspace create returned no id for " + label)
 		return false
 	}
 	l.projectWorkspace = ws
@@ -334,30 +338,30 @@ func (l *lch) layoutApply(tpl string) (string, int) {
 	if rc != 0 { // # MUTATION-ANCHOR: 847-B1-05
 		return "", 1
 	}
-	out, rc := l.sh(cmdSpec{name: l.binDir() + "/herdr-rpc", args: []string{"layout-apply", "-"}, stdin: doc, mut: true, merge: true, synth: spLayoutSynth(doc), limit: toolChangeLimit})
+	out, rc := l.sh(cmdSpec{name: l.binDir() + "/herdr-rpc", args: []string{"layout-apply", "-"}, stdin: doc, mut: true, merge: true, synth: spLayoutSynth(doc), limit: proc.ToolChangeLimit})
 	return bashSub(out), rc
 }
 
 // spLayoutSynth is the reply a read-only run answers for layout-apply: the panes of the document, by label, with
 // ids a following `jq` lookup can use.
 func spLayoutSynth(doc string) string {
-	vals, _ := parseStream([]byte(doc))
-	var panes []*jval
+	vals, _ := jsonval.ParseStream([]byte(doc))
+	var panes []*jsonval.Jval
 	n := 0
-	var walk func(v *jval)
-	walk = func(v *jval) {
-		switch v.kind {
-		case vObj:
-			if t, _ := v.get("type"); t.kind == vStr && t.s == "pane" {
-				lab, _ := v.get("label")
+	var walk func(v *jsonval.Jval)
+	walk = func(v *jsonval.Jval) {
+		switch v.Kind {
+		case jsonval.VObj:
+			if t, _ := v.Get("type"); t.Kind == jsonval.VStr && t.S == "pane" {
+				lab, _ := v.Get("label")
 				n++
-				panes = append(panes, &jval{kind: vObj, obj: []member{{"type", jstr("pane")}, {"label", lab}, {"pane_id", jstr("shadow:p" + strconv.Itoa(n))}}})
+				panes = append(panes, &jsonval.Jval{Kind: jsonval.VObj, Obj: []jsonval.Member{{K: "type", V: jsonval.Jstr("pane")}, {K: "label", V: lab}, {K: "pane_id", V: jsonval.Jstr("shadow:p" + strconv.Itoa(n))}}})
 			}
-			for _, m := range v.obj {
-				walk(m.v)
+			for _, m := range v.Obj {
+				walk(m.V)
 			}
-		case vArr:
-			for _, e := range v.arr {
+		case jsonval.VArr:
+			for _, e := range v.Arr {
 				walk(e)
 			}
 		}
@@ -365,8 +369,8 @@ func spLayoutSynth(doc string) string {
 	for _, v := range vals {
 		walk(v)
 	}
-	root := &jval{kind: vObj, obj: []member{{"tab_id", jstr("shadow:t1")}, {"panes", &jval{kind: vArr, arr: panes}}}}
-	return (&jval{kind: vObj, obj: []member{{"layout", root}}}).toJSON()
+	root := &jsonval.Jval{Kind: jsonval.VObj, Obj: []jsonval.Member{{K: "tab_id", V: jsonval.Jstr("shadow:t1")}, {K: "panes", V: &jsonval.Jval{Kind: jsonval.VArr, Arr: panes}}}}
+	return (&jsonval.Jval{Kind: jsonval.VObj, Obj: []jsonval.Member{{K: "layout", V: root}}}).ToJSON()
 }
 
 // layoutBaseEnvKeys is the executor environment merged into every pane, in the order bin/hw's python lists it.
@@ -397,10 +401,10 @@ var layoutBaseEnvKeys = []string{"HW_PROJECT", "HW_TASK", "HW_WORKDIR", "HW_RUN"
 func (l *lch) renderLayout(tpl string) (string, int) {
 	data, err := os.ReadFile(tpl)
 	if err != nil { // # MUTATION-ANCHOR: 847-B1-10
-		l.warn("layout document not readable: " + tpl)
+		l.Warn("layout document not readable: " + tpl)
 		return "", 1
 	}
-	vals, perr := parseStream(data)
+	vals, perr := jsonval.ParseStream(data)
 	if perr != nil || len(vals) != 1 {
 		msg := "Expecting value: line 1 column 1 (char 0)"
 		if perr != nil {
@@ -408,7 +412,7 @@ func (l *lch) renderLayout(tpl string) (string, int) {
 		} else if len(vals) > 1 {
 			msg = "Extra data"
 		}
-		l.errf("%s: %s\n", tpl, msg)
+		l.Errf("%s: %s\n", tpl, msg)
 		return "", 1
 	}
 	env := map[string]string{}
@@ -420,15 +424,15 @@ func (l *lch) renderLayout(tpl string) (string, int) {
 	r := &spLayoutRender{env: env}
 	for _, k := range layoutBaseEnvKeys {
 		if v := env[k]; v != "" { // os.environ.get(k): unset and empty are both left out
-			r.baseEnv = append(r.baseEnv, member{k, jstr(v)})
+			r.baseEnv = append(r.baseEnv, jsonval.Member{K: k, V: jsonval.Jstr(v)})
 		}
 	}
 	if v := env["HW_EXECUTOR_TMPDIR"]; v != "" { // the run's own temp dir, never hw's shared one
-		r.baseEnv = append(r.baseEnv, member{"TMPDIR", jstr(v)})
+		r.baseEnv = append(r.baseEnv, jsonval.Member{K: "TMPDIR", V: jsonval.Jstr(v)})
 	}
 	rendered := r.walk(vals[0])
 	if r.fatal != "" {
-		l.errf("%s\n", r.fatal)
+		l.Errf("%s\n", r.fatal)
 		return "", 1
 	}
 	if len(r.missing) > 0 { // # MUTATION-ANCHOR: 847-B1-11
@@ -437,7 +441,7 @@ func (l *lch) renderLayout(tpl string) (string, int) {
 			names = append(names, k)
 		}
 		spSortStrings(names)
-		l.errf("%s: unset placeholders: %s\n", tpl, strings.Join(names, ", "))
+		l.Errf("%s: unset placeholders: %s\n", tpl, strings.Join(names, ", "))
 		return "", 1
 	}
 	var sb strings.Builder
@@ -455,75 +459,75 @@ func spSortStrings(s []string) {
 
 type spLayoutRender struct {
 	env     map[string]string
-	baseEnv []member
+	baseEnv []jsonval.Member
 	missing map[string]bool
 	fatal   string
 }
 
-func (r *spLayoutRender) walk(n *jval) *jval {
-	switch n.kind {
-	case vObj:
-		out := &jval{kind: vObj}
-		for _, m := range n.obj {
-			if strings.HasPrefix(m.k, "_") { // `_`-prefixed keys are this format's comments
+func (r *spLayoutRender) walk(n *jsonval.Jval) *jsonval.Jval {
+	switch n.Kind {
+	case jsonval.VObj:
+		out := &jsonval.Jval{Kind: jsonval.VObj}
+		for _, m := range n.Obj {
+			if strings.HasPrefix(m.K, "_") { // `_`-prefixed keys are this format's comments
 				continue
 			}
-			spPut(out, m.k, r.walk(m.v))
+			spPut(out, m.K, r.walk(m.V))
 		}
-		if t, _ := out.get("type"); t.kind == vStr && t.s == "pane" {
-			merged := &jval{kind: vObj, obj: append([]member(nil), r.baseEnv...)}
-			if cur, _ := out.get("env"); spTruthy(cur) {
-				if cur.kind != vObj {
+		if t, _ := out.Get("type"); t.Kind == jsonval.VStr && t.S == "pane" {
+			merged := &jsonval.Jval{Kind: jsonval.VObj, Obj: append([]jsonval.Member(nil), r.baseEnv...)}
+			if cur, _ := out.Get("env"); spTruthy(cur) {
+				if cur.Kind != jsonval.VObj {
 					if r.fatal == "" {
 						r.fatal = "TypeError: pane env is not an object"
 					}
 					return out
 				}
-				for _, m := range cur.obj {
-					spPut(merged, m.k, m.v)
+				for _, m := range cur.Obj {
+					spPut(merged, m.K, m.V)
 				}
 			}
 			spPut(out, "env", merged)
 		}
 		return out
-	case vArr:
-		out := &jval{kind: vArr}
-		for _, e := range n.arr {
-			out.arr = append(out.arr, r.walk(e))
+	case jsonval.VArr:
+		out := &jsonval.Jval{Kind: jsonval.VArr}
+		for _, e := range n.Arr {
+			out.Arr = append(out.Arr, r.walk(e))
 		}
 		return out
-	case vStr:
-		return jstr(r.subst(n.s))
+	case jsonval.VStr:
+		return jsonval.Jstr(r.subst(n.S))
 	}
 	return n
 }
 
 // spPut is a python dict assignment: an existing key keeps its place.
-func spPut(o *jval, k string, v *jval) {
-	for i := range o.obj {
-		if o.obj[i].k == k {
-			o.obj[i].v = v
+func spPut(o *jsonval.Jval, k string, v *jsonval.Jval) {
+	for i := range o.Obj {
+		if o.Obj[i].K == k {
+			o.Obj[i].V = v
 			return
 		}
 	}
-	o.obj = append(o.obj, member{k, v})
+	o.Obj = append(o.Obj, jsonval.Member{K: k, V: v})
 }
 
-func spTruthy(v *jval) bool {
-	switch v.kind {
-	case vNull:
+func spTruthy(v *jsonval.Jval) bool {
+	switch v.Kind {
+	case jsonval.VNull:
 		return false
-	case vBool:
-		return v.b
-	case vNum:
-		f, _ := strconv.ParseFloat(v.s, 64)
+	case jsonval.VBool:
+		return v.B
+	case jsonval.VNum:
+		f, _ := strconv.ParseFloat(v.S, 64)
 		return f != 0
-	case vStr:
-		return v.s != ""
-	case vArr:
-		return len(v.arr) > 0
+	case jsonval.VStr:
+		return v.S != ""
+	case jsonval.VArr:
+		return len(v.Arr) > 0
 	}
-	return len(v.obj) > 0
+	return len(v.Obj) > 0
 }
 
 func spIDStart(c byte) bool { return c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' }
@@ -598,38 +602,38 @@ func (r *spLayoutRender) put(sb *strings.Builder, name string) bool {
 }
 
 // spPyJSON is json.dump with python's defaults: ", " and ": " separators, ensure_ascii.
-func spPyJSON(sb *strings.Builder, v *jval) {
-	switch v.kind {
-	case vNull:
+func spPyJSON(sb *strings.Builder, v *jsonval.Jval) {
+	switch v.Kind {
+	case jsonval.VNull:
 		sb.WriteString("null")
-	case vBool:
-		if v.b {
+	case jsonval.VBool:
+		if v.B {
 			sb.WriteString("true")
 		} else {
 			sb.WriteString("false")
 		}
-	case vNum:
-		sb.WriteString(spPyNumber(v.s))
-	case vStr:
-		spPyString(sb, v.s)
-	case vArr:
+	case jsonval.VNum:
+		sb.WriteString(spPyNumber(v.S))
+	case jsonval.VStr:
+		spPyString(sb, v.S)
+	case jsonval.VArr:
 		sb.WriteByte('[')
-		for i, e := range v.arr {
+		for i, e := range v.Arr {
 			if i > 0 {
 				sb.WriteString(", ")
 			}
 			spPyJSON(sb, e)
 		}
 		sb.WriteByte(']')
-	case vObj:
+	case jsonval.VObj:
 		sb.WriteByte('{')
-		for i, m := range v.obj {
+		for i, m := range v.Obj {
 			if i > 0 {
 				sb.WriteString(", ")
 			}
-			spPyString(sb, m.k)
+			spPyString(sb, m.K)
 			sb.WriteString(": ")
-			spPyJSON(sb, m.v)
+			spPyJSON(sb, m.V)
 		}
 		sb.WriteByte('}')
 	}
@@ -735,7 +739,7 @@ func (l *lch) buildSpace(tpl string) {
 	if l.tab { // # MUTATION-ANCHOR: 847-B1-12
 		// ONE TAB PER AGENT, one workspace per project.
 		if !l.projectWorkspaceFor(l.proj) {
-			l.die("could not find or create the workspace for " + l.proj)
+			l.Die("could not find or create the workspace for " + l.proj)
 		}
 		l.ws = l.projectWorkspace
 		if l.projectWorkspaceCreateReply != "" {
@@ -746,18 +750,18 @@ func (l *lch) buildSpace(tpl string) {
 			raw, rc := l.spCreate(`{"result":{"tab":{"tab_id":"shadow:t1"}}}`, "tab", "create", "--workspace", l.ws, "--cwd", l.workdir(), "--no-focus")
 			wsRaw = bashSub(raw)
 			if rc != 0 {
-				l.die("herdr tab create failed in " + l.ws + ": " + head3(wsRaw))
+				l.Die("herdr tab create failed in " + l.ws + ": " + head3(wsRaw))
 			}
 		}
 	} else {
 		raw, rc := l.spCreate(spWsCreateSynth, "workspace", "create", "--cwd", l.workdir(), "--label", l.label, "--no-focus")
 		wsRaw = bashSub(raw)
 		if rc != 0 {
-			l.die("herdr workspace create failed: " + head3(wsRaw))
+			l.Die("herdr workspace create failed: " + head3(wsRaw))
 		}
 		l.ws = spAlt(wsRaw, false, []string{"result", "workspace", "workspace_id"}, []string{"result", "workspace_id"})
 		if l.ws == "" || l.ws == "null" { // # MUTATION-ANCHOR: 847-B1-13
-			l.die("herdr workspace create returned no id: " + head3(wsRaw))
+			l.Die("herdr workspace create returned no id: " + head3(wsRaw))
 		}
 	}
 	// RECORD WHAT WE OWN, in space mode only: in tab mode hw does not own the workspace, and a `workspace`
@@ -769,7 +773,7 @@ func (l *lch) buildSpace(tpl string) {
 	}
 	tab := spAlt(wsRaw, false, []string{"result", "tab", "tab_id"}, []string{"result", "root_pane", "tab_id"}, []string{"result", "tab_id"})
 	if tab == "" || tab == "null" {
-		l.die("no tab id in the create reply: " + head3(wsRaw))
+		l.Die("no tab id in the create reply: " + head3(wsRaw))
 	}
 	l.hwTab = tab
 	l.setEnv("HW_TAB", tab)
@@ -778,9 +782,9 @@ func (l *lch) buildSpace(tpl string) {
 	l.layoutOut = out
 	if rc != 0 { // # MUTATION-ANCHOR: 847-B1-15
 		// The space exists but has no layout: say so with its id, an empty space is recoverable by hand.
-		l.warn("layout.apply failed for " + tpl + ":")
-		l.err.Write([]byte(spHeadLines(l.layoutOut+"\n", 3)))
-		l.die(l.layoutFailedAdvice())
+		l.Warn("layout.apply failed for " + tpl + ":")
+		l.Err.Write([]byte(spHeadLines(l.layoutOut+"\n", 3)))
+		l.Die(l.layoutFailedAdvice())
 	}
 
 	// THE TAB ID CHANGED: layout.apply replaces the tab it is given and returns a new id, which is the one to
@@ -793,7 +797,7 @@ func (l *lch) buildSpace(tpl string) {
 		l.hwTab = live
 		l.setEnv("HW_TAB", live)
 		if _, rc := l.spCreate("", "tab", "rename", l.hwTab, l.label); rc != 0 {
-			l.warn("could not name tab " + l.hwTab + " — `hw done` will fall back to the run record")
+			l.Warn("could not name tab " + l.hwTab + " — `hw done` will fall back to the run record")
 		}
 		if wd != "" && run != "" {
 			l.fs.mkdirAll(wd + "/.hw/" + run)
@@ -804,9 +808,9 @@ func (l *lch) buildSpace(tpl string) {
 	// After the layout, not before: the file records what the panes were actually given.
 	l.writeRunEnv(wd, l.invokerPane())
 	if l.tab {
-		l.ok("layout applied in one call (" + spBaseName(tpl) + ") — tab " + l.hwTab + " in " + l.ws + " (" + l.label + ")")
+		l.Ok("layout applied in one call (" + spBaseName(tpl) + ") — tab " + l.hwTab + " in " + l.ws + " (" + l.label + ")")
 	} else {
-		l.ok("layout applied in one call (" + spBaseName(tpl) + ")")
+		l.Ok("layout applied in one call (" + spBaseName(tpl) + ")")
 	}
 }
 
@@ -824,11 +828,11 @@ func spBaseName(p string) string {
 // clean it up (a pane rename is a display label only), so hw prints its id and closing it is the person's.
 func (l *lch) runHere(cwd string) {
 	if l.hcRoute() { // HERDR_PANE_ID may be the launcher's, not ours (P12): never split it
-		l.die(l.hcRefusal())
+		l.Die(l.hcRefusal())
 	}
 	herdrPane := l.env("HERDR_PANE_ID")
 	if herdrPane == "" { // # MUTATION-ANCHOR: 847-B1-17
-		l.die("--placement here needs to run inside a herdr pane (HERDR_PANE_ID is unset)")
+		l.Die("--placement here needs to run inside a herdr pane (HERDR_PANE_ID is unset)")
 	}
 
 	l.exportHwEnv(cwd)
@@ -841,13 +845,13 @@ func (l *lch) runHere(cwd string) {
 	// that carries HW_INVOKER_PANE, which a restored executor cannot obtain any other way.
 	l.writeRunEnv(cwd, l.invokerPane())
 
-	l.step("space")
+	l.Step("space")
 	// Split the RIGHTMOST pane, not the brainer's. Falls back to the brainer's own pane when the layout cannot be
 	// read: degraded, but never a failed launch.
 	target := l.rightmostPaneInTab(herdrPane)
 	if target == "" { // # MUTATION-ANCHOR: 847-B1-18
 		target = herdrPane
-		l.warn("could not read the tab layout — splitting the brainer's own pane, so it will shrink")
+		l.Warn("could not read the tab layout — splitting the brainer's own pane, so it will shrink")
 	}
 	args := []string{"pane", "split", target, "--direction", "right", "--ratio", "0.5", "--cwd", cwd}
 	args = append(args, l.hwEnvArgs(cwd)...)
@@ -855,39 +859,39 @@ func (l *lch) runHere(cwd string) {
 	raw, rc := l.spCreate(`{"result":{"pane":{"pane_id":"shadow:p1"}}}`, args...)
 	raw = bashSub(raw)
 	if rc != 0 {
-		l.die("herdr pane split failed: " + head3(raw))
+		l.Die("herdr pane split failed: " + head3(raw))
 	}
 	pane := spAlt(raw, false, []string{"result", "pane", "pane_id"}, []string{"result", "pane_id"})
 	if pane == "" || pane == "null" {
-		l.die("herdr pane split returned no id: " + head3(raw))
+		l.Die("herdr pane split returned no id: " + head3(raw))
 	}
-	if _, rc := l.sh(cmdSpec{name: "herdr", args: []string{"pane", "rename", pane, l.task}, mut: true, limit: toolChangeLimit}); rc != 0 { // set -e: dies silently with herdr's status
-		panic(exitNow{rc})
+	if _, rc := l.sh(cmdSpec{name: "herdr", args: []string{"pane", "rename", pane, l.task}, mut: true, limit: proc.ToolChangeLimit}); rc != 0 { // set -e: dies silently with herdr's status
+		panic(proc.ExitNow{Code: rc})
 	}
 	if target == herdrPane {
-		l.ok("pane " + pane + ", split right of " + herdrPane)
+		l.Ok("pane " + pane + ", split right of " + herdrPane)
 	} else {
-		l.ok("pane " + pane + ", split right of " + target + " (the brainer at " + herdrPane + " keeps its width)")
+		l.Ok("pane " + pane + ", split right of " + target + " (the brainer at " + herdrPane + " keeps its width)")
 	}
 
-	l.step("agent")
+	l.Step("agent")
 	if l.agentStart(pane, l.task, l.agent) { // # MUTATION-ANCHOR: 847-B1-19
-		l.info(l.agent + " registered in " + pane + "; vendor runtime readiness is unestablished")
+		l.Info(l.agent + " registered in " + pane + "; vendor runtime readiness is unestablished")
 		l.dispatchPublish(pane)
 		if rc := l.sendBrief(pane); rc != 0 { // set -e: the delivery's status ends the run
-			panic(exitNow{rc})
+			panic(proc.ExitNow{Code: rc})
 		}
 	} else {
 		// No agent means no task.
-		l.warn(l.agent + " did NOT start in " + pane + " — the pane is a plain shell; start it by hand")
+		l.Warn(l.agent + " did NOT start in " + pane + " — the pane is a plain shell; start it by hand")
 		if l.brief != "" {
-			l.warn("brief NOT delivered (no agent to receive it)")
+			l.Warn("brief NOT delivered (no agent to receive it)")
 		}
 		l.sh(cmdSpec{name: "herdr", args: []string{"pane", "focus", pane}, mut: true, quiet: true, limit: hcReadTimeout})
-		l.die(l.agent + " did NOT start in " + pane + ", so this task is NOT running: no agent, no brief delivered, and nothing to report back. Close that pane with `herdr pane close " + pane + "` and dispatch again.")
+		l.Die(l.agent + " did NOT start in " + pane + ", so this task is NOT running: no agent, no brief delivered, and nothing to report back. Close that pane with `herdr pane close " + pane + "` and dispatch again.")
 	}
 	l.sh(cmdSpec{name: "herdr", args: []string{"pane", "focus", pane}, mut: true, quiet: true, limit: hcReadTimeout})
 
-	l.printf("\n  %s%s%s  %s\n  pane %s — no dev servers; close it with: herdr pane close %s\n\n",
-		l.cB, l.label, l.c0, cwd, pane, pane)
+	l.Printf("\n  %s%s%s  %s\n  pane %s — no dev servers; close it with: herdr pane close %s\n\n",
+		l.CB, l.label, l.C0, cwd, pane, pane)
 }

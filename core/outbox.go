@@ -10,6 +10,10 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"hwcore/internal/jsonval"
+
+	"hwcore/internal/proc"
 )
 
 // reOutboxPath is find's `-path '*/.hw/*/outbox/*'`, where `*` also matches a slash.
@@ -24,16 +28,16 @@ func (a *app) cmdOutbox() int {
 		switch {
 		case args[0] == "--to":
 			if len(args) < 2 {
-				a.die("--to needs a value")
+				a.Die("--to needs a value")
 			}
 			args = args[2:]
 			continue
 		case strings.HasPrefix(args[0], "-"):
-			a.die("unknown option: " + args[0] + " (usage: hw outbox [list|flush] [<lane>] [--to <brainer-pane>])")
+			a.Die("unknown option: " + args[0] + " (usage: hw outbox [list|flush] [<lane>] [--to <brainer-pane>])")
 		default:
-			proj = a.c.t.canonProject(args[0])
-			if !a.c.t.known(proj) {
-				a.die("unknown lane: " + args[0] + " — try: " + a.laneNamesHint())
+			proj = a.c.T.CanonProject(args[0])
+			if !a.c.T.Known(proj) {
+				a.Die("unknown lane: " + args[0] + " — try: " + a.laneNamesHint())
 			}
 		}
 		args = args[1:]
@@ -46,15 +50,15 @@ func (a *app) cmdOutbox() int {
 		}
 		st, p, task := outboxField(m, "state"), outboxField(m, "project"), outboxField(m, "task")
 		if st == "uncertain" { // # MUTATION-ANCHOR: 871-G50
-			a.printf("  %s:%s  %s  not landed yet — NOT redelivered: the delivery settler is watching the brainer's transcript (channel-send exit 5); `brain %s` settles it too\n",
+			a.Printf("  %s:%s  %s  not landed yet — NOT redelivered: the delivery settler is watching the brainer's transcript (channel-send exit 5); `brain %s` settles it too\n",
 				p, task, outboxField(m, "status"), p)
 			continue
 		}
-		a.printf("  %s:%s  %s  pending  envelope %s  (%s)\n", p, task, outboxField(m, "status"), outboxField(m, "envelope"), key+".msg")
+		a.Printf("  %s:%s  %s  pending  envelope %s  (%s)\n", p, task, outboxField(m, "status"), outboxField(m, "envelope"), key+".msg")
 		n++
 	}
 	if n == 0 {
-		a.info("no pending reports in any outbox" + map[bool]string{true: " for " + proj, false: ""}[proj != ""])
+		a.Info("no pending reports in any outbox" + map[bool]string{true: " for " + proj, false: ""}[proj != ""])
 	}
 	return 0
 }
@@ -77,11 +81,11 @@ func outboxField(file, key string) string {
 func (a *app) outboxRoots(proj string) []string {
 	var roots []string
 	if proj != "" {
-		if isDir(a.c.work + "/" + proj) {
-			roots = append(roots, a.c.work+"/"+proj)
+		if isDir(a.c.Work + "/" + proj) {
+			roots = append(roots, a.c.Work+"/"+proj)
 		}
 	} else {
-		roots = append(roots, a.c.work)
+		roots = append(roots, a.c.Work)
 	}
 	for _, line := range strings.Split((&statusRun{app: a}).worktreeRoots(), "\n") {
 		if line == "" {
@@ -146,7 +150,7 @@ func outboxScan(rootDepth int, dir string, par int) []string {
 		return found
 	}
 	each := make([][]string, len(subs))
-	forEachWide(warmWidth, len(subs), func(i int) { each[i] = outboxScan(rootDepth, subs[i], par-1) })
+	proc.ForEachWide(proc.WarmWidth, len(subs), func(i int) { each[i] = outboxScan(rootDepth, subs[i], par-1) })
 	for _, f := range each {
 		found = append(found, f...)
 	}
@@ -160,7 +164,7 @@ func outboxScan(rootDepth int, dir string, par int) []string {
 func (a *app) outboxMetas(proj string) []string {
 	set := map[string]bool{}
 	for _, root := range a.outboxRoots(proj) {
-		for _, m := range outboxScan(strings.Count(strings.TrimRight(root, "/"), "/"), root, warmDepth) {
+		for _, m := range outboxScan(strings.Count(strings.TrimRight(root, "/"), "/"), root, proc.WarmDepth) {
 			set[m] = true
 		}
 	}
@@ -169,7 +173,7 @@ func (a *app) outboxMetas(proj string) []string {
 	for m := range set {
 		paths = append(paths, m)
 	}
-	paths = sortLocale(paths, true)
+	paths = jsonval.SortLocale(paths, true)
 	lines := make([]string, len(paths))
 	for i, m := range paths {
 		var mt int64
@@ -179,7 +183,7 @@ func (a *app) outboxMetas(proj string) []string {
 		lines[i] = strconv.FormatInt(mt, 10) + " " + m
 	}
 	var out []string
-	for _, l := range sortLinesNumeric(lines) {
+	for _, l := range jsonval.SortLinesNumeric(lines) {
 		if i := strings.IndexByte(l, ' '); i >= 0 {
 			out = append(out, l[i+1:])
 		}

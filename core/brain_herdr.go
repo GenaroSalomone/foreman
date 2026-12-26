@@ -8,6 +8,10 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"hwcore/internal/jsonval"
+
+	"hwcore/internal/proc"
 )
 
 // herdrJSON is herdr_json: the whole reply of `herdr <args>`, only when herdr answered AND the reply holds an
@@ -19,7 +23,7 @@ func (b *brainRun) herdrJSON(what string, arr []string, args ...string) (string,
 // herdrReply is herdrJSON's reading of a reply r that `herdr <args>` already gave: a launch asks herdr itself, so that a
 // "no server" can be read by herdrGone before this refuses.
 func (b *brainRun) herdrReply(r brainRes, what string, arr []string, args ...string) (string, bool) {
-	raw := brTrimNL(r.Out)
+	raw := proc.BrTrimNL(r.Out)
 	said := headLinesSpaced(r.Err+raw, 2)
 	joined := strings.Join(args, " ")
 	if r.RC != 0 { // whether herdr is gone is herdrGone's decision, taken by the caller before this: a failure here refuses
@@ -28,8 +32,8 @@ func (b *brainRun) herdrReply(r brainRes, what string, arr []string, args ...str
 		b.errf("brain: project ended up with five workspaces. herdr said: %s\n", said)
 		return "", false
 	}
-	v, ok := bjParse(raw)
-	if _, isArr := bjGet(v, arr...).([]any); !ok || !isArr {
+	v, ok := proc.BjParse(raw)
+	if _, isArr := proc.BjGet(v, arr...).([]any); !ok || !isArr {
 		b.errf("brain: `herdr %s` exited 0 but its reply has no %s array, so the answer cannot be\n", joined, "."+strings.Join(arr, "."))
 		b.errf("brain: read as \"none\". Refusing to continue. It said: %s\n", said)
 		return "", false
@@ -38,20 +42,20 @@ func (b *brainRun) herdrReply(r brainRes, what string, arr []string, args ...str
 }
 
 // herdrList is herdr_list: the first line `pick` selects out of the array, "" when nothing matches.
-func (b *brainRun) herdrList(what string, arr []string, pick func(elem jmap) (string, bool), args ...string) (string, bool) {
+func (b *brainRun) herdrList(what string, arr []string, pick func(elem jsonval.Jmap) (string, bool), args ...string) (string, bool) {
 	return b.herdrListReply(b.herdr(brainCmd{KeepErr: true}, args...), what, arr, pick, args...)
 }
 
 // herdrListReply is herdrList over a reply r that `herdr <args>` already gave (see herdrReply).
-func (b *brainRun) herdrListReply(r brainRes, what string, arr []string, pick func(elem jmap) (string, bool), args ...string) (string, bool) {
+func (b *brainRun) herdrListReply(r brainRes, what string, arr []string, pick func(elem jsonval.Jmap) (string, bool), args ...string) (string, bool) {
 	raw, ok := b.herdrReply(r, what, arr, args...)
 	if !ok { // # MUTATION-ANCHOR: go-102-M01
 		return "", false
 	}
-	v, _ := bjParse(raw)
-	list, _ := bjGet(v, arr...).([]any)
+	v, _ := proc.BjParse(raw)
+	list, _ := proc.BjGet(v, arr...).([]any)
 	for _, e := range list {
-		m, isMap := e.(jmap)
+		m, isMap := e.(jsonval.Jmap)
 		if !isMap {
 			continue
 		}
@@ -71,7 +75,7 @@ func (b *brainRun) mustJSON(what string, arr []string, args ...string) string {
 	return raw
 }
 
-func (b *brainRun) mustList(what string, arr []string, pick func(elem jmap) (string, bool), args ...string) string {
+func (b *brainRun) mustList(what string, arr []string, pick func(elem jsonval.Jmap) (string, bool), args ...string) string {
 	s, ok := b.herdrList(what, arr, pick, args...)
 	if !ok {
 		b.exit(1)
@@ -82,7 +86,7 @@ func (b *brainRun) mustList(what string, arr []string, pick func(elem jmap) (str
 // agentGet is brain_agent_get: whichever stream carried the body (stdout wins whenever it said anything).
 func (b *brainRun) agentGet(pane string) string {
 	r := b.herdr(brainCmd{KeepErr: true}, "agent", "get", pane)
-	if out := brTrimNL(r.Out); out != "" { // # MUTATION-ANCHOR: go-153-M05
+	if out := proc.BrTrimNL(r.Out); out != "" { // # MUTATION-ANCHOR: go-153-M05
 		return out
 	}
 	return r.Err
@@ -95,17 +99,17 @@ func agentNotFound(reply string) bool { return bjTestEq(reply, "agent_not_found"
 type tabPane struct{ pane, label, cwd, agent, status string }
 
 func brainTabPane(panesJSON, tab string) (tabPane, bool) {
-	v, ok := bjParse(panesJSON)
+	v, ok := proc.BjParse(panesJSON)
 	if !ok {
 		return tabPane{}, false
 	}
-	list, isList := bjGet(v, "result", "panes").([]any)
+	list, isList := proc.BjGet(v, "result", "panes").([]any)
 	if !isList {
 		return tabPane{}, false
 	}
-	var mine, named []jmap
+	var mine, named []jsonval.Jmap
 	for _, e := range list {
-		p, isMap := e.(jmap)
+		p, isMap := e.(jsonval.Jmap)
 		if !isMap {
 			continue
 		}
@@ -116,7 +120,7 @@ func brainTabPane(panesJSON, tab string) (tabPane, bool) {
 			}
 		}
 	}
-	var pick jmap
+	var pick jsonval.Jmap
 	switch {
 	case len(named) == 1:
 		pick = named[0]
@@ -126,8 +130,8 @@ func brainTabPane(panesJSON, tab string) (tabPane, bool) {
 		return tabPane{}, false
 	}
 	s := func(k string) string {
-		if pyTruthy(pick[k]) {
-			return pyStr(pick[k])
+		if jsonval.PyTruthy(pick[k]) {
+			return jsonval.PyStr(pick[k])
 		}
 		return ""
 	}
@@ -136,25 +140,25 @@ func brainTabPane(panesJSON, tab string) (tabPane, bool) {
 
 // liveAgentIn is brain_live_agent_in: a pane whose cwd is dir (or inside it) and which herdr says carries an agent.
 func liveAgentIn(panesJSON, dir string) bool {
-	v, ok := bjParse(panesJSON)
+	v, ok := proc.BjParse(panesJSON)
 	if !ok {
 		return false
 	}
-	list, isList := bjGet(v, "result", "panes").([]any)
+	list, isList := proc.BjGet(v, "result", "panes").([]any)
 	if !isList {
 		return false
 	}
-	d := strings.TrimRight(pyRealpath(dir), "/")
+	d := strings.TrimRight(jsonval.PyRealpath(dir), "/")
 	for _, e := range list {
-		p, isMap := e.(jmap)
-		if !isMap || !pyTruthy(p["agent"]) {
+		p, isMap := e.(jsonval.Jmap)
+		if !isMap || !jsonval.PyTruthy(p["agent"]) {
 			continue
 		}
 		cwd := "/"
-		if pyTruthy(p["cwd"]) {
-			cwd = pyStr(p["cwd"])
+		if jsonval.PyTruthy(p["cwd"]) {
+			cwd = jsonval.PyStr(p["cwd"])
 		}
-		c := strings.TrimRight(pyRealpath(cwd), "/")
+		c := strings.TrimRight(jsonval.PyRealpath(cwd), "/")
 		if c == d || strings.HasPrefix(c, d+"/") {
 			return true
 		}
@@ -240,8 +244,8 @@ func (b *brainRun) resetBlockers(proj, pane, panesJSON string) []unreportedRun {
 // blockerGate is brain_blocker_gate: the executor refusal, asked by both reset paths. false = refused (said).
 func (b *brainRun) blockerGate(proj, pane, flags, panesJSON string) bool {
 	if !b.laneWorkBasesKnown(proj) {
-		b.errf("brain: bin/project-spaces.sh has no work roots for %s, so brain cannot tell whether\n", proj)
-		b.errf("brain: this lane has executors that never reported. Add it to lane_work_bases.\n")
+		b.errf("brain: the lane table has no work roots for %s, so brain cannot tell whether\n", proj)
+		b.errf("brain: this lane has executors that never reported. Check its work roots in projects.json.\n")
 		b.errf("brain: Nothing was sent and nothing was restarted.\n")
 		return false
 	}
@@ -265,5 +269,5 @@ func (b *brainRun) blockerGate(proj, pane, flags, panesJSON string) bool {
 	return true
 }
 
-// laneWorkBasesKnown is `lane_work_bases "$proj" >/dev/null 2>&1`: it fails for a lane the table does not know.
-func (b *brainRun) laneWorkBasesKnown(proj string) bool { return b.tab.known(proj) }
+// laneWorkBasesKnown fails for a lane the table does not know.
+func (b *brainRun) laneWorkBasesKnown(proj string) bool { return b.tab.Known(proj) }

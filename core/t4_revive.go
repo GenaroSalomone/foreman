@@ -21,6 +21,11 @@ import (
 	"strings"
 
 	"hwcore/internal/mux"
+
+	"hwcore/internal/jsonval"
+
+	"hwcore/internal/lanes"
+	"hwcore/internal/proc"
 )
 
 const reviveUsage = "usage: hw revive <lane> <task> [--run <id>] [--dry-run]  (hw revive --help)"
@@ -52,8 +57,8 @@ type reviveRunState struct {
 
 // reviveDie is _revive_die: the refusal, on stderr, and status 1.
 func (a *app) reviveDie(msg string) {
-	a.err.Write([]byte(a.cErr + "hw revive REFUSED:" + a.c0 + " " + msg + "\n"))
-	panic(exitNow{1})
+	a.Err.Write([]byte(a.CErr + "hw revive REFUSED:" + a.C0 + " " + msg + "\n"))
+	panic(proc.ExitNow{Code: 1})
 }
 
 func (a *app) cmdRevive() int {
@@ -63,7 +68,7 @@ func (a *app) cmdRevive() int {
 			continue
 		}
 		if _, err := exec.LookPath(c); err != nil {
-			a.die("missing required command: " + c)
+			a.Die("missing required command: " + c)
 		}
 	}
 	args := a.args
@@ -71,12 +76,12 @@ func (a *app) cmdRevive() int {
 	if len(args) > 0 {
 		switch args[0] {
 		case "-h", "--help", "help":
-			a.printf("%s", reviveHelp)
+			a.Printf("%s", reviveHelp)
 			return 0
 		}
 	}
 	if len(args) < 2 {
-		a.die(reviveUsage)
+		a.Die(reviveUsage)
 	}
 	proj, task := args[0], args[1]
 	rest := args[2:]
@@ -86,21 +91,21 @@ func (a *app) cmdRevive() int {
 			dry = true
 		case rest[0] == "--run":
 			if len(rest) < 2 || rest[1] == "" {
-				a.die("--run needs a run id. " + reviveUsage)
+				a.Die("--run needs a run id. " + reviveUsage)
 			}
 			wantRun = rest[1]
 			rest = rest[1:]
 		case strings.HasPrefix(rest[0], "--run="):
 			wantRun = strings.TrimPrefix(rest[0], "--run=")
 			if wantRun == "" {
-				a.die("--run needs a run id. " + reviveUsage)
+				a.Die("--run needs a run id. " + reviveUsage)
 			}
 		default:
-			a.die(reviveUsage)
+			a.Die(reviveUsage)
 		}
 		rest = rest[1:]
 	}
-	a.reviveCmd(a.c.t.canonProject(proj), task, dry, wantRun)
+	a.reviveCmd(a.c.T.CanonProject(proj), task, dry, wantRun)
 	return 0
 }
 
@@ -132,7 +137,7 @@ func reviveEnvGet(env []KV, key string) string {
 func revivePersonalPi(rundir, cwd, sid, args string, env []KV) (string, []KV, error) {
 	dir := filepath.Join(rundir, "pi-agent")
 	info, statErr := os.Lstat(dir)
-	if filepath.Dir(rundir) != filepath.Join(cwd, ".hw") || reviveEnvGet(env, "HW_PI_PROFILE") != piPersonalProfile ||
+	if filepath.Dir(rundir) != filepath.Join(cwd, ".hw") || reviveEnvGet(env, "HW_PI_PROFILE") != lanes.PiPersonalProfile ||
 		reviveEnvGet(env, "PI_CODING_AGENT_DIR") != dir || statErr != nil || !info.IsDir() {
 		return "", nil, fmt.Errorf("the recorded per-run personal Pi settings are unavailable at %s; refusing ambient model routing", dir)
 	}
@@ -151,7 +156,7 @@ func revivePersonalPi(rundir, cwd, sid, args string, env []KV) (string, []KV, er
 	}
 	settingsBytes, readErr := os.ReadFile(settings)
 	scope := &snapshot.Subagents.ModelScope
-	if readErr != nil || json.Unmarshal(settingsBytes, &snapshot) != nil || !scope.Enforce || !scope.Strict || !(slices.Equal(scope.Allow, piPersonalModels) || slices.Equal(scope.Allow, piPersonalModels[:3])) { // the 3-model list is what runs launched before Astra stored
+	if readErr != nil || json.Unmarshal(settingsBytes, &snapshot) != nil || !scope.Enforce || !scope.Strict || !(slices.Equal(scope.Allow, lanes.PiPersonalModels) || slices.Equal(scope.Allow, lanes.PiPersonalModels[:3])) { // the 3-model list is what runs launched before Astra stored
 		return "", nil, fmt.Errorf("the recorded personal Pi settings have no usable strict model scope at %s", settings)
 	}
 	var runtime struct {
@@ -164,7 +169,7 @@ func revivePersonalPi(rundir, cwd, sid, args string, env []KV) (string, []KV, er
 	}
 	// A Flash dispatch could only have been built with an explicit brief opt-in.
 	// The dispatch record is independent of subsequent Pi model selections.
-	if !has(piPersonalModels, runtime.Model) && !(runtime.Model == piPersonalFlash && nextDispatchModel(rundir) == piPersonalFlash) {
+	if !lanes.Has(lanes.PiPersonalModels, runtime.Model) && !(runtime.Model == piPersonalFlash && nextDispatchModel(rundir) == piPersonalFlash) {
 		return "", nil, fmt.Errorf("recorded model %q was not authorized for this personal Pi run; refusing provider fallback", runtime.Model)
 	}
 	if sid[0] == '-' || len(strings.Fields(sid)) != 1 || args != "--session "+sid {
@@ -185,16 +190,16 @@ func revivePersonalPi(rundir, cwd, sid, args string, env []KV) (string, []KV, er
 
 func (a *app) reviveCmd(proj, task string, dry bool, wantRun string) {
 	chosen := "defaulted: the task's latest run"
-	if !a.c.t.known(proj) {
-		a.die("unknown lane: " + proj + " — try: " + a.c.t.namesBar())
+	if !a.c.T.Known(proj) {
+		a.Die("unknown lane: " + proj + " — try: " + a.c.T.NamesBar())
 	}
-	wt := a.c.lanePath(proj, "worktree", task)
+	wt := a.c.LanePath(proj, "worktree", task)
 	if wt == "" {
-		wt = a.c.work + "/" + proj + "/" + task
+		wt = a.c.Work + "/" + proj + "/" + task
 	}
 	// A --worktree none task in a repo lane recorded itself in the work directory.
 	if !isDir(wt + "/.hw") {
-		wt = a.c.work + "/" + proj + "/" + task // # MUTATION-ANCHOR: 863-G01
+		wt = a.c.Work + "/" + proj + "/" + task // # MUTATION-ANCHOR: 863-G01
 	}
 	if !isDir(wt + "/.hw") {
 		a.reviveDie("no hw runs for " + proj + ":" + task + " (looked in " + wt + "/.hw) — nothing recorded, nothing to repeat")
@@ -228,21 +233,21 @@ func (a *app) reviveCmd(proj, task string, dry bool, wantRun string) {
 
 	// --sandbox was removed (setup/decisions.md, 2026-11-16): a run that was dispatched under it is revived WITHOUT confinement.
 	if raw, err := os.ReadFile(receipt); err == nil && strings.Contains(string(raw), `"key":"sandbox"`) {
-		a.warn("run " + filepath.Base(rundir) + " was launched under --sandbox, which was removed: it is revived UNCONFINED.")
+		a.Warn("run " + filepath.Base(rundir) + " was launched under --sandbox, which was removed: it is revived UNCONFINED.")
 	}
 
 	// the three facts of the receipt; a jq that fails ends bash, silently, with its own status (pipefail + set -e)
 	sid, rc := reviveReceiptLast(receipt, "session_id")
 	if rc != 0 {
-		panic(exitNow{rc})
+		panic(proc.ExitNow{Code: rc})
 	}
 	vendor, rc := reviveReceiptLast(receipt, "session_vendor")
 	if rc != 0 {
-		panic(exitNow{rc})
+		panic(proc.ExitNow{Code: rc})
 	}
 	resume, rc := reviveReceiptLast(receipt, "session_resume")
 	if rc != 0 {
-		panic(exitNow{rc})
+		panic(proc.ExitNow{Code: rc})
 	}
 	if resume == "" { // # MUTATION-ANCHOR: 863-G03
 		a.reviveDie("run " + filepath.Base(rundir) + " recorded no session_resume — its executor published no session id in time (see the session_id receipt line, if any), so the conversation is not addressable and hw will not guess at it by title. 58 of setup's 143 receipts are in this state; this is one of them.")
@@ -298,8 +303,8 @@ func (a *app) reviveCmd(proj, task string, dry bool, wantRun string) {
 	}
 	var envShown []string
 	var envArgs []string
-	personalPi := vendor == "pi" && (nextReceiptValue(receipt, "pi_roster") == piPersonalProfile ||
-		reviveEnvGet(envKVs, "HW_PI_PROFILE") == piPersonalProfile)
+	personalPi := vendor == "pi" && (nextReceiptValue(receipt, "pi_roster") == lanes.PiPersonalProfile ||
+		reviveEnvGet(envKVs, "HW_PI_PROFILE") == lanes.PiPersonalProfile)
 	if personalPi {
 		var pinErr error
 		cmdArgs, envKVs, pinErr = revivePersonalPi(rundir, cwd, sid, cmdArgs, envKVs)
@@ -333,40 +338,40 @@ func (a *app) reviveCmd(proj, task string, dry bool, wantRun string) {
 	if envWorkdir != "" && envWorkdir != cwd { // # MUTATION-ANCHOR: 863-G19
 		a.reviveDie("the env file says HW_WORKDIR=" + envWorkdir + " and the receipt's resume says cd " + cwd + " — two recorded facts disagree, and hw will not pick one")
 	}
-	a.printf("\n  %srevive %s:%s%s  run %s  (%s)\n", a.cB, proj, task, a.c0, filepath.Base(rundir), chosen)
-	a.printf("    cwd      %s\n", cwd)
-	a.printf("    vendor   %s\n", vendor)
+	a.Printf("\n  %srevive %s:%s%s  run %s  (%s)\n", a.CB, proj, task, a.C0, filepath.Base(rundir), chosen)
+	a.Printf("    cwd      %s\n", cwd)
+	a.Printf("    vendor   %s\n", vendor)
 	shownSid := sid
 	if shownSid == "" {
 		shownSid = "<not in receipt>"
 	}
-	a.printf("    session  %s\n", shownSid)
-	a.printf("    resume   %s %s\n", cmdBin, cmdArgs)
-	a.printf("    env      %d variables from %s\n", len(envShown), rundir+"/env")
+	a.Printf("    session  %s\n", shownSid)
+	a.Printf("    resume   %s %s\n", cmdBin, cmdArgs)
+	a.Printf("    env      %d variables from %s\n", len(envShown), rundir+"/env")
 	for _, rec := range envShown {
-		a.printf("      %s\n", rec)
+		a.Printf("      %s\n", rec)
 	}
-	a.printf("\n")
+	a.Printf("\n")
 
 	st := &reviveRunState{proj: proj, task: task, rundir: rundir, cwd: cwd, piPersonal: personalPi}
 	marker := doneMarker(rundir)
 	if dry {
 		if reviveReported(marker) {
-			a.info("would mark the run reopened (" + runstate.Current(rundir) + "/reopened" + "): it reported, so a revived executor reports again without --retask")
+			a.Info("would mark the run reopened (" + runstate.Current(rundir) + "/reopened" + "): it reported, so a revived executor reports again without --retask")
 		} else {
-			a.info("the run never reported, so nothing to reopen")
+			a.Info("the run never reported, so nothing to reopen")
 		}
 		if vendor == "claude" {
 			a.reviveResolvePermissions(st)
 			if reviveHasWord(cmdArgs, "--dangerously-skip-permissions") {
-				a.info("the recorded resume already carries --dangerously-skip-permissions")
+				a.Info("the recorded resume already carries --dangerously-skip-permissions")
 			} else if st.permissions == "ask" {
-				a.info("permissions: ask (" + st.permSrc + ") — would NOT inject --dangerously-skip-permissions")
+				a.Info("permissions: ask (" + st.permSrc + ") — would NOT inject --dangerously-skip-permissions")
 			} else {
-				a.info("would inject --dangerously-skip-permissions (today's machine policy, not part of the recorded resume identity): " + cmdBin + " " + cmdArgs + " --dangerously-skip-permissions")
+				a.Info("would inject --dangerously-skip-permissions (today's machine policy, not part of the recorded resume identity): " + cmdBin + " " + cmdArgs + " --dangerously-skip-permissions")
 			}
 		}
-		a.ok("dry run — nothing created, no agent started")
+		a.Ok("dry run — nothing created, no agent started")
 		return
 	}
 
@@ -378,7 +383,7 @@ func (a *app) reviveCmd(proj, task string, dry bool, wantRun string) {
 		return
 	}
 	// One directory, one agent. AND AN UNREAD LIST IS NOT AN EMPTY ONE: `_wt_occupants` answers with three values.
-	occ := (&occupantsReader{h: herdrClient{getenv: a.getenv}, win: windowsPaths(a.getenv)}).of(cwd)
+	occ := (&occupantsReader{h: proc.HerdrClient{Getenv: a.getenv}, win: windowsPaths(a.getenv)}).of(cwd)
 	if !occ.observed {
 		a.reviveDie("could not read who is already working in " + cwd + " — " + occ.why + ". Refusing rather than reviving into a directory that may already have an agent: one directory with two agents is the shared-tree collision the worktree model exists to prevent, and it leaves no trace in any diff.")
 	}
@@ -401,7 +406,7 @@ func (a *app) reviveCmd(proj, task string, dry bool, wantRun string) {
 	}
 	a.clearCloseStatus(rundir) // before a replacement can exist
 	targs := append([]string{"tab", "create", "--workspace", pw, "--cwd", cwd, "--label", proj + ":" + task, "--no-focus"}, envArgs...)
-	raw, trc := herdrClient{getenv: a.getenv}.capture(targs...)
+	raw, trc := proc.HerdrClient{Getenv: a.getenv}.Capture(targs...)
 	raw = bashSub(raw)
 	if trc != 0 {
 		a.reviveDie("herdr tab create failed: " + reviveHead(raw, 3))
@@ -413,10 +418,10 @@ func (a *app) reviveCmd(proj, task string, dry bool, wantRun string) {
 	}
 	// THE TAB RECORD IS REWRITTEN, not reconstructed: the old tab is the one `hw done` closed.
 	if err := os.WriteFile(rundir+"/tab", []byte(tab+"\n"), 0o666); err != nil { // # MUTATION-ANCHOR: 863-G24
-		a.err.Write([]byte("hw: " + rundir + "/tab: " + reviveErrno(err) + "\n"))
-		panic(exitNow{1})
+		a.Err.Write([]byte("hw: " + rundir + "/tab: " + reviveErrno(err) + "\n"))
+		panic(proc.ExitNow{Code: 1})
 	}
-	a.receiptInto(rundir, "revived_tab", tab, "herdr tab create --cwd "+cwd+" --label "+proj+":"+task+" with "+itoa(len(envShown))+" --env from "+rundir+"/env")
+	a.receiptInto(rundir, "revived_tab", tab, "herdr tab create --cwd "+cwd+" --label "+proj+":"+task+" with "+proc.Itoa(len(envShown))+" --env from "+rundir+"/env")
 	a.receiptInto(rundir, "revived_pane", pane, "herdr tab create reply .result.root_pane.pane_id")
 
 	st.agentArgs = cmdArgs
@@ -428,18 +433,18 @@ func (a *app) reviveCmd(proj, task string, dry bool, wantRun string) {
 	} else {
 		a.receiptInto(rundir, "revived_agent", "yes", "herdr agent start "+task+" --kind "+vendor+" --pane "+pane+" -- "+st.agentArgs+", interactive_ready=true")
 	}
-	gotOut, _ := herdrClient{getenv: a.getenv}.stdout("agent", "get", pane)
+	gotOut, _ := proc.HerdrClient{Getenv: a.getenv}.Stdout("agent", "get", pane)
 	got := reviveFirstTruthy(gotOut, []string{"result", "agent", "agent_session", "value"})
 	if sid != "" && got != "" && got != sid { // # MUTATION-ANCHOR: 863-G23
-		a.warn("the agent came up with session " + got + ", not the recorded " + sid + " — reattachment is NOT claimed; read the pane")
+		a.Warn("the agent came up with session " + got + ", not the recorded " + sid + " — reattachment is NOT claimed; read the pane")
 		a.receiptInto(rundir, "revived_session", got+" (recorded: "+sid+") — MISMATCH", "herdr agent get "+pane+" | jq .result.agent.agent_session.value")
 	} else if got != "" {
 		a.receiptInto(rundir, "revived_session", got, "herdr agent get "+pane+" | jq .result.agent.agent_session.value")
 	}
 
 	a.reviveReopen(rundir, marker)
-	a.ok("revived " + proj + ":" + task + " in tab " + tab + ", pane " + pane + " — " + vendor + " " + st.agentArgs + " in " + cwd)
-	a.info("nothing was rebuilt: worktree, ports and database are whatever the directory still holds")
+	a.Ok("revived " + proj + ":" + task + " in tab " + tab + ", pane " + pane + " — " + vendor + " " + st.agentArgs + " in " + cwd)
+	a.Info("nothing was rebuilt: worktree, ports and database are whatever the directory still holds")
 }
 
 // reviveErrno is the strerror text bash prints for a failed redirect.
@@ -457,9 +462,9 @@ func reviveErrno(err error) string {
 // reviveSessionPanes is _revive_session_panes: "<pane> (<agent>, <status>)" for each herdr agent whose
 // agent_session.value is sid, or why the list could not be read (an unread list is not an empty one).
 func (a *app) reviveSessionPanes(sid string) (string, bool) {
-	raw, ok := herdrClient{getenv: a.getenv}.stdout("agent", "list")
-	vals, perr := parseStream([]byte(bashSub(raw)))
-	if !ok || perr != nil || len(vals) == 0 || !reviveJqTrue(bashSub(raw), func(v *jval) (bool, bool) {
+	raw, ok := proc.HerdrClient{Getenv: a.getenv}.Stdout("agent", "list")
+	vals, perr := jsonval.ParseStream([]byte(bashSub(raw)))
+	if !ok || perr != nil || len(vals) == 0 || !reviveJqTrue(bashSub(raw), func(v *jsonval.Jval) (bool, bool) {
 		r, k := reviveJqPath(v, "result", "type")
 		return k && reviveStrEq(r, "agent_list"), k
 	}) {
@@ -471,15 +476,15 @@ func (a *app) reviveSessionPanes(sid string) (string, bool) {
 		if !k {
 			break
 		}
-		var items []*jval
-		switch res.kind {
-		case vArr:
-			items = res.arr
-		case vObj:
-			for _, m := range res.obj {
-				items = append(items, m.v)
+		var items []*jsonval.Jval
+		switch res.Kind {
+		case jsonval.VArr:
+			items = res.Arr
+		case jsonval.VObj:
+			for _, m := range res.Obj {
+				items = append(items, m.V)
 			}
-		case vNull:
+		case jsonval.VNull:
 		default:
 			break
 		}
@@ -488,7 +493,7 @@ func (a *app) reviveSessionPanes(sid string) (string, bool) {
 			if !k {
 				break
 			}
-			if val.kind != vStr || val.s != sid { // (.agent_session.value // "") == $s
+			if val.Kind != jsonval.VStr || val.S != sid { // (.agent_session.value // "") == $s
 				continue
 			}
 			pid, _ := reviveJqPath(ag, "pane_id")
@@ -501,19 +506,19 @@ func (a *app) reviveSessionPanes(sid string) (string, bool) {
 }
 
 // reviveText is "\(x)" in a jq string interpolation: a string as itself, anything else as JSON.
-func reviveText(v *jval) string {
+func reviveText(v *jsonval.Jval) string {
 	if v == nil {
 		return "null"
 	}
-	if v.kind == vStr {
-		return v.s
+	if v.Kind == jsonval.VStr {
+		return v.S
 	}
-	return v.toJSON()
+	return v.ToJSON()
 }
 
 // reviveOr is "\(x // def)".
-func reviveOr(v *jval, def string) string {
-	if v == nil || !v.truthy() {
+func reviveOr(v *jsonval.Jval, def string) string {
+	if v == nil || !v.Truthy() {
 		return def
 	}
 	return reviveText(v)

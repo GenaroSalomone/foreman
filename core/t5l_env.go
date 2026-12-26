@@ -21,6 +21,8 @@ import (
 	"unicode/utf8"
 
 	"hwcore/internal/runlock"
+
+	"hwcore/internal/jsonval"
 )
 
 type lenvState struct {
@@ -280,7 +282,7 @@ func (l *lch) exportHwEnv(cwd string) {
 	l.setEnv("HW_EXECUTOR_TMPDIR", runTmp)
 	l.fs.mkdirAll(runTmp)
 	if !l.fs.readonly {
-		secureRunTmpRoot(runTmp, l.warn)
+		secureRunTmpRoot(runTmp, l.Warn)
 	}
 	l.setEnv("HW_LOCK_DIR", sharedLockDir(l.getenv))
 	l.setEnv("HW_BRAIN_ROOT", brainRoot(l.getenv)) // the agent definitions name $HW_BRAIN_ROOT/tools/<name>/<name>; a brainer pane has it, an executor did not
@@ -319,10 +321,10 @@ func (l *lch) exportHwEnv(cwd string) {
 // artifactsDirFor is `_artifacts_dir_for <lane> <work directory>`: where a task's artifacts go. Keyed on the
 // directory as well as the lane, because for `setup` a worktree and a plain work directory are the same path.
 func (l *lch) artifactsDirFor(proj, wd string) string {
-	if l.c.checkout(proj) == "" { // # MUTATION-ANCHOR: 847-A1-11
+	if l.c.Checkout(proj) == "" { // # MUTATION-ANCHOR: 847-A1-11
 		return wd
 	}
-	if root := l.c.lanePath(proj, "worktree_root", ""); root != "" && root == l.c.work+"/"+proj && !fileExists(wd+"/.git") { // # MUTATION-ANCHOR: 847-A1-12
+	if root := l.c.LanePath(proj, "worktree_root", ""); root != "" && root == l.c.Work+"/"+proj && !fileExists(wd+"/.git") { // # MUTATION-ANCHOR: 847-A1-12
 		return wd
 	}
 	return wd + "/.artifacts"
@@ -346,7 +348,7 @@ func (l *lch) ensureArtifactsDir(wt string) {
 			l.fs.appendTo(ex, []byte(line+"\n"), 0o666)
 		}
 	}
-	l.info("artifacts → " + wt + "/.artifacts (excluded, so it never shows in git status)")
+	l.Info("artifacts → " + wt + "/.artifacts (excluded, so it never shows in git status)")
 }
 
 // ── claude session env prep ──────────────────────────────────────────────────
@@ -376,28 +378,28 @@ func (l *lch) claudeSessionEnvPrep(pane, fn string) {
 		return
 	}
 	if _, rc := l.sh(cmdSpec{name: "herdr", args: []string{"pane", "run", pane, claudeSessionEnvPrepText(fn)}, mut: true, merge: true}); rc != 0 { // # MUTATION-ANCHOR: 847-A1-17
-		l.errf("claude: could not clear CLAUDE_CODE_CHILD_SESSION in %s; Claude may report 'Transcript saving is off'.\n", pane)
+		l.Errf("claude: could not clear CLAUDE_CODE_CHILD_SESSION in %s; Claude may report 'Transcript saving is off'.\n", pane)
 	}
 }
 
 // ceJqAgentPresent is `jq -e '.result.agent != null' >/dev/null 2>&1` succeeding: the last output is true, and
 // nothing in the stream was an error (jq -e exits 4 on no output, 5 on a false/null, 2 on an error).
 func ceJqAgentPresent(text string) bool {
-	vals, err := parseStream([]byte(text))
+	vals, err := jsonval.ParseStream([]byte(text))
 	if err != nil || len(vals) == 0 {
 		return false
 	}
 	last := false
 	for _, v := range vals {
-		r, ok := v.get("result")
+		r, ok := v.Get("result")
 		if !ok {
 			return false
 		}
-		a, ok := r.get("agent")
+		a, ok := r.Get("agent")
 		if !ok {
 			return false
 		}
-		last = a.kind != vNull
+		last = a.Kind != jsonval.VNull
 	}
 	return last
 }
@@ -418,16 +420,16 @@ func (l *lch) trustDir(dir string) {
 	}
 	bak := cfg + ".bak-" + time.Now().Format("20060102-150405")
 	if err := ceCopyFile(l.fs, cfg, bak); err != nil { // # MUTATION-ANCHOR: 847-A1-19
-		l.warn("could not back up " + cfg + "; leaving trust alone")
+		l.Warn("could not back up " + cfg + "; leaving trust alone")
 		return
 	}
 	switch trustClaudeJSON(l.fs, cfg, dir, "") {
 	case 0:
-		l.ok("workspace trusted in " + cfg + " (without this, permissions.allow is silently ignored and Claude Code opens on its folder-trust dialog)")
+		l.Ok("workspace trusted in " + cfg + " (without this, permissions.allow is silently ignored and Claude Code opens on its folder-trust dialog)")
 	case 2: // already trusted, nothing written
-		l.info("workspace already trusted in " + cfg) // # MUTATION-ANCHOR: 847-A1-20
+		l.Info("workspace already trusted in " + cfg) // # MUTATION-ANCHOR: 847-A1-20
 	default:
-		l.warn("could not mark " + dir + " trusted in " + cfg + " — the agent's allowlist may be ignored there, and it may open on the folder-trust dialog instead of starting")
+		l.Warn("could not mark " + dir + " trusted in " + cfg + " — the agent's allowlist may be ignored there, and it may open on the folder-trust dialog instead of starting")
 	}
 	l.pruneTrustBackups(cfg, bak)
 }
@@ -595,8 +597,8 @@ func (l *lch) writeRunEnv(workdir, invoker string) {
 	}
 	dir := workdir + "/.hw/" + l.hwRun
 	if err := l.fs.mkdirAll(dir); err != nil { // # MUTATION-ANCHOR: 847-A1-23
-		l.warn("could not create " + dir + " — this run has no restore env file, so a pane that")
-		l.warn("comes back after a herdr crash will have no HW_* environment")
+		l.Warn("could not create " + dir + " — this run has no restore env file, so a pane that")
+		l.Warn("comes back after a herdr crash will have no HW_* environment")
 		return
 	}
 	// The manifest goes beside the env file: "how was this dispatched" stays answerable after the task is closed.
@@ -638,7 +640,7 @@ func (l *lch) writeRunEnv(workdir, invoker string) {
 	l.pluginReviewReceipt(dir)
 	l.reviewOwedReceipt(dir)
 	l.priorReviewReceipt(dir)
-	if parent := l.briefDecl("round_of"); parent != "" && l.c.t.get(l.proj, "turn_close") == "enforce" {
+	if parent := l.briefDecl("round_of"); parent != "" && l.c.T.Get(l.proj, "turn_close") == "enforce" {
 		l.receiptInto(dir, "round_of_t1", parent, "brief frontmatter at dispatch")
 	}
 	l.reviewerReceipts(dir)
@@ -730,11 +732,11 @@ func (l *lch) writeRunEnv(workdir, invoker string) {
 	values["HW_LAUNCH_MODE"] = mode
 
 	if l.writeEnvFile(dir+"/env", l.runEnvBytes(values)) == nil {
-		l.info("restore env → " + dir + "/env (read back by shell startup after a herdr crash)")
+		l.Info("restore env → " + dir + "/env (read back by shell startup after a herdr crash)")
 		return
 	}
-	l.warn("could not write " + dir + "/env — a pane that comes back after a herdr crash")
-	l.warn("will have no HW_* environment. Use 'herdr update --handoff' to restart.")
+	l.Warn("could not write " + dir + "/env — a pane that comes back after a herdr crash")
+	l.Warn("will have no HW_* environment. Use 'herdr update --handoff' to restart.")
 }
 
 // isReadable is `[ -r path ]`.
@@ -766,7 +768,7 @@ func (l *lch) runEnvBytes(v map[string]string) []byte {
 			continue
 		}
 		if strings.Contains(val, "\n") {
-			l.errf("skipping %s: its value contains a newline, which the one-line grammar cannot carry\n", k)
+			l.Errf("skipping %s: its value contains a newline, which the one-line grammar cannot carry\n", k)
 			continue
 		}
 		b.WriteString(k + "='" + strings.ReplaceAll(val, "'", `'\''`) + "'\n")
@@ -949,7 +951,7 @@ func (p *ceParser) number() (*ceNode, bool) {
 	case f < -1.7976931348623157e308:
 		return &ceNode{kind: ceNum, s: "-Infinity"}, true
 	}
-	return &ceNode{kind: ceNum, s: pyFloatRepr(f)}, true
+	return &ceNode{kind: ceNum, s: jsonval.PyFloatRepr(f)}, true
 }
 
 func ceHex4(s string) (rune, bool) {

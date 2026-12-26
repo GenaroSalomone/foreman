@@ -12,13 +12,16 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"hwcore/internal/runstate"
+
+	"hwcore/internal/jsonval"
+
+	"hwcore/internal/proc"
 )
 
 type closedInfo struct {
@@ -111,10 +114,8 @@ func runOwns(rundir, kind string) string {
 	if !ok {
 		return ""
 	}
-	return pyStrip(body)
+	return jsonval.PyStrip(body)
 }
-
-func itoa(n int) string { return strconv.Itoa(n) }
 
 // closedByHand is closed_by_hand: the closed-by-hand mark of the current task,
 // or the verify_run line a close left in receipt.jsonl before the mark existed.
@@ -122,7 +123,7 @@ func closedByHand(rundir string) *closedInfo {
 	if body, ok := readText(filepath.Join(runstate.Current(rundir), "closed-by-hand")); ok {
 		kv := map[string]string{}
 		for _, l := range pySplitlinesKeepEnds(body) {
-			l = pyStrip(l)
+			l = jsonval.PyStrip(l)
 			if i := strings.IndexByte(l, '='); i >= 0 {
 				kv[l[:i]] = l[i+1:]
 			}
@@ -131,7 +132,7 @@ func closedByHand(rundir string) *closedInfo {
 		at := 0
 		bad := false
 		if atS != "" {
-			n, ok := pyInt(atS)
+			n, ok := jsonval.PyInt(atS)
 			if !ok {
 				bad = true
 			}
@@ -151,7 +152,7 @@ func closedByHand(rundir string) *closedInfo {
 	}
 	floor := 0.0
 	if runstate.Task(rundir) > 1 {
-		if m, ok := pyMtime(filepath.Join(rundir, "task")); ok {
+		if m, ok := jsonval.PyMtime(filepath.Join(rundir, "task")); ok {
 			floor = m
 		} else {
 			return nil
@@ -164,11 +165,11 @@ func closedByHand(rundir string) *closedInfo {
 	found := false
 	var at float64
 	for _, line := range pySplitlinesKeepEnds(body) {
-		v, ok := pyLoads(line)
+		v, ok := jsonval.PyLoads(line)
 		if !ok {
 			continue
 		}
-		m, isMap := v.(jmap)
+		m, isMap := v.(jsonval.Jmap)
 		if !isMap {
 			continue
 		}
@@ -212,7 +213,7 @@ func pySplitlinesKeepEnds(s string) []string {
 // priorReported is prior_reported: the last task before the current one with a done marker.
 func priorReported(rundir string) int {
 	for k := runstate.Task(rundir) - 1; k > 0; k-- {
-		if pyIsFile(filepath.Join(runstate.Dir(rundir, k), "done")) {
+		if jsonval.PyIsFile(filepath.Join(runstate.Dir(rundir, k), "done")) {
 			return k
 		}
 	}
@@ -222,20 +223,20 @@ func priorReported(rundir string) int {
 // blockedSince is blocked_since: when the --blocked report landed, if the executor is still kept waiting.
 func blockedSince(rundir string) (int, bool) {
 	p := filepath.Join(runstate.Current(rundir), "blocked-waiting")
-	if !pyIsFile(p) {
+	if !jsonval.PyIsFile(p) {
 		return 0, false
 	}
 	if body, ok := readText(p); ok {
 		for _, l := range pySplitlinesKeepEnds(body) {
 			if strings.HasPrefix(l, "since=") {
-				if n, ok := pyInt(l[len("since="):]); ok {
+				if n, ok := jsonval.PyInt(l[len("since="):]); ok {
 					return n, true
 				}
 				break // a ValueError ends the try: the mtime answers
 			}
 		}
 	}
-	if m, ok := pyMtime(p); ok {
+	if m, ok := jsonval.PyMtime(p); ok {
 		return int(m), true
 	}
 	return 0, false
@@ -251,7 +252,7 @@ func blockedWaitHours(getenv func(string) string) int {
 			return 24
 		}
 	}
-	n, ok := pyInt(h)
+	n, ok := jsonval.PyInt(h)
 	if !ok {
 		return 24
 	}
@@ -269,7 +270,7 @@ func stalledSinceOf(rundir string) float64 {
 	if len(f) == 0 {
 		return 0
 	}
-	n, ok := pyInt(f[0])
+	n, ok := jsonval.PyInt(f[0])
 	if !ok || n < 0 {
 		return 0
 	}
@@ -290,19 +291,19 @@ func turnsOf(rundir string) int {
 	if len(digits) == 0 {
 		return 0
 	}
-	n, ok := pyInt(string(digits))
+	n, ok := jsonval.PyInt(string(digits))
 	if !ok || n <= 0 {
 		return 0
 	}
 	return n
 }
 
-func hasEnv(rundir string) bool { return pyIsFile(filepath.Join(rundir, "env")) }
+func hasEnv(rundir string) bool { return jsonval.PyIsFile(filepath.Join(rundir, "env")) }
 
 // envField is _env_field: one field of the env file as bin/runenv --lenient --bare reads it.
 func (s *statusReader) envField(rundir, key string) string {
 	path := filepath.Join(rundir, "env")
-	if !pyIsDir(rundir) {
+	if !jsonval.PyIsDir(rundir) {
 		path = rundir
 	}
 	data, err := os.ReadFile(path)
@@ -335,24 +336,24 @@ func (s *statusReader) envField(rundir, key string) string {
 
 // receiptRecords is the lines of receipt.jsonl a reader walks: each parsed, a
 // line that is not JSON skipped.
-func receiptRecords(rundir string, skipBlank bool) ([]jmap, bool) {
+func receiptRecords(rundir string, skipBlank bool) ([]jsonval.Jmap, bool) {
 	body, ok := readText(filepath.Join(rundir, "receipt.jsonl"))
 	if !ok {
 		return nil, false
 	}
-	var out []jmap
+	var out []jsonval.Jmap
 	for _, line := range pySplitlinesKeepEnds(body) {
 		if skipBlank {
-			line = pyStrip(line)
+			line = jsonval.PyStrip(line)
 			if line == "" {
 				continue
 			}
 		}
-		v, ok := pyLoads(line)
+		v, ok := jsonval.PyLoads(line)
 		if !ok {
 			continue
 		}
-		if m, ok := v.(jmap); ok {
+		if m, ok := v.(jsonval.Jmap); ok {
 			out = append(out, m)
 		}
 	}
@@ -367,8 +368,8 @@ func receiptValue(rundir, key string) string {
 	}
 	found := ""
 	for _, r := range recs {
-		if k, _ := r["key"].(string); k == key && pyTruthy(r["value"]) {
-			found = pyStr(r["value"])
+		if k, _ := r["key"].(string); k == key && jsonval.PyTruthy(r["value"]) {
+			found = jsonval.PyStr(r["value"])
 		}
 	}
 	return found
@@ -388,7 +389,7 @@ func chainingLeaseOf(rundir string) *leaseInfo {
 			vals[k] = v
 		}
 	}
-	until, _ := pyInt(vals["until"])
+	until, _ := jsonval.PyInt(vals["until"])
 	now := float64(time.Now().UnixNano()) / 1e9
 	st := vals["state"]
 	li := &leaseInfo{vals: vals}
@@ -406,10 +407,10 @@ func (s *statusReader) runsOf(workdir string) []*runRec {
 		return out
 	}
 	hw := filepath.Join(workdir, ".hw")
-	dirs := pyGlobStar(hw)
+	dirs := jsonval.PyGlobStar(hw)
 	sort.Sort(sort.Reverse(sort.StringSlice(dirs)))
 	for _, d := range dirs {
-		if !pyIsDir(d) {
+		if !jsonval.PyIsDir(d) {
 			continue
 		}
 		name := filepath.Base(d)
@@ -420,7 +421,7 @@ func (s *statusReader) runsOf(workdir string) []*runRec {
 			}
 		}
 		if !r.hasStarted {
-			if m, ok := pyMtime(d); ok {
+			if m, ok := jsonval.PyMtime(d); ok {
 				r.started, r.hasStarted = m, true
 			}
 		}
@@ -428,17 +429,17 @@ func (s *statusReader) runsOf(workdir string) []*runRec {
 		cur := runstate.Dir(d, r.task)
 		r.report, r.waiting = runstate.ReportOf(cur)
 		r.done = r.report.Reported()
-		r.reopened = !r.done && pyIsFile(filepath.Join(cur, "done"))
+		r.reopened = !r.done && jsonval.PyIsFile(filepath.Join(cur, "done"))
 		r.closed = closedByHand(d)
 		r.priorReported = priorReported(d)
 		r.blockedSince, r.hasBlocked = blockedSince(d)
 		rows := runstate.Resumes(cur)
-		r.resumed = !r.done && pyIsFile(filepath.Join(cur, "blocked-resumed")) && !runstate.Revived(rows, len(rows)-1)
+		r.resumed = !r.done && jsonval.PyIsFile(filepath.Join(cur, "blocked-resumed")) && !runstate.Revived(rows, len(rows)-1)
 		r.here = runIsHere(d)
 		r.mode = s.envField(d, "HW_LAUNCH_MODE")
 		r.turns = turnsOf(d)
 		r.stalledSince = stalledSinceOf(d)
-		if m, ok := pyMtime(filepath.Join(d, "turns")); ok {
+		if m, ok := jsonval.PyMtime(filepath.Join(d, "turns")); ok {
 			r.turnsAt, r.hasTurnsAt = m, true
 		}
 		r.invoker = s.envField(d, "HW_INVOKER_PANE")
@@ -477,8 +478,8 @@ func pendingRulingsOf(rundir string) (int, float64) {
 			continue
 		}
 		suffix := n[len("pending-ruling"):]
-		if (suffix == "" || rePendingSuffix.MatchString(suffix)) && pyIsFile(filepath.Join(rundir, n)) {
-			if m, ok := pyMtime(filepath.Join(rundir, n)); ok {
+		if (suffix == "" || rePendingSuffix.MatchString(suffix)) && jsonval.PyIsFile(filepath.Join(rundir, n)) {
+			if m, ok := jsonval.PyMtime(filepath.Join(rundir, n)); ok {
 				ages = append(ages, m)
 			}
 		}
@@ -512,7 +513,7 @@ func walkFiles(top string, fn func(path string) bool) {
 			p := filepath.Join(dir, e.Name())
 			isDir := e.IsDir()
 			if e.Type()&os.ModeSymlink != 0 {
-				isDir = pyIsDir(p)
+				isDir = jsonval.PyIsDir(p)
 			}
 			if isDir {
 				if !skipDirs[e.Name()] {
@@ -544,7 +545,7 @@ var shapeWalks atomic.Int64
 var countReadHook func(dir string)
 
 // countSlots bounds the directories countTreeFiles reads at once, at any depth.
-var countSlots = make(chan struct{}, warmWidth)
+var countSlots = make(chan struct{}, proc.WarmWidth)
 
 // countTreeFiles is how many files walkFiles(top) would hand its callback — the same rules (SKIP_DIRS pruned; a symlink to a directory is
 // a directory, so neither counted nor entered; any other symlink is a file) without building a path per entry: a task's artifacts can be
@@ -567,7 +568,7 @@ func countTreeFiles(dir string) int {
 			if !skipDirs[e.Name()] {
 				subs = append(subs, filepath.Join(dir, e.Name()))
 			}
-		case e.Type()&os.ModeSymlink != 0 && pyIsDir(filepath.Join(dir, e.Name())):
+		case e.Type()&os.ModeSymlink != 0 && jsonval.PyIsDir(filepath.Join(dir, e.Name())):
 		default:
 			n++
 		}
@@ -606,7 +607,7 @@ func shapeOf(workdir string) string {
 	if n == 1 {
 		return "1 artifact"
 	}
-	return itoa(n) + " artifacts"
+	return proc.Itoa(n) + " artifacts"
 }
 
 func (s *statusReader) staleMinutes(getenv func(string) string) float64 {
@@ -614,7 +615,7 @@ func (s *statusReader) staleMinutes(getenv func(string) string) float64 {
 	if v == "" {
 		return 30
 	}
-	m, ok := pyFloat(v)
+	m, ok := jsonval.PyFloat(v)
 	if !ok {
 		return 30
 	}
@@ -626,7 +627,7 @@ func (s *statusReader) staleMinutes(getenv func(string) string) float64 {
 
 func statusNow(getenv func(string) string) float64 {
 	if v := getenv("HW_ST_NOW"); v != "" {
-		if f, ok := pyFloat(v); ok {
+		if f, ok := jsonval.PyFloat(v); ok {
 			return f
 		}
 	}
@@ -658,7 +659,7 @@ func runStateActivity(rundir string) (float64, bool) {
 			if err != nil {
 				continue
 			}
-			m := mtimeOf(st)
+			m := jsonval.MtimeOf(st)
 			if !have || m > newest {
 				newest, have = m, true
 			}
@@ -677,7 +678,7 @@ func treeActivity(workdir string, cutoff float64) (float64, bool) {
 		if err != nil {
 			return false
 		}
-		m := mtimeOf(st)
+		m := jsonval.MtimeOf(st)
 		if !have || m > newest {
 			newest, have = m, true
 			if newest >= cutoff {
@@ -690,21 +691,21 @@ func treeActivity(workdir string, cutoff float64) (float64, bool) {
 }
 
 func canon(path string) string {
-	return pyCasefold(strings.TrimRight(pyRealpath(path), "/"))
+	return jsonval.PyCasefold(strings.TrimRight(jsonval.PyRealpath(path), "/"))
 }
 
 // processActivity is process_activity: when the newest process with its cwd
 // under workdir was started.
 func processActivity(workdir string, now float64) (float64, bool) {
 	root := canon(workdir)
-	out, ok1 := runBounded(10*time.Second, "lsof", "-a", "-d", "cwd", "-Fpn")
-	ps, ok2 := runBounded(10*time.Second, "ps", "-axo", "pid=,etime=")
+	out, ok1 := proc.RunBounded(10*time.Second, "lsof", "-a", "-d", "cwd", "-Fpn")
+	ps, ok2 := proc.RunBounded(10*time.Second, "ps", "-axo", "pid=,etime=")
 	if !ok1 || !ok2 {
 		return 0, false
 	}
 	pids := map[string]bool{}
 	pid := ""
-	for _, line := range pySplitlines(out) {
+	for _, line := range jsonval.PySplitlines(out) {
 		switch {
 		case strings.HasPrefix(line, "p"):
 			pid = line[1:]
@@ -717,14 +718,14 @@ func processActivity(workdir string, now float64) (float64, bool) {
 	}
 	var newest float64
 	have := false
-	for _, line := range pySplitlines(ps) {
+	for _, line := range jsonval.PySplitlines(ps) {
 		parts := strings.Fields(line)
 		if len(parts) != 2 || !pids[parts[0]] {
 			continue
 		}
 		et, days := parts[1], 0
 		if i := strings.IndexByte(et, '-'); i >= 0 {
-			d, ok := pyInt(et[:i])
+			d, ok := jsonval.PyInt(et[:i])
 			if !ok {
 				continue
 			}
@@ -733,7 +734,7 @@ func processActivity(workdir string, now float64) (float64, bool) {
 		var sec []int
 		bad := false
 		for _, x := range strings.Split(et, ":") {
-			n, ok := pyInt(x)
+			n, ok := jsonval.PyInt(x)
 			if !ok {
 				bad = true
 				break
@@ -785,7 +786,7 @@ func staleOf(newest *runRec, workdir string, now, thresholdMin float64) *staleIn
 	if ts, ok := runStateActivity(newest.dir); seen(ts, ok, "its run state (asks, rulings, transcript)") {
 		return nil
 	}
-	if workdir != "" && pyIsDir(workdir) {
+	if workdir != "" && jsonval.PyIsDir(workdir) {
 		if ts, ok := treeActivity(workdir, cutoff); seen(ts, ok, "a file in its work directory") {
 			return nil
 		}

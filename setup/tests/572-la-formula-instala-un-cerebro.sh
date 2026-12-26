@@ -31,6 +31,7 @@ export TMPDIR="$TMP"
 # ── the keg: the tree without .git in libexec/, and the env script Homebrew writes ──
 KEG="$TMP/Cellar/foreman/9.9.9"; mkdir -p "$KEG/libexec" "$KEG/bin"
 ( cd "$SUBJECT" && tar --exclude=./.git -cf - . ) | tar -xf - -C "$KEG/libexec"
+stage_core "$KEG/libexec"   # the formula's hw-core resource
 cat > "$KEG/bin/foreman-setup" <<EOF
 #!/bin/bash
 export FOREMAN_VERSION="v9.9.9"

@@ -38,12 +38,11 @@ unset _v 2>/dev/null || true
 unset _keep_core _keep_inv
 
 ROOT="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-# Run alone (the pre-commit hook and the release cut do) nothing hands the binaries over, and the harness copies of channel-send,
+# Run alone (the release cut does) nothing hands the binaries over, and the harness copies of channel-send,
 # ask-invoker and done-invoker have no core/dist beside them: use the ones setup/build-core built for this machine, else the cases die
 # naming it.
 _os="$(uname -s | tr 'A-Z' 'a-z')"; _arch="$(uname -m)"; case "$_arch" in x86_64) _arch=amd64 ;; aarch64) _arch=arm64 ;; esac
 [ -n "${HW_CORE:-}" ] || [ ! -x "$ROOT/core/dist/$_os-$_arch/hw-core" ] || export HW_CORE="$ROOT/core/dist/$_os-$_arch/hw-core"
-[ -n "${HW_INVOKERS:-}" ] || [ ! -x "$ROOT/core/dist/$_os-$_arch/invokers" ] || export HW_INVOKERS="$ROOT/core/dist/$_os-$_arch/invokers"
 unset _os _arch
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/channel-send-test.XXXXXX")"
 cleanup() {

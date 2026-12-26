@@ -31,6 +31,11 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"hwcore/internal/jsonval"
+
+	lanetab "hwcore/internal/lanes"
+	"hwcore/internal/proc"
 )
 
 var reProjectDirChar = regexp.MustCompile(`[^A-Za-z0-9]`)
@@ -45,15 +50,15 @@ func (b *brainRun) laneProjectDirs(acct, lane string) []string {
 	proj := func(dir string) string {
 		return filepath.Join(acct, "projects", reProjectDirChar.ReplaceAllString(dir, "-"))
 	}
-	dirs := []string{proj(pyRealpath(b.brain + "/" + lane))}
+	dirs := []string{proj(jsonval.PyRealpath(b.brain + "/" + lane))}
 	var aliases []string
-	for alias, l := range b.tab.aliasB {
+	for alias, l := range b.tab.AliasB {
 		if l == lane {
 			aliases = append(aliases, alias)
 		}
 	}
 	sort.Strings(aliases)
-	root := pyRealpath(b.brain)
+	root := jsonval.PyRealpath(b.brain)
 	for _, a := range aliases {
 		dirs = append(dirs, proj(root+"/"+a))
 	}
@@ -87,8 +92,8 @@ func (b *brainRun) newestSession(lane string) (id string) {
 }
 
 // restoreOrder is lanes with the self lane (the one that works on foreman) moved last, the others in their order.
-func restoreOrder(t *table, lanes []string) []string {
-	selfLane := t.selfLane()
+func restoreOrder(t *lanetab.Table, lanes []string) []string {
+	selfLane := t.SelfLane()
 	out := make([]string, 0, len(lanes))
 	last := false
 	for _, l := range lanes {
@@ -114,7 +119,7 @@ func (b *brainRun) restoreAncestry() map[string]bool {
 	set := map[string]bool{own: true}
 	for addr, i := own, 0; i < 8; i++ {
 		m, read := b.hcGet(addr)
-		if !read || !pyTruthy(m["die_with_parent"]) {
+		if !read || !jsonval.PyTruthy(m["die_with_parent"]) {
 			break
 		}
 		p, _ := m["parent"].(string)
@@ -142,9 +147,9 @@ func (b *brainRun) hcHolder() string {
 	if r.RC != 0 {
 		return ""
 	}
-	v, _ := bjParse(brTrimNL(r.Out))
-	m, _ := v.(jmap)
-	h, _ := m["holder"].(jmap)
+	v, _ := proc.BjParse(proc.BrTrimNL(r.Out))
+	m, _ := v.(jsonval.Jmap)
+	h, _ := m["holder"].(jsonval.Jmap)
 	return hcStr(h, "instance")
 }
 
@@ -181,12 +186,12 @@ func (b *brainRun) restore(args []string) int {
 				lanes = appendNew(lanes, al)
 				continue
 			}
-			b.errf("brain restore: not a lane: %s  (try: %s)\n", a, strings.Join(b.tab.names, ", "))
+			b.errf("brain restore: not a lane: %s  (try: %s)\n", a, strings.Join(b.tab.Names, ", "))
 			return 64
 		}
 	}
 	if len(lanes) == 0 {
-		lanes = b.tab.names
+		lanes = b.tab.Names
 	}
 	lanes = restoreOrder(b.tab, lanes)
 	if onStart {
@@ -283,7 +288,7 @@ func (b *brainRun) restoreOnStart(args, lanes []string, dry bool) int {
 		return rc
 	}
 	rows := []string{holder} // every lane settled for this holder, named in this run or not
-	for _, l := range restoreOrder(b.tab, b.tab.names) {
+	for _, l := range restoreOrder(b.tab, b.tab.Names) {
 		if settled[l] || done[l] {
 			rows = append(rows, l)
 		}
@@ -326,8 +331,8 @@ func (b *brainRun) restoreLanes(lanes []string, dry, keptOnly bool) (settled map
 		where := orStr(addr, "no terminal yet")
 		if addr != "" {
 			m, _ := bjParseMap(hcOut(20*time.Second, "get", addr, "--json")) // nil: unread, never "no claude"
-			st, _ := m["status"].(jmap)
-			fg, _ := m["foreground"].(jmap)
+			st, _ := m["status"].(jsonval.Jmap)
+			fg, _ := m["foreground"].(jsonval.Jmap)
 			app, live := hcStr(st, "app"), hcStr(m, "state") == "live"
 			claude := live && (app == "claude-code" || app == "" && filepath.Base(hcFirstArg(fg)) == "claude")
 			// anything but a claude is restored only over a terminal that positively holds no program: ended, or a bare shell
@@ -377,7 +382,7 @@ func (b *brainRun) restoreLanes(lanes []string, dry, keptOnly bool) (settled map
 		}
 		res := b.run(brainCmd{Name: b.binDir + "/brain", Args: []string{lane, "--resume", sid}, Merge: true})
 		if res.RC != 0 {
-			b.outf("FAILED %s (%s): brain refused, rc=%d: %s\n", where, lane, res.RC, tail2(brTrimNL(res.Out)))
+			b.outf("FAILED %s (%s): brain refused, rc=%d: %s\n", where, lane, res.RC, tail2(proc.BrTrimNL(res.Out)))
 			rc = 1
 			continue
 		}

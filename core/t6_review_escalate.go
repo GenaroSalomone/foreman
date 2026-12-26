@@ -14,7 +14,7 @@ import (
 
 // reviewEscalatedDir holds one marker per escalated build, <lane>.<task>: the review.md that escalated it, then the line status prints.
 func (a *app) reviewEscalatedDir() string {
-	return nextOr(a.c.work, a.c.home+"/work") + "/.hw-review-escalated"
+	return nextOr(a.c.Work, a.c.Home+"/work") + "/.hw-review-escalated"
 }
 
 // reviewEscalate writes the escalation of lane:task when review (its review.md, which says changes-needed) used the last review the cap
@@ -60,7 +60,7 @@ func (a *app) reviewEscalatedQuiet() int {
 			os.Remove(filepath.Join(dir, e.Name()))
 			continue
 		}
-		a.warn(line)
+		a.Warn(line)
 	}
 	return 0
 }

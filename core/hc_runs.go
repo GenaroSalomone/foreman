@@ -13,6 +13,10 @@ import (
 	"encoding/json"
 	"strings"
 	"time"
+
+	"hwcore/internal/jsonval"
+
+	"hwcore/internal/proc"
 )
 
 // hcReadTimeout bounds each read: a stuck core must not hang `hw status` (the cockpit writer waits 5 s too).
@@ -31,12 +35,12 @@ func hcScan() (agents, panes []any, live []string, why string) {
 	r := hcRun(hcReadTimeout, "ls", "--json")
 	list, listed := hcLsTerminals(r.Out)
 	if r.RC != 0 || !listed {
-		return nil, nil, nil, "hc ls " + whyUnread(r.RC)
+		return nil, nil, nil, "hc ls " + proc.WhyUnread(r.RC)
 	}
-	gets := make([]jmap, len(list)) // one slot per terminal: the gets run side by side and the entries keep `hc ls`'s order
+	gets := make([]jsonval.Jmap, len(list)) // one slot per terminal: the gets run side by side and the entries keep `hc ls`'s order
 	addrs := make([]string, len(list))
-	forEachWide(warmWidth, len(list), func(i int) {
-		if m, isMap := list[i].(jmap); isMap && hcStr(m, "address") != "" {
+	proc.ForEachWide(proc.WarmWidth, len(list), func(i int) {
+		if m, isMap := list[i].(jsonval.Jmap); isMap && hcStr(m, "address") != "" {
 			addrs[i] = hcStr(m, "address")
 			one, got := hcOut(hcReadTimeout, "get", addrs[i], "--json")
 			gets[i], _ = bjParseMap(one, got)
@@ -53,11 +57,11 @@ func hcScan() (agents, panes []any, live []string, why string) {
 		if id != "" {
 			live = append(live, id)
 		}
-		if labels, _ := g["labels"].(jmap); hcStr(labels, "hw_task") == "" || hcStr(labels, "hw_role") != "" {
+		if labels, _ := g["labels"].(jsonval.Jmap); hcStr(labels, "hw_task") == "" || hcStr(labels, "hw_role") != "" {
 			continue // not an executor hw launched (a lane's dev server carries the task's labels and an hw_role)
 		}
-		tokens := jmap{}
-		if labels, isLabels := g["labels"].(jmap); isLabels {
+		tokens := jsonval.Jmap{}
+		if labels, isLabels := g["labels"].(jsonval.Jmap); isLabels {
 			for k, val := range labels {
 				tokens[k] = val
 			}
@@ -68,24 +72,26 @@ func hcScan() (agents, panes []any, live []string, why string) {
 			}
 		}
 		status := "unknown"
-		switch bjRaw(bjGet(g, "status", "state")) {
+		switch bjRaw(proc.BjGet(g, "status", "state")) {
 		case "working":
 			status = "working"
 		case "idle", "done":
 			status = "idle"
+		case "blocked":
+			status = "blocked"
 		}
-		agents = append(agents, jmap{"pane_id": id, "agent": "hc", "agent_status": status, "tokens": tokens, "cwd": hcStr(g, "cwd")})
-		panes = append(panes, jmap{"pane_id": id, "cwd": hcStr(g, "cwd"), "agent": "hc"})
+		agents = append(agents, jsonval.Jmap{"pane_id": id, "agent": "hc", "agent_status": status, "tokens": tokens, "cwd": hcStr(g, "cwd")})
+		panes = append(panes, jsonval.Jmap{"pane_id": id, "cwd": hcStr(g, "cwd"), "agent": "hc"})
 	}
 	return agents, panes, live, ""
 }
 
-func bjParseMap(s string, ok bool) (jmap, bool) {
+func bjParseMap(s string, ok bool) (jsonval.Jmap, bool) {
 	if !ok {
 		return nil, false
 	}
-	v, parsed := bjParse(brTrimNL(s))
-	m, isMap := v.(jmap)
+	v, parsed := proc.BjParse(proc.BrTrimNL(s))
+	m, isMap := v.(jsonval.Jmap)
 	return m, parsed && isMap
 }
 

@@ -26,10 +26,10 @@ const leaseRearmSeconds = 3600
 
 func (t *t3) leaseVerdict() int {
 	if len(t.args) != 1 {
-		t.die("internal chaining-lease verdict needs the review run's directory")
+		t.Die("internal chaining-lease verdict needs the review run's directory")
 	}
 	if w := t.leaseByVerdict(t.args[0]); w != "" {
-		t.warn(w)
+		t.Warn(w)
 	}
 	return 0
 }

@@ -9,6 +9,9 @@ import (
 	"os"
 	"regexp"
 	"strings"
+
+	"hwcore/internal/lanes"
+	"hwcore/internal/proc"
 )
 
 // nextBriefDeclares is the dispatch's brBriefDeclares, one line each: one parser reads a brief's frontmatter.
@@ -73,7 +76,7 @@ func (a *app) nextAuthorization(brief string) (requested string, entries []strin
 			return refuse(unresolvedHandles(missing, user))
 		}
 	} else {
-		a.warn("the authorization's handles were NOT checked: no keychain backend here")
+		a.Warn("the authorization's handles were NOT checked: no keychain backend here")
 	}
 	return requested, entries, true
 }
@@ -90,7 +93,7 @@ func (a *app) nextSecrets(brief string) string {
 		}
 		got, bad := parseSecretsValue(val)
 		for _, b := range bad {
-			a.warn("the re-task brief's secrets: names \"" + b + "\", which is not a Bitwarden item name; it is left out of the grants block")
+			a.Warn("the re-task brief's secrets: names \"" + b + "\", which is not a Bitwarden item name; it is left out of the grants block")
 		}
 		items = append(items, got...)
 	}
@@ -99,7 +102,7 @@ func (a *app) nextSecrets(brief string) string {
 
 // nextDieSub is a `die` inside `$( … )`: its line on stderr, and only the subshell ends.
 func (a *app) nextDieSub(msg string) {
-	a.err.Write([]byte("  " + a.cErr + "✗" + a.c0 + " " + msg + "\n"))
+	a.Err.Write([]byte("  " + a.CErr + "✗" + a.C0 + " " + msg + "\n"))
 }
 
 // ── the awk readers of one frontmatter key ──────────────────────────────────
@@ -214,9 +217,9 @@ func nextPluginsDeclared(brief string) []string {
 // nextReviewGate is `( BRIEF=<brief>; _review_gate )`: a bad value, or `plugins` with nothing to name, refuses the
 // re-task before anything is sent.
 func (a *app) nextReviewGate(brief string) {
-	mode := reviewGateOf(reviewRawOf(briefReview(brief)), a.die)
+	mode := reviewGateOf(reviewRawOf(briefReview(brief)), a.Die)
 	if reviewBareNone(nextIsBuild(brief), briefReview(brief) != "", mode, nextFmValue("review-skip", brief)) {
-		a.warn(reviewBareNoneWarning)
+		a.Warn(reviewBareNoneWarning)
 	}
 }
 
@@ -241,10 +244,10 @@ func (a *app) nextRoundGate(brief, rundir string) {
 	parent := briefRoundOf(brief)
 	switch {
 	case parent != "":
-		a.warn(roundNoneWarning("round_of: " + parent))
+		a.Warn(roundNoneWarning("round_of: " + parent))
 	case len(receiptValues(rundir, "review_run")) > 0:
 		roundIgnored = brief
-		a.warn(roundNoneWarning("a run that already has a review (review_run in " + rundir + "/receipt.jsonl)"))
+		a.Warn(roundNoneWarning("a run that already has a review (review_run in " + rundir + "/receipt.jsonl)"))
 	}
 }
 
@@ -255,15 +258,15 @@ func (a *app) nextSetupIntake(brief, rundir string, dry bool) {
 		return
 	}
 	proj, _ := a.nextRunEnv(rundir, "HW_PROJECT", true)
-	if proj != a.c.t.selfLane() || !briefIsBuild(brief) {
+	if proj != a.c.T.SelfLane() || !briefIsBuild(brief) {
 		return
 	}
 	refuse := func(msg string) {
 		if dry { // nothing is sent: say what a real re-task would hear
-			a.warn("WOULD BE REFUSED (a real re-task is): " + msg)
+			a.Warn("WOULD BE REFUSED (a real re-task is): " + msg)
 			return
 		}
-		a.die(msg + " NOTHING was sent.")
+		a.Die(msg + " NOTHING was sent.")
 	}
 	if briefRoundOf(brief) == "" {
 		if msg := killsRefusal(nextDecl(nextBriefDeclares(brief), "kills")); msg != "" {
@@ -283,13 +286,13 @@ func (a *app) nextRetiredKeys(brief string) {
 		if k, v := brReadKV(l); k == "__retired__" {
 			msg, refuse := retiredKeyMessage(v)
 			if refuse {
-				a.die(msg)
+				a.Die(msg)
 			}
-			a.warn(msg)
+			a.Warn(msg)
 		}
 	}
 	for _, w := range retiredBodyWarnings(brief) {
-		a.warn(w)
+		a.Warn(w)
 	}
 }
 
@@ -360,12 +363,12 @@ func (a *app) nextPluginReviewReceipt(rundir, key, brief, vendor string) {
 }
 
 func nextGitOut(dir string, args ...string) (string, error) {
-	r := extRun(extCall{Name: "git", Args: append([]string{"-C", dir}, args...)})
-	return r.Out, r.errOf()
+	r := proc.ExtRun(proc.ExtCall{Name: "git", Args: append([]string{"-C", dir}, args...)})
+	return r.Out, r.ErrOf()
 }
 
 func nextGit(dir string, args ...string) error {
-	return extRun(extCall{Name: "git", Args: append([]string{"-C", dir}, args...)}).errOf()
+	return proc.ExtRun(proc.ExtCall{Name: "git", Args: append([]string{"-C", dir}, args...)}).ErrOf()
 }
 
 func nextExecutable(p string) bool {
@@ -383,13 +386,13 @@ func (a *app) nextCheckBriefModel(brief, pane, running string) {
 		return
 	}
 	if msg := modelEffortSuffixRefusal(declared, "the brief's model:"); msg != "" {
-		a.die(msg + ". NOTHING was sent and the counter did NOT move.")
+		a.Die(msg + ". NOTHING was sent and the counter did NOT move.")
 	}
 	if running == "" {
 		running = "<unmeasured>"
 	}
 	if declared != running {
-		a.die("the re-task brief declares model=" + declared + " but " + pane + " runs model=" + running + ", fixed at ITS launch: hw next cannot change it. NOTHING was sent and the counter did NOT move. Dispatch a fresh executor with --model " + declared + ", or change the brief if the brief is what is wrong.")
+		a.Die("the re-task brief declares model=" + declared + " but " + pane + " runs model=" + running + ", fixed at ITS launch: hw next cannot change it. NOTHING was sent and the counter did NOT move. Dispatch a fresh executor with --model " + declared + ", or change the brief if the brief is what is wrong.")
 	}
 }
 
@@ -402,13 +405,13 @@ func (a *app) nextCheckBriefEffort(brief, vendor, pane, running string) {
 		return
 	}
 	if msg := effortRefusal(vendor, declared); msg != "" {
-		a.die(msg + ". NOTHING was sent and the counter did NOT move.")
+		a.Die(msg + ". NOTHING was sent and the counter did NOT move.")
 	}
 	if running == "" {
 		running = "<unmeasured>"
 	}
 	if declared != running {
-		a.warn("the re-task brief declares effort=" + declared + " but " + pane + " runs effort=" + running + ", fixed at ITS launch: the session keeps it. Dispatch a fresh executor with --effort " + declared + " if the level matters.")
+		a.Warn("the re-task brief declares effort=" + declared + " but " + pane + " runs effort=" + running + ", fixed at ITS launch: the session keeps it. Dispatch a fresh executor with --effort " + declared + " if the level matters.")
 	}
 }
 
@@ -434,7 +437,7 @@ func (a *app) nextCheckBriefPlugins(brief, vendor, pane, rundir string) {
 	loaded := nextPluginsLoaded(rundir)
 	var missing []string
 	for _, n := range nextPluginsDeclared(brief) {
-		if !has(loaded, n) { // # MUTATION-ANCHOR: 1150-G17
+		if !lanes.Has(loaded, n) { // # MUTATION-ANCHOR: 1150-G17
 			missing = append(missing, n)
 		}
 	}
@@ -445,5 +448,5 @@ func (a *app) nextCheckBriefPlugins(brief, vendor, pane, rundir string) {
 	if len(loaded) > 0 {
 		have = strings.Join(loaded, ", ")
 	}
-	a.die("the re-task brief declares plugins " + strings.Join(missing, ", ") + " (review:), but " + pane + " was launched with " + have + ", and a plugin is loaded when a session starts (" + map[string]string{"claude": "--plugin-dir", "pi": "-e"}[vendor] + "): hw next cannot add one to a live pane. NOTHING was sent and the counter did NOT move. Dispatch a fresh executor, which loads them: hw <lane> <task> --fresh. Or change the brief if the brief is what is wrong — an executor that is not given a declared review plugin must not close on a review-skip.")
+	a.Die("the re-task brief declares plugins " + strings.Join(missing, ", ") + " (review:), but " + pane + " was launched with " + have + ", and a plugin is loaded when a session starts (" + map[string]string{"claude": "--plugin-dir", "pi": "-e"}[vendor] + "): hw next cannot add one to a live pane. NOTHING was sent and the counter did NOT move. Dispatch a fresh executor, which loads them: hw <lane> <task> --fresh. Or change the brief if the brief is what is wrong — an executor that is not given a declared review plugin must not close on a review-skip.")
 }

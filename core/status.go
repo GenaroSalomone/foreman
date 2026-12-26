@@ -21,6 +21,10 @@ import (
 	"unicode/utf8"
 
 	"hwcore/internal/runstate"
+
+	"hwcore/internal/jsonval"
+
+	"hwcore/internal/proc"
 )
 
 type taskRow struct {
@@ -32,9 +36,9 @@ type statusData struct {
 	herdrUnread string            // why herdr's lists could not be read; "" when they were, and when no herdr server runs
 	hcUnread    string            // the same of `hc ls`
 	hcUnreadBy  map[string]string // task key -> why its own terminals could not be read
-	workspaces  []jmap
-	panes       []jmap
-	agents      []jmap
+	workspaces  []jsonval.Jmap
+	panes       []jsonval.Jmap
+	agents      []jsonval.Jmap
 
 	projects     map[string]bool
 	wsLabelOrder []string
@@ -44,9 +48,9 @@ type statusData struct {
 	hasSession   bool
 	tasks        map[string]*taskRow
 	taskOrder    []string
-	agentsByTask map[string][]jmap
-	panesByTask  map[string][]jmap
-	agentByPane  map[string]jmap
+	agentsByTask map[string][]jsonval.Jmap
+	panesByTask  map[string][]jsonval.Jmap
+	agentByPane  map[string]jsonval.Jmap
 	taskByName   map[string]string
 	engramByLane map[string]string
 	hcLive       []string // every live hc terminal address, including a lane's brainer pane
@@ -106,11 +110,11 @@ func (a *app) cmdStatusArgs() int {
 		case args[0] == "--all":
 			all = true
 		case strings.HasPrefix(args[0], "-"):
-			a.die("unknown option: " + args[0] + " (usage: hw status [<lane>] [--all])")
+			a.Die("unknown option: " + args[0] + " (usage: hw status [<lane>] [--all])")
 		default:
-			project = a.c.t.canonProject(args[0])
-			if !a.c.t.known(project) {
-				a.die("unknown lane: " + args[0] + " — try: " + a.laneNamesHint())
+			project = a.c.T.CanonProject(args[0])
+			if !a.c.T.Known(project) {
+				a.Die("unknown lane: " + args[0] + " — try: " + a.laneNamesHint())
 			}
 		}
 		args = args[1:]
@@ -121,9 +125,9 @@ func (a *app) cmdStatusArgs() int {
 // laneNamesHint is lane_names_hint: "a|x | b | c".
 func (a *app) laneNamesHint() string {
 	var parts []string
-	for _, l := range a.c.t.names {
+	for _, l := range a.c.T.Names {
 		s := l
-		if h := a.c.t.get(l, "hint_aliases"); h != "" {
+		if h := a.c.T.Get(l, "hint_aliases"); h != "" {
 			s += "|" + h
 		}
 		parts = append(parts, s)
@@ -142,7 +146,7 @@ type orphanLine struct{ key, why string }
 // statusTable prints the table half of `hw status` and hands back the orphan queue as the orphans file holds it, so a
 // caller that composes the whole of `hw status` (status_full.go) need not write that file to read it back.
 func (a *app) statusTable(project string, all bool) (int, []orphanLine) {
-	h := herdrClient{getenv: a.getenv, limit: hcReadTimeout}
+	h := proc.HerdrClient{Getenv: a.getenv, Limit: hcReadTimeout}
 	d := &statusData{hcUnreadBy: map[string]string{}}
 	// what does not depend on herdr's lists starts now and is joined where it is used: the process holding
 	// the socket (its start time), and the two read-only audits printed after the table
@@ -171,15 +175,15 @@ func (a *app) statusTable(project string, all bool) (int, []orphanLine) {
 		r.byRun, r.err = bcHost().allBrowserRuns()
 		browsersCh <- r
 	}()
-	wsOut, rc := h.capture("workspace", "list")
+	wsOut, rc := h.Capture("workspace", "list")
 	wsOut = bashSub(wsOut)
 	var panesJSON, agentsJSON = "{}", "{}"
-	var exited []jmap
+	var exited []jsonval.Jmap
 	d.herdrOK = rc == 0
 	herdrFirst := ""
 	if !d.herdrOK {
 		herdrFirst = firstLine(wsOut)
-		if rc == toolTimedOut {
+		if rc == proc.ToolTimedOut {
 			herdrFirst = "herdr workspace list timed out"
 		}
 		wsOut = "{}"
@@ -189,20 +193,20 @@ func (a *app) statusTable(project string, all bool) (int, []orphanLine) {
 		var unread [2]string
 		list := func(i int, kind string, into *string) {
 			defer wg.Done()
-			r := h.read(kind, "list")
+			r := h.Read(kind, "list")
 			if r.RC == 0 {
 				*into = bashSub(r.Out)
 			}
-			if _, why := herdrRows(r, kind+"s"); why != "" {
+			if _, why := proc.HerdrRows(r, kind+"s"); why != "" {
 				unread[i] = "herdr " + kind + " list " + why
 			}
 		}
 		go list(0, "pane", &panesJSON)
 		go list(1, "agent", &agentsJSON)
-		go func() { defer wg.Done(); exited = h.drainExited(600*time.Millisecond, 8*time.Second) }()
+		go func() { defer wg.Done(); exited = h.DrainExited(600*time.Millisecond, 8*time.Second) }()
 		wg.Wait()
 		if d.herdrUnread = strings.TrimSpace(unread[0] + " " + unread[1]); d.herdrUnread != "" {
-			a.warn("could not read " + d.herdrUnread + ": what runs in herdr is not known")
+			a.Warn("could not read " + d.herdrUnread + ": what runs in herdr is not known")
 		}
 	}
 	hcr := <-hcCh
@@ -211,12 +215,12 @@ func (a *app) statusTable(project string, all bool) (int, []orphanLine) {
 	d.hcLive = append(d.hcLive, hcr.live...)
 	// A herdr with no server is not an unreachable herdr when the app's core answers: it holds no space and no pane, and the
 	// terminals are in the core. A herdr that failed any other way keeps its warning, and so does a core that did not answer.
-	herdrAbsent := !d.herdrOK && hcAnswered && herdrNoServer(herdrFirst)
+	herdrAbsent := !d.herdrOK && hcAnswered && proc.HerdrNoServer(herdrFirst)
 	if !d.herdrOK && !herdrAbsent { // # MUTATION-ANCHOR: 826-G18
-		a.warn("herdr unreachable: " + herdrFirst)
+		a.Warn("herdr unreachable: " + herdrFirst)
 	}
-	if !d.herdrOK && !herdrNoServer(herdrFirst) {
-		d.herdrUnread = "herdr workspace list " + whyUnread(rc)
+	if !d.herdrOK && !proc.HerdrNoServer(herdrFirst) {
+		d.herdrUnread = "herdr workspace list " + proc.WhyUnread(rc)
 	}
 	if len(hcAgents) > 0 || herdrAbsent {
 		d.herdrOK = true // the app's terminals are an answer: an app-only machine has no herdr to ask
@@ -225,9 +229,9 @@ func (a *app) statusTable(project string, all bool) (int, []orphanLine) {
 	started := <-startedCh
 	rd := &statusReader{stderr: func(s string) { os.Stderr.WriteString(s) }, now: wallNow}
 	s := &statusRun{app: a, rd: rd, d: d, project: project, all: all}
-	s.colour.ok, s.colour.warn, s.colour.err, s.colour.dim, s.colour.b, s.colour.z = a.cOK, a.cWarn, a.cErr, a.cDim, a.cB, a.c0
+	s.colour.ok, s.colour.warn, s.colour.err, s.colour.dim, s.colour.b, s.colour.z = a.COK, a.CWarn, a.CErr, a.CDim, a.CB, a.C0
 	s.load(wsOut, panesJSON, agentsJSON, exited, started)
-	out := bufio.NewWriter(a.term.out)
+	out := bufio.NewWriter(a.Term.Out)
 	a.reportSpaces(out, d)
 	limits, orphans, cleanup := s.reportTasks(out)
 	s.reportCleanup(out, cleanup)
@@ -240,9 +244,9 @@ func (a *app) statusTable(project string, all bool) (int, []orphanLine) {
 	s.reportCaveats(out, limits)
 	out.Flush()
 	for _, o := range auditCh() {
-		a.term.out.Write(o)
+		a.Term.Out.Write(o)
 	}
-	a.term.out.Write(a.guardDriftOutput())
+	a.Term.Out.Write(a.guardDriftOutput())
 	return 0, s.orphanLines(orphans)
 }
 
@@ -252,8 +256,8 @@ func (a *app) statusTable(project string, all bool) (int, []orphanLine) {
 func (s *statusRun) livePanes() map[string]bool {
 	live := map[string]bool{}
 	for _, p := range s.d.panes {
-		if pyTruthy(p["pane_id"]) {
-			live[pyStr(p["pane_id"])] = true
+		if jsonval.PyTruthy(p["pane_id"]) {
+			live[jsonval.PyStr(p["pane_id"])] = true
 		}
 	}
 	for _, id := range s.d.hcLive {
@@ -282,10 +286,10 @@ func (a *app) herdrServerStarted() string {
 	}
 	pid := ""
 	if _, err := exec.LookPath("lsof"); err == nil {
-		o, _ := runBounded(30*time.Second, "lsof", "-t", sock)
+		o, _ := proc.RunBounded(30*time.Second, "lsof", "-t", sock)
 		pid = firstLine(o)
 	} else {
-		o, _ := runBounded(30*time.Second, "fuser", sock)
+		o, _ := proc.RunBounded(30*time.Second, "fuser", sock)
 		if f := strings.Fields(firstLine(o)); len(f) > 0 {
 			pid = f[0]
 		}
@@ -293,7 +297,7 @@ func (a *app) herdrServerStarted() string {
 	if pid == "" {
 		return ""
 	}
-	o, _ := runBounded(30*time.Second, "ps", "-o", "lstart=", "-p", pid)
+	o, _ := proc.RunBounded(30*time.Second, "ps", "-o", "lstart=", "-p", pid)
 	return firstLine(o)
 }
 
@@ -315,7 +319,7 @@ func (a *app) startAudits() func() [][]byte {
 		return func() [][]byte { return nil }
 	}
 	if root == "" {
-		root = a.c.brain
+		root = a.c.Brain
 	}
 	scripts := [][]string{{filepath.Join(root, "bin", "engram-label-proxy"), "--audit"}, {filepath.Join(bin, "memory-audit")}}
 	outs := make([][]byte, len(scripts))
@@ -345,37 +349,37 @@ func (a *app) startAudits() func() [][]byte {
 
 // ── the inputs, joined (_status_inputs_source, _status_liveness_source) ─────
 
-func (s *statusRun) load(wsJSON, panesJSON, agentsJSON string, exited []jmap, serverStarted string) {
+func (s *statusRun) load(wsJSON, panesJSON, agentsJSON string, exited []jsonval.Jmap, serverStarted string) {
 	d := s.d
-	blob := func(text string) jmap {
-		v, ok := pyLoads(text)
+	blob := func(text string) jsonval.Jmap {
+		v, ok := jsonval.PyLoads(text)
 		if !ok {
-			return jmap{}
+			return jsonval.Jmap{}
 		}
-		return pyDict(v)
+		return jsonval.PyDict(v)
 	}
-	d.workspaces = pyDicts(pyDict(blob(wsJSON)["result"])["workspaces"])
-	d.panes = pyDicts(pyDict(blob(panesJSON)["result"])["panes"])
-	d.agents = pyDicts(pyDict(blob(agentsJSON)["result"])["agents"])
+	d.workspaces = jsonval.PyDicts(jsonval.PyDict(blob(wsJSON)["result"])["workspaces"])
+	d.panes = jsonval.PyDicts(jsonval.PyDict(blob(panesJSON)["result"])["panes"])
+	d.agents = jsonval.PyDicts(jsonval.PyDict(blob(agentsJSON)["result"])["agents"])
 
-	order, exitedWs := exitedPanes(exited)
+	order, exitedWs := proc.ExitedPanes(exited)
 	live := map[string]bool{}
 	for _, p := range d.panes {
-		live[pyStr(p["pane_id"])] = true
+		live[jsonval.PyStr(p["pane_id"])] = true
 	}
 	d.deadByWs = map[string][]string{}
 	for _, pid := range order {
 		ws := exitedWs[pid]
-		if live[pid] || !pyTruthy(ws) {
+		if live[pid] || !jsonval.PyTruthy(ws) {
 			continue
 		}
-		k := pyStr(ws)
+		k := jsonval.PyStr(ws)
 		d.deadByWs[k] = append(d.deadByWs[k], pid) // # MUTATION-ANCHOR: 826-G02
 	}
 	d.wsByLabel = map[string]any{}
 	for _, w := range d.workspaces {
-		if lab := w["label"]; pyTruthy(lab) {
-			l := pyStr(lab)
+		if lab := w["label"]; jsonval.PyTruthy(lab) {
+			l := jsonval.PyStr(lab)
 			if _, seen := d.wsByLabel[l]; !seen {
 				d.wsLabelOrder = append(d.wsLabelOrder, l)
 			}
@@ -383,10 +387,10 @@ func (s *statusRun) load(wsJSON, panesJSON, agentsJSON string, exited []jmap, se
 		}
 	}
 	d.projects = map[string]bool{}
-	for _, p := range s.c.t.names {
+	for _, p := range s.c.T.Names {
 		d.projects[p] = true
 	}
-	if raw := pyStrip(serverStarted); raw != "" {
+	if raw := jsonval.PyStrip(serverStarted); raw != "" {
 		if t, err := time.ParseInLocation("Mon Jan 2 15:04:05 2006", strings.Join(strings.Fields(raw), " "), time.Local); err == nil {
 			d.sessionStart, d.hasSession = float64(t.Unix()), true
 		}
@@ -403,9 +407,9 @@ func (s *statusRun) load(wsJSON, panesJSON, agentsJSON string, exited []jmap, se
 		d.taskOrder = append(d.taskOrder, k)
 		return r
 	}
-	work := s.c.work
+	work := s.c.Work
 	for _, dir := range pyGlobStar2(work) {
-		if pyIsDir(dir) {
+		if jsonval.PyIsDir(dir) {
 			row(filepath.Base(filepath.Dir(dir)), filepath.Base(dir)).workdir = dir
 		}
 	}
@@ -417,7 +421,7 @@ func (s *statusRun) load(wsJSON, panesJSON, agentsJSON string, exited []jmap, se
 		i := strings.LastIndexByte(spec, ':')
 		root, project := spec[:i], spec[i+1:]
 		for _, dir := range pyGlobStarRoot(root) {
-			if !pyIsDir(dir) {
+			if !jsonval.PyIsDir(dir) {
 				continue
 			}
 			if owner := s.worktreeOwner(dir); owner != "" && owner != project && d.projects[owner] {
@@ -431,14 +435,14 @@ func (s *statusRun) load(wsJSON, panesJSON, agentsJSON string, exited []jmap, se
 		}
 	}
 
-	d.agentsByTask = map[string][]jmap{}
+	d.agentsByTask = map[string][]jsonval.Jmap{}
 	for _, a := range d.agents {
-		tok := pyDict(a["tokens"])
+		tok := jsonval.PyDict(a["tokens"])
 		key := ""
 		hp, _ := tok["hw_project"].(string)
-		if _, isProject := d.projects[hp]; isProject && pyTruthy(tok["hw_task"]) {
-			key = hp + ":" + pyStr(tok["hw_task"])
-			row(hp, pyStr(tok["hw_task"]))
+		if _, isProject := d.projects[hp]; isProject && jsonval.PyTruthy(tok["hw_task"]) {
+			key = hp + ":" + jsonval.PyStr(tok["hw_task"])
+			row(hp, jsonval.PyStr(tok["hw_task"]))
 		} else {
 			for _, label := range d.wsLabelOrder {
 				if pyEq(d.wsByLabel[label], a["workspace_id"]) && s.hwLabel(label) {
@@ -471,23 +475,23 @@ func (s *statusRun) load(wsJSON, panesJSON, agentsJSON string, exited []jmap, se
 	for _, k := range d.taskOrder {
 		d.taskByName[d.tasks[k].task] = k
 	}
-	d.agentByPane = map[string]jmap{}
+	d.agentByPane = map[string]jsonval.Jmap{}
 	for _, a := range d.agents {
-		if pyTruthy(a["pane_id"]) {
-			d.agentByPane[pyStr(a["pane_id"])] = a
+		if jsonval.PyTruthy(a["pane_id"]) {
+			d.agentByPane[jsonval.PyStr(a["pane_id"])] = a
 		}
 	}
-	d.panesByTask = map[string][]jmap{}
+	d.panesByTask = map[string][]jsonval.Jmap{}
 	for _, p := range d.panes {
-		if !pyTruthy(p["pane_id"]) {
+		if !jsonval.PyTruthy(p["pane_id"]) {
 			continue
 		}
 		key := ""
 		for _, cand := range []any{p["cwd"], p["foreground_cwd"]} {
-			if !pyTruthy(cand) {
+			if !jsonval.PyTruthy(cand) {
 				continue
 			}
-			c := canon(pyStr(cand))
+			c := canon(jsonval.PyStr(cand))
 			for _, w := range workIndex {
 				if c == w.root || strings.HasPrefix(c, w.root+"/") {
 					key = w.key
@@ -499,8 +503,8 @@ func (s *statusRun) load(wsJSON, panesJSON, agentsJSON string, exited []jmap, se
 			}
 		}
 		if key == "" {
-			if label := p["label"]; pyTruthy(label) {
-				if k, ok := d.taskByName[pyStr(label)]; ok {
+			if label := p["label"]; jsonval.PyTruthy(label) {
+				if k, ok := d.taskByName[jsonval.PyStr(label)]; ok {
 					key = k
 				}
 			}
@@ -513,8 +517,8 @@ func (s *statusRun) load(wsJSON, panesJSON, agentsJSON string, exited []jmap, se
 		d.addHCPanes()
 	}
 	d.engramByLane = map[string]string{}
-	for _, l := range s.c.t.names {
-		lab := s.c.t.get(l, "engram")
+	for _, l := range s.c.T.Names {
+		lab := s.c.T.Get(l, "engram")
 		if lab == "" {
 			lab = "brain"
 		}
@@ -526,7 +530,7 @@ func pyEq(a, b any) bool {
 	if a == nil || b == nil {
 		return a == nil && b == nil
 	}
-	return pyStr(a) == pyStr(b)
+	return jsonval.PyStr(a) == jsonval.PyStr(b)
 }
 
 func (s *statusRun) hwLabel(label string) bool {
@@ -538,7 +542,7 @@ func (s *statusRun) hwLabel(label string) bool {
 
 // worktreeOwner is the lane the newest run of a worktree recorded as HW_PROJECT, "" when none did.
 func (s *statusRun) worktreeOwner(dir string) string {
-	runs := pyGlobStar(filepath.Join(dir, ".hw"))
+	runs := jsonval.PyGlobStar(filepath.Join(dir, ".hw"))
 	sort.Sort(sort.Reverse(sort.StringSlice(runs)))
 	for _, r := range runs {
 		if p := s.rd.envField(r, "HW_PROJECT"); p != "" {
@@ -551,11 +555,11 @@ func (s *statusRun) worktreeOwner(dir string) string {
 // worktreeRoots is _status_worktree_roots: "<worktree root>:<lane>" per product-repo lane.
 func (s *statusRun) worktreeRoots() string {
 	var out []string
-	for _, p := range s.c.t.names {
-		if s.c.t.get(p, "product_repo") != "1" {
+	for _, p := range s.c.T.Names {
+		if s.c.T.Get(p, "product_repo") != "1" {
 			continue
 		}
-		out = append(out, s.c.lanePath(p, "worktree_root", "")+":"+p)
+		out = append(out, s.c.LanePath(p, "worktree_root", "")+":"+p)
 	}
 	return strings.Join(out, "\n")
 }
@@ -563,8 +567,8 @@ func (s *statusRun) worktreeRoots() string {
 // pyGlobStar2 is sorted(glob.glob(os.path.join(work, "*", "*"))).
 func pyGlobStar2(work string) []string {
 	var out []string
-	for _, a := range pyGlobStar(work) {
-		out = append(out, pyGlobStar(a)...)
+	for _, a := range jsonval.PyGlobStar(work) {
+		out = append(out, jsonval.PyGlobStar(a)...)
 	}
 	sort.Strings(out)
 	return out
@@ -574,7 +578,7 @@ func pyGlobStar2(work string) []string {
 // is the current directory, as os.path.join("", "*") is.
 func pyGlobStarRoot(root string) []string {
 	if root != "" {
-		return pyGlobStar(root)
+		return jsonval.PyGlobStar(root)
 	}
 	ents, err := os.ReadDir(".")
 	if err != nil {
@@ -608,7 +612,7 @@ func statuslineAgentView(text string) bool {
 
 // ctxScaled turns a statusline figure and its k/m suffix into tokens.
 func ctxScaled(num, unit string) (int, bool) {
-	f, ok := pyFloat(num)
+	f, ok := jsonval.PyFloat(num)
 	if !ok {
 		return 0, false
 	}
@@ -655,7 +659,7 @@ func paneCtxParse(text string) *ctxReading {
 		return nil
 	}
 	var rows []string
-	for _, l := range pySplitlines(strings.ReplaceAll(text, " ", " ")) {
+	for _, l := range jsonval.PySplitlines(strings.ReplaceAll(text, " ", " ")) {
 		if reCtxRow.MatchString(l) || reCtxBar.MatchString(l) { // # MUTATION-ANCHOR: 826-G03
 			rows = append(rows, l)
 		}
@@ -678,7 +682,7 @@ func paneCtxParse(text string) *ctxReading {
 	case "m":
 		mult = 1000000
 	}
-	f, ok := pyFloat(m[1])
+	f, ok := jsonval.PyFloat(m[1])
 	if !ok {
 		return nil
 	}
@@ -707,13 +711,13 @@ func (s *statusRun) paneCtxMany(panes []string) map[string]*ctxReading {
 	sort.Strings(list)
 	timeout := 2.0
 	if v := s.getenv("HW_STATUS_CTX_TIMEOUT"); v != "" {
-		if f, ok := pyFloat(v); ok {
+		if f, ok := jsonval.PyFloat(v); ok {
 			timeout = f
 		}
 	}
-	h := herdrClient{getenv: s.getenv}
+	h := proc.HerdrClient{Getenv: s.getenv}
 	res := make([]*ctxReading, len(list))
-	forEachWide(warmWidth, len(list), func(i int) {
+	proc.ForEachWide(proc.WarmWidth, len(list), func(i int) {
 		p := list[i]
 		if hcTerminal(p) { // an app terminal is in no `herdr agent read`: its screen is `hc read`, as hw receipt reads it (snapshot.go)
 			if out, ok := hcOut(time.Duration(timeout*float64(time.Second)), "read", p, "--lines", "40"); ok { // MUTATION-ANCHOR: st-hc-ctx
@@ -721,7 +725,7 @@ func (s *statusRun) paneCtxMany(panes []string) map[string]*ctxReading {
 			}
 			return
 		}
-		if out, ok := h.readPane(p, time.Duration(timeout*float64(time.Second))); ok { // # MUTATION-ANCHOR: 826-G04
+		if out, ok := h.ReadPane(p, time.Duration(timeout*float64(time.Second))); ok { // # MUTATION-ANCHOR: 826-G04
 			res[i] = paneCtxParse(out)
 		}
 	})
@@ -736,24 +740,24 @@ func (s *statusRun) paneCtxMany(panes []string) map[string]*ctxReading {
 
 func (a *app) reportSpaces(out *bufio.Writer, d *statusData) {
 	pl := func(s string) { out.WriteString(s + "\n") }
-	pl("\n" + a.cB + "spaces" + a.c0)
+	pl("\n" + a.CB + "spaces" + a.C0)
 	if len(d.workspaces) == 0 {
 		if d.herdrOK {
-			pl("  " + a.cDim + "·" + a.c0 + " none")
+			pl("  " + a.CDim + "·" + a.C0 + " none")
 		} else {
-			pl("  " + a.cDim + "·" + a.c0 + " unknown — herdr unreachable")
+			pl("  " + a.CDim + "·" + a.C0 + " unknown — herdr unreachable")
 		}
 	}
 	for _, w := range d.workspaces {
 		label := "-"
-		if pyTruthy(w["label"]) {
-			label = pyStr(w["label"])
+		if jsonval.PyTruthy(w["label"]) {
+			label = jsonval.PyStr(w["label"])
 		}
 		drift := ""
 		if strings.Contains(label, ":") {
-			drift = "  " + a.cWarn + "DRIFT" + a.c0 + " — legacy per-task workspace; expected a tab in the lane's bare-label space"
+			drift = "  " + a.CWarn + "DRIFT" + a.C0 + " — legacy per-task workspace; expected a tab in the lane's bare-label space"
 		}
-		pl("  " + pyStr(w["workspace_id"]) + "  " + label + drift)
+		pl("  " + jsonval.PyStr(w["workspace_id"]) + "  " + label + drift)
 	}
 }
 
@@ -774,15 +778,15 @@ type cleanupRec struct {
 }
 
 func (s *statusRun) strOr(v any, def string) string {
-	if pyTruthy(v) {
-		return pyStr(v)
+	if jsonval.PyTruthy(v) {
+		return jsonval.PyStr(v)
 	}
 	return def
 }
 
 func keyCell(key string) string {
 	if utf8.RuneCountInString(key) < 38 {
-		return pyLjust(key, 38)
+		return jsonval.PyLjust(key, 38)
 	}
 	return key + "  "
 }
@@ -842,7 +846,7 @@ func unreportedRow(newest *runRec) (string, []string, bool) {
 		if cl != nil {
 			verb = "closed"
 		}
-		notes = append(notes, "task "+itoa(prior)+" reported, task "+itoa(n)+" "+verb+" before reporting")
+		notes = append(notes, "task "+proc.Itoa(prior)+" reported, task "+proc.Itoa(n)+" "+verb+" before reporting")
 	}
 	if cl == nil {
 		if len(notes) == 0 {
@@ -852,7 +856,7 @@ func unreportedRow(newest *runRec) (string, []string, bool) {
 	}
 	when := "an unrecorded time"
 	if cl.hasAt {
-		when = pyStrftimeDHM(cl.at)
+		when = jsonval.PyStrftimeDHM(cl.at)
 	}
 	if cl.legacy {
 		notes = append(notes, "closed by hand: an `hw done` verification (receipt) at "+when+", and no report — read from the receipt, this run predates the closed-by-hand mark")
@@ -913,7 +917,7 @@ func (d *statusData) paneUnread(key string, newest *runRec) string {
 }
 
 // cleanupBacklogOf is cleanup_backlog_of.
-func cleanupBacklogOf(newest *runRec, hasAgent bool, live []jmap, ownTab, ownWs string) *cleanupRec {
+func cleanupBacklogOf(newest *runRec, hasAgent bool, live []jsonval.Jmap, ownTab, ownWs string) *cleanupRec {
 	if newest == nil || !newest.done || hasAgent || len(live) == 0 {
 		return nil
 	}
@@ -922,8 +926,8 @@ func cleanupBacklogOf(newest *runRec, hasAgent bool, live []jmap, ownTab, ownWs 
 	}
 	var panes []string
 	for _, p := range live {
-		if pyTruthy(p["pane_id"]) {
-			panes = append(panes, pyStr(p["pane_id"]))
+		if jsonval.PyTruthy(p["pane_id"]) {
+			panes = append(panes, jsonval.PyStr(p["pane_id"]))
 		}
 	}
 	switch {
@@ -952,16 +956,16 @@ func (s *statusRun) reportTasks(out *bufio.Writer) (map[string]bool, []*orphanRe
 	inScope := func(k string) bool { return s.project == "" || strings.HasPrefix(k, s.project+":") }
 
 	// the agents a row names: agents_by_task first, then the agent of a live pane in its directory
-	agentsOf := func(k string) []jmap {
-		mine := append([]jmap(nil), d.agentsByTask[k]...)
+	agentsOf := func(k string) []jsonval.Jmap {
+		mine := append([]jsonval.Jmap(nil), d.agentsByTask[k]...)
 		seen := map[string]bool{}
 		for _, a := range mine {
-			seen[pyStr(a["pane_id"])] = true
+			seen[jsonval.PyStr(a["pane_id"])] = true
 		}
 		for _, p := range d.panesByTask[k] {
-			if a, ok := d.agentByPane[pyStr(p["pane_id"])]; ok && pyTruthy(a) && !seen[pyStr(a["pane_id"])] {
+			if a, ok := d.agentByPane[jsonval.PyStr(p["pane_id"])]; ok && jsonval.PyTruthy(a) && !seen[jsonval.PyStr(a["pane_id"])] {
 				mine = append(mine, a)
-				seen[pyStr(a["pane_id"])] = true
+				seen[jsonval.PyStr(a["pane_id"])] = true
 			}
 		}
 		return mine
@@ -971,8 +975,8 @@ func (s *statusRun) reportTasks(out *bufio.Writer) (map[string]bool, []*orphanRe
 		if !inScope(k) {
 			continue
 		}
-		if ags := agentsOf(k); len(ags) > 0 && pyTruthy(ags[0]["pane_id"]) {
-			ctxPanes = append(ctxPanes, pyStr(ags[0]["pane_id"]))
+		if ags := agentsOf(k); len(ags) > 0 && jsonval.PyTruthy(ags[0]["pane_id"]) {
+			ctxPanes = append(ctxPanes, jsonval.PyStr(ags[0]["pane_id"]))
 		}
 	}
 	ctxByPane := map[string]*ctxReading{}
@@ -983,7 +987,7 @@ func (s *statusRun) reportTasks(out *bufio.Writer) (map[string]bool, []*orphanRe
 	}
 	ctxFresh := 150000
 	if v := s.getenv("HW_CTX_PREFER_FRESH_TOKENS"); v != "" {
-		if n, ok := pyInt(v); ok {
+		if n, ok := jsonval.PyInt(v); ok {
 			ctxFresh = n
 		}
 	}
@@ -996,9 +1000,9 @@ func (s *statusRun) reportTasks(out *bufio.Writer) (map[string]bool, []*orphanRe
 		t := d.tasks[key]
 		wsv, hasWs := d.wsByLabel[key]
 		ws := ""
-		wsTruthy := hasWs && pyTruthy(wsv)
+		wsTruthy := hasWs && jsonval.PyTruthy(wsv)
 		if hasWs {
-			ws = pyStr(wsv)
+			ws = jsonval.PyStr(wsv)
 		}
 		mine := agentsOf(key)
 		livePanes := d.panesByTask[key]
@@ -1016,18 +1020,18 @@ func (s *statusRun) reportTasks(out *bufio.Writer) (map[string]bool, []*orphanRe
 			dead = d.deadByWs[ws]
 		}
 
-		var tok jmap
+		var tok jsonval.Jmap
 		if len(mine) > 0 {
-			tok = pyDict(mine[0]["tokens"])
+			tok = jsonval.PyDict(mine[0]["tokens"])
 		} else {
-			tok = jmap{}
+			tok = jsonval.Jmap{}
 		}
 		doneStatus := tok["done_status"]
 		doneState := tok["done_state"]
 		doneTok := newest != nil && newest.report != runstate.None // no agent, no token: the newest run's disk answers
 		blockedNow := newest != nil && newest.waiting
 		if len(mine) > 0 {
-			doneTok = eqStr(doneStatus, "done") || pyTruthy(tok["hw_done"]) || pyTruthy(tok["done"])
+			doneTok = eqStr(doneStatus, "done") || jsonval.PyTruthy(tok["hw_done"]) || jsonval.PyTruthy(tok["done"])
 			blockedNow = eqStr(doneStatus, "blocked") || newest.blockedTruthy()
 		}
 		doneNewest := newest != nil && newest.done
@@ -1062,13 +1066,13 @@ func (s *statusRun) reportTasks(out *bufio.Writer) (map[string]bool, []*orphanRe
 			chain = newest.lease
 		}
 		var mark, state, tint string
-		var a jmap
+		var a jsonval.Jmap
 		if len(mine) > 0 {
 			a = mine[0]
 		}
 		aPane := func() string { // (a or {}).get("pane_id") or "<pane>"
-			if a != nil && pyTruthy(a["pane_id"]) {
-				return pyStr(a["pane_id"])
+			if a != nil && jsonval.PyTruthy(a["pane_id"]) {
+				return jsonval.PyStr(a["pane_id"])
 			}
 			return "<pane>"
 		}
@@ -1084,13 +1088,13 @@ func (s *statusRun) reportTasks(out *bufio.Writer) (map[string]bool, []*orphanRe
 				case "idle", "done":
 					state = "idle"
 				case "blocked":
-					state = "blocked"
+					mark, state, tint = "!", "waiting on a prompt", c.warn
 				}
-				detail = s.strOr(a["agent"], "agent") + " " + agentStatus + " in " + pyStr(a["pane_id"])
+				detail = s.strOr(a["agent"], "agent") + " " + agentStatus + " in " + jsonval.PyStr(a["pane_id"])
 			} else {
 				var ids []string
 				for _, p := range livePanes {
-					ids = append(ids, pyStr(p["pane_id"]))
+					ids = append(ids, jsonval.PyStr(p["pane_id"]))
 				}
 				detail = "pane " + strings.Join(ids, ", ") + " live, no agent detected in it"
 				if unread != "" {
@@ -1125,17 +1129,17 @@ func (s *statusRun) reportTasks(out *bufio.Writer) (map[string]bool, []*orphanRe
 			// the hold, not the ask_seq token: the token outlives an answered ask
 			waiting, askNote := "", ""
 			if newest != nil && a != nil {
-				waiting, askNote = s.holdOf(newest, pyStr(a["pane_id"]), s.strOr(tok["ask_seq"], ""))
+				waiting, askNote = s.holdOf(newest, jsonval.PyStr(a["pane_id"]), s.strOr(tok["ask_seq"], ""))
 			}
 			if askNote != "" {
 				notes = append(notes, askNote)
 			}
 			if a != nil {
-				if cr, in := ctxByPane[pyStr(a["pane_id"])]; in {
+				if cr, in := ctxByPane[jsonval.PyStr(a["pane_id"])]; in {
 					if cr == nil {
 						notes = append(notes, "context: not measured (unreadable, no statusline, or timed out) — not a fresh session")
 					} else {
-						n := "context " + itoa(cr.tokens) + " tokens used"
+						n := "context " + proc.Itoa(cr.tokens) + " tokens used"
 						if cr.pct != "" {
 							n += " (" + cr.pct + "% of the window)"
 						}
@@ -1161,17 +1165,17 @@ func (s *statusRun) reportTasks(out *bufio.Writer) (map[string]bool, []*orphanRe
 				var human string
 				switch {
 				case age < 120:
-					human = itoa(age) + "s"
+					human = proc.Itoa(age) + "s"
 				case age < 7200:
-					human = itoa(age/60) + " min"
+					human = proc.Itoa(age/60) + " min"
 				default:
-					human = itoa(age/3600) + " h"
+					human = proc.Itoa(age/3600) + " h"
 				}
 				plural := "s"
 				if nr == 1 {
 					plural = ""
 				}
-				notes = append(notes, itoa(nr)+" ruling"+plural+" queued, not delivered — oldest "+human+" old; it lands at the executor's next turn end")
+				notes = append(notes, proc.Itoa(nr)+" ruling"+plural+" queued, not delivered — oldest "+human+" old; it lands at the executor's next turn end")
 			}
 			stranded := turnEnded && eqStr(doneState, "undelivered") && !doneNewest
 			strandNote := func() {
@@ -1231,8 +1235,8 @@ func (s *statusRun) reportTasks(out *bufio.Writer) (map[string]bool, []*orphanRe
 				if state == "blocked-waiting" {
 					hours := blockedWaitHours(s.getenv)
 					until := float64(newest.blockedSince + hours*3600)
-					notes = append(notes, "reported BLOCKED and is WAITING for a ruling since "+pyStrftimeDHM(float64(newest.blockedSince))+" — pane and session kept")
-					notes = append(notes, "answer it: `hw ruling "+aPane()+" \"<the unblock>\"` resumes the same task; `hw done "+keyArg+" --blocked` closes it; `hw reap --apply` closes it unanswered after "+pyStrftimeDHM(until)+" (HW_BLOCKED_WAIT_HOURS="+itoa(hours)+")")
+					notes = append(notes, "reported BLOCKED and is WAITING for a ruling since "+jsonval.PyStrftimeDHM(float64(newest.blockedSince))+" — pane and session kept")
+					notes = append(notes, "answer it: `hw ruling "+aPane()+" \"<the unblock>\"` resumes the same task; `hw done "+keyArg+" --blocked` closes it; `hw reap --apply` closes it unanswered after "+jsonval.PyStrftimeDHM(until)+" (HW_BLOCKED_WAIT_HOURS="+proc.Itoa(hours)+")")
 				} else {
 					notes = append(notes, "reported BLOCKED and stopped, pane still open")
 				}
@@ -1264,7 +1268,7 @@ func (s *statusRun) reportTasks(out *bufio.Writer) (map[string]bool, []*orphanRe
 			}
 			// a resumed or reopened run that is idle and waits reads its wait, as the cockpit does; its note stays
 			wait := waiting
-			if wait == "" && eqStr(tok["turn_state"], "ended_awaiting_child") && pyTruthy(tok["children_running"]) {
+			if wait == "" && eqStr(tok["turn_state"], "ended_awaiting_child") && jsonval.PyTruthy(tok["children_running"]) {
 				wait = "working"
 			}
 			if wait != "" && a != nil && (state == "resumed" || state == "reopened") {
@@ -1274,7 +1278,7 @@ func (s *statusRun) reportTasks(out *bufio.Writer) (map[string]bool, []*orphanRe
 			}
 			if state == "idle" && newest != nil && newest.stalledSince != 0 { // MUTATION-ANCHOR: s6-st-working (a working pane is never STALLED: a long turn is work, t4d2)
 				mark, state, tint = "!", "STALLED since "+time.Unix(int64(newest.stalledSince), 0).Format("15:04"), c.warn
-				notes = append(notes, "its last turn ended legally (a background child, a reply to its ask, a human-boundary) and no new turn came in "+itoa(int(math.Floor((statusNow(s.getenv)-newest.stalledSince)/60)))+" min (the brainer was alerted once by bin/stall-watch; HW_STALL_MIN changes the threshold)")
+				notes = append(notes, "its last turn ended legally (a background child, a reply to its ask, a human-boundary) and no new turn came in "+proc.Itoa(int(math.Floor((statusNow(s.getenv)-newest.stalledSince)/60)))+" min (the brainer was alerted once by bin/stall-watch; HW_STALL_MIN changes the threshold)")
 				notes = append(notes, "look at: `"+paneReadCmd(aPane())+"` (what it waits on), `setup/heavy --status` (a long heavy run is legitimate); then `hw ruling "+aPane()+" \"<the unblock>\"` or `hw done "+keyArg+"`")
 				limits["stalled"] = true
 			}
@@ -1282,7 +1286,7 @@ func (s *statusRun) reportTasks(out *bufio.Writer) (map[string]bool, []*orphanRe
 				mins := s.rd.staleMinutes(s.getenv)
 				if q := staleOf(newest, t.workdir, statusNow(s.getenv), mins); q != nil {
 					mark, state, tint = "!", "STALE", c.warn
-					notes = append(notes, "working by herdr's word, but no turn end, file change or new process for "+itoa(int(math.Floor(q.quiet/60)))+" min (last sign: "+q.what+" at "+pyStrftimeDHM(q.at)+"); threshold "+pyG(mins)+" min, HW_STALE_MINUTES changes it")
+					notes = append(notes, "working by herdr's word, but no turn end, file change or new process for "+proc.Itoa(int(math.Floor(q.quiet/60)))+" min (last sign: "+q.what+" at "+jsonval.PyStrftimeDHM(q.at)+"); threshold "+jsonval.PyG(mins)+" min, HW_STALE_MINUTES changes it")
 					notes = append(notes, lastToolCall(newest.dir, s.getenv("HOME"), s.getenv("CLAUDE_CONFIG_DIR"))+" — `"+paneReadCmd(aPane())+"` shows its screen, `hw log "+keyArg+"` what was said")
 					limits["stale"] = true
 				}
@@ -1354,7 +1358,7 @@ func (s *statusRun) reportTasks(out *bufio.Writer) (map[string]bool, []*orphanRe
 				notes = append(notes, "no space, no done marker, and no .hw run record — nothing places this task in time, so the backlog cannot answer for it")
 				limits["session"] = true
 			case newest.started < d.sessionStart:
-				notes = append(notes, "last run started "+pyStrftimeDHM(newest.started)+", before this herdr session began "+pyStrftimeDHM(d.sessionStart))
+				notes = append(notes, "last run started "+jsonval.PyStrftimeDHM(newest.started)+", before this herdr session began "+jsonval.PyStrftimeDHM(d.sessionStart))
 				notes = append(notes, "the pane_exited backlog is per session, so it holds nothing about this task")
 				limits["session"] = true
 			case hereRun:
@@ -1379,7 +1383,7 @@ func (s *statusRun) reportTasks(out *bufio.Writer) (map[string]bool, []*orphanRe
 			continue
 		}
 		// reported and closed: counted, unless something in it still asks for a person
-		blockedClosed := newest != nil && pyIsFile(filepath.Join(runstate.Dir(newest.dir, newest.task), "blocked-closed"))
+		blockedClosed := newest != nil && jsonval.PyIsFile(filepath.Join(runstate.Dir(newest.dir, newest.task), "blocked-closed"))
 		asks := newest.blockedTruthy() || blockedClosed || (newest != nil && !newest.done) || (chain != nil && chain.expired && !leaseCleaned(chain))
 		if state == "done" && !asks && !s.all {
 			closedDone++
@@ -1394,33 +1398,33 @@ func (s *statusRun) reportTasks(out *bufio.Writer) (map[string]bool, []*orphanRe
 			if len(runs) == 1 {
 				word = "run"
 			}
-			counts = append(counts, itoa(len(runs))+" "+word)
+			counts = append(counts, proc.Itoa(len(runs))+" "+word)
 			if newest != nil && newest.task > 1 {
-				counts = append(counts, "task "+itoa(newest.task))
+				counts = append(counts, "task "+proc.Itoa(newest.task))
 			}
 		}
-		pl("  " + tint + mark + c.z + " " + keyCell(key) + tint + pyLjust(state, 16) + c.z + "  " + c.dim + strings.Join(counts, " · ") + c.z)
+		pl("  " + tint + mark + c.z + " " + keyCell(key) + tint + jsonval.PyLjust(state, 16) + c.z + "  " + c.dim + strings.Join(counts, " · ") + c.z)
 		for _, n := range notes {
 			pl("      " + c.dim + n + c.z)
 		}
 	}
 	if suppressed > 0 {
-		pl("  " + c.dim + "·" + c.z + " " + itoa(suppressed) + " older task(s) with no information, hidden — run " + c.dim + "hw status --all" + c.z + " for them")
+		pl("  " + c.dim + "·" + c.z + " " + proc.Itoa(suppressed) + " older task(s) with no information, hidden — run " + c.dim + "hw status --all" + c.z + " for them")
 	}
 	if closedUnread > 0 {
-		pl("  " + c.dim + "·" + c.z + " " + itoa(closedUnread) + " of the reported task(s) below may still have a pane open: it could not be read")
+		pl("  " + c.dim + "·" + c.z + " " + proc.Itoa(closedUnread) + " of the reported task(s) below may still have a pane open: it could not be read")
 	}
 	if closedDone > 0 {
-		pl("  " + c.dim + "·" + c.z + " " + itoa(closedDone) + " reported and closed task(s), hidden — run " + c.dim + "hw status --all" + c.z + " for them")
+		pl("  " + c.dim + "·" + c.z + " " + proc.Itoa(closedDone) + " reported and closed task(s), hidden — run " + c.dim + "hw status --all" + c.z + " for them")
 	}
 	return limits, orphans, cleanupBacklog
 }
 
 func pyStrOrEmpty(v any) string {
-	if !pyTruthy(v) {
+	if !jsonval.PyTruthy(v) {
 		return ""
 	}
-	return pyStr(v)
+	return jsonval.PyStr(v)
 }
 
 func leaseVal(l *leaseInfo, k, def string) string {
@@ -1525,13 +1529,13 @@ func (s *statusRun) reportOrphans(out *bufio.Writer, orphans []*orphanRec) {
 	for _, o := range sorted {
 		when := "at an unrecorded time"
 		if o.hasAt && o.at != 0 {
-			when = pyStrftimeDHM(o.at)
+			when = jsonval.PyStrftimeDHM(o.at)
 		}
 		word := "turns"
 		if o.turns == 1 {
 			word = "turn"
 		}
-		pl("  " + c.warn + "!" + c.z + " " + keyCell(o.key) + c.warn + pyLjust(itoa(o.turns)+" "+word+", last ended "+when, 16) + c.z)
+		pl("  " + c.warn + "!" + c.z + " " + keyCell(o.key) + c.warn + jsonval.PyLjust(proc.Itoa(o.turns)+" "+word+", last ended "+when, 16) + c.z)
 		pl("      " + c.dim + "why it never reported: " + s.orphanWhy(o, live) + c.z)
 		var alive []string
 		for _, p := range o.livePanes {
@@ -1571,15 +1575,15 @@ func (s *statusRun) writeOrphansJSON(path string, orphans []*orphanRec) {
 		orphans = nil
 	}
 	live := s.livePanes()
-	var list []jmapOrdered
+	var list []jsonval.JmapOrdered
 	for _, o := range orphans {
 		var at any
 		if o.hasAt {
 			at = o.at
 		}
-		list = append(list, jmapOrdered{{"key", o.key}, {"at", at}, {"turns", o.turns}, {"why", s.orphanWhy(o, live)}})
+		list = append(list, jsonval.JmapOrdered{{K: "key", V: o.key}, {K: "at", V: at}, {K: "turns", V: o.turns}, {K: "why", V: s.orphanWhy(o, live)}})
 	}
-	body := pyJSONDump(list)
+	body := jsonval.PyJSONDump(list)
 	if list == nil {
 		body = "[]"
 	}

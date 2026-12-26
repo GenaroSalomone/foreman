@@ -95,7 +95,7 @@ pass "650 T0: the teardown's rm is retried when a late writer makes the first on
 # ── a brain of our own, with one temporary repoless lane ────────────────────
 BRAIN="$TMP/brain"
 mkdir -p "$BRAIN/setup" "$BRAIN/$LANE/briefs" "$TMP/work" "$TMP/ev"
-for d in bin layouts lanes; do cp -R "$ROOT/$d" "$BRAIN/$d"; done
+for d in bin layouts; do cp -RL "$ROOT/$d" "$BRAIN/$d"; done
 cp -R "$ROOT/setup/guards" "$BRAIN/setup/guards"
 for f in CLAUDE.md CLAUDE.shared.md guards.json projects.json; do [ ! -f "$ROOT/$f" ] || cp "$ROOT/$f" "$BRAIN/$f"; done
 [ -z "${HW650_HW:-}" ] || cp "$HW650_HW" "$BRAIN/bin/hw"
@@ -161,7 +161,7 @@ while IFS= read -r line; do
       echo "\$?" > "\$EV/done-invoker.rc" ;;  # the invoker exits BEFORE the close: it must be able to say so
     *) sleep 1 ;;
   esac
-  printf '{"hook_event_name":"Stop"}' | bash "\$BIN/hw-stop-hook.sh" stop > "\$EV/stop-hook-\$n.out" 2>&1
+  printf '{"hook_event_name":"Stop"}' | "\$BIN/hw-stop-hook.sh" stop > "\$EV/stop-hook-\$n.out" 2>&1
   rep idle
 done
 EOF

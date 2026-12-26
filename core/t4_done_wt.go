@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"hwcore/internal/proc"
 )
 
 // ── the removal ─────────────────────────────────────────────────────────────
@@ -18,7 +20,7 @@ func (d *doneRun) archiveRoot() string {
 	if r := d.getenv("HW_ARCHIVE_ROOT"); r != "" {
 		return r
 	}
-	return doneDirname(d.c.work) + "/archive"
+	return doneDirname(d.c.Work) + "/archive"
 }
 
 // archiveDest is _reap_archive_dest: a path that does not exist yet.
@@ -60,13 +62,13 @@ func (d *doneRun) reapWorktree(proj, main, wt, branch, base string) bool {
 	if d.verdict == "archivable" {
 		entries := d.archive
 		dest = d.archiveDest(proj, wt)
-		if !doneArchiveEntries(wt, dest, entries, a.warn) {
+		if !doneArchiveEntries(wt, dest, entries, a.Warn) {
 			doneRmWorkdir(dest)
-			a.warn("kept " + doneBasename(wt) + " — the copy into " + dest + " could not be verified, so nothing was removed")
+			a.Warn("kept " + doneBasename(wt) + " — the copy into " + dest + " could not be verified, so nothing was removed")
 			return false
 		}
 		d.archiveDir = dest
-		a.ok("archived " + strings.Join(entries, " ") + "→ " + dest)
+		a.Ok("archived " + strings.Join(entries, " ") + "→ " + dest)
 		for _, rel := range entries {
 			if rel != "" {
 				doneRmWorkdir(wt + "/" + rel)
@@ -74,7 +76,7 @@ func (d *doneRun) reapWorktree(proj, main, wt, branch, base string) bool {
 		}
 		d.disposition(main, wt, branch, base)
 		if d.verdict != "safe" { // # MUTATION-ANCHOR: 861-G37
-			a.warn("kept " + doneBasename(wt) + " — with its outputs archived it reads " + d.verdict + ": " + d.why)
+			a.Warn("kept " + doneBasename(wt) + " — with its outputs archived it reads " + d.verdict + ": " + d.why)
 			return false
 		}
 	}
@@ -87,23 +89,23 @@ func (d *doneRun) reapWorktree(proj, main, wt, branch, base string) bool {
 	}
 	a.runsReaped(wt, d.archiveDir)
 	a.dockerReapTask(wt, true) // the task's Docker containers and their volumes die with its worktree
-	if d.deadLock { // # MUTATION-ANCHOR: 861-G08
+	if d.deadLock {            // # MUTATION-ANCHOR: 861-G08
 		if _, rc := doneTool("", nil, "git", "-C", main, "worktree", "unlock", wt); rc == 0 {
-			a.info("unlocked " + doneBasename(wt) + " — its executor is closed")
+			a.Info("unlocked " + doneBasename(wt) + " — its executor is closed")
 		}
 	}
-	if !removeWithRunTmps(d.app.getenv, wt, transcriptDir, a.warn, a.info, func() bool {
+	if !removeWithRunTmps(d.app.getenv, wt, transcriptDir, a.Warn, a.Info, func() bool {
 		_, rc := doneTool("", nil, "git", "-C", main, "worktree", "remove", wt)
 		return rc == 0
 	}) {
-		a.warn("could not remove " + wt + " — run it by hand and read what git says")
+		a.Warn("could not remove " + wt + " — run it by hand and read what git says")
 		return false
 	}
-	a.ok("removed " + doneBasename(wt))
+	a.Ok("removed " + doneBasename(wt))
 	if d.deleteBranch(main, branch, base) {
-		a.info("deleted " + branch)
+		a.Info("deleted " + branch)
 	} else {
-		a.warn("kept " + branch + " — git refused a safe delete, so something is not merged after all")
+		a.Warn("kept " + branch + " — git refused a safe delete, so something is not merged after all")
 	}
 	d.reapDB(proj, main, wt, dest)
 	return true
@@ -154,13 +156,13 @@ func (d *doneRun) pgTool(tool, want string) string {
 // reapDB is _reap_db: on a lane with `db.provisioned`, the worktree's database dumped, checked, then dropped.
 func (d *doneRun) reapDB(proj, main, wt, dest string) {
 	a := d.app
-	if a.c.t.get(proj, "db_provisioned") == "" {
+	if a.c.T.Get(proj, "db_provisioned") == "" {
 		return
 	}
 	tr := strings.NewReplacer("-", "_", "/", "_")
 	db, mainDB := tr.Replace(doneBasename(wt)), tr.Replace(doneBasename(main))
 	if db == mainDB {
-		a.warn("kept database " + db + " — it is the main checkout's name")
+		a.Warn("kept database " + db + " — it is the main checkout's name")
 		return
 	}
 	u := doneWhoami()
@@ -172,7 +174,7 @@ func (d *doneRun) reapDB(proj, main, wt, dest string) {
 		dest = d.archiveDest(proj, wt)
 	}
 	if os.MkdirAll(dest, 0o777) != nil {
-		a.warn("kept database " + db + " — could not create " + dest)
+		a.Warn("kept database " + db + " — could not create " + dest)
 		return
 	}
 	vout, _ := doneTool("", nil, "psql", "-U", u, "-d", "postgres", "-Atc", "show server_version_num")
@@ -189,7 +191,7 @@ func (d *doneRun) reapDB(proj, main, wt, dest string) {
 	c := doneCmd(pgd, "-U", u, "-Fc", "-f", dump, db)
 	var errb strings.Builder
 	c.Stderr = &errb
-	derrRC := doneExit(c.Run())
+	derrRC := proc.DoneExit(c.Run())
 	derr := bashSub(errb.String())
 	verified := false
 	if derrRC == 0 {
@@ -202,9 +204,9 @@ func (d *doneRun) reapDB(proj, main, wt, dest string) {
 	if verified {
 		d.archiveDir = dest
 		if why, ok := doneDropDB(u, db); ok {
-			a.ok("database " + db + " dumped to " + dump + " and dropped")
+			a.Ok("database " + db + " dumped to " + dump + " and dropped")
 		} else {
-			a.warn("database " + db + " dumped to " + dump + " but NOT dropped — " + why)
+			a.Warn("database " + db + " dumped to " + dump + " but NOT dropped — " + why)
 		}
 		return
 	}
@@ -214,7 +216,7 @@ func (d *doneRun) reapDB(proj, main, wt, dest string) {
 		ls := strings.Split(derr, "\n")
 		tail = ": " + ls[len(ls)-1]
 	}
-	a.warn("kept database " + db + " — its pg_dump into " + dest + " could not be verified, so it was not dropped" + tail)
+	a.Warn("kept database " + db + " — its pg_dump into " + dest + " could not be verified, so it was not dropped" + tail)
 }
 
 // doneDropDB is _reap_drop_db: DROP DATABASE once; why it did not go, naming who holds it open.

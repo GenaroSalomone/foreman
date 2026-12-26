@@ -7,6 +7,9 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"hwcore/internal/gate"
+	"hwcore/internal/verdict"
 )
 
 // guardDriftLines reports missing installer-managed guards and installed copies that differ from the tree.
@@ -62,17 +65,42 @@ func guardInstallHint(root, n string) (string, bool) {
 	return "no installer under setup/install/ names it: copy it by hand (the brainer's step; an executor never writes ~/.claude*)", false
 }
 
+// hookLines are what `hooks check` finds in a brain that has the gate; git itself says nothing about a hook it does not run.
+func hookLines(root string) []string {
+	if _, err := os.Stat(filepath.Join(root, "setup/install/install-hooks.sh")); err != nil {
+		return nil
+	}
+	var out []string
+	for _, w := range gate.Check(verdict.Repo{Dir: root}, gate.Hooks) {
+		out = append(out, "hooks: "+w+" — run `bash setup/install/install-hooks.sh`")
+	}
+	return out
+}
+
+// statusHookLines is hookLines for a maintainer's checkout only: an export leaves setup/export/ out, and outside a checkout git has no hooks.
+func statusHookLines(root string) []string {
+	for _, p := range []string{".git", "setup/export/manifest"} {
+		if _, err := os.Stat(filepath.Join(root, p)); err != nil {
+			return nil
+		}
+	}
+	return hookLines(root)
+}
+
 // guardDriftOutput is what `hw status` prints after the audits.
 func (a *app) guardDriftOutput() []byte {
 	root := a.getenv("HW_CORE_ROOT")
 	if root == "" {
-		root = a.c.brain
+		root = a.c.Brain
 	}
 	home := a.getenv("HOME")
 	if root == "" || home == "" {
 		return nil
 	}
 	lines := guardDriftLines(root, home)
+	for _, w := range statusHookLines(root) {
+		lines = append(lines, a.Term.CErr+w+a.Term.C0)
+	}
 	if len(lines) == 0 {
 		return nil
 	}

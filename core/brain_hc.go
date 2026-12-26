@@ -27,6 +27,10 @@ import (
 	"time"
 
 	"hwcore/internal/mux"
+
+	"hwcore/internal/jsonval"
+
+	"hwcore/internal/proc"
 )
 
 // hcBackend is the one question this file asks.
@@ -47,7 +51,7 @@ func (b *brainRun) isHCAddr(addr string) bool {
 // own failure guard. Only the question to the core is memoized: the first reply that says "no server" asks it, once per process,
 // and the app route (viaHC) is taken on that answer and kept.
 func (b *brainRun) herdrGone(r brainRes) bool {
-	if r.RC == 0 || !herdrNoServer(r.Out+r.Err) {
+	if r.RC == 0 || !proc.HerdrNoServer(r.Out+r.Err) {
 		return false
 	}
 	if !b.herdrChecked {
@@ -76,9 +80,9 @@ func (b *brainRun) hcAppFn() func(args ...string) (string, int) {
 }
 
 // hcStr is one string field of an hc reply, "" when absent.
-func hcStr(m jmap, k string) string {
-	if pyTruthy(m[k]) {
-		return pyStr(m[k])
+func hcStr(m jsonval.Jmap, k string) string {
+	if jsonval.PyTruthy(m[k]) {
+		return jsonval.PyStr(m[k])
 	}
 	return ""
 }
@@ -96,15 +100,15 @@ func (b *brainRun) hcTerminals(labels ...string) ([]hcTerm, bool) {
 		args = append(args, "--label", l)
 	}
 	r := b.hc(brainCmd{KeepErr: true}, args...)
-	raw := brTrimNL(r.Out)
+	raw := proc.BrTrimNL(r.Out)
 	if r.RC != 0 {
 		b.errf("brain: `hc ls` failed (exit %d), so whether the %s brainer is open is UNKNOWN.\n", r.RC, b.proj)
 		b.errf("brain: refusing to continue — reading a failed query as \"nothing found\" is how one lane\n")
 		b.errf("brain: ends up with two brainers. hc said: %s\n", headLinesSpaced(r.Err+raw, 2))
 		return nil, false
 	}
-	v, ok := bjParse(raw)
-	list, isList := bjGet(v, "terminals").([]any)
+	v, ok := proc.BjParse(raw)
+	list, isList := proc.BjGet(v, "terminals").([]any)
 	if !ok || !isList {
 		b.errf("brain: `hc ls --json` exited 0 but its reply has no terminals array, so it cannot be read as\n")
 		b.errf("brain: \"none\". Refusing to continue. It said: %s\n", headLinesSpaced(raw, 2))
@@ -112,7 +116,7 @@ func (b *brainRun) hcTerminals(labels ...string) ([]hcTerm, bool) {
 	}
 	out := make([]hcTerm, 0, len(list))
 	for _, e := range list {
-		m, isMap := e.(jmap)
+		m, isMap := e.(jsonval.Jmap)
 		if !isMap {
 			continue
 		}
@@ -140,10 +144,10 @@ func (b *brainRun) hcName() string { return "brain-" + b.proj }
 
 // hcGet is `hc get <addr> --json`: the terminal's own fields (labels, cwd), and
 // false when it cannot be read.
-func (b *brainRun) hcGet(addr string) (jmap, bool) {
+func (b *brainRun) hcGet(addr string) (jsonval.Jmap, bool) {
 	res := b.hc(brainCmd{}, "get", addr, "--json")
-	v, ok := bjParse(brTrimNL(res.Out))
-	m, isMap := v.(jmap)
+	v, ok := proc.BjParse(proc.BrTrimNL(res.Out))
+	m, isMap := v.(jsonval.Jmap)
 	return m, ok && isMap && res.RC == 0 // a record printed with a failing exit is not an answer (hcAgentRead's rule)
 }
 
@@ -156,7 +160,7 @@ func (b *brainRun) hcListed() (listed map[string]bool) {
 	}
 	listed = map[string]bool{}
 	for _, e := range terms {
-		if m, isMap := e.(jmap); isMap {
+		if m, isMap := e.(jsonval.Jmap); isMap {
 			listed[hcStr(m, "address")] = true
 		}
 	}
@@ -164,10 +168,10 @@ func (b *brainRun) hcListed() (listed map[string]bool) {
 }
 
 // sameDir is two paths naming one directory, and "" names none of them:
-// pyRealpath("") is the process's own cwd, which would make a reply without a cwd
+// jsonval.PyRealpath("") is the process's own cwd, which would make a reply without a cwd
 // compare equal to whatever brain was started from.
 func sameDir(a, b string) bool {
-	return a != "" && b != "" && pyRealpath(a) == pyRealpath(b)
+	return a != "" && b != "" && jsonval.PyRealpath(a) == jsonval.PyRealpath(b)
 }
 
 // hcRefuse is the one flag the app route does not run, refused with the reason that was measured: --in-pane restarts a
@@ -343,7 +347,7 @@ func (b *brainRun) hcFocus(addr string) bool {
 func (b *brainRun) hcWaitReady(addr string) bool {
 	for i := 0; i < 60; i++ {
 		if m, ok := b.hcGet(addr); ok && hcStr(m, "state") == "live" { // the one seam hcClaudeUp reads through, so one decision is not made on two readers
-			if st, _ := m["status"].(jmap); hcStr(st, "state") != "" {
+			if st, _ := m["status"].(jsonval.Jmap); hcStr(st, "state") != "" {
 				return true
 			}
 		}
@@ -381,9 +385,9 @@ func (b *brainRun) hcStartReporting(plan brainerLaunch) (string, int) {
 // hcClaudeUp says whether the terminal's foreground program is claude: the wait above ran out because claude is silent, not because it is not up yet.
 func (b *brainRun) hcClaudeUp(addr string) bool {
 	m, ok := b.hcGet(addr)
-	fg, _ := m["foreground"].(jmap)
+	fg, _ := m["foreground"].(jsonval.Jmap)
 	argv, _ := fg["argv"].([]any)
-	return ok && len(argv) > 0 && filepath.Base(pyStr(argv[0])) == "claude"
+	return ok && len(argv) > 0 && filepath.Base(jsonval.PyStr(argv[0])) == "claude"
 }
 
 // hcStartBrainer is `hc run`: the terminal is started in the lane's directory with
@@ -440,10 +444,10 @@ func (b *brainRun) hcStartBrainer(plan brainerLaunch) (string, int) {
 	args = append(args, argv...)
 	app := b.hcAppFn()
 	spaceNew := hcSpaceIsNew(app, b.space)
-	raw := brTrimNL(b.hc(brainCmd{Merge: true}, args...).Out)
-	v, _ := bjParse(raw)
+	raw := proc.BrTrimNL(b.hc(brainCmd{Merge: true}, args...).Out)
+	v, _ := proc.BjParse(raw)
 	addr := ""
-	if m, isMap := v.(jmap); isMap {
+	if m, isMap := v.(jsonval.Jmap); isMap {
 		addr = hcStr(m, "address")
 	}
 	if addr == "" {
@@ -456,7 +460,7 @@ func (b *brainRun) hcStartBrainer(plan brainerLaunch) (string, int) {
 	// tab rename fails, because the next `brain <lane>` would build a second
 	// brainer beside this one.
 	m, got := b.hcGet(addr)
-	labels, _ := m["labels"].(jmap)
+	labels, _ := m["labels"].(jsonval.Jmap)
 	if got && hcStr(labels, "label") == "brain" && sameDir(hcStr(m, "cwd"), b.dir) {
 		if spaceNew {
 			hcNameSpace(app, b.sleep, b.space)
@@ -476,7 +480,7 @@ func (b *brainRun) repointRunEnvs() []string {
 	checkout := ""
 	if b.a != nil && b.a.c != nil {
 		bases = b.a.workBases(b.proj)
-		checkout = b.a.c.checkout(b.proj)
+		checkout = b.a.c.Checkout(b.proj)
 	}
 	var envs []string
 	for _, base := range bases {

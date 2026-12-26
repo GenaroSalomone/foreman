@@ -22,6 +22,11 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"hwcore/internal/jsonval"
+
+	"hwcore/internal/lanes"
+	"hwcore/internal/proc"
 )
 
 var (
@@ -336,20 +341,20 @@ func hrAgentReadable(info, pane string) bool {
 	if info == "" { // jq 1.6 exits 0 on EMPTY input even under -e; an empty reply is refused here rather than left to jq
 		return false
 	}
-	vals, err := parseStream([]byte(info))
+	vals, err := jsonval.ParseStream([]byte(info))
 	if err != nil || len(vals) == 0 {
 		return false
 	}
-	res, ok := vals[len(vals)-1].get("result")
+	res, ok := vals[len(vals)-1].Get("result")
 	if !ok {
 		return false
 	}
-	agent, ok := res.get("agent")
-	if !ok || agent.kind != vObj {
+	agent, ok := res.Get("agent")
+	if !ok || agent.Kind != jsonval.VObj {
 		return false
 	}
-	id, _ := agent.get("pane_id")
-	return id != nil && id.kind == vStr && id.s == pane // # MUTATION-ANCHOR: bpr4-readable
+	id, _ := agent.Get("pane_id")
+	return id != nil && id.Kind == jsonval.VStr && id.S == pane // # MUTATION-ANCHOR: bpr4-readable
 }
 
 // hrRun is bin/hw-reconcile.
@@ -361,7 +366,7 @@ func hrRun(w *wenv, args []string) int {
 	if file == "" {
 		file = brain + "/projects.json"
 	}
-	tab, errs := loadTable(file, home)
+	tab, errs := lanes.LoadTable(file, home)
 	if tab == nil {
 		for _, l := range errs {
 			w.errf("%s\n", l)
@@ -371,18 +376,18 @@ func hrRun(w *wenv, args []string) int {
 	}
 	work := w.getenv("WORK")
 	if work == "" {
-		work = tab.work
+		work = tab.Work
 	}
-	c := &ctx{t: tab, brain: brain, work: work, home: home, getenv: w.getenv}
+	c := &lanes.Ctx{T: tab, Brain: brain, Work: work, Home: home, Getenv: w.getenv}
 	var defaultRoots []string
 	repoLanes := map[string]bool{}
-	for _, lane := range tab.survey {
-		root := c.lanePath(lane, "worktree_root", "")
+	for _, lane := range tab.Survey {
+		root := c.LanePath(lane, "worktree_root", "")
 		if root != "" && root != work+"/"+lane {
 			defaultRoots = append(defaultRoots, root)
 		}
 		defaultRoots = append(defaultRoots, work+"/"+lane)
-		if c.checkout(lane) != "" {
+		if c.Checkout(lane) != "" {
 			repoLanes[lane] = true
 		}
 	}
@@ -436,7 +441,7 @@ func hrRun(w *wenv, args []string) int {
 		}
 		return w.getenv(k)
 	}
-	a := &app{term: newTerm(w.stdout, w.stderr, false), getenv: genv, c: c}
+	a := &app{Term: proc.NewTerm(w.stdout, w.stderr, false), getenv: genv, c: c}
 	type finding struct{ project, task, run, pane, artifacts, reasons, evidence string }
 	var findings []finding
 	for _, cand := range cands {

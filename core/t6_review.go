@@ -28,6 +28,11 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"hwcore/internal/lanes"
+	"hwcore/internal/proc"
+	"hwcore/internal/setup"
+	"hwcore/internal/verdict"
 )
 
 // reviewSmallMax is the largest diff (code-only lines) that gets the lean pass: above setup's p90 (375), below a product lane's median (665).
@@ -115,7 +120,7 @@ func reviewTierListWith(tier string, jd bool, extra []string) []string {
 		return nil
 	}
 	for _, n := range extra {
-		if !has(out, n) {
+		if !lanes.Has(out, n) {
 			out = append(out, n)
 		}
 	}
@@ -131,7 +136,7 @@ func reviewTierListWith(tier string, jd bool, extra []string) []string {
 func (a *app) reviewTierMissing(tier string, extra []string) []string {
 	var out []string
 	for _, n := range reviewTierListWith(tier, false, nil) {
-		if !has(extra, n) && !pluginAt(a.c.brain, n) {
+		if !lanes.Has(extra, n) && !setup.PluginAt(a.c.Brain, n) {
 			out = append(out, n)
 		}
 	}
@@ -344,7 +349,7 @@ func (a *app) cmdReview() int {
 		x := a.args[i]
 		if flag, v, next, ok := reviewValuedFlag(a.args, i, x); ok {
 			if i = next; v == "" || (strings.HasPrefix(v, "-") && flag != "--lift-cap") || (flag == "--lift-cap" && reviewIsFlag(v)) { // a reason may start with a dash, but not be one of our flags (`--lift-cap --dry-run` made the dry run real); a commit or an account may not start with one
-				a.die("hw review: " + flag + " needs " + reviewValuedNeeds[flag] + " (usage: " + reviewUsage + ")")
+				a.Die("hw review: " + flag + " needs " + reviewValuedNeeds[flag] + " (usage: " + reviewUsage + ")")
 			}
 			switch flag {
 			case "--at":
@@ -364,7 +369,7 @@ func (a *app) cmdReview() int {
 		case "--dry-run":
 			dry = true
 		case "--here":
-			a.die("hw review: --here was removed in 2.0, with nothing in its place: the reviewer gets its own tab. Nothing was built.")
+			a.Die("hw review: --here was removed in 2.0, with nothing in its place: the reviewer gets its own tab. Nothing was built.")
 		case "--auto": // done-invoker's call: the cases where no reviewer is owed again are decided here (t6_review_auto.go); with --dry-run it only says so
 			auto = true
 		case "--no-report": // dispatch's own flag, carried: a rehearsal from a shell that is no brainer's pane has nowhere to report
@@ -375,25 +380,25 @@ func (a *app) cmdReview() int {
 				continue
 			}
 			if x == "--agent" || strings.HasPrefix(x, "--agent=") { // no antigravity review tier until a reader proves its skills ran (setup/decisions.md, the antigravity ruling)
-				a.die("hw review: --agent is not an option: the lane profile selects the independent reviewer, not the build's agent. Outside the personal Pi profile an antigravity build is reviewed by a claude reviewer. agy has no transcript reader that proves a review skill ran (docs/antigravity-vendor.md). Drop --agent. Nothing was built.")
+				a.Die("hw review: --agent is not an option: the lane profile selects the independent reviewer, not the build's agent. Outside the personal Pi profile an antigravity build is reviewed by a claude reviewer. agy has no transcript reader that proves a review skill ran (docs/antigravity-vendor.md). Drop --agent. Nothing was built.")
 			}
 			if strings.HasPrefix(x, "-") {
-				a.die("hw review: unknown option " + x + " (usage: " + reviewUsage + ")")
+				a.Die("hw review: unknown option " + x + " (usage: " + reviewUsage + ")")
 			}
 			pos = append(pos, x)
 		}
 	}
 	if len(pos) != 2 {
-		a.die("usage: " + reviewUsage)
+		a.Die("usage: " + reviewUsage)
 	}
 	p := a.reviewPlan(pos[0], pos[1], at)
 	if !p.at {
-		if existing := reportedWorkReview(a.c.brain, p.lane, p.lane+":"+p.task+"@"+p.head); existing != nil {
+		if existing := reportedWorkReview(a.c.Brain, p.lane, p.lane+":"+p.task+"@"+p.head); existing != nil {
 			note := existing.reviewAlreadyReported()
 			if auto {
-				fmt.Fprintln(a.out, invokers.ReviewAutoMarker+"skip "+note)
+				fmt.Fprintln(a.Out, invokers.ReviewAutoMarker+"skip "+note)
 			} else {
-				a.ok(note)
+				a.Ok(note)
 			}
 			return 0
 		}
@@ -401,13 +406,13 @@ func (a *app) cmdReview() int {
 	if auto {
 		if sens := reviewSensitiveIn(p.codeFiles); p.delta != nil && sens != "" { // a sensitive zone: the least is a full review, whatever the table says
 			p = a.reviewPlanOf(pos[0], pos[1], at, true)
-			fmt.Fprintln(a.out, invokers.ReviewAutoMarker+"full review: the diff touches "+sens+", a sensitive zone")
+			fmt.Fprintln(a.Out, invokers.ReviewAutoMarker+"full review: the diff touches "+sens+", a sensitive zone")
 		}
 		if note := a.reviewAutoSkip(p); note != "" {
-			fmt.Fprintln(a.out, invokers.ReviewAutoMarker+"skip "+note)
+			fmt.Fprintln(a.Out, invokers.ReviewAutoMarker+"skip "+note)
 			return 0
 		} else if dry {
-			fmt.Fprintln(a.out, invokers.ReviewAutoMarker+"dispatch")
+			fmt.Fprintln(a.Out, invokers.ReviewAutoMarker+"dispatch")
 			return 0
 		}
 	}
@@ -415,53 +420,53 @@ func (a *app) cmdReview() int {
 
 	tmp, err := os.MkdirTemp("", "hw-review-")
 	if err != nil {
-		a.die("hw review: cannot make a scratch directory: " + err.Error())
+		a.Die("hw review: cannot make a scratch directory: " + err.Error())
 	}
 	defer os.RemoveAll(tmp)
 
 	if !p.reviewerOwed() {
 		if p.at {
-			a.ok("no code changed at " + p.head + ": no reviewer dispatched, and nothing recorded (--at).")
+			a.Ok("no code changed at " + p.head + ": no reviewer dispatched, and nothing recorded (--at).")
 			return 0
 		}
 		if dry {
-			a.info("dry run: would record review_head=" + p.head + " and review_tier=0 in the build's receipt; no reviewer.")
+			a.Info("dry run: would record review_head=" + p.head + " and review_tier=0 in the build's receipt; no reviewer.")
 			return 0
 		}
 		if !a.reviewRecord(p, false) {
 			return 1
 		}
-		a.ok("no code changed: review_head=" + p.head + " recorded, no reviewer dispatched.")
+		a.Ok("no code changed: review_head=" + p.head + " recorded, no reviewer dispatched.")
 		return 0
 	}
 
 	p.model = model // the brief declares it too: the dispatch refuses a brief and a flag that disagree
 	p.modelFrom = "--model"
 	p.agent, p.effort = "claude", effort
-	if piPersonalLane(a.c.t, p.lane) {
+	if piPersonalLane(a.c.T, p.lane) {
 		p.agent = "pi"
 		if account != "" && account != "personal" {
-			a.die("hw review: --account " + account + " does not select a Pi login; omit it on a personal Pi lane. Nothing was dispatched.")
+			a.Die("hw review: --account " + account + " does not select a Pi login; omit it on a personal Pi lane. Nothing was dispatched.")
 		}
 		account = "" // even --account personal is a Claude selector, not the Pi login
 		if p.model == "" {
 			p.model, p.modelFrom = piPersonalRoster.review, "lane pi_profile: personal"
 		}
-		if p.model != piPersonalSol && p.model != piPersonalTerra {
-			a.die("hw review: personal Pi requires a ChatGPT chat model (" + piPersonalSol + " or " + piPersonalTerra + "). Nothing was dispatched.")
+		if p.model != lanes.PiPersonalSol && p.model != lanes.PiPersonalTerra {
+			a.Die("hw review: personal Pi requires a ChatGPT chat model (" + lanes.PiPersonalSol + " or " + lanes.PiPersonalTerra + "). Nothing was dispatched.")
 		}
 		if p.effort == "" {
 			p.effort = "medium"
 		}
 		if msg := effortRefusal(p.agent, p.effort); msg != "" {
-			a.die(msg)
+			a.Die(msg)
 		}
 		if len(p.tierMissing) != 0 {
-			a.die("hw review: personal Pi reviewer is missing tier plugins: " + strings.Join(p.tierMissing, ", ") + ". Nothing was dispatched.")
+			a.Die("hw review: personal Pi reviewer is missing tier plugins: " + strings.Join(p.tierMissing, ", ") + ". Nothing was dispatched.")
 		}
 	} else {
 		if p.model == "" {
-			p.model, p.modelFrom = a.c.t.get(p.lane, "review_model"), "lane review_model"
+			p.model, p.modelFrom = a.c.T.Get(p.lane, "review_model"), "lane review_model"
 		}
 		if p.model == "" {
 			p.model, p.modelFrom = "opus", "default"
@@ -473,7 +478,7 @@ func (a *app) cmdReview() int {
 			}
 		}
 	}
-	a.printf("  model        %s (%s)\n", p.model, p.modelFrom)
+	a.Printf("  model        %s (%s)\n", p.model, p.modelFrom)
 
 	a.reviewQAGate(p) // before anything is claimed
 
@@ -496,15 +501,15 @@ func (a *app) cmdReview() int {
 	if dry { // a dry run creates nothing in the brain: the dispatch's own check reads a scratch copy
 		path = filepath.Join(tmp, p.rtask+".md")
 	} else if err := os.MkdirAll(filepath.Dir(path), 0o777); err != nil {
-		a.die("hw review: " + err.Error())
+		a.Die("hw review: " + err.Error())
 	}
 	writeBrief := func() {
 		brief, err := a.reviewBriefText(p)
 		if err != nil {
-			a.die("hw review: " + err.Error())
+			a.Die("hw review: " + err.Error())
 		}
 		if err := os.WriteFile(path, []byte(brief), 0o666); err != nil {
-			a.die("hw review: cannot write the reviewer's brief " + path + ": " + err.Error())
+			a.Die("hw review: cannot write the reviewer's brief " + path + ": " + err.Error())
 		}
 	}
 	writeBrief()
@@ -532,7 +537,7 @@ func (a *app) cmdReview() int {
 	if account != "" { // the dispatch parses it, verifies parity (or refuses) and prints the manifest's account line
 		args = append(args, "--account", account)
 	}
-	if has(p.list, reviewQAItem) && a.c.devServerMode(p.lane) == "opt-in" { // qa needs the dev server a lane only starts when asked
+	if lanes.Has(p.list, reviewQAItem) && devServerMode(a.c, p.lane) == "opt-in" { // qa needs the dev server a lane only starts when asked
 		args = append(args, "--dev-server")
 	}
 	// An investigation defaults to no worktree; a reviewer needs its own checkout at the reviewed SHA.
@@ -546,7 +551,7 @@ func (a *app) cmdReview() int {
 	if dry {
 		args = append(args, "--dry-run")
 	}
-	a.step("dispatch  hw " + strings.Join(args, " "))
+	a.Step("dispatch  hw " + strings.Join(args, " "))
 	if err := a.reviewRunHW(args); err != nil {
 		retry := "`hw review " + p.lane + " " + p.task
 		if p.at {
@@ -569,9 +574,9 @@ func (a *app) cmdReview() int {
 		}
 		retry += "`"
 		if p.at { // a past head never touches the build's receipt: do not claim anything about it
-			a.die("the reviewer's dispatch failed (" + err.Error() + "): this was a review of a past head, so the build's receipt is untouched and nothing was recorded. Fix the cause above and run " + retry + " again.")
+			a.Die("the reviewer's dispatch failed (" + err.Error() + "): this was a review of a past head, so the build's receipt is untouched and nothing was recorded. Fix the cause above and run " + retry + " again.")
 		}
-		a.die("the reviewer's dispatch failed (" + err.Error() + "): review_owed=1 still stands in the build's receipt and nothing else was recorded. Fix the cause above and run " + retry + " again.")
+		a.Die("the reviewer's dispatch failed (" + err.Error() + "): review_owed=1 still stands in the build's receipt and nothing else was recorded. Fix the cause above and run " + retry + " again.")
 	}
 	if dry {
 		return 0
@@ -594,7 +599,7 @@ func (a *app) reviewStarted(lane, rtask string, auto bool) {
 	if pane, _ := a.reviewReviewerPane(lane, rtask); pane != "" {
 		line += " pane " + pane
 	}
-	fmt.Fprintln(a.out, line)
+	fmt.Fprintln(a.Out, line)
 }
 
 // reviewHeld is --auto's line when another `hw review` holds this head's lock: `held <reviewer>`, plus `: <reason>` while that dispatch
@@ -609,11 +614,11 @@ func (a *app) reviewHeld(lane, rtask string, auto bool) {
 	for _, e := range ents {
 		pid, err := strconv.Atoi(e.Name())
 		b, rerr := os.ReadFile(filepath.Join(dir, e.Name()))
-		if f := strings.SplitN(strings.TrimSpace(string(b)), "\t", 3); err == nil && rerr == nil && pidAlive(pid) && len(f) == 3 && f[0] == lane+":"+rtask {
+		if f := strings.SplitN(strings.TrimSpace(string(b)), "\t", 3); err == nil && rerr == nil && proc.PidAlive(pid) && len(f) == 3 && f[0] == lane+":"+rtask {
 			line += ": " + f[2]
 		}
 	}
-	fmt.Fprintln(a.out, line)
+	fmt.Fprintln(a.Out, line)
 }
 
 // reviewRoundsOf counts the reviews a build already had: the review_run records in the receipts of the build's runs, one per
@@ -629,10 +634,10 @@ func (a *app) reviewRoundsOf(p *reviewPlan) int {
 			for _, v := range receiptValues(wt+"/.hw/"+r, "review_run") {
 				// a reviewer that ended without a report is no round: its re-dispatch is the same one
 				rt := strings.TrimSuffix(doneBasename(v), ".md")
-				if _, known := dead[rt]; !known && !has(seen, v) {
+				if _, known := dead[rt]; !known && !lanes.Has(seen, v) {
 					dead[rt], _ = a.reviewerEndedUnreported(p.lane, rt, "")
 				}
-				if !has(seen, v) && !dead[rt] {
+				if !lanes.Has(seen, v) && !dead[rt] {
 					seen = append(seen, v)
 				}
 			}
@@ -644,7 +649,7 @@ func (a *app) reviewRoundsOf(p *reviewPlan) int {
 // reviewChainOf is the task and the parents its brief's `round_of:` chain names, nearest first, each once (a cycle ends the walk).
 func (a *app) reviewChainOf(lane, task string) []string {
 	var chain []string
-	for ; task != "" && !has(chain, task); task = briefRoundOf(a.reviewBuildBrief(lane, task)) {
+	for ; task != "" && !lanes.Has(chain, task); task = briefRoundOf(a.reviewBuildBrief(lane, task)) {
 		chain = append(chain, task)
 	}
 	return chain
@@ -660,7 +665,7 @@ func (a *app) reviewRoundCapCheck(p *reviewPlan, liftCap string) {
 	next, limit := strconv.Itoa(p.rounds+1), strconv.Itoa(reviewRoundCap)
 	if liftCap != "" {
 		p.liftWhy = liftCap
-		a.warn("review round cap lifted: this is review " + next + " of " + p.lane + ":" + p.task + " (cap " + limit + "); the reason goes in the build's receipt as review_cap_lifted")
+		a.Warn("review round cap lifted: this is review " + next + " of " + p.lane + ":" + p.task + " (cap " + limit + "); the reason goes in the build's receipt as review_cap_lifted")
 		return
 	}
 	chain := a.reviewChainOf(p.lane, p.task)
@@ -675,7 +680,7 @@ func (a *app) reviewRoundCapCheck(p *reviewPlan, liftCap string) {
 			break
 		}
 	}
-	a.die("hw review: " + p.lane + ":" + p.task + " already had " + strconv.Itoa(p.rounds) + " reviews" + why + " (the cap is " + limit + "): review " + next + " is refused. " + open + ". Escalate them to the brainer first: a ruling on each, or close the build and move the rows to KNOWN-LIMITATIONS. Only when the brainer rules a blocker real and worth one more round, lift the cap with `hw review " + p.lane + " " + p.task + " --lift-cap \"<why>\"` (recorded in the receipt).")
+	a.Die("hw review: " + p.lane + ":" + p.task + " already had " + strconv.Itoa(p.rounds) + " reviews" + why + " (the cap is " + limit + "): review " + next + " is refused. " + open + ". Escalate them to the brainer first: a ruling on each, or close the build and move the rows to KNOWN-LIMITATIONS. Only when the brainer rules a blocker real and worth one more round, lift the cap with `hw review " + p.lane + " " + p.task + " --lift-cap \"<why>\"` (recorded in the receipt).")
 }
 
 // reviewBlockerRows is `id file:line` of each `blocker` row of a review.md (the second cell is the severity; the column-header row, whose first cell is `id`, is not a row); none when it has none or is unreadable.
@@ -702,24 +707,24 @@ func (a *app) reviewPlan(laneArg, task, at string) *reviewPlan {
 
 // reviewPlanOf is reviewPlan; full ignores the build's earlier review, so the plan is the whole diff and never a delta.
 func (a *app) reviewPlanOf(laneArg, task, at string, full bool) *reviewPlan {
-	lane := a.c.t.canonProject(laneArg)
-	if !a.c.t.known(lane) {
-		a.die("hw review: " + laneArg + " is not a lane in projects.json")
+	lane := a.c.T.CanonProject(laneArg)
+	if !a.c.T.Known(lane) {
+		a.Die("hw review: " + laneArg + " is not a lane in projects.json")
 	}
 	if strings.ContainsAny(task, "/ ") || task == "" {
-		a.die("hw review: a task name has no path separator or space (got: " + task + ")")
+		a.Die("hw review: a task name has no path separator or space (got: " + task + ")")
 	}
-	checkout := a.c.checkout(lane)
+	checkout := a.c.Checkout(lane)
 	if checkout == "" || !isDir(checkout) {
-		a.die("hw review: " + lane + " has no checkout to read a branch from")
+		a.Die("hw review: " + lane + " has no checkout to read a branch from")
 	}
 	p := &reviewPlan{lane: lane, task: task}
-	p.branch = a.c.lanePath(lane, "branch", task)
+	p.branch = a.c.LanePath(lane, "branch", task)
 	if p.branch == "" {
 		p.branch = "task/" + task
 	}
 	p.wt = a.workTree(lane, task)
-	prefix := a.c.t.get(lane, "base_ref_prefix")
+	prefix := a.c.T.Get(lane, "base_ref_prefix")
 	p.buildBrief = a.reviewBuildBrief(lane, task)
 	var pushed *pushedRun
 	if at == "" {
@@ -730,12 +735,12 @@ func (a *app) reviewPlanOf(laneArg, task, at string, full bool) *reviewPlan {
 	if pushed != nil { // the run's work is on another branch than its task's: that head is the build
 		p.head, p.branch = pushed.head, orDefaultStr(pushed.branch, orDefaultStr(pushed.remote, "HEAD"))
 		if a.reviewAutoCall() { // said before anything below can die: done-invoker dispatches a re-task's review on this line
-			fmt.Fprintln(a.out, invokers.ReviewAutoMarker+"pushed "+p.branch)
+			fmt.Fprintln(a.Out, invokers.ReviewAutoMarker+"pushed "+p.branch)
 		}
 	} else if at != "" {
 		out, ok := gitRun(checkout, nil, "rev-parse", "--verify", "--quiet", at+"^{commit}")
 		if !ok {
-			a.die("hw review: --at " + at + " is not a commit in " + checkout + " — nothing to review (it is cut locally: no fetch, no push)")
+			a.Die("hw review: --at " + at + " is not a commit in " + checkout + " — nothing to review (it is cut locally: no fetch, no push)")
 		}
 		p.head, p.at = strings.TrimSpace(string(out)), true
 	} else {
@@ -744,7 +749,7 @@ func (a *app) reviewPlanOf(laneArg, task, at string, full bool) *reviewPlan {
 			out, ok = []byte(p.roundHead), true
 		}
 		if !ok {
-			a.die("hw review: " + lane + ":" + task + " has no branch " + p.branch + " in " + checkout + " — nothing to review (a merged and reaped task is gone)")
+			a.Die("hw review: " + lane + ":" + task + " has no branch " + p.branch + " in " + checkout + " — nothing to review (a merged and reaped task is gone)")
 		}
 		p.head = strings.TrimSpace(string(out))
 	}
@@ -791,13 +796,13 @@ func (a *app) reviewPlanOf(laneArg, task, at string, full bool) *reviewPlan {
 			}
 			tried := "looked for " + strings.Join(looked, ", ") + ", and every " + prefix + "* ref at that commit"
 			if pushed != nil {
-				a.die("hw review: the worktree " + p.wt + " is on " + p.branch + " at " + p.head + ", and that commit is on no branch of the remote (" + tried + "). Push the branch, or fetch it, so the reviewer can be cut from it.")
+				a.Die("hw review: the worktree " + p.wt + " is on " + p.branch + " at " + p.head + ", and that commit is on no branch of the remote (" + tried + "). Push the branch, or fetch it, so the reviewer can be cut from it.")
 			}
-			a.die("hw review: " + prefix + "task/" + task + again + " is " + shown + " but the local head of " + p.branch + " is " + p.head + ". The reviewer is cut from " + prefix + "task/" + task + " (the PR branch), so push the branch, or fetch it, until they agree: a review stamped with a SHA the reviewer's tree is not at is not a review of that SHA (" + tried + ").")
+			a.Die("hw review: " + prefix + "task/" + task + again + " is " + shown + " but the local head of " + p.branch + " is " + p.head + ". The reviewer is cut from " + prefix + "task/" + task + " (the PR branch), so push the branch, or fetch it, until they agree: a review stamped with a SHA the reviewer's tree is not at is not a review of that SHA (" + tried + ").")
 		}
 	}
 	if nextFmValue("review_of", p.buildBrief) != "" {
-		a.die("hw review: " + task + " is itself a review run (its brief declares review_of): a review is not reviewed, and its branch is never offered for merge")
+		a.Die("hw review: " + task + " is itself a review run (its brief declares review_of): a review is not reviewed, and its branch is never offered for merge")
 	}
 	p.requestedBy = nextFmValue("requested_by", p.buildBrief)
 	review := reviewRawOf(briefReview(p.buildBrief))
@@ -812,7 +817,7 @@ func (a *app) reviewPlanOf(laneArg, task, at string, full bool) *reviewPlan {
 		}
 	}
 	if base == "" {
-		a.die("hw review: no base to measure " + p.branch + " against (no review_base in its receipt and no merge-base with " + prefix + a.c.t.get(lane, "base") + ")")
+		a.Die("hw review: no base to measure " + p.branch + " against (no review_base in its receipt and no merge-base with " + prefix + a.c.T.Get(lane, "base") + ")")
 	}
 	p.base, p.baseHow = base, how
 	p.from = base
@@ -826,7 +831,7 @@ func (a *app) reviewPlanOf(laneArg, task, at string, full bool) *reviewPlan {
 
 	num, ok := gitRun(checkout, nil, "diff", "--no-renames", "--numstat", "-z", p.from, p.head)
 	if !ok { // an empty answer reads as "no code changed": tier 0, no reviewer
-		a.die("hw review: cannot measure " + p.branch + " against " + p.from + ": git diff --numstat failed in " + checkout)
+		a.Die("hw review: cannot measure " + p.branch + " against " + p.from + ": git diff --numstat failed in " + checkout)
 	}
 	p.code, p.codeFiles, p.docLines = reviewMeasure(string(num))
 	p.tier = reviewTierOf(p.code)
@@ -834,18 +839,18 @@ func (a *app) reviewPlanOf(laneArg, task, at string, full bool) *reviewPlan {
 		p.jd, p.jdDropped = false, true
 	}
 	p.extraBrief = reviewExtraPlugins(review)
-	for _, n := range a.c.t.reviewLaneDefault(lane) {
-		if !has(p.extraBrief, n) && !has(p.extraLane, n) {
+	for _, n := range reviewLaneDefault(a.c.T, lane) {
+		if !lanes.Has(p.extraBrief, n) && !lanes.Has(p.extraLane, n) {
 			p.extraLane = append(p.extraLane, n)
 		}
 	}
-	p.post = a.c.t.get(lane, "review_post")
+	p.post = a.c.T.Get(lane, "review_post")
 	extra := append(slices.Clone(p.extraBrief), p.extraLane...)
 	if p.uiFiles = a.reviewQADefault(lane, review, p.codeFiles); p.uiFiles != nil {
 		extra = append(extra, reviewQAItem)
 	}
 	p.tierMissing = a.reviewTierMissing(p.tier, extra)
-	p.list = slices.DeleteFunc(reviewTierListWith(p.tier, p.jd, extra), func(n string) bool { return has(p.tierMissing, n) })
+	p.list = slices.DeleteFunc(reviewTierListWith(p.tier, p.jd, extra), func(n string) bool { return lanes.Has(p.tierMissing, n) })
 	p.pieces = reviewerPieces(p.list)
 	short := p.head
 	if len(short) > reviewShortLen {
@@ -856,11 +861,11 @@ func (a *app) reviewPlanOf(laneArg, task, at string, full bool) *reviewPlan {
 		p.rtask = reviewAtTaskName(task, short)
 	}
 	p.rwtTask = p.rtask
-	p.rbranch = a.c.lanePath(lane, "branch", p.rtask)
+	p.rbranch = a.c.LanePath(lane, "branch", p.rtask)
 	if p.rbranch == "" {
 		p.rbranch = "task/" + p.rtask
 	}
-	p.briefPath = a.c.brain + "/" + lane + "/briefs/" + p.rtask + ".md"
+	p.briefPath = a.c.Brain + "/" + lane + "/briefs/" + p.rtask + ".md"
 	if p.tier != "0" { // a prose-only delta owed a reviewer (reviewerOwed) has no code files, so no functions to list
 		p.functions = a.reviewFunctions(checkout, p)
 	}
@@ -893,10 +898,10 @@ func reviewRoundBaseRef(checkout, brief, task, prefix string) (base, head string
 // the only fork point left. "" when there is none. `hw done` measures with it; `hw review` also takes the lane's merged-in commits out
 // of it (reviewFromWithoutLane).
 func (a *app) reviewBaseOf(checkout, lane, head, buildBrief, runDir string) (base, how string) {
-	prefix := a.c.t.get(lane, "base_ref_prefix")
+	prefix := a.c.T.Get(lane, "base_ref_prefix")
 	lb := nextFmValue("base", buildBrief)
 	if lb == "" {
-		lb = a.c.t.get(lane, "base")
+		lb = a.c.T.Get(lane, "base")
 	}
 	if m, ref := reviewMergeBaseOf(checkout, head, prefix, lb); m != "" {
 		base, how = m, "git merge-base "+ref+" at the head"
@@ -915,8 +920,8 @@ func (a *app) reviewBaseOf(checkout, lane, head, buildBrief, runDir string) (bas
 // cut from another task branch: what the branch merged from main is not the build's, whatever its base. It is fallback (the build's base)
 // when the lane's base has no merge-base with head, or head is already in it (a merged branch measures from its recorded fork point).
 func (a *app) reviewLaneMergeBase(checkout, lane, head, fallback string) string {
-	prefix := a.c.t.get(lane, "base_ref_prefix")
-	lb := a.c.t.get(lane, "base")
+	prefix := a.c.T.Get(lane, "base_ref_prefix")
+	lb := a.c.T.Get(lane, "base")
 	if mm, _ := reviewMergeBaseOf(checkout, head, prefix, lb); mm != "" && mm != head {
 		return mm
 	}
@@ -965,7 +970,7 @@ func (a *app) reviewFromWithoutLane(p *reviewPlan, checkout, mm string) {
 
 // reviewBuildBrief is brain/<lane>/briefs/<task>.md, "" when the build had none.
 func (a *app) reviewBuildBrief(lane, task string) string {
-	if p := a.c.brain + "/" + lane + "/briefs/" + task + ".md"; isFile(p) {
+	if p := a.c.Brain + "/" + lane + "/briefs/" + task + ".md"; isFile(p) {
 		return p
 	}
 	return ""
@@ -986,7 +991,7 @@ func (a *app) reviewFunctions(checkout string, p *reviewPlan) []string {
 	if len(p.codeFiles) == 0 {
 		return nil
 	}
-	args := []string{"-c", "core.attributesFile=" + a.c.brain + "/setup/review/gitattributes", "-c", "diff.jsfn.xfuncname=" + reviewJSDriver,
+	args := []string{"-c", "core.attributesFile=" + a.c.Brain + "/setup/review/gitattributes", "-c", "diff.jsfn.xfuncname=" + reviewJSDriver,
 		"diff", "-U0", "--no-renames", "--no-color", p.from, p.head, "--"}
 	args = append(args, p.codeFiles...)
 	out, ok := gitRun(checkout, nil, args...)
@@ -997,28 +1002,28 @@ func (a *app) reviewFunctions(checkout string, p *reviewPlan) []string {
 }
 
 func (a *app) reviewPrint(p *reviewPlan, dry bool) {
-	a.step("hw review " + p.lane + ":" + p.task + func() string {
+	a.Step("hw review " + p.lane + ":" + p.task + func() string {
 		if dry {
 			return "  (dry run)"
 		}
 		return ""
 	}())
-	a.printf("  build        %s @ %s\n", p.branch, p.head)
+	a.Printf("  build        %s @ %s\n", p.branch, p.head)
 	if p.at {
-		a.printf("  past head    --at %s: a benchmark review cut locally (no push, no origin ref); the build's receipt is NOT touched (no review_head, review_tier or review_run), so this verdict never satisfies `hw done`'s merge gate\n", p.head)
+		a.Printf("  past head    --at %s: a benchmark review cut locally (no push, no origin ref); the build's receipt is NOT touched (no review_head, review_tier or review_run), so this verdict never satisfies `hw done`'s merge gate\n", p.head)
 	}
 	if p.dirty != "" {
-		a.warn(p.dirty)
+		a.Warn(p.dirty)
 	}
-	a.printf("  base         %s  (%s)\n", p.base, p.baseHow)
+	a.Printf("  base         %s  (%s)\n", p.base, p.baseHow)
 	switch {
 	case p.delta != nil:
-		a.printf("  delta        re-check of %s..%s: the last review said %s at %s; %s\n", reviewShort(p.delta.v), reviewShort(p.head), p.delta.verdict, reviewShort(p.delta.v), p.delta.tHow)
+		a.Printf("  delta        re-check of %s..%s: the last review said %s at %s; %s\n", reviewShort(p.delta.v), reviewShort(p.head), p.delta.verdict, reviewShort(p.delta.v), p.delta.tHow)
 	case p.fullWhy != "":
-		a.printf("  delta        none, a full re-check: %s\n", p.fullWhy)
+		a.Printf("  delta        none, a full re-check: %s\n", p.fullWhy)
 	}
-	a.printf("  diff         %d code-only line(s) in %d file(s); %d doc-only line(s) not counted\n", p.code, len(p.codeFiles), p.docLines)
-	a.printf("  review tier  %s  (0: none · S: 1-%d · L: more)%s\n", reviewTierLabel(p.tier, p.jd), reviewSmallMax, func() string {
+	a.Printf("  diff         %d code-only line(s) in %d file(s); %d doc-only line(s) not counted\n", p.code, len(p.codeFiles), p.docLines)
+	a.Printf("  review tier  %s  (0: none · S: 1-%d · L: more)%s\n", reviewTierLabel(p.tier, p.jd), reviewSmallMax, func() string {
 		if p.jd && p.tier == "0" {
 			return " — the brief lists judgment-day, but no code changed, so there is nothing to judge"
 		}
@@ -1027,36 +1032,36 @@ func (a *app) reviewPrint(p *reviewPlan, dry bool) {
 	if !p.reviewerOwed() {
 		return
 	}
-	a.printf("  pieces       %s\n", orDefaultStr(strings.Join(p.pieces, ", "), "none"))
+	a.Printf("  pieces       %s\n", orDefaultStr(strings.Join(p.pieces, ", "), "none"))
 	if len(p.tierMissing) > 0 {
-		a.printf("  - plugins    %s not installed here: this review tier reviews without them (optional: install.sh --brain %s --with-review-plugins)\n", strings.Join(p.tierMissing, ", "), a.c.brain)
+		a.Printf("  - plugins    %s not installed here: this review tier reviews without them (optional: install.sh --brain %s --with-review-plugins)\n", strings.Join(p.tierMissing, ", "), a.c.Brain)
 	}
 	if p.jdDropped {
-		a.printf("  - JD         the build brief's review: names judgment-day, which a delta runs only at review tier L\n")
+		a.Printf("  - JD         the build brief's review: names judgment-day, which a delta runs only at review tier L\n")
 	}
 	if p.jd {
-		a.printf("  + JD         the build brief's review: names judgment-day: the reviewer orchestrates the two judges\n")
+		a.Printf("  + JD         the build brief's review: names judgment-day: the reviewer orchestrates the two judges\n")
 	}
 	if len(p.extraBrief) > 0 {
-		a.printf("  + plugins    the build's review: adds %s to the review tier\n", strings.Join(p.extraBrief, ", "))
+		a.Printf("  + plugins    the build's review: adds %s to the review tier\n", strings.Join(p.extraBrief, ", "))
 	}
 	if len(p.extraLane) > 0 {
-		a.printf("  + lane       %s's review_default adds %s to the review tier\n", p.lane, strings.Join(p.extraLane, ", "))
+		a.Printf("  + lane       %s's review_default adds %s to the review tier\n", p.lane, strings.Join(p.extraLane, ", "))
 	}
 	if p.uiFiles != nil {
-		a.printf("  + qa         added by the UI default: the diff touches UI (%s, by %s's ui_paths) and the lane has qa-tester and a dev server: the reviewer looks at the screen\n", p.uiFiles[0], p.lane)
+		a.Printf("  + qa         added by the UI default: the diff touches UI (%s, by %s's ui_paths) and the lane has qa-tester and a dev server: the reviewer looks at the screen\n", p.uiFiles[0], p.lane)
 	}
 	if p.post == reviewPostPR {
-		a.printf("  + post       %s's review_post: the reviewer writes its findings into the PR body's `## Review` section\n", p.lane)
+		a.Printf("  + post       %s's review_post: the reviewer writes its findings into the PR body's `## Review` section\n", p.lane)
 	}
-	a.printf("  reviewer     task %s on %s, cut from %s (the %s)\n", p.rtask, p.rbranch, p.rbase, func() string {
+	a.Printf("  reviewer     task %s on %s, cut from %s (the %s)\n", p.rtask, p.rbranch, p.rbase, func() string {
 		if p.rbase == p.head {
 			return "reviewed SHA"
 		}
 		return "PR branch, which is the reviewed SHA"
 	}())
-	a.printf("  brief        %s\n", p.briefPath)
-	a.printf("  functions    %d changed function(s) listed into the reviewer's $HW_ARTIFACTS/functions.txt\n", len(p.functions))
+	a.Printf("  brief        %s\n", p.briefPath)
+	a.Printf("  functions    %d changed function(s) listed into the reviewer's $HW_ARTIFACTS/functions.txt\n", len(p.functions))
 }
 
 // reviewPrintRoute says who takes a re-check's delta.
@@ -1064,9 +1069,9 @@ func (a *app) reviewPrintRoute(p *reviewPlan) {
 	switch {
 	case p.delta == nil:
 	case p.retask != "":
-		a.printf("  re-task      pane %s, the reviewer of %s: its worktree fast-forwards to %s, then hw next --brief; it keeps the model and effort it was launched with (a live session's cannot change), so the review tier's effort and --model/--effort apply only to a fresh reviewer\n", p.retask, p.rwtTask, reviewShort(p.head))
+		a.Printf("  re-task      pane %s, the reviewer of %s: its worktree fast-forwards to %s, then hw next --brief; it keeps the model and effort it was launched with (a live session's cannot change), so the review tier's effort and --model/--effort apply only to a fresh reviewer\n", p.retask, p.rwtTask, reviewShort(p.head))
 	default:
-		a.printf("  re-task      none, a fresh reviewer takes the delta: %s\n", p.retaskWhy)
+		a.Printf("  re-task      none, a fresh reviewer takes the delta: %s\n", p.retaskWhy)
 	}
 }
 
@@ -1074,7 +1079,7 @@ func (a *app) reviewPrintRoute(p *reviewPlan) {
 func (a *app) reviewRecord(p *reviewPlan, dispatched bool) bool {
 	dir := p.buildRunDir
 	if dir == "" {
-		a.warn("no run directory with a receipt under " + p.wt + "/.hw: review_head / review_tier were NOT recorded")
+		a.Warn("no run directory with a receipt under " + p.wt + "/.hw: review_head / review_tier were NOT recorded")
 		return false
 	}
 	src := "hw review " + p.lane + " " + p.task + " — the branch tip " + p.branch + " measured against " + p.base
@@ -1117,11 +1122,11 @@ func (a *app) reviewWriteFunctions(p *reviewPlan) {
 	rwt := a.workTree(p.lane, p.rwtTask)
 	art := a.reviewArtifactsOf(rwt)
 	if art == "" {
-		a.warn("functions.txt was NOT written: the reviewer's run directory has no HW_ARTIFACTS (looked in " + rwt + "/.hw). The brief carries the same list.")
+		a.Warn("functions.txt was NOT written: the reviewer's run directory has no HW_ARTIFACTS (looked in " + rwt + "/.hw). The brief carries the same list.")
 		return
 	}
 	if err := os.MkdirAll(art, 0o777); err != nil {
-		a.warn("functions.txt was NOT written: " + err.Error())
+		a.Warn("functions.txt was NOT written: " + err.Error())
 		return
 	}
 	body := strings.Join(p.functions, "\n")
@@ -1129,16 +1134,16 @@ func (a *app) reviewWriteFunctions(p *reviewPlan) {
 		body += "\n"
 	}
 	if err := os.WriteFile(art+"/functions.txt", []byte(body), 0o666); err != nil {
-		a.warn("functions.txt was NOT written: " + err.Error())
+		a.Warn("functions.txt was NOT written: " + err.Error())
 		return
 	}
-	a.ok("functions.txt: " + strconv.Itoa(len(p.functions)) + " function(s) in " + art)
-	calls := strings.Join(a.reviewCallersOf(a.c.checkout(p.lane), p), "\n")
+	a.Ok("functions.txt: " + strconv.Itoa(len(p.functions)) + " function(s) in " + art)
+	calls := strings.Join(a.reviewCallersOf(a.c.Checkout(p.lane), p), "\n")
 	if calls != "" {
 		calls += "\n"
 	}
 	if err := os.WriteFile(art+"/callers.txt", []byte(calls), 0o666); err != nil {
-		a.warn("callers.txt was NOT written: " + err.Error())
+		a.Warn("callers.txt was NOT written: " + err.Error())
 	}
 }
 
@@ -1199,12 +1204,12 @@ const reviewCommonFrom = "## What you run"
 
 // reviewBriefText fills docs/REVIEW-BRIEF.md: its frontmatter and body carry {{key}} slots, and nothing else is rewritten.
 func (a *app) reviewBriefText(p *reviewPlan) (string, error) {
-	tpl, err := os.ReadFile(a.c.brain + "/docs/REVIEW-BRIEF.md")
+	tpl, err := os.ReadFile(a.c.Brain + "/docs/REVIEW-BRIEF.md")
 	if err != nil {
 		return "", err
 	}
 	if p.delta != nil { // the delta's own head, then the full template's sections from «What you run» on, so the two never disagree about them
-		head, err := os.ReadFile(a.c.brain + "/docs/REVIEW-DELTA-BRIEF.md")
+		head, err := os.ReadFile(a.c.Brain + "/docs/REVIEW-DELTA-BRIEF.md")
 		if err != nil {
 			return "", err
 		}
@@ -1236,8 +1241,8 @@ func (a *app) reviewBriefText(p *reviewPlan) (string, error) {
 	}
 	for _, q := range p.pieces {
 		plugin, piece, _ := strings.Cut(q, ":")
-		if p.agent == "pi" && piece != reviewerOnlyItem && q != reviewQAPiece {
-			skills += "- `" + q + "`: `" + a.c.brain + "/plugins/" + plugin + "/skills/" + piece + "/SKILL.md`\n"
+		if p.agent == "pi" && piece != lanes.ReviewerOnlyItem && q != reviewQAPiece {
+			skills += "- `" + q + "`: `" + a.c.Brain + "/plugins/" + plugin + "/skills/" + piece + "/SKILL.md`\n"
 		} else {
 			skills += "- `" + q + "`\n"
 		}
@@ -1251,7 +1256,7 @@ func (a *app) reviewBriefText(p *reviewPlan) (string, error) {
 	}
 	// a slot's value is not rescanned by the replacer below, so the two clauses take their own slots here
 	if p.pr == "" { // the PR the head was pushed to: only the brief reads it, so the probe and a skip never pay the `gh` calls
-		p.pr = resolvePRRef(a.getenv, a.c.checkout(p.lane), p.head, nextFmValue("base", p.buildBrief), p.branch)
+		p.pr = resolvePRRef(a.getenv, a.c.Checkout(p.lane), p.head, nextFmValue("base", p.buildBrief), p.branch)
 	}
 	commentAgent := "the Agent tool, its `subagent_type` that full name. Foreground or background both prove it, but a background agent proves only once it **completes**: wait for its completion notice (the task-notification) before you write `review.md` and close, since done-invoker refuses one that never completed."
 	qaAgent := "the Agent tool, `subagent_type` `qa-tester`, **once**, in the foreground (a background one proves only once it completes: wait for its notice)."
@@ -1261,24 +1266,24 @@ func (a *app) reviewBriefText(p *reviewPlan) (string, error) {
 	}
 	own := strings.NewReplacer("{{base}}", p.from, "{{head}}", p.head, "{{pr}}", p.pr, "{{comment_agent}}", commentAgent, "{{qa_agent}}", qaAgent)
 	agents, post, qa, postWhy := "", "", "", ""
-	if has(p.pieces, reviewerOnlyItems[reviewerOnlyItem].piece) { // the agents clause is comment-sicko's report-only contract; qa has its own
+	if lanes.Has(p.pieces, reviewerOnlyItems[lanes.ReviewerOnlyItem].piece) { // the agents clause is comment-sicko's report-only contract; qa has its own
 		agents = own.Replace(reviewAgentsPrompt)
 	}
 	switch {
 	case p.post == reviewPostPR:
 		postWhy = "This lane sets `review_post: pr-description`"
-	case has(p.list, reviewQAItem):
+	case lanes.Has(p.list, reviewQAItem):
 		postWhy = "This review runs `qa`"
 	}
 	if postWhy != "" {
 		post = own.Replace(strings.Replace(reviewPostPrompt, "{{post_why}}", postWhy, 1))
 	}
-	if has(p.list, reviewQAItem) {
+	if lanes.Has(p.list, reviewQAItem) {
 		cases := briefSections(p.buildBrief, "Do", "Verification")
 		if cases == "" {
 			cases = "(the build brief has no `## Do` or `## Verification` section: take the cases from what it asks for, and say so in `review.md`)"
 		}
-		qa = strings.NewReplacer("{{brain}}", a.c.brain, "{{qa_cases}}", cases).Replace(own.Replace(reviewQAPrompt))
+		qa = strings.NewReplacer("{{brain}}", a.c.Brain, "{{qa_cases}}", cases).Replace(own.Replace(reviewQAPrompt))
 	}
 	guards := a.reviewGuardsSlot(p)
 	tests := strings.NewReplacer("{{base}}", p.from).Replace(a.reviewTestsSlot(p))
@@ -1322,15 +1327,19 @@ const reviewTestsLane = "- **Tests: the lane's own command, in the background.**
 // reviewTestsSlot is {{tests}}: the self lane keeps brain's runner, any other lane gets its build brief's Verification.
 func (a *app) reviewTestsSlot(p *reviewPlan) string {
 	text := reviewTestsSelf
-	if p.lane != a.c.t.selfLane() {
+	if p.lane != a.c.T.SelfLane() {
 		v := briefSections(p.buildBrief, "Verification")
 		if v == "" {
 			v = "(the build brief has no `## Verification` section: use the test command in this repo's CLAUDE.md for the files the diff touches, and say so in `review.md`)"
 		}
 		text = strings.Replace(reviewTestsLane, "{{verification}}", strings.TrimRight(v, "\n"), 1)
 	}
-	if gate, when := a.reviewGateGreen(p); gate != "" {
+	gate, when, quarantined := a.reviewGateGreen(p)
+	if gate != "" {
 		text = strings.NewReplacer("{{gate}}", gate, "{{when}}", when).Replace(reviewTestsGreen) + text
+	}
+	if quarantined != "" {
+		text = "- **The full suite's verdict of this head is not green:** " + quarantined + "\n" + text
 	}
 	return text
 }
@@ -1340,40 +1349,44 @@ func (a *app) reviewTestsSlot(p *reviewPlan) string {
 const reviewTestsGreen = "- **The build's gate is already green on this head: do not run it again.** {{gate}} ran green on exactly this tree (verdict of {{when}}; a verdict is keyed by the head's tree, so the base it sits on is the same too). Run only the tests the diff reaches, as below; a head or base that is not this one gets the whole of today's brief.\n"
 
 // reviewGateGreen is the gate that already ran green on the head's tree, and when, "" when none did: the full suite's verdict
-// (hw-push-verified/<tree>, which `hw train push` leaves), a gate run the build's own receipt records (reviewGateRows),
+// (hw-push-verified/<tree>, which `hw train push` leaves; a QUARANTINED one is not green and is returned apart), a gate run the build's own receipt records (reviewGateRows),
 // or the build's pinned verification line's (hw-cmd-verified, left by the executor's own touched run and by `hw done`). A verdict is keyed by
 // the tree, so it names the head and the base it sits on at once.
-func (a *app) reviewGateGreen(p *reviewPlan) (gate, when string) {
+func (a *app) reviewGateGreen(p *reviewPlan) (gate, when, quarantined string) {
 	if p.at {
-		return "", ""
+		return "", "", ""
 	}
-	checkout := a.c.checkout(p.lane)
+	checkout := a.c.Checkout(p.lane)
 	treeOut, ok := gitRun(checkout, nil, "rev-parse", "--verify", "--quiet", p.head+"^{tree}")
 	common, ok2 := doneCommonDir(checkout)
 	if !ok || !ok2 {
-		return "", ""
+		return "", "", ""
 	}
 	tree := strings.TrimSpace(string(treeOut))
-	if hit, found := doneCachedVerdict(common, tree, doneForPush); found {
+	hit, found := doneCachedVerdict(common, tree, doneForPush)
+	if found {
 		_, when, _ := strings.Cut(hit, " ")
-		return "the full suite (`" + doneForPush + "`)", when
+		return "the full suite (`" + doneForPush + "`)", when, ""
+	}
+	if verdict.Quarantined(hit) {
+		quarantined = hit
 	}
 	if p.buildRunDir == "" {
-		return "", ""
+		return "", "", quarantined
 	}
 	if gate, when := reviewGateRows(p.buildRunDir, tree); gate != "" {
-		return gate, when
+		return gate, when, quarantined
 	}
 	pinned, ok := donePinnedLine(p.buildRunDir + "/verify")
 	if !ok {
-		return "", ""
+		return "", "", quarantined
 	}
 	key, _ := doneVerdictKey(pinned)
-	when, found := doneCmdVerdict(common, tree, key)
+	when, found = doneCmdVerdict(common, tree, key)
 	if !found {
-		return "", ""
+		return "", "", quarantined
 	}
-	return "`" + pinned + "`", when
+	return "`" + pinned + "`", when, quarantined
 }
 
 // reviewGateRows is the gate runs the build's receipt records of itself (`gate_run` rows, written by setup/gate-receipt.sh whenever an executor runs
@@ -1413,7 +1426,7 @@ func (a *app) reviewGuardsSlot(p *reviewPlan) string {
 	if !slices.ContainsFunc(p.codeFiles, func(f string) bool { return strings.HasPrefix(f, reviewGuardsPath) }) {
 		return ""
 	}
-	b, err := os.ReadFile(a.c.brain + "/" + reviewGuardsPath + "REVIEW.md")
+	b, err := os.ReadFile(a.c.Brain + "/" + reviewGuardsPath + "REVIEW.md")
 	if err != nil {
 		return "## Guard changes\n\nThis diff touches `setup/guards/` and this brain has no `setup/guards/REVIEW.md`: walk the guard bypass classes of `setup/decisions.md` (`decisions index setup --all | rg guard`) yourself."
 	}

@@ -17,6 +17,9 @@ import (
 	"time"
 
 	"hwcore/invokers"
+
+	"hwcore/internal/lanes"
+	"hwcore/internal/proc"
 )
 
 // Assignment state is separate from the reclaimable display ledger. Only a
@@ -147,20 +150,20 @@ func assignmentLaneMode(brain, lane string, g func(string) string) string {
 	if g("HW_PI_PROFILE") != "personal" {
 		return ""
 	}
-	return assignmentTable(brain, g).get(lane, "turn_close")
+	return assignmentTable(brain, g).Get(lane, "turn_close")
 }
 
 func assignmentDigest(s string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(s))) }
 
-func assignmentTable(brain string, g func(string) string) *table {
+func assignmentTable(brain string, g func(string) string) *lanes.Table {
 	file := g("HW_PROJECTS_JSON")
 	if file == "" {
 		file = filepath.Join(brain, "projects.json")
 	}
-	if t, _ := loadTable(file, g("HOME")); t != nil {
+	if t, _ := lanes.LoadTable(file, g("HOME")); t != nil {
 		return t
 	}
-	return &table{}
+	return &lanes.Table{}
 }
 
 func assignmentLane(brain, lane string, g func(string) string) bool {
@@ -168,7 +171,7 @@ func assignmentLane(brain, lane string, g func(string) string) bool {
 		return false
 	}
 	// A migrated book opts the lane in whatever account runs it; the legacy pilot stays personal-only.
-	if !obligationEnabled(brain, lane) && assignmentTable(brain, g).get(lane, "account") != "personal" {
+	if !obligationEnabled(brain, lane) && assignmentTable(brain, g).Get(lane, "account") != "personal" {
 		return false
 	}
 	// Refuse paths that escape the brain through a lane symlink.
@@ -198,7 +201,7 @@ func assignmentBrainer(brain, lane, cwd string, g func(string) string) bool {
 	}
 	if g("HW_PI_PROFILE") != "" {
 		// a Pi left over on a lane that moved off the personal account must not claim beside the new brainer
-		if g("HW_PI_PROFILE") != "personal" || g("CLAUDE_CODE_CHILD_SESSION") != "" || assignmentTable(brain, g).get(lane, "account") != "personal" {
+		if g("HW_PI_PROFILE") != "personal" || g("CLAUDE_CODE_CHILD_SESSION") != "" || assignmentTable(brain, g).Get(lane, "account") != "personal" {
 			return false
 		}
 		return sameDir(g("HW_BRAINER_DIR"), want) && g("CLAUDE_CONFIG_DIR") == filepath.Join(g("HOME"), ".claude-personal")
@@ -218,7 +221,7 @@ func assignmentBrainer(brain, lane, cwd string, g func(string) string) bool {
 		return false // another lane's brainer that cd'd into this one
 	}
 	cfg, home := g("CLAUDE_CONFIG_DIR"), g("HOME")
-	if assignmentTable(brain, g).get(lane, "account") == "personal" {
+	if assignmentTable(brain, g).Get(lane, "account") == "personal" {
 		return cfg == filepath.Join(home, ".claude-personal")
 	}
 	return cfg == "" || cfg == filepath.Join(home, ".claude")
@@ -649,10 +652,10 @@ func assignmentPaneOwns(g func(string) string, pane, run, owner string) (owns, a
 	if g("HC_TERMINAL_ID") != "" {
 		raw, ok := hcOut(hcReadTimeout, "get", pane, "--json")
 		m, valid := bjParseMap(raw, ok)
-		return valid && hcStr(m, "address") == pane && hcStr(m, "state") == "live" && bjRaw(bjGet(m, "labels", "hw_run")) == run && bjRaw(bjGet(m, "labels", "hw_invoker")) == owner, valid
+		return valid && hcStr(m, "address") == pane && hcStr(m, "state") == "live" && bjRaw(proc.BjGet(m, "labels", "hw_run")) == run && bjRaw(proc.BjGet(m, "labels", "hw_invoker")) == owner, valid
 	}
 	c := newChanSend(io.Discard, io.Discard, g, strings.NewReader(""), false, false)
-	raw, ok := c.herdr().stdout("agent", "get", pane)
+	raw, ok := c.herdr().Stdout("agent", "get", pane)
 	return ok && jqRawOr(raw, "", "result", "agent", "tokens", "hw_run") == run && jqRawOr(raw, "", "result", "agent", "tokens", "hw_invoker") == owner, ok
 }
 
@@ -687,14 +690,14 @@ func assignmentRunState(i *assignmentItem, g func(string) string, now time.Time)
 	if strings.HasPrefix(i.Pane, "t") {
 		raw, ok = hcOut(400*time.Millisecond, "get", i.Pane, "--json")
 		m, valid := bjParseMap(raw, ok)
-		if !valid || hcStr(m, "address") != i.Pane || bjRaw(bjGet(m, "labels", "hw_run")) != i.Run || bjRaw(bjGet(m, "labels", "hw_invoker")) != i.Owner {
+		if !valid || hcStr(m, "address") != i.Pane || bjRaw(proc.BjGet(m, "labels", "hw_run")) != i.Run || bjRaw(proc.BjGet(m, "labels", "hw_invoker")) != i.Owner {
 			return runUnknown
 		}
 		switch hcStr(m, "state") {
 		case "finished":
 			return runReturned
 		case "live":
-			if bjRaw(bjGet(m, "status", "state")) == "working" {
+			if bjRaw(proc.BjGet(m, "status", "state")) == "working" {
 				return runLive
 			}
 			return runKnown
@@ -708,7 +711,7 @@ func assignmentRunState(i *assignmentItem, g func(string) string, now time.Time)
 		}
 	}
 	c := newChanSend(io.Discard, io.Discard, g, strings.NewReader(""), false, false)
-	raw, ok = c.herdr().stdout("agent", "get", i.Pane)
+	raw, ok = c.herdr().Stdout("agent", "get", i.Pane)
 	if !ok || jqRawOr(raw, "", "result", "agent", "tokens", "hw_run") != i.Run || jqRawOr(raw, "", "result", "agent", "tokens", "hw_invoker") != i.Owner {
 		return runUnknown
 	}
@@ -725,7 +728,7 @@ func assignmentForeignState(i *assignmentItem, g func(string) string) assignment
 	raw, ok := hcOut(400*time.Millisecond, "get", i.Pane, "--json")
 	m, valid := bjParseMap(raw, ok)
 	label := func(k string) string {
-		if v := bjGet(m, "labels", k); v != nil {
+		if v := proc.BjGet(m, "labels", k); v != nil {
 			return bjRaw(v)
 		}
 		return ""

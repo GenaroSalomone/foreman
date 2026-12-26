@@ -52,7 +52,7 @@ esac
 STUB
   chmod +x "$1/herdr"
 }
-mkbin() { mkdir -p "$1"; cp -R "$ROOT/bin/." "$1/"; mkstub "$1"; }  # $1=dir
+mkbin() { mkdir -p "$1"; cp -RL "$ROOT/bin/." "$1/"; mkstub "$1"; }  # $1=dir
 # The old side is $OLD_REV's own tree (bin + projects.json, all its refusal paths read): its bash hw sources libs that today's tree has deleted, and rejects today's lane fields.
 OLDROOT="$TMP/old"; OLDBIN="$OLDROOT/bin"; OLDPROJ="$OLDROOT/projects.json"; NEWBIN="$TMP/new"; NEWPROJ="$ROOT/projects.json"
 mkdir -p "$OLDROOT"; git -C "$LIVE_ROOT" archive "$OLD_REV" bin projects.json | tar -x -C "$OLDROOT"; mkstub "$OLDBIN"
@@ -195,12 +195,16 @@ PY
 # ── OLD/NEW on the real bytes ───────────────────────────────────────────────
 old_out="$(run_all "$OLDBIN" "$OLDPROJ")"
 new_out="$(run_all "$NEWBIN" "$NEWPROJ")"
-# ONE deliberate text change since $OLD_REV (task delivery-late-landing, core/t4_done_guard.go): exit 5 is no longer "the report may
+# The first deliberate text change since $OLD_REV (task delivery-late-landing, core/t4_done_guard.go): exit 5 is no longer "the report may
 # already be there" but "the delivery settler is on it". The old side is bash at a fixed revision, so its one phrase is rewritten
 # to the new one; every other byte of every case still has to match.
 old5='if its exit was 5 \u2014 the report may already be there)'
 new5='if its exit was 5: the delivery settler is on it)'
 old_out=${old_out//"$old5"/"$new5"}
+# The second one (task ruling-pi-por-hc-fix1, core/t3_ruling.go): a ruling to a working executor also lands after the tool in flight.
+oldr='delivered at its next turn end, or by its done-invoker'
+newr='delivered after the tool call in flight or at its next turn end, whichever comes first, or by its done-invoker'
+old_out=${old_out//"$oldr"/"$newr"}
 [ -n "$old_out" ] || fail "796: the old verbs produced nothing — the stubs are not reaching them"
 if [ "$old_out" = "$new_out" ]; then
   pass "796: OLD ($OLD_REV) and NEW verbs print the same refusal and exit with the same code in all ${#CASES[@]} cases"

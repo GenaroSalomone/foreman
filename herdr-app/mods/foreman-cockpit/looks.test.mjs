@@ -110,7 +110,7 @@ if (existsSync(`${root}../setup/export`)) {
   const qa = readme.slice(readme.indexOf("### A live QA of foreman on the app is isolated all the way down"));
   assert.ok(qa.length < readme.length, "the README lost its isolated-QA recipe");
   for (const need of ["CLAUDE_CONFIG_DIR=", "stand-in", "bare `hc`", "terminal.keep"]) assert.ok(qa.includes(need), `the isolated-QA recipe no longer says ${need}`);
-  // The brain copy and the private config dir are built by bin/herdr-isolated now (retro-fixes-tools), not spelled out in the README.
-  const builder = readFileSync(`${root}../bin/herdr-isolated`, "utf8");
-  for (const need of ["HW_BRAIN_ROOT=", "CLAUDE_CONFIG_DIR="]) assert.ok(builder.includes(need), `bin/herdr-isolated no longer sets ${need}`);
+  // The brain copy and the private config dir are built by herdr-isolated (core/internal/isolated) now (retro-fixes-tools), not spelled out in the README.
+  const builder = readFileSync(`${root}../core/internal/isolated/herdr.go`, "utf8");
+  for (const need of ["HW_BRAIN_ROOT=", "CLAUDE_CONFIG_DIR="]) assert.ok(builder.includes(need), `herdr-isolated no longer sets ${need}`);
 }

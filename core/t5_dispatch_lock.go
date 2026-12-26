@@ -51,22 +51,22 @@ func (d *dsp) dispatchLockTake() (release func()) {
 	for {
 		rel, held, err := dispatchTryLock(path)
 		if err != nil {
-			d.warn("UNESTABLISHED  dispatch lock " + path + ": " + err.Error() + " — dispatching without it")
+			d.Warn("UNESTABLISHED  dispatch lock " + path + ": " + err.Error() + " — dispatching without it")
 			return func() {}
 		}
 		if held {
 			os.WriteFile(path, []byte(strconv.Itoa(os.Getpid())+"\n"), 0o600) // for the next one's «being dispatched by pid N»
 			if waited {
-				d.info("the other dispatch of " + label + " finished: continuing on what it left")
+				d.Info("the other dispatch of " + label + " finished: continuing on what it left")
 			}
 			return rel
 		}
 		if !waited {
-			d.info(label + " is being dispatched by " + dispatchLockHolder(path) + ": waiting for it, then reusing what it built (nothing is launched twice)")
+			d.Info(label + " is being dispatched by " + dispatchLockHolder(path) + ": waiting for it, then reusing what it built (nothing is launched twice)")
 			waited = true
 		}
 		if time.Now().After(deadline) {
-			d.die(label + " is still being dispatched by " + dispatchLockHolder(path) + " after " + dispatchLockWait.String() + ". NOTHING was built by this dispatch. Look at that dispatch (it holds " + path + "), then run this command again.")
+			d.Die(label + " is still being dispatched by " + dispatchLockHolder(path) + " after " + dispatchLockWait.String() + ". NOTHING was built by this dispatch. Look at that dispatch (it holds " + path + "), then run this command again.")
 		}
 		time.Sleep(dispatchLockPoll)
 	}

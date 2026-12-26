@@ -28,16 +28,20 @@ import (
 
 	"hwcore/internal/mux"
 	"hwcore/internal/runlock"
+
+	"hwcore/internal/jsonval"
+
+	"hwcore/internal/proc"
 )
 
 func (t *t3) operator() string {
 	if v := t.getenv("HW_OPERATOR"); v != "" {
 		return v
 	}
-	if data, err := os.ReadFile(t.c.t.file); err == nil {
-		if vals, perr := parseStream(data); perr == nil && len(vals) > 0 {
-			if o, ok := vals[0].get("operator"); ok && o.truthy() {
-				return o.raw()
+	if data, err := os.ReadFile(t.c.T.File); err == nil {
+		if vals, perr := jsonval.ParseStream(data); perr == nil && len(vals) > 0 {
+			if o, ok := vals[0].Get("operator"); ok && o.Truthy() {
+				return o.Raw()
 			}
 		}
 	}
@@ -57,7 +61,7 @@ func t3PyJSONStr(s string) string {
 	for i := 0; i < len(s); {
 		r, sz := utf8.DecodeRuneInString(s[i:])
 		if r == utf8.RuneError && sz == 1 {
-			sb.WriteString(`\u` + hex4s(0xdc00+int(s[i])))
+			sb.WriteString(`\u` + jsonval.Hex4s(0xdc00+int(s[i])))
 			i++
 			continue
 		}
@@ -78,10 +82,10 @@ func t3PyJSONStr(s string) string {
 		case r == '\f':
 			sb.WriteString(`\f`)
 		case r < 0x20 || (r >= 0x7f && r < 0x10000):
-			sb.WriteString(`\u` + hex4s(int(r)))
+			sb.WriteString(`\u` + jsonval.Hex4s(int(r)))
 		case r >= 0x10000:
 			r -= 0x10000
-			sb.WriteString(`\u` + hex4s(0xd800+int(r>>10)) + `\u` + hex4s(0xdc00+int(r&0x3ff)))
+			sb.WriteString(`\u` + jsonval.Hex4s(0xd800+int(r>>10)) + `\u` + jsonval.Hex4s(0xdc00+int(r&0x3ff)))
 		default:
 			sb.WriteRune(r)
 		}
@@ -91,7 +95,7 @@ func t3PyJSONStr(s string) string {
 }
 
 func (t *t3) blockJSON(reason string) {
-	t.printf("{\"decision\":\"block\",\"reason\":%s}\n", t3PyJSONStr(reason))
+	t.Printf("{\"decision\":\"block\",\"reason\":%s}\n", t3PyJSONStr(reason))
 }
 
 // ── live children: _executor_live_children ───────────────────────────────────
@@ -103,7 +107,7 @@ func t3LiveChildren(payload string) string {
 	if payload == "" {
 		return ""
 	}
-	vals, _ := parseStream([]byte(payload))
+	vals, _ := jsonval.ParseStream([]byte(payload))
 	var outs []string
 	for _, v := range vals {
 		tasks, ok := t3RunningTasks(v)
@@ -113,11 +117,11 @@ func t3LiveChildren(payload string) string {
 		if len(tasks) == 0 {
 			continue
 		}
-		var types []*jval
+		var types []*jsonval.Jval
 		for _, e := range tasks {
-			ty, _ := e.get("type")
-			if !ty.truthy() {
-				ty = jstr("task") // # MUTATION-ANCHOR: 841-C02
+			ty, _ := e.Get("type")
+			if !ty.Truthy() {
+				ty = jsonval.Jstr("task") // # MUTATION-ANCHOR: 841-C02
 			}
 			types = append(types, ty)
 		}
@@ -133,7 +137,7 @@ func t3LiveChildren(payload string) string {
 
 // t3UniqueJoin is `unique | join(",")` over strings, numbers and true (jq's
 // order: true < numbers < strings); an array or an object makes join fail.
-func t3UniqueJoin(vs []*jval) (string, bool) {
+func t3UniqueJoin(vs []*jsonval.Jval) (string, bool) {
 	type item struct {
 		rank int
 		num  float64
@@ -141,14 +145,14 @@ func t3UniqueJoin(vs []*jval) (string, bool) {
 	}
 	var items []item
 	for _, v := range vs {
-		switch v.kind {
-		case vBool:
+		switch v.Kind {
+		case jsonval.VBool:
 			items = append(items, item{1, 0, "true"})
-		case vNum:
-			f, _ := strconv.ParseFloat(v.s, 64)
-			items = append(items, item{2, f, v.raw()})
-		case vStr:
-			items = append(items, item{3, 0, v.s})
+		case jsonval.VNum:
+			f, _ := strconv.ParseFloat(v.S, 64)
+			items = append(items, item{2, f, v.Raw()})
+		case jsonval.VStr:
+			items = append(items, item{3, 0, v.S})
 		default:
 			return "", false
 		}
@@ -228,7 +232,7 @@ func (t *t3) replyFactsValid(file string) bool {
 	cmd := exec.Command(t.binDir()+"/holdfacts", "check", file, "--run", t.getenv("HW_RUN"), "--pane", t.paneAddress(), "--vendor", t.getenv("HW_EXECUTOR_VENDOR"))
 	var buf bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &buf, &buf
-	rc := exitStatus(cmd.Run())
+	rc := proc.ExitStatus(cmd.Run())
 	if rc > 1 {
 		t.warnRaw("hw: holdfacts did not run for " + file + " (exit " + strconv.Itoa(rc) + "): " + bashSub(buf.String()))
 	}
@@ -236,7 +240,7 @@ func (t *t3) replyFactsValid(file string) bool {
 }
 
 // warnRaw is `printf '…\n' >&2`: hw's own plain stderr line.
-func (t *t3) warnRaw(s string) { io.WriteString(t.err, s+"\n") }
+func (t *t3) warnRaw(s string) { io.WriteString(t.Err, s+"\n") }
 
 // ── publication: _executor_turn_publish ──────────────────────────────────────
 
@@ -268,23 +272,23 @@ func (t *t3) ctxJSON() string {
 // A percent pi does not know yet is null; no token count (right after a compaction), no ctx at all or an unreadable payload
 // publishes nothing rather than a guess.
 func piCtxJSON(payload string) string {
-	vals, err := parseStream([]byte(payload))
+	vals, err := jsonval.ParseStream([]byte(payload))
 	if err != nil || len(vals) == 0 {
 		return ""
 	}
-	ctx, ok := vals[0].get("ctx")
-	if !ok || !ctx.truthy() {
+	ctx, ok := vals[0].Get("ctx")
+	if !ok || !ctx.Truthy() {
 		return ""
 	}
-	tokens, ok := ctx.get("tokens")
-	if !ok || tokens.kind != vNum {
+	tokens, ok := ctx.Get("tokens")
+	if !ok || tokens.Kind != jsonval.VNum {
 		return ""
 	}
 	pct := "null"
-	if p, ok := ctx.get("pct"); ok && p.kind == vNum {
-		pct = p.toJSON()
+	if p, ok := ctx.Get("pct"); ok && p.Kind == jsonval.VNum {
+		pct = p.ToJSON()
 	}
-	return `{"pct":` + pct + `,"tokens":` + tokens.toJSON() + `}`
+	return `{"pct":` + pct + `,"tokens":` + tokens.ToJSON() + `}`
 }
 
 func t3IsExec(p string) bool {
@@ -304,7 +308,7 @@ func t3HerdrCall(sock, method string, params any, timeout time.Duration) {
 	if sock == "" {
 		return
 	}
-	conn, err := dialHerdr(sock, timeout)
+	conn, err := proc.DialHerdr(sock, timeout)
 	if err != nil {
 		return
 	}
@@ -341,7 +345,7 @@ func t3HerdrCall(sock, method string, params any, timeout time.Duration) {
 // t3HCLabel is `hc label <terminal> k=v...`, its answer ignored: one process,
 // and the label write the app's terminals expose instead of herdr's socket.
 func t3HCLabel(args []string, timeout time.Duration) {
-	_, cmd, cancel := boundedCmd(timeout, 100*time.Millisecond, "hc", args...)
+	_, cmd, cancel := proc.BoundedCmd(timeout, 100*time.Millisecond, "hc", args...)
 	defer cancel()
 	cmd.Run()
 }
@@ -516,15 +520,15 @@ func (t *t3) publishTurn(state string, turns int64, extraName, extraValue string
 		tokens = append(tokens, [2]string{extraName, t3JSONStr(extraValue)}) // # MUTATION-ANCHOR: 841-U07
 	}
 	if ctx != "" {
-		if vals, err := parseStream([]byte(ctx)); err == nil && len(vals) == 1 && vals[0].truthy() {
+		if vals, err := jsonval.ParseStream([]byte(ctx)); err == nil && len(vals) == 1 && vals[0].Truthy() {
 			c := vals[0]
-			pct, ok1 := c.get("pct")
-			tok, ok2 := c.get("tokens")
+			pct, ok1 := c.Get("pct")
+			tok, ok2 := c.Get("tokens")
 			if !ok1 || !ok2 { // jq errors on `.pct` of a non-object: the whole params are lost
 				return false
 			}
-			tokens = append(tokens, [2]string{"ctx_pct", t3JSONStr(pct.raw())})    // # MUTATION-ANCHOR: 841-U08
-			tokens = append(tokens, [2]string{"ctx_tokens", t3JSONStr(tok.raw())}) // # MUTATION-ANCHOR: 841-U09
+			tokens = append(tokens, [2]string{"ctx_pct", t3JSONStr(pct.Raw())})    // # MUTATION-ANCHOR: 841-U08
+			tokens = append(tokens, [2]string{"ctx_tokens", t3JSONStr(tok.Raw())}) // # MUTATION-ANCHOR: 841-U09
 		}
 	}
 	if backend == mux.HC {
@@ -562,13 +566,13 @@ func receiptValues(stateDir, key string) []string {
 	vals, _ := readStream(stateDir + "/receipt.jsonl")
 	var outs []string
 	for _, v := range vals {
-		k, ok := v.get("key")
+		k, ok := v.Get("key")
 		if !ok {
 			break
 		}
-		if k.kind == vStr && k.s == key {
-			val, _ := v.get("value")
-			outs = append(outs, val.raw())
+		if k.Kind == jsonval.VStr && k.S == key {
+			val, _ := v.Get("value")
+			outs = append(outs, val.Raw())
 		}
 	}
 	return outs
@@ -675,7 +679,7 @@ func (t *t3) executorTurnEnd() int {
 		apiError, args = true, args[1:]
 	}
 	if len(args) != 0 {
-		t.die("usage: hw executor-turn-end [--hook-json|--api-error]")
+		t.Die("usage: hw executor-turn-end [--hook-json|--api-error]")
 	}
 	stateDir, ok := t.executorStateDir()
 	if t.getenv("HW_TASK") == "" || !ok {

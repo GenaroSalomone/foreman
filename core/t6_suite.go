@@ -4,10 +4,9 @@ package main
 // in a shared tree cannot run the suite over each other; a lane whose suite pools itself (`suite_lock: none`) takes
 // no lock and runs at once. Everything bash does it does here, in the same order and with the same words:
 //
-//   - the lock (_suite_lock_take, _suite_holder_alive, _suite_holder_line, _suite_lock_held_by_ancestor) and the
-//     machine-wide gate (sg_take / sg_release, bin/suite-gate) are `hw done`'s own, already ported in
-//     t4_done_verify.go (doneRun.suiteLockTake, doneHolderAlive, doneLockHeldByAncestor, doneGate): `hw done`'s
-//     close verification and this verb were always the same acquire loop, and they stay one here too;
+//   - the lock (_suite_lock_take, _suite_holder_line, _suite_lock_held_by_ancestor) is `hw done`'s own, in
+//     t4_done_verify.go (doneRun.suiteLockTake, doneLockHeldByAncestor), and the machine-wide gate is
+//     internal/machine's: `hw done`'s close verification and this verb take both the same way;
 //   - the wrapped command is run as bash runs `"$@"`: in the foreground, stdin/stdout/stderr inherited, its
 //     status passed through unchanged (128+n for a signalled child);
 //   - INT and TERM are trapped only while the lock is held, as bash does (`trap ... INT`, `trap ... TERM`): bash
@@ -25,10 +24,14 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 	"syscall"
+
+	"hwcore/internal/machine"
+	"hwcore/internal/proc"
 )
 
 func suiteUsage() string {
@@ -37,7 +40,7 @@ func suiteUsage() string {
 
 // suiteLanePooled is _suite_lane_pooled: the lane's suite coordinates itself and takes no lock.
 func suiteLanePooled(a *app, proj string) bool {
-	return a.c.t.get(proj, "suite_lock") == "none" // bash anchor 139-M03 (registered on the bash source)
+	return a.c.T.Get(proj, "suite_lock") == "none" // bash anchor 139-M03 (registered on the bash source)
 }
 
 func (a *app) cmdSuite() int {
@@ -47,16 +50,16 @@ func (a *app) cmdSuite() int {
 		proj, args = args[0], args[1:]
 	}
 	if proj == "" {
-		a.die(suiteUsage())
+		a.Die(suiteUsage())
 	}
-	proj = a.c.t.canonProject(proj)
+	proj = a.c.T.CanonProject(proj)
 	waitMS, dry, status := "", false, false
 parse:
 	for len(args) > 0 {
 		switch args[0] {
 		case "--wait-ms":
 			if len(args) < 2 { // _need_val "$@"
-				a.die(args[0] + " needs a value")
+				a.Die(args[0] + " needs a value")
 			}
 			waitMS = args[1]
 			args = args[2:]
@@ -70,30 +73,31 @@ parse:
 			args = args[1:]
 			break parse
 		default:
-			a.die("hw suite: unknown flag " + args[0] + " (the command to run goes after `--`)")
+			a.Die("hw suite: unknown flag " + args[0] + " (the command to run goes after `--`)")
 		}
 	}
-	if !a.c.t.known(proj) {
-		a.die("unknown lane: " + proj + " — try: " + a.c.t.namesBar())
+	if !a.c.T.Known(proj) {
+		a.Die("unknown lane: " + proj + " — try: " + a.c.T.NamesBar())
 	}
-	t5FillLaneFields(a.c.t, a.c.home) // lane_get suite_lock: the loader does not keep it
+	t5FillLaneFields(a.c.T, a.c.Home) // lane_get suite_lock: the loader does not keep it
 
-	lock := a.c.work + "/.locks/suite-" + proj
+	lock := a.c.Work + "/.locks/suite-" + proj
 	os.MkdirAll(doneDirname(lock), 0o777)
 
 	d := &doneRun{app: a, binDir: a.getenv("HW_CORE_BIN_DIR"), root: a.getenv("HW_CORE_ROOT")}
 	if d.binDir == "" {
-		d.binDir = a.c.brain + "/bin"
+		d.binDir = a.c.Brain + "/bin"
 	}
 	if d.root == "" {
-		d.root = a.c.brain
+		d.root = a.c.Brain
 	}
-	s := &suiteRun{d: d, gate: &doneGate{d: d}, extra: map[string]string{}}
+	s := &suiteRun{d: d, gate: machine.NewGate(a.getenv, a.c.Work), extra: map[string]string{}}
+	s.gate.Err = d.Err
 
 	if suiteLanePooled(a, proj) {
-		pool := a.c.work + "/.locks/suite-pool"
+		pool := a.c.Work + "/.locks/suite-pool"
 		busy := 0
-		slots, _ := os_glob(pool, "slot.")
+		slots, _ := filepath.Glob(pool + "/slot.*")
 		for _, p := range slots {
 			if _, err := os.Stat(p); err == nil { // [ -e "$d" ]
 				busy++
@@ -106,35 +110,35 @@ parse:
 				job, _ := doneReadTrim(pool + "/exclusive/owner.job")
 				excl = fmt.Sprintf(", and a timing subject has the machine (pid %s, %s)", pid, job)
 			}
-			a.ok("the " + proj + " lane has no suite lock — this would run at once. Its suite takes worker slots from " + pool + ", shared by every suite on this machine: " + strconv.Itoa(busy) + " slot(s) held right now" + excl + ".")
+			a.Ok("the " + proj + " lane has no suite lock — this would run at once. Its suite takes worker slots from " + pool + ", shared by every suite on this machine: " + strconv.Itoa(busy) + " slot(s) held right now" + excl + ".")
 			return 0
 		}
 		if len(args) == 0 {
-			a.die("hw suite: nothing to run. Put the command after `--`, e.g. hw suite " + proj + " -- bash setup/test-hw")
+			a.Die("hw suite: nothing to run. Put the command after `--`, e.g. hw suite " + proj + " -- bash setup/test-hw")
 		}
-		a.info("the " + proj + " lane has no suite lock: setup/test-hw shares the machine's worker pool (" + pool + ") with every other suite and runs its timing subjects alone. Running now.")
+		a.Info("the " + proj + " lane has no suite lock: setup/test-hw shares the machine's worker pool (" + pool + ") with every other suite and runs its timing subjects alone. Running now.")
 		rc, _ := s.gatedRun("hw suite "+proj+": "+strings.Join(args, " "), args)
-		s.gate.release()
+		s.gate.Release(os.Getpid())
 		return rc
 	}
 
 	// ── answering without acting ──
 	if status || dry {
 		if !isDir(lock) {
-			a.ok("suite lock for " + proj + " is FREE — this would acquire it immediately and wait for nothing")
+			a.Ok("suite lock for " + proj + " is FREE — this would acquire it immediately and wait for nothing")
 			return 0
 		}
-		if doneHolderAlive(lock) {
-			a.warn("suite lock for " + proj + " is HELD by a live runner: " + doneHolderLine(lock))
-			a.info("this would WAIT for it. Do other work and come back — and never `pkill -f` the suite: that pattern matches every lane's run and every agent's, and it has already destroyed three complete runs.")
+		if machine.NewGate(a.getenv, "").HolderAlive(lock) {
+			a.Warn("suite lock for " + proj + " is HELD by a live runner: " + doneHolderLine(lock))
+			a.Info("this would WAIT for it. Do other work and come back — and never `pkill -f` the suite: that pattern matches every lane's run and every agent's, and it has already destroyed three complete runs.")
 		} else {
-			a.warn("suite lock for " + proj + " is an ORPHAN — " + doneHolderLine(lock) + " is no longer running, so this would reclaim it at once rather than wait behind a dead holder")
+			a.Warn("suite lock for " + proj + " is an ORPHAN — " + doneHolderLine(lock) + " is no longer running, so this would reclaim it at once rather than wait behind a dead holder")
 		}
 		return 0
 	}
 
 	if len(args) == 0 {
-		a.die("hw suite: nothing to run. Put the command after `--`, e.g. hw suite setup -- bash setup/test-hw")
+		a.Die("hw suite: nothing to run. Put the command after `--`, e.g. hw suite setup -- bash setup/test-hw")
 	}
 
 	// A default long enough for the thing it waits on: a suite run is ~20-23 minutes, so 45 minutes.
@@ -145,22 +149,22 @@ parse:
 		}
 	}
 	if !doneAllDigits(waitMS) {
-		a.die("--wait-ms/HW_SUITE_WAIT_MS must be a positive integer in milliseconds (got: " + waitMS + ")")
+		a.Die("--wait-ms/HW_SUITE_WAIT_MS must be a positive integer in milliseconds (got: " + waitMS + ")")
 	}
 	wait := doneBashArith(waitMS)
 	label := "hw suite " + proj + ": " + strings.Join(args, " ")
 
 	// Already inside somebody's hold: run, do not queue behind an ancestor blocked on this very command.
 	if doneLockHeldByAncestor(lock, proj, a.getenv("HW_SUITE_LOCK_HELD")) {
-		a.info("the " + proj + " suite lock is already held further up this process tree — running inside that hold rather than waiting behind it")
+		a.Info("the " + proj + " suite lock is already held further up this process tree — running inside that hold rather than waiting behind it")
 		rc, _ := s.gatedRun(label, args)
-		s.gate.release()
+		s.gate.Release(os.Getpid())
 		return rc
 	}
 
 	token, ok := d.suiteLockTake(lock, proj, wait, strings.Join(args, " "))
 	if !ok {
-		a.die("the " + proj + " suite lock did not free within " + strconv.FormatInt(wait/1000, 10) + "s. It is held by a LIVE process — " + doneHolderLine(lock) + " — so this is not an orphan and reclaiming it would destroy a running suite. NOTHING was run. Look at that process and decide: wait longer with --wait-ms, or kill it BY PID if you know what it is. Never by command pattern.")
+		a.Die("the " + proj + " suite lock did not free within " + strconv.FormatInt(wait/1000, 10) + "s. It is held by a LIVE process — " + doneHolderLine(lock) + " — so this is not an orphan and reclaiming it would destroy a running suite. NOTHING was run. Look at that process and decide: wait longer with --wait-ms, or kill it BY PID if you know what it is. Never by command pattern.")
 	}
 	s.lock = lock
 
@@ -187,7 +191,7 @@ parse:
 			}
 			s.mu.Unlock()
 			doneSuiteLockRelease(lock, token)
-			s.gate.release()
+			s.gate.Release(os.Getpid())
 			os.Exit(suiteSigStatus(sg))
 		case <-stop:
 		}
@@ -196,22 +200,22 @@ parse:
 	defer func() {
 		if !released { // the EXIT trap: a die or a signal still releases the lock
 			doneSuiteLockRelease(lock, token)
-			s.gate.release()
+			s.gate.Release(os.Getpid())
 		}
 		signal.Stop(sigs)
 		close(stop)
 		<-done
 	}()
-	a.ok("holding the " + proj + " suite lock (pid " + strconv.Itoa(os.Getpid()) + ")")
+	a.Ok("holding the " + proj + " suite lock (pid " + strconv.Itoa(os.Getpid()) + ")")
 	s.extra["HW_SUITE_LOCK_HELD"] = proj + ":" + token
 	rc, sg := s.gatedRun(label, args)
 	if sg != nil {
 		return suiteSigStatus(sg)
 	}
-	s.gate.release()
+	s.gate.Release(os.Getpid())
 	doneSuiteLockRelease(lock, token)
 	released = true
-	a.ok("released the " + proj + " suite lock")
+	a.Ok("released the " + proj + " suite lock")
 	return rc
 }
 
@@ -226,7 +230,7 @@ func suiteSigStatus(sg os.Signal) int {
 // signal is waiting for the command to end.
 type suiteRun struct {
 	d     *doneRun
-	gate  *doneGate
+	gate  *machine.Gate
 	extra map[string]string
 	lock  string
 
@@ -239,8 +243,10 @@ type suiteRun struct {
 // bin/suite-gate when it is readable; absent, nothing gates), and the command's own status. A signal trapped while
 // the command ran comes back as the second value, with the gate still held for the caller's exit path to release.
 func (s *suiteRun) gatedRun(label string, argv []string) (int, os.Signal) {
-	if readableFile(s.d.binDir + "/suite-gate") {
-		s.gate.take(label, s.extra)
+	if readableFile(s.d.binDir+"/suite-gate") && !(machine.FullTurn && machine.IsFull(s.d.app.getenv, argv)) { // a full run waits on its heavy ticket
+		if marker, _, _ := s.gate.Take(os.Getpid(), label, ""); marker != "" {
+			s.extra["HW_SUITE_GATE_HELD"] = marker
+		}
 	}
 	s.mu.Lock()
 	s.running = true
@@ -253,7 +259,7 @@ func (s *suiteRun) gatedRun(label string, argv []string) (int, os.Signal) {
 	if sg != nil {
 		return rc, sg
 	}
-	s.gate.release()
+	s.gate.Release(os.Getpid())
 	return rc, nil
 }
 
@@ -262,11 +268,11 @@ func (s *suiteRun) exec(argv []string) int {
 	a := s.d.app
 	c := exec.Command(argv[0], argv[1:]...)
 	c.Env = doneChildEnv(s.extra)
-	c.Stdin, c.Stdout, c.Stderr = a.stdin, a.out, a.err
+	c.Stdin, c.Stdout, c.Stderr = a.stdin, a.Out, a.Err
 	if err := c.Start(); err != nil {
 		return suiteStartFail(a, argv[0], err)
 	}
-	return doneExit(c.Wait())
+	return proc.DoneExit(c.Wait())
 }
 
 // suiteStartFail is what bash says and returns for a command it cannot start: 127 not found, 126 not runnable.
@@ -279,6 +285,6 @@ func suiteStartFail(a *app, name string, err error) int {
 	case errors.As(err, &pe) && strings.Contains(name, "/"):
 		why = "No such file or directory"
 	}
-	a.errf("hw: %s: %s\n", name, why)
+	a.Errf("hw: %s: %s\n", name, why)
 	return rc
 }

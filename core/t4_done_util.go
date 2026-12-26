@@ -11,36 +11,23 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
-)
 
-// doneExit is the status of a finished command as `$?` reads it: 128+N for a signal.
-func doneExit(err error) int {
-	if err == nil {
-		return 0
-	}
-	if ee, ok := err.(*exec.ExitError); ok {
-		if ws, ok := ee.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
-			return 128 + int(ws.Signal())
-		}
-		if c := ee.ExitCode(); c >= 0 {
-			return c
-		}
-		return 128 + 9
-	}
-	return 127
-}
+	"hwcore/internal/jsonval"
+
+	lanetab "hwcore/internal/lanes"
+	"hwcore/internal/proc"
+)
 
 // doneTool runs a program with stderr discarded: its stdout and status.
 func doneTool(dir string, env []string, name string, args ...string) (string, int) {
-	r := extRun(extCall{Dir: dir, Env: env, Name: name, Args: args, Signal: true})
+	r := proc.ExtRun(proc.ExtCall{Dir: dir, Env: env, Name: name, Args: args, Signal: true})
 	return r.Out, r.RC
 }
 
 // doneLimited is doneTool ended at a limit, with status toolTimedOut.
 func doneLimited(limit time.Duration, name string, args ...string) (string, int) {
-	r := extRun(extCall{Name: name, Args: args, Signal: true, Timeout: limit})
+	r := proc.ExtRun(proc.ExtCall{Name: name, Args: args, Signal: true, Timeout: limit})
 	return r.Out, r.RC
 }
 
@@ -48,8 +35,8 @@ func doneLimited(limit time.Duration, name string, args ...string) (string, int)
 // and a directory with no repository holds no ref.
 func doneHasRef(dir, ref string) (has bool, why string) {
 	_, rc := doneLimited(hcReadTimeout, "git", "-C", dir, "show-ref", "--verify", "--quiet", ref)
-	if _, err := os.Lstat(dir + "/.git"); rc > 1 && (rc == toolTimedOut || !os.IsNotExist(err)) {
-		return false, "git show-ref " + ref + " " + whyUnread(rc)
+	if _, err := os.Lstat(dir + "/.git"); rc > 1 && (rc == proc.ToolTimedOut || !os.IsNotExist(err)) {
+		return false, "git show-ref " + ref + " " + proc.WhyUnread(rc)
 	}
 	return rc == 0, ""
 }
@@ -64,7 +51,7 @@ func doneCapture(name string, args ...string) (string, int) {
 }
 
 func doneCaptureLimited(limit time.Duration, name string, args ...string) (string, int) {
-	r := extRun(extCall{Name: name, Args: args, Merge: true, Signal: true, Timeout: limit})
+	r := proc.ExtRun(proc.ExtCall{Name: name, Args: args, Merge: true, Signal: true, Timeout: limit})
 	return bashSub(r.Out), r.RC
 }
 
@@ -200,30 +187,30 @@ func doneLoadExtras(file string) *doneLaneExtra {
 	if err != nil {
 		return x
 	}
-	vals, _ := parseStream(data)
-	if len(vals) == 0 || vals[0].kind != vObj {
+	vals, _ := jsonval.ParseStream(data)
+	if len(vals) == 0 || vals[0].Kind != jsonval.VObj {
 		return x
 	}
 	root := vals[0]
-	if op := field(root, "operator"); op != nil {
-		x.operator = op.tostring()
+	if op := lanetab.Field(root, "operator"); op != nil {
+		x.operator = op.Tostring()
 	}
-	lanes := field(root, "lanes")
-	if lanes == nil || lanes.kind != vObj {
+	lanes := lanetab.Field(root, "lanes")
+	if lanes == nil || lanes.Kind != jsonval.VObj {
 		return x
 	}
-	for _, m := range lanes.obj {
-		v := m.v
+	for _, m := range lanes.Obj {
+		v := m.V
 		f := map[string]string{}
-		if r := field(v, "repoless"); r != nil && r.kind == vBool && r.b {
+		if r := lanetab.Field(v, "repoless"); r != nil && r.Kind == jsonval.VBool && r.B {
 			f["repoless"] = "1"
 		}
-		f["suite_lock"] = orDefault(field(v, "suite_lock"), "")
+		f["suite_lock"] = lanetab.OrDefault(lanetab.Field(v, "suite_lock"), "")
 		f["brain_guard"] = "1"
-		if g := field(v, "brain_guard"); g != nil && g.kind == vBool && !g.b {
+		if g := lanetab.Field(v, "brain_guard"); g != nil && g.Kind == jsonval.VBool && !g.B {
 			f["brain_guard"] = "0"
 		}
-		x.f[m.k] = f
+		x.f[m.K] = f
 	}
 	return x
 }
@@ -238,11 +225,11 @@ func (x *doneLaneExtra) get(lane, key string) string {
 // ── jq, as lib/hw/done.sh pipes text through it ─────────────────────────────
 
 // doneJqPath walks .a.b.c of one value as jq does: ok false is an error (indexing what is not an object).
-func doneJqPath(v *jval, path ...string) (*jval, bool) {
+func doneJqPath(v *jsonval.Jval, path ...string) (*jsonval.Jval, bool) {
 	cur := v
 	for _, p := range path {
 		var ok bool
-		if cur, ok = cur.get(p); !ok {
+		if cur, ok = cur.Get(p); !ok {
 			return nil, false
 		}
 	}
@@ -251,7 +238,7 @@ func doneJqPath(v *jval, path ...string) (*jval, bool) {
 
 // doneJqE is `printf '%s' "$text" | jq -e '<path>' >/dev/null`: the status of the last output, as a success.
 func doneJqE(text string, path ...string) bool {
-	vals, perr := parseStream([]byte(text))
+	vals, perr := jsonval.ParseStream([]byte(text))
 	st := 4
 	for _, v := range vals {
 		cur, ok := doneJqPath(v, path...)
@@ -259,7 +246,7 @@ func doneJqE(text string, path ...string) bool {
 			st = 5
 			continue
 		}
-		if cur.truthy() {
+		if cur.Truthy() {
 			st = 0
 		} else {
 			st = 1
@@ -276,18 +263,18 @@ func doneJqRawEmpty(text string, path ...string) string { return jqRawOr(text, "
 
 // doneJqRawOr is `jq -r '<path> // "<def>"'`: per input value, the default where the path is null or false.
 func doneJqRawOr(text, def string, path ...string) string {
-	vals, _ := parseStream([]byte(text))
+	vals, _ := jsonval.ParseStream([]byte(text))
 	var outs []string
 	for _, v := range vals {
 		cur, ok := doneJqPath(v, path...)
 		if !ok {
 			continue
 		}
-		if !cur.truthy() {
+		if !cur.Truthy() {
 			outs = append(outs, def)
 			continue
 		}
-		outs = append(outs, cur.raw())
+		outs = append(outs, cur.Raw())
 	}
 	return bashSub(strings.Join(outs, "\n"))
 }
@@ -300,22 +287,22 @@ func doneReceiptLast(receipt, key string) (string, int) {
 	if err != nil {
 		return "", 2
 	}
-	vals, perr := parseStream(data)
+	vals, perr := jsonval.ParseStream(data)
 	rc := 0
 	var outs []string
 	for _, v := range vals {
-		k, ok := v.get("key")
+		k, ok := v.Get("key")
 		if !ok {
 			rc = 5
 			continue
 		}
-		if k.kind == vStr && k.s == key {
-			val, ok := v.get("value")
+		if k.Kind == jsonval.VStr && k.S == key {
+			val, ok := v.Get("value")
 			if !ok {
 				rc = 5
 				continue
 			}
-			outs = append(outs, val.raw())
+			outs = append(outs, val.Raw())
 		}
 	}
 	if perr != nil {
@@ -328,31 +315,31 @@ func doneReceiptLast(receipt, key string) (string, int) {
 //
 //	jq -r --arg l "$label" '.result.<array>[] | select(.label == $l) | .<field>' | head -1
 func doneJqSelectFirst(text, array, label, fieldName string) string {
-	vals, _ := parseStream([]byte(text))
+	vals, _ := jsonval.ParseStream([]byte(text))
 	var outs []string
 	for _, v := range vals {
 		arr, ok := doneJqPath(v, "result", array)
-		if !ok || (arr.kind != vArr && arr.kind != vObj) {
+		if !ok || (arr.Kind != jsonval.VArr && arr.Kind != jsonval.VObj) {
 			continue // jq: cannot iterate — this value ends in an error
 		}
-		elems := arr.arr
-		if arr.kind == vObj {
+		elems := arr.Arr
+		if arr.Kind == jsonval.VObj {
 			elems = nil
-			for _, m := range arr.obj {
-				elems = append(elems, m.v)
+			for _, m := range arr.Obj {
+				elems = append(elems, m.V)
 			}
 		}
 		for _, e := range elems {
-			l, ok := e.get("label")
+			l, ok := e.Get("label")
 			if !ok {
 				break
 			}
-			if l.kind == vStr && l.s == label {
-				f, ok := e.get(fieldName)
+			if l.Kind == jsonval.VStr && l.S == label {
+				f, ok := e.Get(fieldName)
 				if !ok {
 					break
 				}
-				outs = append(outs, f.raw())
+				outs = append(outs, f.Raw())
 			}
 		}
 	}
@@ -368,7 +355,7 @@ func doneJqSelectFirst(text, array, label, fieldName string) string {
 
 // doneListHas is the probe of _herdr_object_exists: 2 when the list is not an answer, 1 when it lacks the id.
 func doneListHas(text, array, fieldName, id string) int {
-	vals, perr := parseStream([]byte(text))
+	vals, perr := jsonval.ParseStream([]byte(text))
 	// jq -e '.result[$a] | type == "array"'
 	isArr := 4
 	for _, v := range vals {
@@ -377,7 +364,7 @@ func doneListHas(text, array, fieldName, id string) int {
 			isArr = 5
 			continue
 		}
-		if cur.kind == vArr {
+		if cur.Kind == jsonval.VArr {
 			isArr = 0
 		} else {
 			isArr = 1
@@ -390,18 +377,18 @@ func doneListHas(text, array, fieldName, id string) int {
 	st := 4
 	for _, v := range vals {
 		cur, ok := doneJqPath(v, "result", array)
-		if !ok || cur.kind != vArr {
+		if !ok || cur.Kind != jsonval.VArr {
 			st = 5
 			continue
 		}
 		found, bad := false, false
-		for _, e := range cur.arr {
-			x, ok := e.get(fieldName)
+		for _, e := range cur.Arr {
+			x, ok := e.Get(fieldName)
 			if !ok {
 				bad = true
 				break
 			}
-			if x.kind == vStr && x.s == id {
+			if x.Kind == jsonval.VStr && x.S == id {
 				found = true
 				break
 			}

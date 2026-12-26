@@ -19,6 +19,8 @@ import (
 	"hwcore/internal/mux"
 	"hwcore/internal/runstate"
 	"hwcore/invokers"
+
+	"hwcore/internal/proc"
 )
 
 var t3ReChainingOn = regexp.MustCompile(`(?m)^HW_CHAINING_ENABLED='?1`)
@@ -29,17 +31,17 @@ var t3ReOutboxMeta = regexp.MustCompile(`/\.hw/.*/outbox/`)
 func (t *t3) mkOutboxRoots(proj string) []string {
 	var out []string
 	if proj != "" {
-		if isDir(t.c.work + "/" + proj) {
-			out = append(out, t.c.work+"/"+proj)
+		if isDir(t.c.Work + "/" + proj) {
+			out = append(out, t.c.Work+"/"+proj)
 		}
 	} else {
-		out = append(out, t.c.work)
+		out = append(out, t.c.Work)
 	}
-	for _, p := range t.c.t.names {
-		if t.c.t.get(p, "product_repo") != "1" {
+	for _, p := range t.c.T.Names {
+		if t.c.T.Get(p, "product_repo") != "1" {
 			continue
 		}
-		root := t.c.lanePath(p, "worktree_root", "")
+		root := t.c.LanePath(p, "worktree_root", "")
 		if root == "" || (proj != "" && p != proj) {
 			continue
 		}
@@ -138,21 +140,21 @@ func (t *t3) outboxFlush() int {
 		switch {
 		case a == "--to":
 			if len(args) < 2 {
-				t.die("--to needs a value")
+				t.Die("--to needs a value")
 			}
 			to, args = args[1], args[2:]
 		case strings.HasPrefix(a, "-"):
-			t.die("unknown option: " + a + " (usage: hw outbox [list|flush] [<lane>] [--to <brainer-pane>])")
+			t.Die("unknown option: " + a + " (usage: hw outbox [list|flush] [<lane>] [--to <brainer-pane>])")
 		default:
-			proj = t.c.t.canonProject(a)
-			if !t.c.t.known(proj) {
-				t.die("unknown lane: " + a + " — try: " + t.laneNamesHint())
+			proj = t.c.T.CanonProject(a)
+			if !t.c.T.Known(proj) {
+				t.Die("unknown lane: " + a + " — try: " + t.laneNamesHint())
 			}
 			args = args[1:]
 		}
 	}
 	if to == "" {
-		t.die("hw outbox flush needs --to <brainer-pane>: a report is redelivered to a pane you name, never to a guessed one (brain <lane> passes its own)")
+		t.Die("hw outbox flush needs --to <brainer-pane>: a report is redelivered to a pane you name, never to a guessed one (brain <lane> passes its own)")
 	}
 	fails := 0
 	closeBy := time.Now().Add(time.Duration(t3AtoiOr(t.getenv("HW_FLUSH_CLOSE_WAIT_MS"), 5000)) * time.Millisecond)
@@ -172,7 +174,7 @@ func (t *t3) outboxFlushOne(m, proj, to string, closeBy time.Time) (fails int) {
 	key := strings.TrimSuffix(m, ".meta")
 	claim, held, err := lockFile(key+".msg", os.O_RDONLY)
 	if err != nil {
-		t.warn("could not claim " + key + ".msg (" + err.Error() + "): left in the outbox")
+		t.Warn("could not claim " + key + ".msg (" + err.Error() + "): left in the outbox")
 		return 1
 	} else if !held {
 		return 0 // delivered by another flush, or being sent by one right now
@@ -185,7 +187,7 @@ func (t *t3) outboxFlushOne(m, proj, to string, closeBy time.Time) (fails int) {
 	st, p, task := t3OutboxField(m, "state"), t3OutboxField(m, "project"), t3OutboxField(m, "task")
 	status, envelope := t3OutboxField(m, "status"), t3OutboxField(m, "envelope")
 	if why := t.outboxForeign(m, proj); why != "" { // another lane's, another run's or another core's report is not this brainer's to be told
-		t.printf("  %s:%s  skipped — %s; left where it is\n", p, task, why)
+		t.Printf("  %s:%s  skipped — %s; left where it is\n", p, task, why)
 		return
 	}
 	state := filepath.Dir(filepath.Dir(key))
@@ -193,7 +195,7 @@ func (t *t3) outboxFlushOne(m, proj, to string, closeBy time.Time) (fails int) {
 	// from claim through rollback or generation advance, so it cannot race these writes.
 	unlock, held, err := tryLockExisting(state)
 	if err != nil {
-		t.warn("could not lock settlement in " + state + ": " + err.Error())
+		t.Warn("could not lock settlement in " + state + ": " + err.Error())
 		return 1
 	}
 	if !held {
@@ -209,14 +211,14 @@ func (t *t3) outboxFlushOne(m, proj, to string, closeBy time.Time) (fails int) {
 		return 0
 	}
 	if err := t.endDeadRulings(state); err != nil {
-		t.warn("a ruling for " + p + ":" + task + " died midway and what it left could not be put right: " + err.Error() + "; settlement held")
+		t.Warn("a ruling for " + p + ":" + task + " died midway and what it left could not be put right: " + err.Error() + "; settlement held")
 		return 1
 	}
 	// A report hw next or hw revive left behind that never landed is still owed to its brainer, once. It settles and closes nothing.
 	moved, revived := outboxMoved(state), runstate.RevivedPast(state, envelope)
 	if (runstate.Stale(state, envelope) && !revived) || (moved && (st == "landed" || closeOnly || st == "confirmed")) {
 		t.outboxRetire(key, m)
-		t.printf("  %s:%s  retired superseded envelope %s without settling it\n", p, task, envelope)
+		t.Printf("  %s:%s  retired superseded envelope %s without settling it\n", p, task, envelope)
 		return 0
 	}
 	vendor := "herdr"
@@ -224,40 +226,40 @@ func (t *t3) outboxFlushOne(m, proj, to string, closeBy time.Time) (fails int) {
 		vendor = "hc"
 	}
 	run, seq, approval, reservationReport := t.outboxAssignmentReport(state, m, p, status)
-	confirmed := reservationReport && invokers.HasAssignmentReport(t.c.brain, p, envelope)
+	confirmed := reservationReport && invokers.HasAssignmentReport(t.c.Brain, p, envelope)
 	landed := st == "landed" || closeOnly || st == "confirmed" || confirmed
 	lost := false
 	offer := key + ".offer"
 	pid, _ := strconv.Atoi(t3OutboxField(m, "pid"))
-	senderAlive := pid > 0 && t3PidAlive(pid)
+	senderAlive := pid > 0 && proc.T3PidAlive(pid)
 	// A pending entry with an offer is a send that began and whose sender died: as unconfirmed as exit 5.
 	if !landed && (st == "uncertain" || (isFile(offer) && !senderAlive)) { // # MUTATION-ANCHOR: 841-O01
 		// channel-send could not say (exit 5): the receiver's own transcript can. Found: it landed. Not found, its turn over: send it once.
 		verdict, why := t.outboxResolve(m, vendor, to)
 		if verdict == "held" {
-			t.printf("  %s:%s  %s  not landed yet — NOT redelivered: %s\n", p, task, status, why)
+			t.Printf("  %s:%s  %s  not landed yet — NOT redelivered: %s\n", p, task, status, why)
 			return
 		}
 		landed, lost = verdict == "landed", verdict == "lost"
 	}
 	if senderAlive && !closeOnly { // # MUTATION-ANCHOR: 841-O02
-		t.printf("  %s:%s  still being sent by done-invoker (pid %d) — left alone\n", p, task, pid)
+		t.Printf("  %s:%s  still being sent by done-invoker (pid %d) — left alone\n", p, task, pid)
 		return
 	}
 	if lost && !revived { // the close or the ledger row after a revive is about the later report
 		why, err := t.outboxSettled(state, p, key+".msg")
 		if err != nil {
-			t.warn("could not read whether " + p + ":" + task + " is already settled (" + err.Error() + "): redelivering it as before")
+			t.Warn("could not read whether " + p + ":" + task + " is already settled (" + err.Error() + "): redelivering it as before")
 		}
 		if why != "" {
 			// Its text outlives the entry where a delivered report's does: the run's transcript.
 			t.transcriptAppend(state, "RETIRED", envelope, mkReadSub(key+".msg"))
 			if !strings.Contains(mkReadSub(t3RunDir(state)+"/transcript.log"), "  RETIRED  envelope="+envelope+"\n") {
-				t.warn("could not keep the text of " + envelope + " in the run's transcript; left in the outbox")
+				t.Warn("could not keep the text of " + envelope + " in the run's transcript; left in the outbox")
 				return 1
 			}
 			t.outboxRetire(key, m)
-			t.printf("  %s:%s  retired %s without sending it: %s\n", p, task, envelope, why)
+			t.Printf("  %s:%s  retired %s without sending it: %s\n", p, task, envelope, why)
 			return 0
 		}
 	}
@@ -278,7 +280,7 @@ func (t *t3) outboxFlushOne(m, proj, to string, closeBy time.Time) (fails int) {
 	if !landed {
 		cmd := exec.Command(t.binDir()+"/channel-send", "--report", vendor, to, "-", msg)
 		cmd.Env = append(os.Environ(), deliveryOfferEnv+"="+offer, csSettleMeta+"="+m)
-		rc = exitStatus(cmd.Run())
+		rc = proc.ExitStatus(cmd.Run())
 		delivered, uncertain = mux.DeliveredRC(vendor, rc)
 	}
 	turn := "" // the executor adapter's line, carried as it came: whose turn the report was does not change because it landed late
@@ -290,11 +292,11 @@ func (t *t3) outboxFlushOne(m, proj, to string, closeBy time.Time) (fails int) {
 		if !outboxCurrent(state, envelope) { // the task may have advanced while the transport waited
 			// Recorded before the retirement drops the offer: a crash inside it must not leave a pending entry to send again.
 			if err := t.outboxLanded(m, st); err != nil {
-				t.warn("could not record receipt for " + envelope + ": " + err.Error())
+				t.Warn("could not record receipt for " + envelope + ": " + err.Error())
 				return 1
 			}
 			t.outboxRetire(key, m)
-			t.printf("  %s:%s  %s delivered; its task is no longer current — nothing settled\n", p, task, envelope)
+			t.Printf("  %s:%s  %s delivered; its task is no longer current — nothing settled\n", p, task, envelope)
 			return 0
 		}
 		// Commit receipt and close intent in the replay record first. A crash before handing off
@@ -303,11 +305,11 @@ func (t *t3) outboxFlushOne(m, proj, to string, closeBy time.Time) (fails int) {
 			// An interrupted retirement can leave an old disposition beside a
 			// reused key. Only the closer of this landed record may settle it.
 			if err := t.fs.remove(key + ".close"); err != nil && !os.IsNotExist(err) {
-				t.warn("could not clear the old close receipt for " + envelope + ": " + err.Error())
+				t.Warn("could not clear the old close receipt for " + envelope + ": " + err.Error())
 				return 1
 			}
 			if err := t.outboxLanded(m, st); err != nil {
-				t.warn("could not record receipt for " + envelope + ": " + err.Error())
+				t.Warn("could not record receipt for " + envelope + ": " + err.Error())
 				return 1
 			}
 		}
@@ -315,13 +317,13 @@ func (t *t3) outboxFlushOne(m, proj, to string, closeBy time.Time) (fails int) {
 			// Both transport and assignment evidence must survive before local
 			// projection. A bookkeeping retry never offers this report again.
 			if reservationReport && !confirmed {
-				if err := invokers.ConfirmAssignmentReport(t.c.brain, p, run, seq, envelope, approval); err != nil {
-					t.warn("delivery was confirmed but assignment evidence needs a local retry: " + err.Error())
+				if err := invokers.ConfirmAssignmentReport(t.c.Brain, p, run, seq, envelope, approval); err != nil {
+					t.Warn("delivery was confirmed but assignment evidence needs a local retry: " + err.Error())
 					return 1
 				}
 			}
 			if err := t.outboxSettleLocal(state, status, envelope, p, task, turn, m); err != nil {
-				t.warn("receipt for " + envelope + " is safe, but local settlement failed: " + err.Error() + "; left in the outbox")
+				t.Warn("receipt for " + envelope + " is safe, but local settlement failed: " + err.Error() + "; left in the outbox")
 				return 1
 			}
 			if !outboxAudited(state, envelope) {
@@ -335,13 +337,13 @@ func (t *t3) outboxFlushOne(m, proj, to string, closeBy time.Time) (fails int) {
 				err = t.fs.writeAtomic(m, bytes.Replace(body, []byte("state=landed\n"), []byte("state=close-pending\n"), 1), 0o666)
 			}
 			if err != nil {
-				t.warn("could not record close-only intent for " + envelope + ": " + err.Error())
+				t.Warn("could not record close-only intent for " + envelope + ": " + err.Error())
 				return 1
 			}
 		}
 		settled, err := t.outboxClose(state, receipt, status, p, task, closeBy, claim)
 		if err != nil {
-			t.warn("receipt for " + envelope + " is safe, but close is unacknowledged: " + err.Error() + "; left in the outbox")
+			t.Warn("receipt for " + envelope + " is safe, but close is unacknowledged: " + err.Error() + "; left in the outbox")
 			return 1
 		}
 		if !settled {
@@ -349,11 +351,11 @@ func (t *t3) outboxFlushOne(m, proj, to string, closeBy time.Time) (fails int) {
 		}
 		t.outboxRetire(key, m)
 		if confirmed || st == "confirmed" {
-			t.printf("  %s:%s  confirmed delivery finalized locally — nothing redelivered\n", p, task)
+			t.Printf("  %s:%s  confirmed delivery finalized locally — nothing redelivered\n", p, task)
 		} else if landed {
-			t.printf("  %s:%s  delivery confirmed: the envelope is in %s's own transcript — settled, nothing redelivered\n", p, task, to)
+			t.Printf("  %s:%s  delivery confirmed: the envelope is in %s's own transcript — settled, nothing redelivered\n", p, task, to)
 		} else {
-			t.printf("  redelivered %s:%s to %s\n", p, task, to)
+			t.Printf("  redelivered %s:%s to %s\n", p, task, to)
 		}
 	case uncertain:
 		redelivered := t3OutboxField(m, "redelivered")
@@ -379,10 +381,10 @@ func (t *t3) outboxFlushOne(m, proj, to string, closeBy time.Time) (fails int) {
 			}
 		}
 		t.fs.writeAtomic(m, append(body, turn...), 0o666)
-		t.warn("redelivering " + p + ":" + task + " to " + to + " is not confirmed yet (channel-send exit 5); held: " + csSettleNoteFor(msg))
+		t.Warn("redelivering " + p + ":" + task + " to " + to + " is not confirmed yet (channel-send exit 5); held: " + csSettleNoteFor(msg))
 		fails++
 	default:
-		t.warn("could not redeliver " + p + ":" + task + " to " + to + " (channel-send exit " + strconv.Itoa(rc) + "); it stays in the outbox")
+		t.Warn("could not redeliver " + p + ":" + task + " to " + to + " (channel-send exit " + strconv.Itoa(rc) + "); it stays in the outbox")
 		fails++
 	}
 	return fails
@@ -391,7 +393,7 @@ func (t *t3) outboxFlushOne(m, proj, to string, closeBy time.Time) (fails int) {
 func (t *t3) outboxAssignmentReport(state, meta, project, status string) (run, seq, approval string, eligible bool) {
 	run, seq = t3StateRunSeq(state)
 	approval = t3OutboxField(meta, "review_approval")
-	eligible = status == "done" && t.c.t.get(project, "turn_close") == "enforce" &&
+	eligible = status == "done" && t.c.T.Get(project, "turn_close") == "enforce" &&
 		(approval != "" || invokers.NoReviewReceipt(filepath.Join(run, "receipt.jsonl"), seq))
 	return
 }
@@ -414,7 +416,7 @@ func (t *t3) outboxSettled(state, lane, msg string) (why string, unread error) {
 		}
 	}
 	run, seq := t3StateRunSeq(state)
-	book, err := readWorkBook(t.c.brain, lane)
+	book, err := readWorkBook(t.c.Brain, lane)
 	if os.IsNotExist(err) {
 		return "", unread // a lane with no work ledger
 	} else if err != nil {
@@ -423,7 +425,7 @@ func (t *t3) outboxSettled(state, lane, msg string) (why string, unread error) {
 	id := "attempt/" + filepath.Base(run) + "-t" + seq
 	s := book.Steps[id]
 	if s == nil {
-		s = archivedWork(t.c.brain, lane, id).Step
+		s = archivedWork(t.c.Brain, lane, id).Step
 	}
 	if s != nil && s.State == workResolved && s.Resolution != nil && s.Resolution.At != nil && s.Resolution.At.After(report.ModTime()) {
 		return "the work ledger has " + id + " resolved", nil
@@ -454,9 +456,9 @@ func outboxGeneration(state string) string { return runstate.Generation(state) }
 func (t *t3) outboxSettleLocal(state, status, envelope, project, task, turn string, meta ...string) error {
 	if len(meta) == 1 {
 		dir, seq := t3StateRunSeq(state)
-		followWorkOwner(t.c.brain, project, dir, seq, t3OutboxField(meta[0], "work_pane"), t3OutboxField(meta[0], "work_owner"), t.getenv)
+		followWorkOwner(t.c.Brain, project, dir, seq, t3OutboxField(meta[0], "work_pane"), t3OutboxField(meta[0], "work_owner"), t.getenv)
 	}
-	if err := confirmPendingWorkReport(t.c.brain, project, state, status, envelope, meta...); err != nil {
+	if err := confirmPendingWorkReport(t.c.Brain, project, state, status, envelope, meta...); err != nil {
 		return err // retry this local projection, not the delivered message
 	}
 	var err error
@@ -577,12 +579,12 @@ func (t *t3) outboxResolve(meta, vendor, to string) (verdict, why string) {
 func (t *t3) hcMarkDelivered(proj, task, to string) {
 	addrs, ok := hcOwned(proj, task)
 	if !ok {
-		t.warn("the report for " + proj + ":" + task + " landed, but `hc ls` could not name its terminal: the cockpit may keep saying undelivered")
+		t.Warn("the report for " + proj + ":" + task + " landed, but `hc ls` could not name its terminal: the cockpit may keep saying undelivered")
 		return
 	}
 	for _, a := range addrs {
 		if _, ok := hcOut(10*time.Second, "label", a, "hw_done_state=delivered", "hw_invoker="+to); !ok {
-			t.warn("the report for " + proj + ":" + task + " landed, but `hc label " + a + "` failed: the cockpit may keep saying undelivered")
+			t.Warn("the report for " + proj + ":" + task + " landed, but `hc label " + a + "` failed: the cockpit may keep saying undelivered")
 		}
 	}
 }
@@ -650,7 +652,7 @@ func (t *t3) outboxClose(state, receipt, status, proj, task string, by time.Time
 		}
 		os.Rename(logf.Name(), state+"/close.log")
 		if acknowledged() {
-			t.warn("guarded close for " + proj + ":" + task + " was refused; see " + state + "/close.log")
+			t.Warn("guarded close for " + proj + ":" + task + " was refused; see " + state + "/close.log")
 			return true, nil
 		}
 		return false, err
@@ -658,7 +660,7 @@ func (t *t3) outboxClose(state, receipt, status, proj, task string, by time.Time
 		logf.Close() // the child keeps its own descriptor; the name is what we move
 		os.Rename(logf.Name(), state+"/close.log")
 		t.transcriptAppend(state, "CLOSE-PENDING", "-", "hw done "+proj+" "+task+" was still running when the flush ended; its outcome is in close.log")
-		t.printf("  closing %s:%s in the background (hw done verifies first); outcome in %s/close.log\n", proj, task, state)
+		t.Printf("  closing %s:%s in the background (hw done verifies first); outcome in %s/close.log\n", proj, task, state)
 	}
 	return false, nil
 }
@@ -680,7 +682,7 @@ func t3AtoiOr(v string, def int) int {
 func (t *t3) outboxKeepsPane(state, status, proj, task string) bool {
 	if status == "done" { // a late review still ends the reviewed build's default lease
 		if w := t.leaseByVerdict(t3RunDir(state)); w != "" {
-			t.warn(w)
+			t.Warn(w)
 		}
 	}
 	if t.outboxLease(state, proj, task) || status == "blocked" {
@@ -716,7 +718,7 @@ func (t *t3) outboxLease(state, proj, task string) bool {
 	cmd.Env = append(os.Environ(), "HW_WORKDIR="+workdir, "HW_RUN="+filepath.Base(rundir),
 		"HW_CHAINING_LEASE_SECONDS="+secs, "HW_CHAINING_LEASE_REASON="+val("HW_CHAINING_LEASE_REASON"), "HW_CHAINING_LEASE_HOLDER="+val("HW_CHAINING_LEASE_HOLDER"))
 	if out, err := cmd.CombinedOutput(); err != nil {
-		t.warn("the report for " + proj + ":" + task + " landed, but its chaining lease could not be started (" + err.Error() + "), so `hw next` will refuse it: " + strings.TrimSpace(string(out)))
+		t.Warn("the report for " + proj + ":" + task + " landed, but its chaining lease could not be started (" + err.Error() + "), so `hw next` will refuse it: " + strings.TrimSpace(string(out)))
 	}
 	return true
 }

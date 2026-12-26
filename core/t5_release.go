@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"hwcore/internal/releasediff"
+
+	"hwcore/internal/jsonval"
 )
 
 func releaseList(v string) []string {
@@ -24,7 +26,7 @@ func (d *dsp) checkRelease() {
 	if rel == "" && reh == "" {
 		return
 	}
-	cfg := releasediff.FromEnv(d.c.brain)
+	cfg := releasediff.FromEnv(d.c.Brain)
 	if reh != "" {
 		d.checkRehearsal(cfg, reh)
 	}
@@ -32,41 +34,41 @@ func (d *dsp) checkRelease() {
 		return
 	}
 	if rel != "prod" {
-		d.die("the brief declares release: " + rel + " — the only value is prod. NOTHING was built.")
+		d.Die("the brief declares release: " + rel + " — the only value is prod. NOTHING was built.")
 	}
 	from, to := d.briefDecl("env-from"), d.briefDecl("env-to")
 	diffDecl, screens, qa := d.briefDecl("env-diff"), releaseList(d.briefDecl("screens")), d.briefDecl("qa")
 	for k, v := range map[string]string{"env-from": from, "env-to": to, "env-diff": diffDecl, "qa": qa} {
 		if v == "" {
-			d.die("release: prod requires " + k + ": in the brief's frontmatter (env-from, env-to, env-diff, screens, qa). NOTHING was built.")
+			d.Die("release: prod requires " + k + ": in the brief's frontmatter (env-from, env-to, env-diff, screens, qa). NOTHING was built.")
 		}
 	}
 	if len(screens) == 0 {
-		d.die("release: prod requires screens: [<name>, …] — the views a person opens to call it done. NOTHING was built.")
+		d.Die("release: prod requires screens: [<name>, …] — the views a person opens to call it done. NOTHING was built.")
 	}
 	for _, s := range screens {
 		if !releasediff.ValidScreen(s) {
-			d.die("screens: name " + s + " is not a relative path under $HW_ARTIFACTS/screens. NOTHING was built.")
+			d.Die("screens: name " + s + " is not a relative path under $HW_ARTIFACTS/screens. NOTHING was built.")
 		}
 	}
 	d.requireReleaseAuth(from, to)
 	ruled, err := releasediff.Rulings(diffDecl)
 	if err != nil {
-		d.die(err.Error() + ". NOTHING was built.")
+		d.Die(err.Error() + ". NOTHING was built.")
 	}
 	diff, err := releasediff.Diff(cfg, from, to)
 	if err != nil {
-		d.die("cannot compute the env diff: " + err.Error() + ". NOTHING was built; there is no names-only fallback.")
+		d.Die("cannot compute the env diff: " + err.Error() + ". NOTHING was built; there is no names-only fallback.")
 	}
 	if err := releasediff.CheckDispatch(diff, ruled); err != nil {
-		d.die(err.Error() + ". NOTHING was built.")
+		d.Die(err.Error() + ". NOTHING was built.")
 	}
 	lane, task := d.proj, qa
 	if l, t, ok := strings.Cut(qa, "/"); ok {
 		lane, task = l, t
 	}
-	if !isFile(d.c.brain + "/" + lane + "/briefs/" + task + ".md") {
-		d.die("qa: " + qa + " names no brief (looked for " + d.c.brain + "/" + lane + "/briefs/" + task + ".md). NOTHING was built.")
+	if !isFile(d.c.Brain + "/" + lane + "/briefs/" + task + ".md") {
+		d.Die("qa: " + qa + " names no brief (looked for " + d.c.Brain + "/" + lane + "/briefs/" + task + ".md). NOTHING was built.")
 	}
 	b, _ := json.Marshal(releasediff.Spec{From: from, To: to, Ruled: ruled, Screens: screens, QALane: lane, QATask: task, Start: time.Now().Unix()})
 	d.releaseJSON, d.releaseQA = string(b), [2]string{lane, task}
@@ -74,8 +76,8 @@ func (d *dsp) checkRelease() {
 }
 
 func (d *dsp) requireReleaseAuth(uuids ...string) {
-	if !releasediff.Authorized(d.brAuthorizes, releasediff.FromEnv(d.c.brain).Host, uuids...) {
-		d.die("the brief's authorizes: does not cover the env read (the SSH host, printenv in the backend containers, and both apps by uuid). Without it the diff cannot be computed, and names-only is not a fallback. NOTHING was built.")
+	if !releasediff.Authorized(d.brAuthorizes, releasediff.FromEnv(d.c.Brain).Host, uuids...) {
+		d.Die("the brief's authorizes: does not cover the env read (the SSH host, printenv in the backend containers, and both apps by uuid). Without it the diff cannot be computed, and names-only is not a fallback. NOTHING was built.")
 	}
 }
 
@@ -83,11 +85,11 @@ func (d *dsp) requireReleaseAuth(uuids ...string) {
 func (d *dsp) checkRehearsal(cfg releasediff.Cfg, relTask string) {
 	from := d.briefDecl("env-from")
 	if from == "" {
-		d.die("rehearsal-of: needs the rehearsal's own env-from: (the app it runs on). NOTHING was built.")
+		d.Die("rehearsal-of: needs the rehearsal's own env-from: (the app it runs on). NOTHING was built.")
 	}
-	path := d.c.brain + "/" + d.proj + "/briefs/" + relTask + ".md"
+	path := d.c.Brain + "/" + d.proj + "/briefs/" + relTask + ".md"
 	if !isFile(path) {
-		d.die("rehearsal-of: " + relTask + " names no brief (" + path + "). NOTHING was built.")
+		d.Die("rehearsal-of: " + relTask + " names no brief (" + path + "). NOTHING was built.")
 	}
 	var to, ruledDecl string
 	for _, l := range strings.Split(brBriefDeclares(path), "\n") {
@@ -100,19 +102,19 @@ func (d *dsp) checkRehearsal(cfg releasediff.Cfg, relTask string) {
 		}
 	}
 	if to == "" || ruledDecl == "" {
-		d.die("rehearsal-of: " + relTask + " is not a release: prod brief (no env-to / env-diff). NOTHING was built.")
+		d.Die("rehearsal-of: " + relTask + " is not a release: prod brief (no env-to / env-diff). NOTHING was built.")
 	}
 	d.requireReleaseAuth(from, to)
 	ruled, err := releasediff.Rulings(ruledDecl)
 	if err != nil {
-		d.die(err.Error() + " (in " + relTask + "). NOTHING was built.")
+		d.Die(err.Error() + " (in " + relTask + "). NOTHING was built.")
 	}
 	diff, err := releasediff.Diff(cfg, from, to)
 	if err != nil {
-		d.die("cannot compute the rehearsal's env diff: " + err.Error() + ". NOTHING was built.")
+		d.Die("cannot compute the rehearsal's env diff: " + err.Error() + ". NOTHING was built.")
 	}
 	if err := releasediff.CheckRehearsal(diff, ruled); err != nil {
-		d.die(err.Error() + ". NOTHING was built.")
+		d.Die(err.Error() + ". NOTHING was built.")
 	}
 }
 
@@ -121,12 +123,12 @@ func (d *dsp) ledgerDir() string {
 	if ldir := d.env("HW_LEDGER_DIR"); ldir != "" {
 		return ldir
 	}
-	return nextOr(d.c.work, d.c.home+"/work") + "/.hw-ledger"
+	return nextOr(d.c.Work, d.c.Home+"/work") + "/.hw-ledger"
 }
 
 // qaState is the ledger's state for the QA task: never-dispatched, in-progress, done, or "" when it names nothing.
 func (d *dsp) qaState(lane, task string) string {
-	rows := ledgerCollect(pyRealpath(d.c.brain), d.ledgerDir(), []string{lane}, task, "")
+	rows := ledgerCollect(jsonval.PyRealpath(d.c.Brain), d.ledgerDir(), []string{lane}, task, "")
 	if len(rows) == 0 {
 		return ""
 	}
@@ -142,25 +144,25 @@ func (d *dsp) dispatchQA() {
 	switch st := d.qaState(lane, task); st {
 	case "never-dispatched":
 	case "in-progress":
-		d.ok("QA " + lane + ":" + task + " is live — not dispatched again")
+		d.Ok("QA " + lane + ":" + task + " is live — not dispatched again")
 		return
 	default: // done (a report from before this release does not count: the close wants one after its start) or unknown
-		d.warn("QA " + lane + ":" + task + " is " + orDefaultStr(st, "not in the ledger (a _-prefixed brief is invisible to it)") + ": not dispatched. The release closes only on a QA report made after this dispatch — re-task or re-dispatch it.")
+		d.Warn("QA " + lane + ":" + task + " is " + orDefaultStr(st, "not in the ledger (a _-prefixed brief is invisible to it)") + ": not dispatched. The release closes only on a QA report made after this dispatch — re-task or re-dispatch it.")
 		return
 	}
 	if d.dispatchDry {
-		d.ok("QA " + lane + ":" + task + " would be dispatched with this release (hw " + strings.Join(d.qaArgs(lane, task), " ") + ")")
+		d.Ok("QA " + lane + ":" + task + " would be dispatched with this release (hw " + strings.Join(d.qaArgs(lane, task), " ") + ")")
 		return
 	}
 	args := d.qaArgs(lane, task)
-	cmd := exec.Command(d.c.brain+"/bin/hw", args...)
+	cmd := exec.Command(d.c.Brain+"/bin/hw", args...)
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 	cmd.Env = d.qaEnv()
 	if err := cmd.Run(); err != nil {
-		d.warn("the release launched but its QA (hw " + lane + " " + task + ") did not: " + err.Error() + ". The release cannot close until that QA reports done — dispatch it by hand.")
+		d.Warn("the release launched but its QA (hw " + lane + " " + task + ") did not: " + err.Error() + ". The release cannot close until that QA reports done — dispatch it by hand.")
 		return
 	}
-	d.ok("QA " + lane + ":" + task + " dispatched with this release")
+	d.Ok("QA " + lane + ":" + task + " dispatched with this release")
 }
 
 // The release's flags its QA carries: what a person launching that QA brief by hand with them would type. Each takes a value
@@ -189,7 +191,7 @@ func (d *dsp) qaEnv() []string {
 func (d *dsp) qaArgs(lane, task string) []string {
 	args := []string{lane, task}
 	declared := map[string]string{}
-	for _, l := range strings.Split(brBriefDeclares(d.c.brain+"/"+lane+"/briefs/"+task+".md"), "\n") {
+	for _, l := range strings.Split(brBriefDeclares(d.c.Brain+"/"+lane+"/briefs/"+task+".md"), "\n") {
 		if k, v := brReadKV(l); k != "" {
 			declared[k] = v
 		}

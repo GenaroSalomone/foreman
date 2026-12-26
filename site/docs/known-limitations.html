@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="foreman-source" content="docs/KNOWN-LIMITATIONS.md sha256:e627af3fd201b38894fce599fda566177f8360ae741817e62d62b9c72f59c663">
+<meta name="foreman-source" content="docs/KNOWN-LIMITATIONS.md sha256:c790c61491e3325849b6f6e9ceb7d80ec4830b9d0f88321ba58c1a862d61bb71">
 <title>Known limitations — foreman</title>
 <link rel="canonical" href="https://foremanhq.genarosalomone.workers.dev/docs/known-limitations.html">
 <link rel="icon" href="../favicon.svg" type="image/svg+xml">
@@ -57,7 +57,7 @@ transcript (measured on agy 1.5.19; the source tree keeps the measurements).</li
 <h3 id="l5-one-brain-per-user">L5. One brain per user</h3>
 <ul><li><strong>Limit:</strong> the Stop hook in your Claude Code settings belongs to one brain. A second brain's install refuses and names it.</li><li><strong>Why:</strong> Claude Code reads one set of settings per account, and the hook that delivers reports is in them.</li><li><strong>Workaround:</strong> use one brain, with one lane per line of work.</li></ul>
 <h3 id="l6-a-worktree-carries-no-ignored-files">L6. A worktree carries no ignored files</h3>
-<ul><li><strong>Limit:</strong> a task's worktree is a plain <code>git worktree add</code>. Ignored files such as <code>.env</code>, <code>.venv</code> or <code>node_modules</code> are not carried over.</li><li><strong>Why:</strong> git does not track them, so a new worktree has none.</li><li><strong>Workaround:</strong> a repository that needs them gets its own <code>lanes/&lt;lane&gt;.sh</code> that calls its own setup script.</li></ul>
+<ul><li><strong>Limit:</strong> a task's worktree is a plain <code>git worktree add</code>. Ignored files such as <code>.env</code>, <code>.venv</code> or <code>node_modules</code> are not carried over.</li><li><strong>Why:</strong> git does not track them, so a new worktree has none.</li><li><strong>Workaround:</strong> a repository that needs them runs its own setup script in the new worktree.</li></ul>
 <h3 id="l7-first-run-screens-are-matched-by-their-text">L7. First-run screens are matched by their text</h3>
 <ul><li><strong>Limit:</strong> <code>brain</code> and <code>hw</code> recognise Claude Code's first-run screens by what they say. The handling was tested against Claude Code 2.1.281's screens: live for the welcome and for a brainer whose agent exited, and with a stub for the Bypass Permissions warning and the fullscreen-renderer offer.</li><li><strong>Why:</strong> the screens are text in a terminal, so a Claude Code release that rewords one is not recognised until the match is updated.</li><li><strong>Workaround:</strong> to repeat the check on a new user, run <code>./install.sh --check</code>, then <code>brain &lt;lane&gt;</code> before the first-run command in <a href="install.html#claude-codes-first-run-is-yours">INSTALL.md</a> (it names the waiting screen), then that command, then <code>hw &lt;lane&gt; probe --brief ~/brain/&lt;lane&gt;/briefs/probe.md --model haiku</code>.</li></ul>
 <h3 id="l8-your-repositorys-own-hooks-must-resolve">L8. Your repository's own hooks must resolve</h3>

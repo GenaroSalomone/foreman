@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"hwcore/internal/jsonval"
 )
 
 //go:embed wrappers_browser_close_help.txt
@@ -211,7 +213,7 @@ func bcRun(w *wenv, args []string) int {
 					pidFiles = append(pidFiles, sidecarRoot+"/"+n)
 				}
 			}
-			pidFiles = sortLocale(pidFiles, false)
+			pidFiles = jsonval.SortLocale(pidFiles, false)
 		}
 	} else {
 		// Absence is evidence only when an existing ancestor is inspectable.

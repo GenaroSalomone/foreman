@@ -41,18 +41,6 @@
       "exit": 0,
       "seconds": 4.98
     },
-    "119-the-gate-does-not-break-the-push.sh": {
-      "exit": 0,
-      "seconds": 7.61
-    },
-    "121-installed-hooks-resolve-what-they-source.sh": {
-      "exit": 0,
-      "seconds": 2.16
-    },
-    "127-a-quiet-tracked-dirt-does-not-block-verify.sh": {
-      "exit": 0,
-      "seconds": 0.59
-    },
     "1272-herdr-cockpit-mod-reads-the-contract.sh": {
       "exit": 0,
       "seconds": 3.04
@@ -60,14 +48,6 @@
     "1277-herdr-mods-share-one-look.sh": {
       "exit": 0,
       "seconds": 1.42
-    },
-    "128-an-ancestors-verdict-can-cover-a-quieter-tip.sh": {
-      "exit": 0,
-      "seconds": 2.0
-    },
-    "129-pre-push-refuses-ai-attribution-in-new-commits.sh": {
-      "exit": 0,
-      "seconds": 0.89
     },
     "131-a-subject-that-does-not-parse-did-not-pass.sh": {
       "exit": 0,
@@ -97,14 +77,6 @@
       "exit": 0,
       "seconds": 7.75
     },
-    "1521-el-instalador-pone-los-tres-layouts-de-la-herdr-app.sh": {
-      "exit": 0,
-      "seconds": 12.0
-    },
-    "1522-upgrade-nombra-lo-abierto-y-check-pide-la-identidad.sh": {
-      "exit": 0,
-      "seconds": 12.0
-    },
     "168-un-hijo-no-cierra-la-tarea-del-padre.sh": {
       "exit": 0,
       "seconds": 0.44
@@ -116,14 +88,6 @@
     "175-una-lane-nueva-es-configuracion.sh": {
       "exit": 0,
       "seconds": 2.4
-    },
-    "176-dos-suites-comparten-la-maquina.sh": {
-      "exit": 0,
-      "seconds": 100.11
-    },
-    "187-un-instalador-de-un-comando.sh": {
-      "exit": 0,
-      "seconds": 34.17
     },
     "21-agent-vs-container.sh": {
       "exit": 0,
@@ -172,14 +136,6 @@
     "54-the-suite-is-environment-independent.sh": {
       "exit": 0,
       "seconds": 69.99
-    },
-    "55-the-runner-number-says-what-it-measured.sh": {
-      "exit": 0,
-      "seconds": 11.79
-    },
-    "571-las-dependencias-se-instalan-si-se-piden.sh": {
-      "exit": 0,
-      "seconds": 3.66
     },
     "572-la-formula-instala-un-cerebro.sh": {
       "exit": 0,
@@ -245,13 +201,9 @@
       "exit": 0,
       "seconds": 40
     },
-    "824-foreman-init-lleva-de-cero-al-primer-dry-run.sh": {
-      "exit": 0,
-      "seconds": 124.72
-    },
     "92-a-clean-bill-covers-only-what-was-read.sh": {
       "exit": 0,
-      "seconds": 0.67
+      "seconds": 3.1
     },
     "920-cockpit-times-in-the-writer.sh": {
       "exit": 0,
@@ -265,13 +217,9 @@
       "exit": 0,
       "seconds": 50.0
     },
-    "94-the-hook-measures-its-own-cost.sh": {
-      "exit": 0,
-      "seconds": 18.17
-    },
     "95-a-discarded-stderr-does-not-decide.sh": {
       "exit": 0,
-      "seconds": 2.4
+      "seconds": 2.5
     },
     "970-cockpit-card-knows-the-task.sh": {
       "exit": 0,
@@ -300,10 +248,6 @@
     "99-unverified-publication-through-callers.sh": {
       "exit": 0,
       "seconds": 8.15
-    },
-    "993-el-instalador-construye-hw-core.sh": {
-      "exit": 0,
-      "seconds": 44.17
     }
   },
   "measured_at": "2026-12-21T16:57:29Z",

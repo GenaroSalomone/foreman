@@ -22,10 +22,10 @@ import (
 func (a *app) cmdDispatch() int {
 	if len(a.args) < 2 {
 		// bin/hw `[ $# -ge 2 ] || { _usage_short >&2; exit 64; }`: one word (or `-x`) is the usage, not a launch
-		fmt.Fprint(a.err, helpText("short-1"))
+		fmt.Fprint(a.Err, helpText("short-1"))
 		return 64
 	}
-	t5FillLaneFields(a.c.t, a.c.home)
+	t5FillLaneFields(a.c.T, a.c.Home)
 	d := &dsp{app: a}
 	d.readonly = a.getenv("HW_CORE_READONLY") == "1"
 	d.run(a.args)
@@ -35,7 +35,7 @@ func (a *app) cmdDispatch() int {
 // needVal is bash's `_need_val "$@"`: an option that takes a value and has none.
 func (d *dsp) needVal(rest []string) {
 	if len(rest) < 2 {
-		d.die(rest[0] + " needs a value")
+		d.Die(rest[0] + " needs a value")
 	}
 }
 
@@ -49,18 +49,18 @@ const unsupportedVendorWords = "Codex and OpenCode are no longer supported; fore
 // default. `hw-core brief-lint` starts from here too, so the gates it runs see what a bare dispatch would.
 func (d *dsp) dispatchDefaults(argv []string) {
 	// bin/hw "_need_val "$@"" / PROJ=… / TASK=…
-	d.proj = d.c.t.canonProject(argv[0])
+	d.proj = d.c.T.CanonProject(argv[0])
 	d.task = argv[1]
-	d.agent = orDefaultStr(d.c.t.get(d.proj, "vendor"), "claude")
-	d.model = d.c.t.get(d.proj, "model")
+	d.agent = orDefaultStr(d.c.T.Get(d.proj, "vendor"), "claude")
+	d.model = d.c.T.Get(d.proj, "model")
 	d.modelSrc = "default"
 	d.agentExplicit = false
 	if d.model != "" {
 		d.modelSrc = "lane default for " + d.proj
 	}
-	d.account = orDefaultStr(d.c.t.get(d.proj, "account"), "default")
+	d.account = orDefaultStr(d.c.T.Get(d.proj, "account"), "default")
 	d.accountSrc = "lane default for " + d.proj
-	d.subagentModel = orDefaultStr(d.c.t.get(d.proj, "subagent_model"), "inherit") // # MUTATION-ANCHOR: 844-232-M08
+	d.subagentModel = orDefaultStr(d.c.T.Get(d.proj, "subagent_model"), "inherit") // # MUTATION-ANCHOR: 844-232-M08
 	d.subagentModelSrc = "lane default for " + d.proj
 	d.wantDB = true
 	d.wantReport = true
@@ -70,10 +70,10 @@ func (d *dsp) dispatchDefaults(argv []string) {
 	d.hereSrc = "default"
 	d.devserverSrc = "default"
 	d.agentSrc = "lane default for " + d.proj
-	if d.piPersonal() && piPersonalLane(d.c.t, d.proj) {
+	if d.piPersonal() && piPersonalLane(d.c.T, d.proj) {
 		d.agent, d.agentSrc = "pi", "projects.json pi_profile: personal"
 		// The lane's model names a Pi model only when its vendor is pi.
-		if d.c.t.get(d.proj, "vendor") != "pi" {
+		if d.c.T.Get(d.proj, "vendor") != "pi" {
 			d.model, d.modelSrc = "", "default"
 		}
 	}
@@ -99,29 +99,29 @@ func (d *dsp) run(argv []string) {
 
 	d.parseFlags(rest)
 	if d.waitMin > 0 && d.ignoreLoad != "" {
-		d.die("--wait and --ignore-load contradict each other: --wait holds the launch until the cap is clear, --ignore-load launches although it is not. Pick one.")
+		d.Die("--wait and --ignore-load contradict each other: --wait holds the launch until the cap is clear, --ignore-load launches although it is not. Pick one.")
 	}
 
 	if d.keepPane {
 		if d.keepPaneWhy == "" { // # MUTATION-ANCHOR: 844-M01
-			d.die("--keep-pane needs --why \"<who or what will re-task it>\". Retention without a named holder is an unbounded leak with nicer syntax.") // # MUTATION-ANCHOR: 844-37-M03
+			d.Die("--keep-pane needs --why \"<who or what will re-task it>\". Retention without a named holder is an unbounded leak with nicer syntax.") // # MUTATION-ANCHOR: 844-37-M03
 		}
 		if !d.wantReport { // # MUTATION-ANCHOR: 844-M02
-			d.die("--keep-pane and --no-report contradict each other: a chaining lease starts only after receiver-proved report delivery.")
+			d.Die("--keep-pane and --no-report contradict each other: a chaining lease starts only after receiver-proved report delivery.")
 		}
 		if strings.Contains(d.keepPaneWhy, "\n") {
-			d.die("--why must be one line so the run env and lease records remain parseable")
+			d.Die("--why must be one line so the run env and lease records remain parseable")
 		}
 		d.keepPaneSeconds = d.leaseSeconds(d.keepPaneFor) // # MUTATION-ANCHOR: 844-M03
 	} else if d.keepPaneWhy != "" && !d.ignoreAfter {
-		d.die("--why is only valid with --keep-pane or --ignore-after")
+		d.Die("--why is only valid with --keep-pane or --ignore-after")
 	}
 	if d.ignoreAfter {
 		if d.keepPaneWhy == "" {
-			d.die("--ignore-after needs --why \"<why this dispatch must not wait for the brief's after: tasks>\". An override with no stated reason is the same as no check.")
+			d.Die("--ignore-after needs --why \"<why this dispatch must not wait for the brief's after: tasks>\". An override with no stated reason is the same as no check.")
 		}
 		if strings.Contains(d.keepPaneWhy, "\n") {
-			d.die("--why must be one line so the manifest and the receipt stay parseable")
+			d.Die("--why must be one line so the manifest and the receipt stay parseable")
 		}
 		// --why is the --keep-pane lease reason too: with --ignore-after alone it is the override's, and must not reach the lease.
 		d.ignoreAfterWhy = d.keepPaneWhy
@@ -134,7 +134,7 @@ func (d *dsp) run(argv []string) {
 	if d.brief == "" {
 		d.brief = d.inferBrief()
 		if d.brief != "" {
-			d.info("brief inferred: " + d.brief)
+			d.Info("brief inferred: " + d.brief)
 		} else {
 			d.archivedBriefGate(d.proj, d.task)
 		}
@@ -142,24 +142,24 @@ func (d *dsp) run(argv []string) {
 	d.brieflessGate()
 	if d.brief != "" {
 		if !isFile(d.brief) {
-			d.die("brief not found: " + d.brief)
+			d.Die("brief not found: " + d.brief)
 		}
 		data, err := os.ReadFile(d.brief)
 		if err != nil {
-			d.die("brief not found: " + d.brief)
+			d.Die("brief not found: " + d.brief)
 		}
 		d.briefText = strings.TrimRight(string(data), "\n") // BRIEF_TEXT="$(cat "$BRIEF")"
 		if d.briefText == "" {
-			d.die("brief is empty: " + d.brief)
+			d.Die("brief is empty: " + d.brief)
 		}
 	}
 	if of := d.independentReviewer(); workReviewRound(d.proj, d.task, of) {
-		if existing := reportedWorkReview(d.c.brain, d.proj, of); existing != nil {
-			d.die(existing.reviewAlreadyReported())
+		if existing := reportedWorkReview(d.c.Brain, d.proj, of); existing != nil {
+			d.Die(existing.reviewAlreadyReported())
 		}
 	}
-	if d.workSelection != "" && (d.brief == "" || !obligationEnabled(d.c.brain, d.proj)) {
-		d.die("--work-claim requires a brief and a migrated work book")
+	if d.workSelection != "" && (d.brief == "" || !obligationEnabled(d.c.Brain, d.proj)) {
+		d.Die("--work-claim requires a brief and a migrated work book")
 	}
 	// A build that owes the independent review is re-tasked by the brainer when the reviewer finds something (one fix round,
 	// design 3.4): its pane has to outlive its report, and that cannot be turned on after the spawn.
@@ -178,7 +178,7 @@ func (d *dsp) run(argv []string) {
 		d.tab = false
 	}
 	if !supportedVendor(d.agent) {
-		d.die("--agent must be claude, pi or antigravity (got: " + d.agent + "). " + unsupportedVendorWords)
+		d.Die("--agent must be claude, pi or antigravity (got: " + d.agent + "). " + unsupportedVendorWords)
 	}
 	d.checkReusableExecutor(d.proj)
 	d.routeNow = "fresh"
@@ -196,10 +196,10 @@ func (d *dsp) run(argv []string) {
 	d.setEnv("HW_EXECUTOR_VENDOR", d.agent)
 	d.resolveInvokerContext()
 	if d.agentExplicit && d.modelSrc != "chosen" {
-		if d.agent != orDefaultStr(d.c.t.get(d.proj, "vendor"), "claude") {
+		if d.agent != orDefaultStr(d.c.T.Get(d.proj, "vendor"), "claude") {
 			d.model, d.modelSrc = "", "default"
 		} else if d.piPersonal() && d.agent != "pi" {
-			if m := d.c.t.get(d.proj, "model"); m != "" {
+			if m := d.c.T.Get(d.proj, "model"); m != "" {
 				d.model, d.modelSrc = m, "lane default for "+d.proj
 			}
 		}
@@ -213,14 +213,14 @@ func (d *dsp) run(argv []string) {
 		where = "from the lane's default model"
 	}
 	if msg := modelEffortSuffixRefusal(d.model, where); msg != "" {
-		d.die(msg)
+		d.Die(msg)
 	}
 	d.checkModelFloor()
 	d.effortFromBrief()
 	d.baseFromBrief()
 	d.runBriefGates(true)
 	if !d.permissionsResolve(d.permissionsFlag) {
-		d.die(d.permissionsErr)
+		d.Die(d.permissionsErr)
 	}
 	d.buildAgentArgs()
 	d.brainGuardCheck()
@@ -239,7 +239,7 @@ func (d *dsp) run(argv []string) {
 	if d.here && !d.wtExplicit { // # MUTATION-ANCHOR: 844-M10
 		d.wantWT, d.wtSrc = false, "implied by --placement here"
 	}
-	if d.c.t.get(d.proj, "repoless") == "1" {
+	if d.c.T.Get(d.proj, "repoless") == "1" {
 		d.wantWT, d.wtSrc = false, "n/a (repo-less lane)"
 	}
 	d.dispatchRoute = "fresh"
@@ -251,7 +251,7 @@ func (d *dsp) run(argv []string) {
 		return
 	}
 	if msg := d.hcRefusal(); msg != "" { // the launch asks again (hcLaneGate): what it would refuse, the dry run prints
-		d.die(msg)
+		d.Die(msg)
 	}
 	d.loadGate()
 	defer d.loadGateRelease() // a --wait dispatch holds the load-gate lock until its pane is started: every exit path releases it
@@ -327,14 +327,14 @@ func (d *dsp) parseFlags(rest []string) {
 			rest = rest[2:]
 		case "--sdd":
 			d.needVal(rest)
-			d.warn(sddRemoved("--sdd"))
+			d.Warn(sddRemoved("--sdd"))
 			rest = rest[2:]
 		case "--dry-run", "--dry-run=full":
 			d.dispatchDry = true
 			d.dispatchFull = d.dispatchFull || rest[0] == "--dry-run=full"
 			rest = rest[1:]
 		case "--sandbox":
-			d.die(sandboxRemoved("--sandbox"))
+			d.Die(sandboxRemoved("--sandbox"))
 		case "--no-db":
 			d.wantDB, d.dbSrc = false, "chosen"
 			rest = rest[1:]
@@ -347,7 +347,7 @@ func (d *dsp) parseFlags(rest []string) {
 		case "--report-to":
 			d.needVal(rest)
 			if d.callerIsAgent() {
-				d.die("--report-to is a human's override: an agent session (an executor, HW_RUN, or a brainer pane, BRAIN_ENGRAM_SESSION) never routes reports to a pane of its choosing. Launch from the lane's own brainer so hw resolves the invoker itself, or ask your brainer. NOTHING was built.")
+				d.Die("--report-to is a human's override: an agent session (an executor, HW_RUN, or a brainer pane, BRAIN_ENGRAM_SESSION) never routes reports to a pane of its choosing. Launch from the lane's own brainer so hw resolves the invoker itself, or ask your brainer. NOTHING was built.")
 			}
 			d.setEnv("HW_INVOKER_PANE", rest[1])
 			d.reportToChosen = true
@@ -373,14 +373,14 @@ func (d *dsp) parseFlags(rest []string) {
 			case "here":
 				d.here = true
 			default:
-				d.die("--placement must be project-tab, legacy-space or here (got: " + rest[1] + ")")
+				d.Die("--placement must be project-tab, legacy-space or here (got: " + rest[1] + ")")
 			}
 			d.hereSrc = "chosen"
 			rest = rest[2:]
 		case "--base":
 			d.needVal(rest)
 			if rest[1] == "" || strings.HasPrefix(rest[1], "-") {
-				d.die("--base takes a branch name (got: " + rest[1] + ")")
+				d.Die("--base takes a branch name (got: " + rest[1] + ")")
 			}
 			d.baseOverride, d.baseSrc = rest[1], "chosen"
 			rest = rest[2:]
@@ -392,9 +392,9 @@ func (d *dsp) parseFlags(rest []string) {
 			case rest[1] == "none":
 				d.wantWT = false
 			case strings.HasPrefix(rest[1], "reuse:"):
-				d.die("--worktree reuse:<task> is not implemented. It is the one axis value that needs an ownership check first — reusing another task's worktree binds this task to that branch and database, which is how a remediation task once ended up on the wrong lineage. Launch on its own worktree, or say what you actually need.")
+				d.Die("--worktree reuse:<task> is not implemented. It is the one axis value that needs an ownership check first — reusing another task's worktree binds this task to that branch and database, which is how a remediation task once ended up on the wrong lineage. Launch on its own worktree, or say what you actually need.")
 			default:
-				d.die("--worktree must be new or none (got: " + rest[1] + ")")
+				d.Die("--worktree must be new or none (got: " + rest[1] + ")")
 			}
 			d.wtSrc, d.wtExplicit = "chosen", true
 			rest = rest[2:]
@@ -404,25 +404,25 @@ func (d *dsp) parseFlags(rest []string) {
 		default:
 			name, _, _ := strings.Cut(rest[0], "=")
 			if r, ok := removedDispatchFlags[name]; ok {
-				d.die(name + " was removed in 2.0: " + r + ". NOTHING was built.")
+				d.Die(name + " was removed in 2.0: " + r + ". NOTHING was built.")
 			}
 			if v, ok := strings.CutPrefix(rest[0], "--wait="); ok {
 				m, err := strconv.Atoi(v)
 				if err != nil || m < 1 {
-					d.die("--wait=MIN needs a whole number of minutes, 1 or more (got: " + v + ")")
+					d.Die("--wait=MIN needs a whole number of minutes, 1 or more (got: " + v + ")")
 				}
 				d.waitMin = m
 				rest = rest[1:]
 				continue
 			}
-			d.die("unknown option: " + rest[0])
+			d.Die("unknown option: " + rest[0])
 		}
 	}
 }
 
 // requireLane refuses a lane that does not exist, naming the lanes that do.
 func (d *dsp) requireLane() {
-	if !d.c.t.known(d.proj) {
-		d.die("unknown lane: " + d.proj + " — try: " + d.c.t.namesBar())
+	if !d.c.T.Known(d.proj) {
+		d.Die("unknown lane: " + d.proj + " — try: " + d.c.T.NamesBar())
 	}
 }

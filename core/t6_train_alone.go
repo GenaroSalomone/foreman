@@ -11,6 +11,9 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"hwcore/internal/proc"
+	"hwcore/internal/verdict"
 )
 
 const trainGoJob = "go-test-core.sh:"
@@ -172,7 +175,7 @@ func (r *trainRun) trainRunJobs(cmd *exec.Cmd, run *trainAlone) (red []string, w
 	}
 	defer log.Close()
 	cmd.Stdout, cmd.Stderr = log, log
-	rc := exitStatus(r.runStartedSuite(cmd))
+	rc := proc.ExitStatus(r.runStartedSuite(cmd))
 	if rc == 0 {
 		return nil, ""
 	}
@@ -195,14 +198,16 @@ func (r *trainRun) trainRunJobs(cmd *exec.Cmd, run *trainAlone) (red []string, w
 	return red, ""
 }
 
-// recordExcused leaves the tree of c the verdict setup/hooks/pre-push reads, which the red suite did not: verify-for-push caches only a green
+// recordExcused leaves the tree of c the verdict the push hook reads, which the red suite did not: verify-for-push caches only a green
 // one, so a push landed on excused reds alone would move main and then have every remote's hook refuse it. The headline names the jobs, not a green
-// suite, and `quarantined` records cold=0, so the release cut (the cold suite) never takes it for a clean one. A verdict that cannot be written holds the train with main where it was.
+// suite, and cold=0 keeps the release cut (the cold suite) from taking it for a clean one. A verdict that cannot be written holds the train with main where it was.
 func (r *trainRun) recordExcused(w, c string, jobs []string) {
 	headline := fmt.Sprintf("0 tests passed  (TRACKED only — QUARANTINED %s: red in the pool, green alone on the same tree or red on %s too)", strings.Join(jobs, " "), r.base)
-	res := extRun(extCall{Name: "bash", Dir: w, KeepErr: true, Args: []string{"setup/verify-for-push", "--write-verdict", c, r.gv("rev-parse", c+"^{tree}"), "0", headline, "quarantined"}})
-	r.writeErr(res)
-	if res.RC != 0 {
+	host, _ := os.Hostname()
+	err := verdict.Store{Common: r.common}.Write(verdict.New("commit", c, "tree", r.gv("rev-parse", c+"^{tree}"), "gate", "full",
+		"verified_at", t3IsoNow(), "elapsed_seconds", "0", "headline", headline, "host", host, "impl", "go", "cold", "0"))
+	if err != nil {
+		fmt.Fprintln(r.Err, err)
 		r.refuseHeld(c, "could not record the verdict of the quarantined %s — %s did not move", r.short(c), r.base)
 	}
 }

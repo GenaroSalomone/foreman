@@ -13,12 +13,15 @@ package main
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"hwcore/internal/lanes"
 )
 
 const (
@@ -30,7 +33,7 @@ const (
 // auditCacheFile is where the answer of the audit `sc` (script, then its args) is kept; "" when nothing is worth keeping: no cache
 // directory, no script, or no engram store (the audit then answers at once, and a cache file would be one more thing in the tree).
 func (a *app) auditCacheFile(sc []string) string {
-	if !readable(sc[0]) || !readable(a.engramDir()+"/engram.db") {
+	if !lanes.Readable(sc[0]) || !lanes.Readable(a.engramDir()+"/engram.db") {
 		return ""
 	}
 	cache := a.getenv("XDG_CACHE_HOME")
@@ -54,7 +57,7 @@ func (a *app) auditKey(sc []string) string {
 	data := a.engramDir()
 	projects := a.getenv("HW_PROJECTS_JSON")
 	if projects == "" {
-		projects = filepath.Join(a.c.brain, "projects.json")
+		projects = filepath.Join(a.c.Brain, "projects.json")
 	}
 	sig := func(p string) string {
 		st, err := os.Stat(p)
@@ -103,15 +106,29 @@ func refreshAuditDetached(sc []string, file, key string) {
 	if os.MkdirAll(filepath.Dir(file), 0o755) != nil || os.WriteFile(lock, nil, 0o644) != nil {
 		return
 	}
-	cmd := exec.Command("sh", "-c", `tmp="$CACHE.$$.tmp"; { printf '%s\n' "$KEY"; python3 "$@" 2>&1; } > "$tmp"; mv "$tmp" "$CACHE"; rm -f "$tmp" "$CACHE.lock"`, "sh")
-	cmd.Args = append(cmd.Args, sc...)
-	cmd.Env = append(os.Environ(), "CACHE="+file, "KEY="+key)
-	t3Detach(cmd)
-	if cmd.Start() != nil {
+	exe, err := selfExe()
+	if err != nil {
 		os.Remove(lock)
 		return
 	}
-	go cmd.Wait() // reaped if this process lives on; it does not wait for it
+	cmd := exec.Command(exe, append([]string{"--hw-audit-refresh", file, key}, sc...)...)
+	if csSpawn(cmd) != nil {
+		os.Remove(lock)
+	}
+}
+
+// auditRefresh is `--hw-audit-refresh <cache> <key> <script> [args...]`: the audit's answer, both streams, becomes the cache entry.
+func auditRefresh(args []string) int {
+	if len(args) < 3 {
+		return 64
+	}
+	out, err := exec.Command("python3", args[2:]...).CombinedOutput()
+	if exit := (*exec.ExitError)(nil); err != nil && !errors.As(err, &exit) {
+		out = []byte(err.Error() + "\n")
+	}
+	writeAuditCache(args[0], args[1], out)
+	os.Remove(args[0] + ".lock")
+	return 0
 }
 
 // auditEntry is one audit's place in the cache; the zero value keeps nothing.

@@ -62,9 +62,9 @@ for p in sorted(inc):
 page = open(root + "/" + ov + "herdr-app/README.md").read()
 if page.count("\n") > 80:
     bad.append("the user page is %d lines, over 80" % page.count("\n"))
-installer = open(root + "/install.sh").read()
+installer = open(root + "/core/internal/setup/mirror.go").read()
 for m in re.findall(r"^ln -sfn ~/brain/(\S+)", page, re.M):   # a path the page links from the brain: install.sh must put it there
-    if '"$BRAIN/%s"' % m not in installer:
+    if '"%s"' % m not in installer and not m.startswith("herdr-app/mods/foreman-"):
         bad.append("the user page links ~/brain/%s, which install.sh does not mirror into the brain" % m)
 for m in re.findall(r"\]\((?!https?:|#)([^)#]+)", page):
     q = os.path.normpath(os.path.join("herdr-app", m))

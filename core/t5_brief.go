@@ -19,6 +19,11 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"hwcore/internal/jsonval"
+
+	"hwcore/internal/lanes"
+	"hwcore/internal/proc"
 )
 
 // brState is area A's private state: the frontmatter read once (BRIEF_DECLS), ASKED and AUTHORIZES.
@@ -31,7 +36,7 @@ type brState struct {
 	brSecrets    string
 	brAssets     []string
 	brLaneTried  bool
-	brLaneRoot   *jval
+	brLaneRoot   *jsonval.Jval
 
 	nextTask, nextOrder string
 }
@@ -144,14 +149,14 @@ func brIllFormedLen(b []byte) int {
 	return n
 }
 
-// ── lane values the Go table does not hold (project-spaces.sh lane_config_load) ──
+// ── lane values the Go table does not hold  ──
 
 // brTable is the lane table file, parsed once (the fields lanes.go does not keep are read from it).
-func (d *dsp) brTable() *jval {
+func (d *dsp) brTable() *jsonval.Jval {
 	if !d.brLaneTried {
 		d.brLaneTried = true
-		if data, err := os.ReadFile(d.c.t.file); err == nil {
-			if vals, perr := parseStream(data); perr == nil && len(vals) > 0 {
+		if data, err := os.ReadFile(d.c.T.File); err == nil {
+			if vals, perr := jsonval.ParseStream(data); perr == nil && len(vals) > 0 {
 				d.brLaneRoot = vals[0]
 			}
 		}
@@ -160,33 +165,33 @@ func (d *dsp) brTable() *jval {
 }
 
 // brLaneGet is lane_get for the fields area A reads that lanes.go does not keep: requested_by, agents_from,
-// base_ref_prefix and repoless, as lane_config_load emits them (project-spaces.sh).
+// base_ref_prefix and repoless, read from the lane table.
 func (d *dsp) brLaneGet(lane, key string) string {
-	if !d.c.t.known(lane) {
+	if !d.c.T.Known(lane) {
 		return ""
 	}
-	l := field(field(d.brTable(), "lanes"), lane)
+	l := lanes.Field(lanes.Field(d.brTable(), "lanes"), lane)
 	switch key {
 	case "requested_by", "agents_from":
 		if l == nil {
-			return d.c.t.get(lane, key)
+			return d.c.T.Get(lane, key)
 		}
-		return orDefault(field(l, key), "")
+		return lanes.OrDefault(lanes.Field(l, key), "")
 	case "base_ref_prefix":
 		if l == nil {
 			return "origin/"
 		}
-		return orDefault(field(l, key), "origin/")
+		return lanes.OrDefault(lanes.Field(l, key), "origin/")
 	case "repoless":
 		if l == nil {
-			return d.c.t.get(lane, key)
+			return d.c.T.Get(lane, key)
 		}
-		if v := field(l, key); v != nil && v.kind == vBool && v.b {
+		if v := lanes.Field(l, key); v != nil && v.Kind == jsonval.VBool && v.B {
 			return "1"
 		}
 		return ""
 	}
-	return d.c.t.get(lane, key)
+	return d.c.T.Get(lane, key)
 }
 
 // brOperator is ${HW_OPERATOR:-the operator}: the environment, else the table's `operator`.
@@ -194,14 +199,14 @@ func (d *dsp) brOperator() string {
 	if v := d.env("HW_OPERATOR"); v != "" {
 		return v
 	}
-	if v := orDefault(field(d.brTable(), "operator"), "the operator"); v != "" {
+	if v := lanes.OrDefault(lanes.Field(d.brTable(), "operator"), "the operator"); v != "" {
 		return v
 	}
 	return "the operator"
 }
 
-func (d *dsp) brIsProductRepo() bool { return d.c.t.get(d.proj, "product_repo") == "1" } // _lane_is_product_repo
-func (d *dsp) brLaneBase() string    { return d.c.t.get(d.proj, "base") }                // _lane_base
+func (d *dsp) brIsProductRepo() bool { return d.c.T.Get(d.proj, "product_repo") == "1" } // _lane_is_product_repo
+func (d *dsp) brLaneBase() string    { return d.c.T.Get(d.proj, "base") }                // _lane_base
 func (d *dsp) brAgentsRef() string { // _lane_agents_ref
 	return d.brLaneGet(d.proj, "base_ref_prefix") + d.brLaneBase()
 }
@@ -218,7 +223,7 @@ func (d *dsp) brTaskBase() string {
 
 // inferBrief is _infer_brief: brain/<lane>/briefs/<task>.md when it is a file.
 func (d *dsp) inferBrief() string {
-	cand := d.c.brain + "/" + d.proj + "/briefs/" + d.task + ".md"
+	cand := d.c.Brain + "/" + d.proj + "/briefs/" + d.task + ".md"
 	if isFile(cand) { // # MUTATION-ANCHOR: 844-A01
 		return cand
 	}
@@ -227,7 +232,7 @@ func (d *dsp) inferBrief() string {
 
 // brArchivedPath is _archived_brief_path: briefs/archive/*/<task>.md, the last of the sorted months.
 func (d *dsp) brArchivedPath(lane, task string) string {
-	root := d.c.brain + "/" + lane + "/briefs/archive"
+	root := d.c.Brain + "/" + lane + "/briefs/archive"
 	ents, err := os.ReadDir(root)
 	if err != nil {
 		return ""
@@ -254,7 +259,7 @@ func (d *dsp) archivedBriefGate(lane, task string) {
 	if hit == "" { // # MUTATION-ANCHOR: 844-A02
 		return
 	}
-	d.die(lane + ":" + task + " is ARCHIVED — its brief is " + hit + "\n    restore it:  mv " + hit + " " + shDirname(shDirname(shDirname(hit))) + "/" + task + ".md" + "\n    or run it as it is:  --brief " + hit + "\n    hw never launches an archived task without a brief")
+	d.Die(lane + ":" + task + " is ARCHIVED — its brief is " + hit + "\n    restore it:  mv " + hit + " " + shDirname(shDirname(shDirname(hit))) + "/" + task + ".md" + "\n    or run it as it is:  --brief " + hit + "\n    hw never launches an archived task without a brief")
 }
 
 // brieflessGate is _briefless_gate.
@@ -263,7 +268,7 @@ func (d *dsp) brieflessGate() {
 		return
 	}
 	d.requireLane() // a lane that does not exist is named as that, not reported as a missing brief
-	want := d.c.brain + "/" + d.proj + "/briefs/" + d.task + ".md"
+	want := d.c.Brain + "/" + d.proj + "/briefs/" + d.task + ".md"
 	near := ""
 	for _, n := range d.brBrieflessNearest(d.proj, d.task) {
 		near += n + " " // `| tr '\n' ' '`
@@ -276,13 +281,13 @@ func (d *dsp) brieflessGate() {
 	if hint != "" { // # MUTATION-ANCHOR: 844-A06
 		msg += "\n    " + hint
 	}
-	d.die(msg + "\n    point at one with --brief <path>, or write a one-line brief there")
+	d.Die(msg + "\n    point at one with --brief <path>, or write a one-line brief there")
 }
 
 // brBrieflessNearest is _briefless_nearest: difflib.get_close_matches(task, names, n=5, cutoff=0.5).
 func (d *dsp) brBrieflessNearest(lane, task string) []string {
 	set := map[string]bool{}
-	for _, dir := range []string{d.c.brain + "/" + lane + "/briefs"} {
+	for _, dir := range []string{d.c.Brain + "/" + lane + "/briefs"} {
 		for _, f := range brGlobMd(dir) {
 			set[f] = true
 		}
@@ -295,7 +300,7 @@ func (d *dsp) brBrieflessNearest(lane, task string) []string {
 				continue
 			}
 			sub := dir + "/" + e.Name()
-			if !pyIsDir(sub) { // # MUTATION-ANCHOR: 844-A157
+			if !jsonval.PyIsDir(sub) { // # MUTATION-ANCHOR: 844-A157
 				continue
 			}
 			for _, f := range brGlobMd(sub) {
@@ -308,7 +313,7 @@ func (d *dsp) brBrieflessNearest(lane, task string) []string {
 		names = append(names, n)
 	}
 	brSortBytes(names)
-	return brGetCloseMatches(task, names, 5, 0.5) // # MUTATION-ANCHOR: 844-A07 // # MUTATION-ANCHOR: 844-A08
+	return jsonval.BrGetCloseMatches(task, names, 5, 0.5) // # MUTATION-ANCHOR: 844-A07 // # MUTATION-ANCHOR: 844-A08
 }
 
 // brGlobMd is glob.glob(dir + "/*.md") reduced to the names the caller keeps: basename minus ".md", no `_` prefix.
@@ -334,13 +339,13 @@ func brGlobMd(dir string) []string {
 
 // brBrieflessArchiveHint is _briefless_archive_hint (fd and git, called as bash calls them).
 func (d *dsp) brBrieflessArchiveHint(lane, task string) string {
-	out, _ := fdFind("-t", "f", "-g", task+".md", d.c.brain+"/"+lane+"/briefs")
+	out, _ := fdFind("-t", "f", "-g", task+".md", d.c.Brain+"/"+lane+"/briefs")
 	if hit := brFirstLine(out); hit != "" { // # MUTATION-ANCHOR: 844-A10
 		return "it exists at " + hit + " (moved into a subfolder?): pass it with --brief"
 	}
-	out, _ = brExec("", "git", "-C", d.c.brain, "log", "-1", "--format=%h", "--diff-filter=D", "--name-only", "--", lane+"/briefs/"+task+".md", lane+"/briefs/*/"+task+".md")
+	out, _ = brExec("", "git", "-C", d.c.Brain, "log", "-1", "--format=%h", "--diff-filter=D", "--name-only", "--", lane+"/briefs/"+task+".md", lane+"/briefs/*/"+task+".md")
 	if hit := brFirstLine(out); hit != "" { // # MUTATION-ANCHOR: 844-A11
-		return "it was deleted or moved in git history: git -C " + d.c.brain + " log --all --stat -- " + lane + "/briefs/*" + task + ".md"
+		return "it was deleted or moved in git history: git -C " + d.c.Brain + " log --all --stat -- " + lane + "/briefs/*" + task + ".md"
 	}
 	return ""
 }
@@ -418,28 +423,28 @@ func brTaskHasOtherChars(task string) bool {
 // checkTask is _check_task.
 func (d *dsp) checkTask(task string) {
 	if task == "" {
-		d.die("<task> is empty")
+		d.Die("<task> is empty")
 	}
 	if strings.HasPrefix(task, "-") { // # MUTATION-ANCHOR: 844-A12
-		d.die("<task> must not start with a dash: " + task)
+		d.Die("<task> must not start with a dash: " + task)
 	}
 	if brTaskHasOtherChars(task) { // case "$1" in *[![:alpha:][:digit:]._-]*) // # MUTATION-ANCHOR: 844-A13
-		d.die("<task> may only contain letters, digits, dot, underscore and dash: " + task)
+		d.Die("<task> may only contain letters, digits, dot, underscore and dash: " + task)
 	}
 	if task == "." || task == ".." { // # MUTATION-ANCHOR: 844-A14
-		d.die("<task> must not be . or ..")
+		d.Die("<task> must not be . or ..")
 	}
 	const lc = "abcdefghijklmnopqrstuvwxyz"
 	if !strings.ContainsRune(lc, rune(task[0])) { // # MUTATION-ANCHOR: 844-A15
-		d.die("<task> must start with a lowercase letter (herdr agent-name rule): " + task)
+		d.Die("<task> must start with a lowercase letter (herdr agent-name rule): " + task)
 	}
 	for _, r := range task {
 		if !strings.ContainsRune(lc+"0123456789_-", r) { // # MUTATION-ANCHOR: 844-A16
-			d.die("<task> may only contain lowercase letters, digits, underscore and dash (herdr agent-name rule): " + task)
+			d.Die("<task> may only contain lowercase letters, digits, underscore and dash (herdr agent-name rule): " + task)
 		}
 	}
 	if len(task) > 32 { // # MUTATION-ANCHOR: 844-A17
-		d.die("<task> is " + brItoa(len(task)) + " characters; herdr agent names cap at 32. Shorten it: " + task)
+		d.Die("<task> is " + brItoa(len(task)) + " characters; herdr agent names cap at 32. Shorten it: " + task)
 	}
 }
 
@@ -499,7 +504,7 @@ func (d *dsp) checkTaskKind(kind, how string) {
 	switch kind {
 	case "build", "explore", "audit", "review", "design": // # MUTATION-ANCHOR: 844-A19
 	default:
-		d.warn("brief declares kind=" + kind + ", which hw does not know. Known: build explore audit review design") // # MUTATION-ANCHOR: 844-A20
+		d.Warn("brief declares kind=" + kind + ", which hw does not know. Known: build explore audit review design") // # MUTATION-ANCHOR: 844-A20
 		return
 	}
 	d.taskKind, d.taskKindSrc = kind, how
@@ -512,15 +517,15 @@ func (d *dsp) checkTaskKind(kind, how string) {
 	}
 	if d.model != "" && d.modelIsBuildOnly(d.model) {
 		if how == "declared" {
-			d.die("this task is declared kind=" + kind + " and " + d.model + " is a build model — its own runner labels every turn \"Build\". Exploration decides WHAT to build; handing it to the model meant for building the decision is how ten browser diagnoses ran on it on 2026-08-24/25 while the same lane ran the same class of task on opus. Nothing was built. Relaunch with a model that reasons: --agent claude --model opus, or --model opus if you keep this vendor.")
+			d.Die("this task is declared kind=" + kind + " and " + d.model + " is a build model — its own runner labels every turn \"Build\". Exploration decides WHAT to build; handing it to the model meant for building the decision is how ten browser diagnoses ran on it on 2026-08-24/25 while the same lane ran the same class of task on opus. Nothing was built. Relaunch with a model that reasons: --agent claude --model opus, or --model opus if you keep this vendor.")
 		}
 		src := d.modelSrc
 		if src == "" {
 			src = "lane default"
 		}
-		d.warn("task name suggests this is exploration (" + kind + ") but the model is " + d.model + ", which is a build model (" + src + ").")
-		d.warn("the lane pin is right for building and wrong for deciding what to build. If this really is exploration: --agent claude --model opus.")
-		d.warn("if it is not, say so in the brief (kind: build) and this stops asking.")
+		d.Warn("task name suggests this is exploration (" + kind + ") but the model is " + d.model + ", which is a build model (" + src + ").")
+		d.Warn("the lane pin is right for building and wrong for deciding what to build. If this really is exploration: --agent claude --model opus.")
+		d.Warn("if it is not, say so in the brief (kind: build) and this stops asking.")
 	} else if how == "declared" {
 		d.brAppendDeclared("kind") // # MUTATION-ANCHOR: 844-A22
 		switch {
@@ -605,7 +610,7 @@ func brBriefDeclares(path string) string {
 	text := brDecodeReplace(data)
 	text = strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n") // universal newlines
 	lines := strings.Split(text, "\n")
-	if len(lines) == 0 || pyStrip(lines[0]) != "---" {
+	if len(lines) == 0 || jsonval.PyStrip(lines[0]) != "---" {
 		return ""
 	}
 	end := -1
@@ -621,12 +626,12 @@ func brBriefDeclares(path string) string {
 	var out []string
 	list := false // inside the YAML list under `authorizes:`: its "- " items, and any indented line, which is refused if unreadable
 	for _, raw := range lines[1:end] {
-		line := pyStrip(raw)
+		line := jsonval.PyStrip(raw)
 		if line == "" || strings.HasPrefix(line, "#") { // # MUTATION-ANCHOR: 844-A28
 			continue
 		}
 		if list && (strings.HasPrefix(line, "-") || strings.TrimLeft(raw, " \t") != raw) {
-			out = append(out, "authorizes\t"+strings.Trim(pyStrip(strings.TrimPrefix(line, "- ")), "\"'"))
+			out = append(out, "authorizes\t"+strings.Trim(jsonval.PyStrip(strings.TrimPrefix(line, "- ")), "\"'"))
 			continue
 		}
 		list = false
@@ -635,8 +640,8 @@ func brBriefDeclares(path string) string {
 			out = append(out, "__malformed__\tnot a key: value pair: "+line)
 			continue
 		}
-		key = strings.ToLower(pyStrip(key))
-		value = strings.Trim(pyStrip(value), "\"'") // # MUTATION-ANCHOR: 844-A29
+		key = strings.ToLower(jsonval.PyStrip(key))
+		value = strings.Trim(jsonval.PyStrip(value), "\"'") // # MUTATION-ANCHOR: 844-A29
 		list = key == "authorizes"
 		if key == "kind" {
 			value = strings.ToLower(value) // # MUTATION-ANCHOR: 844-A30
@@ -665,7 +670,7 @@ func (d *dsp) warnBriefNamesNoModelNorEffort(decls string) {
 	if d.brief == "" || brHasKey(decls, "model") || brHasKey(decls, "effort") {
 		return
 	}
-	d.warn("brief declares neither model: nor effort:, so nothing holds this dispatch to either (it resolves model=" +
+	d.Warn("brief declares neither model: nor effort:, so nothing holds this dispatch to either (it resolves model=" +
 		orDefaultStr(d.model, "<agent default>") + " effort=" + orDefaultStr(d.effort, "<agent default>") +
 		"). Declare both in the frontmatter; they are checks, never a source — the flags still choose.")
 }
@@ -712,7 +717,7 @@ func (d *dsp) briefVendor() string {
 		return d.agent
 	}
 	if d.reuseVendor == "" {
-		hv, _ := herdrClient{getenv: d.getenv, env: d.environ()}.stdout("agent", "get", d.reusePane)
+		hv, _ := proc.HerdrClient{Getenv: d.getenv, Env: d.environ()}.Stdout("agent", "get", d.reusePane)
 		d.reuseVendor = jqRawOr(hv, "", "result", "agent", "agent")
 	}
 	return orDefaultStr(d.reuseVendor, d.agent)
@@ -740,7 +745,7 @@ func (d *dsp) brDispatchActual(key string) string {
 }
 
 // brHeavyRuleRe is the pattern of _brief_heavy_rule_line: a pgrep with -f that names one of the three heavy jobs.
-var brHeavyRuleRe = regexp.MustCompile(`pgrep\s+-\w*f\w*\b.*?(setup/test-hw|run-suite\.sh|release/cut)`)
+var brHeavyRuleRe = regexp.MustCompile(`pgrep\s+-\w*f\w*\b.*?(setup/test-hw|release/cut)`)
 
 // heavyRuleLine is _brief_heavy_rule_line: the line number of the first pgrep rule in the brief's body
 // (frontmatter excluded), or 0.
@@ -752,11 +757,11 @@ func (d *dsp) heavyRuleLine() int {
 	if err != nil {
 		return 0
 	}
-	lines := pySplitlines(brDecodeReplace(data))
+	lines := jsonval.PySplitlines(brDecodeReplace(data))
 	off := 0
-	if len(lines) > 0 && pyStrip(lines[0]) == "---" {
+	if len(lines) > 0 && jsonval.PyStrip(lines[0]) == "---" {
 		for i := 1; i < len(lines); i++ {
-			if pyStrip(lines[i]) == "---" {
+			if jsonval.PyStrip(lines[i]) == "---" {
 				off = i + 1
 				break
 			}
@@ -781,9 +786,9 @@ func (d *dsp) heavyRuleLine() int {
 func (d *dsp) checkAfter(val string) {
 	names := strings.Fields(strings.NewReplacer("[", "", "]", "", ",", " ").Replace(val))
 	if len(names) == 0 {
-		d.die("the brief's after: names no task (after: " + val + "). NOTHING was built. List the tasks of this lane it waits for: after: [<task>, …].")
+		d.Die("the brief's after: names no task (after: " + val + "). NOTHING was built. List the tasks of this lane it waits for: after: [<task>, …].")
 	}
-	main, base, baseRef := d.c.checkout(d.proj), d.taskBase(), d.baseRef()
+	main, base, baseRef := d.c.Checkout(d.proj), d.taskBase(), d.baseRef()
 	ldir := d.ledgerDir()
 	problems := ""
 	for _, t := range names {
@@ -791,7 +796,7 @@ func (d *dsp) checkAfter(val string) {
 			problems += "\n  - " + t + ": unknown task — a task name has no path separator or glob character"
 			continue
 		}
-		rows := ledgerCollect(pyRealpath(d.c.brain), ldir, []string{d.proj}, t, "")
+		rows := ledgerCollect(jsonval.PyRealpath(d.c.Brain), ldir, []string{d.proj}, t, "")
 		if len(rows) == 0 {
 			problems += "\n  - " + t + ": unknown task — no brief of that name in " + d.proj + "'s briefs/ and no dispatch of it in the ledger"
 			continue
@@ -803,8 +808,8 @@ func (d *dsp) checkAfter(val string) {
 		if main == "" || base == "" { // a repoless lane has no base to be an ancestor of
 			continue
 		}
-		br := d.c.lanePath(d.proj, "branch", t)
-		if !d.c.t.known(d.proj) {
+		br := d.c.LanePath(d.proj, "branch", t)
+		if !d.c.T.Known(d.proj) {
 			br = "task/" + t
 		}
 		if _, rc := gitRC(main, "rev-parse", "--verify", "-q", "refs/heads/"+br); rc != 0 { // branch removed: only a merged one is
@@ -823,7 +828,7 @@ func (d *dsp) checkAfter(val string) {
 			d.afterLine = val + " — NOT READY, dispatched by --ignore-after: " + d.ignoreAfterWhy + " (would have refused:" + strings.Join(strings.Fields(strings.ReplaceAll(problems, "\n", " ")), " ") + ")"
 			return
 		}
-		d.die("the brief says after: " + val + " and these are not ready:" + problems + "\nNOTHING was built. A run that depends on a task's merge measures a tree without it (2026-10-20: 6344 s and 14104 s full runs discarded). Wait until each is reported AND merged into " + base + ", or, if this dispatch really must go now, say why with --ignore-after --why \"<reason>\" — it is written to the manifest and the receipt.")
+		d.Die("the brief says after: " + val + " and these are not ready:" + problems + "\nNOTHING was built. A run that depends on a task's merge measures a tree without it (2026-10-20: 6344 s and 14104 s full runs discarded). Wait until each is reported AND merged into " + base + ", or, if this dispatch really must go now, say why with --ignore-after --why \"<reason>\" — it is written to the manifest and the receipt.")
 	}
 	d.afterLine = val + " — every task reported and merged into " + base
 	d.brAppendDeclared("after")
@@ -834,7 +839,7 @@ func (d *dsp) checkBriefHeavyRule() {
 	if n == 0 {
 		return
 	}
-	d.die("the brief carries the pgrep machine rule (line " + strconv.Itoa(n) + ": pgrep -f naming setup/test-hw, run-suite.sh or release/cut). That count matches the waiters' own `zsh -c until …` loops, so executors waiting on it wait on each other forever (measured 2026-10-18: four executors, about 2h17). Heavy commands run as `setup/heavy -- <cmd>`: two slots, FIFO, the holders shown, a dead holder reclaimed. NOTHING was built. Replace the rule with that line.")
+	d.Die("the brief carries the pgrep machine rule (line " + strconv.Itoa(n) + ": pgrep -f naming setup/test-hw or release/cut). That count matches the waiters' own `zsh -c until …` loops, so executors waiting on it wait on each other forever (measured 2026-10-18: four executors, about 2h17). Heavy commands run as `setup/heavy -- <cmd>`: two slots, FIFO, the holders shown, a dead holder reclaimed. NOTHING was built. Replace the rule with that line.")
 }
 
 // brGoTestLineRe finds a `go test` command in a Verification line, as briefVerifyCmds prints it.
@@ -878,7 +883,7 @@ func (d *dsp) checkBriefGoTestRule() {
 	if line == "" {
 		return
 	}
-	d.die("the brief's Verification runs `go test` selecting an in-process test outside setup/go-test-core.sh (" + line + "). Unsharded, TestC848 alone is 8 partitions of ~240 s (~32 min, measured 2026-11-01) and looks like a hang. NOTHING was built. Put `setup/go-test-core.sh <partition>` in its place (`--list` names them; `--affected <file>` prints the partitions a change reaches).")
+	d.Die("the brief's Verification runs `go test` selecting an in-process test outside setup/go-test-core.sh (" + line + "). Unsharded, TestC848 alone is 8 partitions of ~240 s (~32 min, measured 2026-11-01) and looks like a hang. NOTHING was built. Put `setup/go-test-core.sh <partition>` in its place (`--list` names them; `--affected <file>` prints the partitions a change reaches).")
 }
 
 // brAffectedRe takes the argument of `--affected`, `=`-joined or spaced, quoted or not.
@@ -913,7 +918,7 @@ func (d *dsp) checkBriefAffectedSourceRule() {
 	if line == "" {
 		return
 	}
-	d.die("the brief's Verification hands `--affected` a source file (" + line + "). It takes a FILE OF CHANGED PATHS, one per line — given a source file it reads its lines as paths, matches nothing, prints nothing and exits 0, which reads as \"my change reaches no partition\" (measured 2026-11-01). NOTHING was built. Write the paths first (`git diff --name-only \"$(git merge-base HEAD main)\" > /tmp/changed`) and pass that file.")
+	d.Die("the brief's Verification hands `--affected` a source file (" + line + "). It takes a FILE OF CHANGED PATHS, one per line — given a source file it reads its lines as paths, matches nothing, prints nothing and exits 0, which reads as \"my change reaches no partition\" (measured 2026-11-01). NOTHING was built. Write the paths first (`git diff --name-only \"$(git merge-base HEAD main)\" > /tmp/changed`) and pass that file.")
 }
 
 // checkBriefAffectedPlaceholder WARNS — it never refuses — when the brief spells `--affected` with a PLACEHOLDER
@@ -931,7 +936,7 @@ func (d *dsp) checkBriefAffectedPlaceholder() {
 	if len(line) > 200 {
 		line = line[:200] + "…"
 	}
-	d.warn("the brief hands `--affected` a placeholder (" + line + ") as if it took a source file. It takes a FILE OF CHANGED PATHS, one per line: `--affected <file>` names nothing on disk and a shell reads `<file>` as a redirect, so the line does not run. Spell the two that do: `git diff --name-only \"$(git merge-base HEAD main)\" > /tmp/changed` then `bash setup/go-test-core.sh --affected /tmp/changed` (the same pair setup/go-test-core.sh --help prints).")
+	d.Warn("the brief hands `--affected` a placeholder (" + line + ") as if it took a source file. It takes a FILE OF CHANGED PATHS, one per line: `--affected <file>` names nothing on disk and a shell reads `<file>` as a redirect, so the line does not run. Spell the two that do: `git diff --name-only \"$(git merge-base HEAD main)\" > /tmp/changed` then `bash setup/go-test-core.sh --affected /tmp/changed` (the same pair setup/go-test-core.sh --help prints).")
 }
 
 // brAffectedPlaceholderRe matches an `--affected` argument that is a placeholder: `<` where a path would start.
@@ -963,7 +968,7 @@ func (d *dsp) briefAffectedPlaceholderLine() string {
 // tens of minutes (retro pi-plugins-startup-look, 2026-11-09). The touched form (HW_TEST_CHANGED) belongs in the fence that
 // `hw done` re-runs, so it is the one mention that is not a "run the gate" order: a line carrying HW_TEST_CHANGED passes.
 func (d *dsp) checkBriefTestHwOrder() {
-	if d.proj != d.c.t.selfLane() || d.brief == "" || !brReadable(d.brief) {
+	if d.proj != d.c.T.SelfLane() || d.brief == "" || !brReadable(d.brief) {
 		return
 	}
 	b, err := os.ReadFile(d.brief)
@@ -978,7 +983,7 @@ func (d *dsp) checkBriefTestHwOrder() {
 			continue
 		}
 		if inSection && strings.Contains(line, "setup/test-hw") && !strings.Contains(line, "HW_TEST_CHANGED") {
-			d.warn("line " + strconv.Itoa(n+1) + " of the brief orders a run of setup/test-hw in its Done when / Verification (" + strings.TrimSpace(line) + "). The full fast gate is the train's, on the merge tree (setup/runbooks/setup-build-checks.md § Quién verifica qué): an executor that runs it waits tens of minutes. Name the subject the task writes or changes (bash setup/tests/<n>.sh) and a focused go test -run instead; setup/commit-tree runs the touched subjects of 20 s or less, the train the rest.")
+			d.Warn("line " + strconv.Itoa(n+1) + " of the brief orders a run of setup/test-hw in its Done when / Verification (" + strings.TrimSpace(line) + "). The full fast gate is the train's, on the merge tree (setup/runbooks/setup-build-checks.md § Quién verifica qué): an executor that runs it waits tens of minutes. Name the subject the task writes or changes (bash setup/tests/<n>.sh) and a focused go test -run instead; setup/commit-tree runs the touched subjects of 20 s or less, the train the rest.")
 			return
 		}
 	}
@@ -991,7 +996,7 @@ func (d *dsp) checkBriefTestHwOrder() {
 // not theirs to correct. An absolute path is a real path (the brain root itself), so it is not the unopenable
 // relative spelling and does not warn either.
 func (d *dsp) checkBriefBrainLanePath() {
-	if d.proj != d.c.t.selfLane() || d.brief == "" || !brReadable(d.brief) {
+	if d.proj != d.c.T.SelfLane() || d.brief == "" || !brReadable(d.brief) {
 		return
 	}
 	b, err := os.ReadFile(d.brief)
@@ -999,13 +1004,13 @@ func (d *dsp) checkBriefBrainLanePath() {
 		return
 	}
 	if brRelativeBrainLanePathRe.Match(b) {
-		d.warn("the brief names brain/setup/CLAUDE.md, which does not exist inside a setup worktree: there the lane file is setup/CLAUDE.md, repo-relative. Point the executor at setup/CLAUDE.md.")
+		d.Warn("the brief names brain/setup/CLAUDE.md, which does not exist inside a setup worktree: there the lane file is setup/CLAUDE.md, repo-relative. Point the executor at setup/CLAUDE.md.")
 	}
 	// AND A BRAIN-ROOT PATH NAMED AS A PLACE TO EDIT IS THE BRAINER'S CHECKOUT, not the executor's tree: inside a setup
 	// worktree the tree to edit is the worktree itself, named repo-relative (measured 2026-11-04: a brief's "edit … under
 	// <brain root>" sent an executor to cd into the brainer's checkout and commit on its main).
 	if n, where := d.brainRootEditTarget(b); n > 0 {
-		d.warn("line " + strconv.Itoa(n) + " tells this executor to edit " + where + ", which is the BRAINER's checkout: the tree this executor edits is its own worktree, and a path in the worktree is named repo-relative. setup/commit-tree refuses a repository that is not HW_WORKDIR (measured 2026-11-04: a task commit landed on the brainer's main).")
+		d.Warn("line " + strconv.Itoa(n) + " tells this executor to edit " + where + ", which is the BRAINER's checkout: the tree this executor edits is its own worktree, and a path in the worktree is named repo-relative. setup/commit-tree refuses a repository that is not HW_WORKDIR (measured 2026-11-04: a task commit landed on the brainer's main).")
 	}
 }
 
@@ -1033,12 +1038,12 @@ func (d *dsp) brainRootEditTarget(b []byte) (int, string) {
 // brainRootForms is the brain root as a brief may spell it: the absolute path, `~/<rest>` and `$HOME/<rest>` when it
 // lives under HOME.
 func (d *dsp) brainRootForms() []string {
-	root := d.c.brain
+	root := d.c.Brain
 	if root == "" {
 		return nil
 	}
 	out := []string{root}
-	if home := d.c.home; home != "" && strings.HasPrefix(root, home+"/") {
+	if home := d.c.Home; home != "" && strings.HasPrefix(root, home+"/") {
 		rest := strings.TrimPrefix(root, home)
 		out = append(out, "~"+rest, "$HOME"+rest)
 	}
@@ -1057,7 +1062,7 @@ var reservationRef = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.:/#-]*$`)
 func validReservationRef(s string) bool { return reservationRef.MatchString(s) }
 
 func (d *dsp) checkBriefNext() {
-	if d.brief == "" || d.c.t.get(d.proj, "turn_close") != "enforce" || d.independentReviewer() != "" {
+	if d.brief == "" || d.c.T.Get(d.proj, "turn_close") != "enforce" || d.independentReviewer() != "" {
 		return
 	}
 	d.parseBriefNext()
@@ -1072,7 +1077,7 @@ func (d *dsp) parseBriefNext() {
 		}
 	}
 	if declared > 1 {
-		d.die("turn_close: the brief must declare next: only once")
+		d.Die("turn_close: the brief must declare next: only once")
 	}
 	value := d.briefDecl("next")
 	if value == "none" {
@@ -1083,14 +1088,14 @@ func (d *dsp) parseBriefNext() {
 		if order, ok := strings.CutPrefix(fields[1], "order:"); ok && validReservationRef(order) {
 			kind := orDefaultStr(d.briefDecl("kind"), brTaskKindFromName(d.task))
 			if kind != "" && kind != "build" {
-				d.die("turn_close: declare a named next: reservation in the build brief, not the " + kind + " brief")
+				d.Die("turn_close: declare a named next: reservation in the build brief, not the " + kind + " brief")
 			}
 			d.checkTask(fields[0])
 			d.nextTask, d.nextOrder = fields[0], order
 			return
 		}
 	}
-	d.die("turn_close: add `next: <task> order:<ref>` or `next: none` to the brief's frontmatter (the reservation is not authorization)")
+	d.Die("turn_close: add `next: <task> order:<ref>` or `next: none` to the brief's frontmatter (the reservation is not authorization)")
 }
 
 // checkBriefContract is _check_brief_contract.
@@ -1103,7 +1108,7 @@ func (d *dsp) checkBriefContract() {
 	d.checkBriefBrainLanePath()
 	d.checkBriefTestHwOrder()
 	for _, w := range retiredBodyWarnings(d.brief) {
-		d.warn(w)
+		d.Warn(w)
 	}
 	if d.lint == nil { // git over every live branch, to print a warning: a lint prints no warning
 		d.warnTaskOverlap() // two live tasks in one file: a warning, never a refusal (2026-11-04)
@@ -1129,13 +1134,13 @@ func (d *dsp) checkBriefContract() {
 		}
 		switch key {
 		case "__malformed__": // # MUTATION-ANCHOR: 844-A40
-			d.die("the brief's frontmatter is malformed (" + val + "). Fix it or remove the fence entirely — a half-parsed contract is worse than none.")
+			d.Die("the brief's frontmatter is malformed (" + val + "). Fix it or remove the fence entirely — a half-parsed contract is worse than none.")
 		case "__retired__":
 			msg, refuse := retiredKeyMessage(val)
 			if refuse {
-				d.die(msg)
+				d.Die(msg)
 			}
-			d.warn(msg)
+			d.Warn(msg)
 			continue
 		case "__unknown__":
 			uk, rest, _ := strings.Cut(val, "\x1f")
@@ -1144,7 +1149,7 @@ func (d *dsp) checkBriefContract() {
 			if near != "" {
 				suggest = " — did you mean '" + near + "'?"
 			}
-			d.warn("brief declares '" + uk + "', which hw does not check" + suggest + ". Known keys: " + known)
+			d.Warn("brief declares '" + uk + "', which hw does not check" + suggest + ". Known keys: " + known)
 			continue // # MUTATION-ANCHOR: 844-A160
 		}
 		if d.lint != nil && lintSkipsKey[key] { // a lint reads the brief alone: these keys ask the machine, the ledger or a flag
@@ -1166,7 +1171,7 @@ func (d *dsp) checkBriefContract() {
 		}
 		if key == "after" {
 			d.checkAfter(val)
-			d.info("¿épica? hw help epic")
+			d.Info("¿épica? hw help epic")
 			continue
 		}
 		if key == "requested_by" || key == "asked" || key == "simplest" || key == "kills" || key == "review-skip" || key == "review_of" || key == "round_of" || key == "next" || key == "authorizes" || key == "secrets" || key == "release" || key == "env-from" || key == "env-to" || key == "env-diff" || key == "screens" || key == "qa" || key == "rehearsal-of" { // the release standard: t5_release.go // # MUTATION-ANCHOR: 844-A49
@@ -1182,7 +1187,7 @@ func (d *dsp) checkBriefContract() {
 			if d.designGateApplies() { // # MUTATION-ANCHOR: 844-A53
 				d.brAppendDeclared("boundary")
 			} else {
-				d.warn("brief declares boundary: on a kind: " + d.briefKindForClose() + " task. A design judgment gates code, and this task writes none, so it is NOT recorded and done-invoker will not ask for one")
+				d.Warn("brief declares boundary: on a kind: " + d.briefKindForClose() + " task. A design judgment gates code, and this task writes none, so it is NOT recorded and done-invoker will not ask for one")
 			}
 			continue
 		}
@@ -1198,23 +1203,23 @@ func (d *dsp) checkBriefContract() {
 			continue
 		}
 		if key == "base" && d.brLaneBase() == "" && d.baseOverride == "" { // # MUTATION-ANCHOR: 844-A54
-			d.warn("brief declares base=" + val + " but " + d.proj + " has no repository, so there is no base branch to build on")
+			d.Warn("brief declares base=" + val + " but " + d.proj + " has no repository, so there is no base branch to build on")
 			bad = true
 			continue
 		}
 		if key == "model" { // the brief door of the ONE effort check: a level inside the id is refused, not compared away
 			if msg := modelEffortSuffixRefusal(val, "the brief's model:"); msg != "" {
-				d.die(msg)
+				d.Die(msg)
 			}
 		}
 		if key == "effort" { // the brief door of the same ONE check: --effort's own levels and words, per vendor
 			if msg := effortRefusal(d.briefVendor(), val); msg != "" {
-				d.die(msg)
+				d.Die(msg)
 			}
 		}
 		actual := d.brDispatchActual(key)
 		if val != actual {
-			d.warn("brief declares " + key + "=" + val + " but this dispatch resolves " + key + "=" + actual)
+			d.Warn("brief declares " + key + "=" + val + " but this dispatch resolves " + key + "=" + actual)
 			bad = true
 		} else {
 			d.brAppendDeclared(key)
@@ -1223,9 +1228,9 @@ func (d *dsp) checkBriefContract() {
 	d.warnBriefNamesNoModelNorEffort(decls)
 	if bad && d.lint == nil { // # MUTATION-ANCHOR: 844-A57
 		if requiredAgentBad { // # MUTATION-ANCHOR: 844-A56
-			d.die("the brief requires a named agent this " + d.agent + " runtime cannot invoke (see above). NOTHING was built — no worktree, no database, no pane. Choose a vendor that defines that agent, or change the brief if the mechanism requirement is wrong.")
+			d.Die("the brief requires a named agent this " + d.agent + " runtime cannot invoke (see above). NOTHING was built — no worktree, no database, no pane. Choose a vendor that defines that agent, or change the brief if the mechanism requirement is wrong.")
 		}
-		d.die("the brief and the flags disagree (see above). NOTHING was built — no worktree, no database, no pane. Either fix the flags, or change the brief if the brief is what is wrong. This check exists because on 2026-08-24 a brief asking for one vendor in a project tab was dispatched as another in a legacy space, and nothing compared the two.")
+		d.Die("the brief and the flags disagree (see above). NOTHING was built — no worktree, no database, no pane. Either fix the flags, or change the brief if the brief is what is wrong. This check exists because on 2026-08-24 a brief asking for one vendor in a project tab was dispatched as another in a legacy space, and nothing compared the two.")
 	}
 	d.warnBriefBodyAgents() // # MUTATION-ANCHOR: 844-A159
 	if d.briefDeclared == "" {
@@ -1276,44 +1281,44 @@ func (d *dsp) checkRequested() {
 	case "", "build":
 	case "investigate":
 		if kindDeclared == "build" { // # MUTATION-ANCHOR: 844-A60
-			d.die("the brief says " + d.brOperator() + " asked to INVESTIGATE (asked: investigate) and declares kind: build. An investigation that implements is the failure of 2026-09-28 this check exists for (setup/decisions.md). NOTHING was built. Make the brief investigate, or cite the request that authorized building (asked: build).")
+			d.Die("the brief says " + d.brOperator() + " asked to INVESTIGATE (asked: investigate) and declares kind: build. An investigation that implements is the failure of 2026-09-28 this check exists for (setup/decisions.md). NOTHING was built. Make the brief investigate, or cite the request that authorized building (asked: build).")
 		}
 		if kindDeclared == "" { // # MUTATION-ANCHOR: 844-A61
 			d.checkTaskKind("explore", "declared")
 		}
 	default: // # MUTATION-ANCHOR: 844-A62
-		d.die("the brief declares asked=" + d.brAsked + "; hw knows investigate and build. NOTHING was built — a gate field hw cannot read is not one it can hold.")
+		d.Die("the brief declares asked=" + d.brAsked + "; hw knows investigate and build. NOTHING was built — a gate field hw cannot read is not one it can hold.")
 	}
 	if kindDeclared == "build" && d.roundOf() == "" {
 		switch {
 		case !simplestRe.MatchString(simplest):
-			d.die("a `kind: build` brief says what simpler option it rejected, and this one does not (simplest: " + orDefaultStr(simplest, "absent") + "). NOTHING was built. Write one of: `simplest: as ordered` (the request itself names the solution), or `simplest: <the change> — rejected: <a simpler alternative> (<why>)` (any wording that names what was rejected). A request that names a problem is decided on this line, not on the first idea (brain/CLAUDE.md, \"Decide, then act\"). A fix round (round_of:, or base: task/<parent>) carries its parent's.")
+			d.Die("a `kind: build` brief says what simpler option it rejected, and this one does not (simplest: " + orDefaultStr(simplest, "absent") + "). NOTHING was built. Write one of: `simplest: as ordered` (the request itself names the solution), or `simplest: <the change> — rejected: <a simpler alternative> (<why>)` (any wording that names what was rejected). A request that names a problem is decided on this line, not on the first idea (brain/CLAUDE.md, \"Decide, then act\"). A fix round (round_of:, or base: task/<parent>) carries its parent's.")
 		case simplestPlaceholder.MatchString(simplestBacktick.ReplaceAllString(simplest, "")):
-			d.die("the brief's simplest: still holds a <…> placeholder (simplest: " + simplest + "), as if copied from docs/BRIEF-TEMPLATE.md. NOTHING was built. Fill it in: the change, the simpler option it rejected and why, or `as ordered` when the request names the solution.")
+			d.Die("the brief's simplest: still holds a <…> placeholder (simplest: " + simplest + "), as if copied from docs/BRIEF-TEMPLATE.md. NOTHING was built. Fill it in: the change, the simpler option it rejected and why, or `as ordered` when the request names the solution.")
 		}
 	}
 	// A fix round carries its parent's, as with simplest:.
-	if k := d.briefKindForClose(); d.proj == d.c.t.selfLane() && d.brief != "" && (k == "" || k == "build") && d.brAsked != "investigate" && d.roundOf() == "" {
+	if k := d.briefKindForClose(); d.proj == d.c.T.SelfLane() && d.brief != "" && (k == "" || k == "build") && d.brAsked != "investigate" && d.roundOf() == "" {
 		if msg := killsRefusal(kills); msg != "" {
 			d.setupRefuse(msg)
 		}
 	}
 	// A BUILD COMMITS, AND --worktree none IS A PLAIN DIRECTORY (no .git): setup/commit-tree refuses there, and three executors asked for a ruling
 	// about it mid-task (fixes-1-7-1, 2026-12-09). Refused here, before anything is built. Only the chosen flag: --here and a repo-less lane have their own routes.
-	if kindDeclared == "build" && d.wtExplicit && !d.wantWT && d.c.t.get(d.proj, "repoless") != "1" {
-		d.die("the brief declares kind: build and this dispatch is --worktree none: a plain work directory with no git repository, where the executor cannot commit (setup/commit-tree refuses it). NOTHING was built. Dispatch with --worktree new, or declare the brief kind: explore/audit if it writes no code.")
+	if kindDeclared == "build" && d.wtExplicit && !d.wantWT && d.c.T.Get(d.proj, "repoless") != "1" {
+		d.Die("the brief declares kind: build and this dispatch is --worktree none: a plain work directory with no git repository, where the executor cannot commit (setup/commit-tree refuses it). NOTHING was built. Dispatch with --worktree new, or declare the brief kind: explore/audit if it writes no code.")
 	}
 	if d.requestedBy == "" { // # MUTATION-ANCHOR: 844-A59
 		switch mode {
 		case "required": // # MUTATION-ANCHOR: 844-A63
-			d.die(d.proj + " requires every dispatch to cite the request it answers, and this one cites none. NOTHING was built. Add `requested_by: <who, when, and the request in their words>` to the brief's frontmatter. If nobody asked for this work, it is a proposal: say it to " + d.brOperator() + " and do not launch it. Fiscal, legal and billing work is a proposal until it is asked for, too.")
+			d.Die(d.proj + " requires every dispatch to cite the request it answers, and this one cites none. NOTHING was built. Add `requested_by: <who, when, and the request in their words>` to the brief's frontmatter. If nobody asked for this work, it is a proposal: say it to " + d.brOperator() + " and do not launch it. Fiscal, legal and billing work is a proposal until it is asked for, too.")
 		case "warn": // # MUTATION-ANCHOR: 844-A64
-			d.warn("this dispatch cites no request (requested_by:). Work " + d.brOperator() + " did not ask for is proposed, not launched — see brain/CLAUDE.md, \"Decide, then act\".")
+			d.Warn("this dispatch cites no request (requested_by:). Work " + d.brOperator() + " did not ask for is proposed, not launched — see brain/CLAUDE.md, \"Decide, then act\".")
 		}
 		return
 	}
 	if strings.Contains(d.requestedBy, "\n") {
-		d.die("requested_by: must be one line so the manifest and the receipt stay parseable")
+		d.Die("requested_by: must be one line so the manifest and the receipt stay parseable")
 	}
 	if d.requestedBySrc == "brief" { // # MUTATION-ANCHOR: 844-A66
 		if d.briefDeclared == "none" { // # MUTATION-ANCHOR: 844-A82
@@ -1436,19 +1441,19 @@ func (d *dsp) checkAuthorizes() {
 	}
 	entries, refusal := authorizeEntries(vals)
 	if refusal != "" {
-		d.die(refusal)
+		d.Die(refusal)
 	}
 	d.brAuthorizes = strings.Join(entries, "\n")
 	if d.requestedBy == "" && d.lint == nil { // # MUTATION-ANCHOR: 844-A75
-		d.die("the brief carries authorizes: but cites no request (requested_by:). An authorization nobody asked for is not delivered. NOTHING was built. Add `requested_by: <who, when, and the request in their words>`.")
+		d.Die("the brief carries authorizes: but cites no request (requested_by:). An authorization nobody asked for is not delivered. NOTHING was built. Add `requested_by: <who, when, and the request in their words>`.")
 	}
 	if d.keychainAvailable() { // # MUTATION-ANCHOR: 844-A76
 		missing := missingHandles(entries)
 		if missing != "" { // # MUTATION-ANCHOR: 844-A79
-			d.die(unresolvedHandles(missing, d.brUser()))
+			d.Die(unresolvedHandles(missing, d.brUser()))
 		}
 	} else { // # MUTATION-ANCHOR: 844-A80
-		d.warn("the authorization's handles were NOT checked: no keychain backend here")
+		d.Warn("the authorization's handles were NOT checked: no keychain backend here")
 	}
 	if d.briefDeclared == "none" {
 		d.briefDeclared = ""
@@ -1551,7 +1556,7 @@ func (d *dsp) checkSecrets() {
 		}
 		got, bad := parseSecretsValue(val)
 		if len(bad) > 0 {
-			d.die("the brief's secrets: names \"" + bad[0] + "\", which is not a Bitwarden item name. NOTHING was built.")
+			d.Die("the brief's secrets: names \"" + bad[0] + "\", which is not a Bitwarden item name. NOTHING was built.")
 		}
 		items = append(items, got...)
 	}
@@ -1559,7 +1564,7 @@ func (d *dsp) checkSecrets() {
 	if keys := d.piExecutorKeys(); keys != nil && d.lint == nil { // the lint reads the brief: the vault's own key is not its input, and a Bitwarden round trip per save is not cheap
 		vault = append([]string{}, vault...) // items is the brief's own list: append to a copy
 		for _, k := range keys {
-			if !has(vault, k[0]) {
+			if !lanes.Has(vault, k[0]) {
 				vault = append(vault, k[0])
 			}
 		}
@@ -1581,28 +1586,28 @@ func (d *dsp) checkSecrets() {
 		cmd.Env = append(d.rtChildEnv(), "HW_PROJECT="+d.proj) // the brief's lane: its items resolve in agents/<lane> too
 		cmd.Stdout, cmd.Stderr = buf, buf
 		if err := cmd.Run(); err != nil {
-			return exitStatus(err)
+			return proc.ExitStatus(err)
 		}
 		return 0
 	}
 	if d.dispatchDry {
 		var sink bytes.Buffer
 		if run(&sink, "status") != 0 {
-			d.warn("the Bitwarden vault is LOCKED: a real dispatch tries `secret-unlock --auto` once. The items (" + names + ") are NOT checked in this dry run.")
+			d.Warn("the Bitwarden vault is LOCKED: a real dispatch tries `secret-unlock --auto` once. The items (" + names + ") are NOT checked in this dry run.")
 			return
 		}
 	} else {
 		var buf bytes.Buffer // `hw-secret ensure >&2`
 		rc := run(&buf, "ensure")
-		d.err.Write(buf.Bytes())
+		d.Err.Write(buf.Bytes())
 		if rc != 0 {
-			d.die("the brief's secrets: (" + names + ") need the Bitwarden vault unlocked and it is not. NOTHING was built. A person, once: secret-unlock --setup (a scheduled `secret-unlock --auto` then keeps it unlocked).")
+			d.Die("the brief's secrets: (" + names + ") need the Bitwarden vault unlocked and it is not. NOTHING was built. A person, once: secret-unlock --setup (a scheduled `secret-unlock --auto` then keeps it unlocked).")
 		}
 	}
 	// out="$(hw-secret check items 2>&1)"
 	var buf bytes.Buffer
 	if run(&buf, append([]string{"check"}, vault...)...) != 0 {
-		d.die("the brief's secrets: names Bitwarden items that do not resolve in the folders agents/" + d.proj + " or agents — NOTHING was built.\n" + brSub(buf.String()) + "\nStore each in the folder agents/" + d.proj + " or agents (the item's name is the handle).")
+		d.Die("the brief's secrets: names Bitwarden items that do not resolve in the folders agents/" + d.proj + " or agents — NOTHING was built.\n" + brSub(buf.String()) + "\nStore each in the folder agents/" + d.proj + " or agents (the item's name is the handle).")
 	}
 }
 
@@ -1617,9 +1622,9 @@ func (d *dsp) warnAuthorizesMissing() {
 	if d.brAuthMarker == "" {
 		return
 	}
-	d.warn("the brief names '" + d.brAuthMarker + "' but carries no authorizes: entry, so no AUTHORIZATION block reaches the executor.")
-	d.warn("the request cited in requested_by: does not authorize anything by itself. If it covers the operation, add `authorizes: <destination> :: <operation> :: <handle|none>`; otherwise the executor will block and ask.")
-	d.warn("hw is NOT refusing this launch.")
+	d.Warn("the brief names '" + d.brAuthMarker + "' but carries no authorizes: entry, so no AUTHORIZATION block reaches the executor.")
+	d.Warn("the request cited in requested_by: does not authorize anything by itself. If it covers the operation, add `authorizes: <destination> :: <operation> :: <handle|none>`; otherwise the executor will block and ask.")
+	d.Warn("hw is NOT refusing this launch.")
 }
 
 // authorizesLine is _authorizes_line: the manifest's `authorizes` field.
@@ -1667,11 +1672,11 @@ type brLn struct {
 func brMeasuredFail(path string, data []byte) string {
 	text := string(data)
 	text = strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
-	lines := pySplitlines(text)
+	lines := jsonval.PySplitlines(text)
 	fail := func(n int, msg string) string { return "hw: " + path + ":" + brItoa(n) + ": " + msg }
 	i := 0
 	for i < len(lines) {
-		if pyStrip(lines[i]) != "## MEASURED" {
+		if jsonval.PyStrip(lines[i]) != "## MEASURED" {
 			i++
 			continue
 		}
@@ -1682,10 +1687,10 @@ func brMeasuredFail(path string, data []byte) string {
 			body = append(body, brLn{i + 1, lines[i]})
 			i++
 		}
-		for len(body) > 0 && pyStrip(body[0].t) == "" {
+		for len(body) > 0 && jsonval.PyStrip(body[0].t) == "" {
 			body = body[1:]
 		}
-		for len(body) > 0 && pyStrip(body[len(body)-1].t) == "" {
+		for len(body) > 0 && jsonval.PyStrip(body[len(body)-1].t) == "" {
 			body = body[:len(body)-1]
 		}
 		if len(body) == 0 { // # MUTATION-ANCHOR: 844-A85
@@ -1693,7 +1698,7 @@ func brMeasuredFail(path string, data []byte) string {
 		}
 		p := 0
 		for p < len(body) {
-			for p < len(body) && pyStrip(body[p].t) == "" {
+			for p < len(body) && jsonval.PyStrip(body[p].t) == "" {
 				p++
 			}
 			if p >= len(body) {
@@ -1704,7 +1709,7 @@ func brMeasuredFail(path string, data []byte) string {
 				return fail(n, "expected Claim: ...; prose, headings, citations, bare commands, and bare paths do not count")
 			}
 			p++
-			if p >= len(body) || pyStrip(body[p].t) == "" { // # MUTATION-ANCHOR: 844-A87
+			if p >= len(body) || jsonval.PyStrip(body[p].t) == "" { // # MUTATION-ANCHOR: 844-A87
 				return fail(n, "Claim needs an immediately adjacent Evidence-* carrier")
 			}
 			en, ev := body[p].n, body[p].t
@@ -1751,7 +1756,7 @@ func brMeasuredFail(path string, data []byte) string {
 				}
 				any = false
 				for _, q := range quoted {
-					if pyStrip(q.t) != "" && !brReDollarS.MatchString(q.t) {
+					if jsonval.PyStrip(q.t) != "" && !brReDollarS.MatchString(q.t) {
 						any = true
 					}
 				}
@@ -1761,7 +1766,7 @@ func brMeasuredFail(path string, data []byte) string {
 			} else {
 				any := false
 				for _, q := range quoted {
-					if pyStrip(q.t) != "" {
+					if jsonval.PyStrip(q.t) != "" {
 						any = true
 					}
 				}
@@ -1783,12 +1788,12 @@ func (d *dsp) checkBriefMeasuredEvidence() {
 	bad := err != nil || !utf8.Valid(data) // a traceback in bash; UNESTABLISHED text
 	if !bad {
 		if msg := brMeasuredFail(d.brief, data); msg != "" { // # MUTATION-ANCHOR: 844-A98
-			d.err.Write([]byte(msg + "\n"))
+			d.Err.Write([]byte(msg + "\n"))
 			bad = true
 		}
 	}
 	if bad { // # MUTATION-ANCHOR: 844-A100
-		d.die("brief " + d.brief + " has an invalid ## MEASURED block. Accepted: Claim: ... then exactly one of Evidence-Command: ... plus an immediate fenced transcript with a $ command and literal output; Evidence-Report: engram #<numeric-id>; Evidence-Receipt: <lane>:<task> key=<named-key>; Evidence-File: <path>:<line-or-range> plus an immediate fenced quote. This lint checks shape, adjacency, and auditable identity only — not authenticity, freshness, semantic support, causality, completeness, or omitted contradictions.")
+		d.Die("brief " + d.brief + " has an invalid ## MEASURED block. Accepted: Claim: ... then exactly one of Evidence-Command: ... plus an immediate fenced transcript with a $ command and literal output; Evidence-Report: engram #<numeric-id>; Evidence-Receipt: <lane>:<task> key=<named-key>; Evidence-File: <path>:<line-or-range> plus an immediate fenced quote. This lint checks shape, adjacency, and auditable identity only — not authenticity, freshness, semantic support, causality, completeness, or omitted contradictions.")
 	}
 }
 
@@ -1827,7 +1832,7 @@ func brBriefHandles(path string) []string {
 			}
 		}
 		pos += m[1]
-		handle = strings.TrimRight(pyStrip(handle), "`,.;")
+		handle = strings.TrimRight(jsonval.PyStrip(handle), "`,.;")
 		if handle == "" || strings.ContainsAny(handle, "<>{") { // # MUTATION-ANCHOR: 844-A101
 			continue
 		}
@@ -1845,9 +1850,9 @@ func brBriefHandles(path string) []string {
 }
 
 func (d *dsp) noKeychainMessage() {
-	d.warn("no keychain backend on " + unameS() + ": hw cannot tell whether a handle exists")                           // # MUTATION-ANCHOR: 844-A164
-	d.warn("the macOS Keychain is the only store hw checks. Here, keep a credential in a file or an env var")           // # MUTATION-ANCHOR: 844-A162
-	d.warn("only its consumer can read (chmod 600, outside every repo) and name that in the brief instead of a handle") // # MUTATION-ANCHOR: 844-A163
+	d.Warn("no keychain backend on " + unameS() + ": hw cannot tell whether a handle exists")                           // # MUTATION-ANCHOR: 844-A164
+	d.Warn("the macOS Keychain is the only store hw checks. Here, keep a credential in a file or an env var")           // # MUTATION-ANCHOR: 844-A162
+	d.Warn("only its consumer can read (chmod 600, outside every repo) and name that in the brief instead of a handle") // # MUTATION-ANCHOR: 844-A163
 }
 
 // credentialPreflight is the block of bin/hw before `LABEL="$PROJ:$TASK"`.
@@ -1855,7 +1860,7 @@ func (d *dsp) credentialPreflight() {
 	if d.brief != "" && !d.keychainAvailable() { // # MUTATION-ANCHOR: 844-A103
 		if len(brBriefHandles(d.brief)) > 0 { // # MUTATION-ANCHOR: 844-A102
 			d.noKeychainMessage()
-			d.warn("the brief's handles were NOT checked; the executor may block on one") // # MUTATION-ANCHOR: 844-A109
+			d.Warn("the brief's handles were NOT checked; the executor may block on one") // # MUTATION-ANCHOR: 844-A109
 		}
 	} else if d.brief != "" { // # MUTATION-ANCHOR: 844-A104
 		missing, seen := "", 0
@@ -1869,13 +1874,13 @@ func (d *dsp) credentialPreflight() {
 			}
 		}
 		if missing != "" { // # MUTATION-ANCHOR: 844-A106
-			d.warn("the brief names credential handles that do not resolve:" + missing)
-			d.warn("store each one:  security add-generic-password -s <handle> -a " + d.brUser() + " -w '<value>'") // # MUTATION-ANCHOR: 844-A166
-			d.warn("then re-run. Check again any time with: hw " + d.proj + " " + d.task + " --dry-run")            // # MUTATION-ANCHOR: 844-A108
-			d.die("not launching " + d.proj + ":" + d.task + " — the executor would be blocked on this.")
+			d.Warn("the brief names credential handles that do not resolve:" + missing)
+			d.Warn("store each one:  security add-generic-password -s <handle> -a " + d.brUser() + " -w '<value>'") // # MUTATION-ANCHOR: 844-A166
+			d.Warn("then re-run. Check again any time with: hw " + d.proj + " " + d.task + " --dry-run")            // # MUTATION-ANCHOR: 844-A108
+			d.Die("not launching " + d.proj + ":" + d.task + " — the executor would be blocked on this.")
 		}
 		if seen > 0 { // # MUTATION-ANCHOR: 844-A107
-			d.info("credential handles in the brief: " + brItoa(seen) + ", all present (presence only, no value read)") // # MUTATION-ANCHOR: 844-A165
+			d.Info("credential handles in the brief: " + brItoa(seen) + ", all present (presence only, no value read)") // # MUTATION-ANCHOR: 844-A165
 		}
 	}
 }
@@ -1927,8 +1932,8 @@ func (d *dsp) briefVerifySectionUnrunnable(brief string) string {
 	}
 	out, errText, rc := brExecErr("awk", brAwkVerifySection, brief)
 	if rc != 0 {
-		d.err.Write([]byte(errText))
-		panic(exitNow{rc})
+		d.Err.Write([]byte(errText))
+		panic(proc.ExitNow{Code: rc})
 	}
 	return brSub(out)
 }
@@ -1943,7 +1948,7 @@ func (d *dsp) refuseUnrunnableVerification(verifyCmds string) {
 		return
 	}
 	if sec := d.briefVerifySectionUnrunnable(d.brief); sec != "" {
-		d.die("the brief's `" + sec + "` section has no command hw can RUN, so nothing would be verified at close (NOT VERIFIED). Put the command in a fenced block under it, or start a line with `None: <why>` if this task has nothing to run (an audit). NOTHING was built.") // # MUTATION-ANCHOR: 10-V01
+		d.Die("the brief's `" + sec + "` section has no command hw can RUN, so nothing would be verified at close (NOT VERIFIED). Put the command in a fenced block under it, or start a line with `None: <why>` if this task has nothing to run (an audit). NOTHING was built.") // # MUTATION-ANCHOR: 10-V01
 	}
 }
 
@@ -1955,8 +1960,8 @@ func (d *dsp) briefVerifyCmds(brief string) string {
 	}
 	out, errText, rc := brExecErr("awk", brAwkVerify, brief)
 	if rc != 0 {
-		d.err.Write([]byte(errText))
-		panic(exitNow{rc})
+		d.Err.Write([]byte(errText))
+		panic(proc.ExitNow{Code: rc})
 	}
 	return brSub(out)
 }

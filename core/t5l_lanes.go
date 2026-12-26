@@ -1,8 +1,7 @@
 package main
 
 // Area D — the lane builders: a worktree and its branch, the local config, ports, database, dependencies and the
-// space of one lane (lanes/*.sh, sourced by bin/hw
-// where its `case` arm was). OWNER: the D tracks; each lane in its own file (t5l_lane_<lane>.go).
+// space of one lane (what bin/hw's `case` arms did). OWNER: the D tracks; each lane in its own file (t5l_lane_<lane>.go).
 // This file is D1's: the dispatcher (the `*)` arm of bin/hw's `case "$_LANE"`) and what every lane file shares
 // (the lane getters, lane_checkout, _pick_port, the worktree/space steps the plain lanes repeat).
 
@@ -13,6 +12,8 @@ import (
 	"strings"
 
 	"hwcore/internal/runlock"
+
+	"hwcore/internal/proc"
 )
 
 type llnState struct {
@@ -22,56 +23,47 @@ type llnState struct {
 // ── the lane getters (bin/hw _lane_*, bin/project-spaces.sh lane_*) ──
 
 // laneCheckout is `lane_checkout "$1"`.
-func (l *lch) laneCheckout(proj string) string { return l.c.checkout(proj) }
+func (l *lch) laneCheckout(proj string) string { return l.c.Checkout(proj) }
 
 // laneWtDir is `_lane_wt_dir <lane> <task>`.
-func (l *lch) laneWtDir(proj, task string) string { return l.c.lanePath(proj, "worktree", task) }
+func (l *lch) laneWtDir(proj, task string) string { return l.c.LanePath(proj, "worktree", task) }
 
-// laneBuildHook: the file that builds the lane's worktree, or "".
-func (l *lch) laneBuildHook(proj string) string {
-	b := l.c.t.get(proj, "build")
-	if b == "" {
+// builderName is the builder a lane's `build` names: the name itself, or the `lanes/<name>.sh` that installed brains still
+// carry (no file is read); "" for any other path.
+func builderName(build string) string {
+	if !strings.Contains(build, "/") {
+		return build
+	}
+	if filepath.Base(filepath.Dir(build)) != "lanes" {
 		return ""
 	}
-	if strings.HasPrefix(b, "/") {
-		return b
-	}
-	return filepath.Dir(l.c.t.file) + "/" + b
+	return strings.TrimSuffix(filepath.Base(build), ".sh")
 }
 
 // ── the dispatcher ──
 
-// buildLane is the `*)` arm of bin/hw's `case "$_LANE"`: it runs the lane's hook (projects.json `build`) and
-// returns when the lane's build is done (the sourced file's `exit 0` and the end of the file are both a return).
-// A lane with no hook dies as bin/hw does.
+// buildLane is the `*)` arm of bin/hw's `case "$_LANE"`: it runs the builder the lane names (projects.json `build`) and
+// returns when the lane's build is done. A lane with no `build` dies as bin/hw does.
 func (l *lch) buildLane() {
-	hook := l.laneBuildHook(l.proj)
-	if hook == "" { // # MUTATION-ANCHOR: 847-D1-01
-		l.die(l.proj + " has a worktree in projects.json but no build path in bin/hw yet — its dry run is all this version can do. Nothing was created. Dispatch with --worktree none for a plain work directory.")
-	}
-	if !readable(hook) { // # MUTATION-ANCHOR: 847-D1-02
-		l.die(l.proj + " builds through " + hook + " (its `build` in projects.json), and that file is not readable. Nothing was created.")
+	build := l.c.T.Get(l.proj, "build")
+	if build == "" { // # MUTATION-ANCHOR: 847-D1-01
+		l.Die(l.proj + " has a worktree in projects.json but no build path in bin/hw yet — its dry run is all this version can do. Nothing was created. Dispatch with --worktree none for a plain work directory.")
 	}
 	l.hcLaneGate()
-	if filepath.Base(filepath.Dir(hook)) == "lanes" { // # MUTATION-ANCHOR: 847-D1-03
-		switch filepath.Base(hook) {
-		case "git-worktree.sh":
-			l.laneBuildGitWorktree()
-			return
-		}
-		if l.laneBuildProduct(filepath.Base(hook)) { // the maintainer's own lanes: t5l_lanes_product.go, which the export replaces by a stub
-			return
+	switch name := builderName(build); name {
+	case "git-worktree": // # MUTATION-ANCHOR: 847-D1-03
+		l.laneBuildGitWorktree()
+	default:
+		if !l.laneBuildProduct(name) { // the maintainer's own lanes: t5l_lanes_product.go, which the export replaces by a stub
+			l.refuseForeignHook(build)
 		}
 	}
-	l.refuseForeignHook(hook) // a hook someone wrote: hw no longer has the bash to source it into
 }
 
-// refuseForeignHook ends the dispatch for a build hook that is not one of the builders under lanes/. hw used to source such
-// a file into its own bash, at top level, with every variable and function hw had set (`step`, `ok`, `die`, `_agent_step`, …);
-// that bash was removed in 0.6.0 and nothing in Go can source into it, so the hook cannot run, and half of its contract
-// (a child process with no hw functions) would fail later and louder. Nothing was created.
-func (l *lch) refuseForeignHook(hook string) {
-	l.die(l.proj + " builds through " + hook + " (its `build` in projects.json), which is not one of hw's own builders under lanes/. hw used to source such a file into its own bash, and that bash was removed in 0.6.0: a builder is Go now. Nothing was created. Dispatch with --worktree none for a plain work directory.")
+// refuseForeignHook ends the dispatch for a `build` that names none of hw's builders. hw used to source such a file into
+// its own bash, and that bash was removed in 0.6.0. Nothing was created.
+func (l *lch) refuseForeignHook(build string) {
+	l.Die(l.proj + " builds through " + build + " (its `build` in projects.json), which is not one of hw's own builders. A builder is Go and `build` is its name. Nothing was created. Dispatch with --worktree none for a plain work directory.")
 }
 
 // ── what the plain lanes (setup, git-worktree) repeat ──
@@ -106,23 +98,23 @@ func (l *lch) laneWorktreeAdd(main, wt, base string, sparse ...string) (added bo
 		sha, ahead = l.existingBranch(main, l.branch, base)
 	}
 	if err := l.fs.mkdirAll(filepath.Dir(wt)); err != nil {
-		panic(exitNow{1})
+		panic(proc.ExitNow{Code: 1})
 	}
 	add := []string{"-b", l.branch, wt, base}
 	switch {
 	case !existed:
 	case ahead == 0: // # MUTATION-ANCHOR: 847-D1-04
 		add = []string{"-B", l.branch, wt, base}
-		l.info("branch " + l.branch + " already existed at " + sha + " with no commit of its own — worktree cut again at " + base + ", so a rollback will not delete it")
+		l.Info("branch " + l.branch + " already existed at " + sha + " with no commit of its own — worktree cut again at " + base + ", so a rollback will not delete it")
 	default:
 		add = []string{wt, l.branch}
-		l.info("branch " + l.branch + " already existed — worktree added on it, so a rollback will not delete it (" + branchReuseText(l.branch, sha, ahead, base) + ")")
+		l.Info("branch " + l.branch + " already existed — worktree added on it, so a rollback will not delete it (" + branchReuseText(l.branch, sha, ahead, base) + ")")
 	}
 	if len(sparse) > 0 {
 		add = append([]string{"--no-checkout"}, add...)
 	}
 	if _, rc := l.sh(cmdSpec{name: "git", args: append([]string{"-C", main, "worktree", "add"}, add...), mut: true}); rc != 0 {
-		panic(exitNow{rc})
+		panic(proc.ExitNow{Code: rc})
 	}
 	if len(sparse) > 0 {
 		l.laneSparseCheckout(wt, sparse)
@@ -131,7 +123,7 @@ func (l *lch) laneWorktreeAdd(main, wt, base string, sparse ...string) (added bo
 	if !existed {
 		l.launchBranch, l.launchBranchCreated = l.branch, true
 	}
-	l.ok("worktree " + wt + " on " + l.branch + " (from " + base + ")")
+	l.Ok("worktree " + wt + " on " + l.branch + " (from " + base + ")")
 	return true
 }
 
@@ -143,16 +135,16 @@ func (l *lch) laneSparseCheckout(wt string, patterns []string) {
 	gd, rc := l.sh(cmdSpec{name: "git", args: []string{"rev-parse", "--absolute-git-dir"}, dir: wt, synth: wt + "/.git"})
 	gd = trimNL(gd)
 	if rc != 0 || gd == "" {
-		panic(exitNow{1})
+		panic(proc.ExitNow{Code: 1})
 	}
 	if err := l.fs.mkdirAll(gd + "/info"); err != nil {
-		panic(exitNow{1})
+		panic(proc.ExitNow{Code: 1})
 	}
 	if err := l.fs.write(gd+"/info/sparse-checkout", []byte(strings.Join(patterns, "\n")+"\n"), 0o644); err != nil {
-		panic(exitNow{1})
+		panic(proc.ExitNow{Code: 1})
 	}
 	if _, rc := l.sh(cmdSpec{name: "git", args: []string{"-C", wt, "-c", "core.sparseCheckout=true", "-c", "core.sparseCheckoutCone=false", "read-tree", "-mu", "HEAD"}, mut: true}); rc != 0 {
-		panic(exitNow{rc})
+		panic(proc.ExitNow{Code: rc})
 	}
 }
 
@@ -191,9 +183,9 @@ func (l *lch) laneSpaceTwoPane(wt string) {
 	l.pAgent = l.paneByLabel(l.layoutOut, "agent")
 	l.pShell = l.paneByLabel(l.layoutOut, "shell")
 	if l.pAgent == "" || l.pShell == "" { // # MUTATION-ANCHOR: 847-D1-05
-		l.die("layout applied but a labelled pane is missing (agent=" + l.pAgent + " shell=" + l.pShell + ") — check " + l.layoutDir() + "/repoless.json")
+		l.Die("layout applied but a labelled pane is missing (agent=" + l.pAgent + " shell=" + l.pShell + ") — check " + l.layoutDir() + "/repoless.json")
 	}
-	l.ok("agent=" + l.pAgent + "  shell=" + l.pShell)
+	l.Ok("agent=" + l.pAgent + "  shell=" + l.pShell)
 }
 
 // laneSymlink is `ln -s to path`: through the fsx's plan when read-only.
@@ -203,7 +195,7 @@ func (l *lch) laneSymlink(to, path string) {
 		return
 	}
 	if err := os.Symlink(to, path); err != nil {
-		panic(exitNow{1})
+		panic(proc.ExitNow{Code: 1})
 	}
 }
 
@@ -260,7 +252,7 @@ func (l *lch) pickPort(first int) int {
 		p++
 		tries++
 		if tries > 60 { // # MUTATION-ANCHOR: 847-D1-08
-			l.die("no free port near " + strconv.Itoa(first))
+			l.Die("no free port near " + strconv.Itoa(first))
 		}
 	}
 }
@@ -314,7 +306,7 @@ func (l *lch) portClaim(lockdir string) bool {
 		return false
 	}
 	if err := l.fs.write(lockdir+"/pid", []byte(strconv.Itoa(os.Getpid())), 0o666); err != nil {
-		panic(exitNow{1})
+		panic(proc.ExitNow{Code: 1})
 	}
 	return true
 }

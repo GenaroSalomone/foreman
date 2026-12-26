@@ -38,15 +38,14 @@ fi
 # prints as its verdict.
 #
 # THREE VALUES, and the middle one is new:
-#   0   every argument was read, and none was flagged
-#   1   something was flagged
-#   65  at least one argument could NOT be read, or the analyser crashed on
-#       it. Not 1 — nothing was flagged —
-#       and emphatically not 0. "I checked these and they are clean" and "I
-#       could not open these" are different claims, and only the first is a
-#       clean bill. A partial read reports both halves and exits 65.
+#   0   at least one file was analysed, with no findings or unchecked inputs
+#   1   something was flagged, and there were no unchecked inputs
+#   65  an argument could not be read or analysed, or all were compiled
+#       binaries. Findings from a partial read are still reported.
 hits=0
 read_count=0
+skip_count=0
+skipped=""
 unreadable=""
 unanalysable=""
 hz_out="$(mktemp "${TMPDIR:-/tmp}/lint-shell.XXXXXX")" || exit 70
@@ -60,10 +59,22 @@ trap 'rm -f "$hz_out" "$hz_err"' EXIT
 # declared safe by proximity to an unrelated `||`.
 _hazards() {
   python3 - "$1" <<'PY'
-import re, sys
+import io, re, sys
 
-path = sys.argv[1]
-lines = open(path, encoding="utf-8", errors="replace").read().splitlines()
+# ELF and Mach-O (thin and fat, 32/64-bit and either byte order).
+# Keep the magic list in sync with setup/env-prefix-check.
+with open(sys.argv[1], "rb") as source:
+    if source.read(4) in (
+        b"\x7fELF",
+        b"\xfe\xed\xfa\xce", b"\xce\xfa\xed\xfe",
+        b"\xfe\xed\xfa\xcf", b"\xcf\xfa\xed\xfe",
+        b"\xca\xfe\xba\xbe", b"\xbe\xba\xfe\xca",
+        b"\xca\xfe\xba\xbf", b"\xbf\xba\xfe\xca",
+    ):
+        print(":compiled:")
+        sys.exit(0)
+    source.seek(0)
+    lines = io.TextIOWrapper(source, encoding="utf-8", errors="replace").read().splitlines()
 commands = "grep find rg jq herdr engram git ls pgrep awk sed".split()
 command_alt = "|".join(commands)
 assignment = re.compile(
@@ -501,9 +512,13 @@ for f in "$@"; do
     unanalysable="$unanalysable$f: $(tr '\n' ' ' < "$hz_err" | cut -c1-160)"$'\n'
     continue
   fi
-  read_count=$((read_count + 1))
   while IFS=: read -r n kind line; do
     case "$kind" in
+      compiled)
+        skip_count=$((skip_count + 1))
+        skipped="$skipped$f"$'\n'
+        continue 2
+        ;;
       assignment) message='assignment may inherit a non-zero status — add || true' ;;
       conditional) message='$( [ … ] && … ) returns 1 when the test is false — use if/else' ;;
       shift) message='shift 2 returns 1 when only one argument is left' ;;
@@ -514,6 +529,7 @@ for f in "$@"; do
     printf '    %s\n' "$(printf '%s' "$line" | sed 's/^[[:space:]]*//' | cut -c1-88)"
     hits=$((hits + 1))
   done < "$hz_out"
+  read_count=$((read_count + 1))
 done
 
 # Named before the verdict, because it changes what the verdict can claim. A
@@ -535,13 +551,28 @@ if [ -n "$unreadable" ]; then
   printf '%s' "$unreadable" | sed 's/^/    /' >&2
 fi
 
+if [ "$skip_count" -gt 0 ]; then
+  printf 'lint-shell: %s file(s) skipped: compiled binaries\n' "$skip_count" >&2
+  printf '%s' "$skipped" | sed 's/^/    /' >&2
+fi
+
 if [ "$hits" -gt 0 ]; then
   printf '\n%s finding(s) in %s file(s) read. Each is a way for this script to die without saying anything.\n' "$hits" "$read_count" >&2
-  exit 1
 fi
 
 if [ -n "$unreadable" ] || [ -n "$unanalysable" ]; then
-  printf 'lint-shell: %s file(s) read and clean, but the arguments above were never checked — this is NOT a clean bill for them.\n' "$read_count" >&2
+  if [ "$hits" -eq 0 ]; then
+    printf 'lint-shell: %s file(s) read and clean, but the arguments above were never checked — this is NOT a clean bill for them.\n' "$read_count" >&2
+  fi
+  exit 65
+fi
+
+if [ "$hits" -gt 0 ]; then
+  exit 1
+fi
+
+if [ "$read_count" -eq 0 ]; then
+  printf 'lint-shell: every argument was skipped — nothing was checked, so nothing is clean\n' >&2
   exit 65
 fi
 

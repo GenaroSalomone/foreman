@@ -13,7 +13,7 @@ func (a *app) pushedElsewhere(lane, wt, taskBranch string) *pushedRun {
 	if !fileExists(wt + "/.git") {
 		return nil
 	}
-	base, prefix := a.c.t.baseOrMain(lane), a.c.t.get(lane, "base_ref_prefix")
+	base, prefix := a.c.T.BaseOrMain(lane), a.c.T.Get(lane, "base_ref_prefix")
 	git := func(args ...string) (string, bool) {
 		out, ok := gitRun(wt, nil, args...)
 		return strings.TrimSpace(string(out)), ok

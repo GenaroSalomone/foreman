@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"hwcore/internal/mux"
+
+	"hwcore/internal/proc"
 )
 
 // routeForecastCheck is `_route_forecast_check`: a launch compares the route it resolved with the one the dry
@@ -45,26 +47,26 @@ func (d *dsp) routeForecastCheck(proj, task, routeNow, detailNow string) {
 		return
 	}
 	if recAt == "" {
-		d.info("a route forecast for " + proj + ":" + task + " had no readable timestamp; it was discarded rather than trusted")
+		d.Info("a route forecast for " + proj + ":" + task + " had no readable timestamp; it was discarded rather than trusted")
 		return
 	}
 	at, _ := strconv.ParseInt(recAt, 10, 64)
 	age := time.Now().Unix() - at
 	ttl, _ := strconv.ParseInt(d.routeForecastTTL, 10, 64)
 	if age >= ttl {
-		d.info("a route forecast for " + proj + ":" + task + " existed but is " + strconv.FormatInt(age, 10) + "s old (limit " + d.routeForecastTTL + "s); it was discarded, and this launch is not bound by it")
+		d.Info("a route forecast for " + proj + ":" + task + " existed but is " + strconv.FormatInt(age, 10) + "s old (limit " + d.routeForecastTTL + "s); it was discarded, and this launch is not bound by it")
 		return
 	}
 	if recorded == routeNow { // # MUTATION-ANCHOR: 847-L01
-		d.info("route matches the dry run " + strconv.FormatInt(age, 10) + "s ago: " + recorded)
+		d.Info("route matches the dry run " + strconv.FormatInt(age, 10) + "s ago: " + recorded)
 		return
 	}
-	d.warn("the dry run " + strconv.FormatInt(age, 10) + "s ago resolved: route=" + recorded + " — " + recDetail)
-	d.warn("this launch resolves:            route=" + routeNow + " — " + detailNow)
+	d.Warn("the dry run " + strconv.FormatInt(age, 10) + "s ago resolved: route=" + recorded + " — " + recDetail)
+	d.Warn("this launch resolves:            route=" + routeNow + " — " + detailNow)
 	if routeNow == "reuse" {
-		d.die("ROUTE CHANGED since your dry run. A reusable pane appeared in the meantime, so this launch would hand the brief to a LIVE pane instead of building the executor the dry run described. NOTHING was built and NOTHING was sent. Decide again: re-read it with --dry-run, or pass --fresh to bind the fresh route this command originally described.")
+		d.Die("ROUTE CHANGED since your dry run. A reusable pane appeared in the meantime, so this launch would hand the brief to a LIVE pane instead of building the executor the dry run described. NOTHING was built and NOTHING was sent. Decide again: re-read it with --dry-run, or pass --fresh to bind the fresh route this command originally described.")
 	}
-	d.die("ROUTE CHANGED since your dry run. The pane the dry run would have reused is no longer reusable (its chaining lease expired, it closed, or it was re-tasked), so this launch would build a whole new executor instead. NOTHING was built and NOTHING was sent. Decide again: re-read it with --dry-run. There is no flag that forces the reuse route — a pane can only be re-tasked while its lease is live, and that is the fact that changed.")
+	d.Die("ROUTE CHANGED since your dry run. The pane the dry run would have reused is no longer reusable (its chaining lease expired, it closed, or it was re-tasked), so this launch would build a whole new executor instead. NOTHING was built and NOTHING was sent. Decide again: re-read it with --dry-run. There is no flag that forces the reuse route — a pane can only be re-tasked while its lease is live, and that is the fact that changed.")
 }
 
 // launch is everything after the manifest on the fresh route. `d.run` calls it when the dispatch is not a dry run.
@@ -91,26 +93,26 @@ func (l *lch) focusExisting() bool {
 	}
 	existing, why := l.spIDByLabel(kind, l.label)
 	if why != "" {
-		if l.agent == "pi" && l.reviewerOf() != "" && filepath.Base(l.laneBuildHook(l.proj)) == "setup.sh" {
+		if l.agent == "pi" && l.reviewerOf() != "" && builderName(l.c.T.Get(l.proj, "build")) == "setup" {
 			return false // laneBuildSetup refuses an occupied destination, so a reviewer already there is not doubled
 		}
-		l.die("could not read whether " + name + " " + l.label + " exists: " + why + ". Nothing was focused or started; dispatch again when herdr answers.")
+		l.Die("could not read whether " + name + " " + l.label + " exists: " + why + ". Nothing was focused or started; dispatch again when herdr answers.")
 	}
 	if existing == "" {
 		return false
 	}
 	agent, why := l.spAgentIn(kind, existing)
 	if agent == mux.Unreadable {
-		l.die(name + " " + l.label + " exists (" + existing + ") and whether an agent is live in it could not be read: " + why + ". Nothing was focused or started; dispatch again when herdr answers.")
+		l.Die(name + " " + l.label + " exists (" + existing + ") and whether an agent is live in it could not be read: " + why + ". Nothing was focused or started; dispatch again when herdr answers.")
 	}
 	focused := "focused"
-	if _, rc := l.sh(cmdSpec{name: "herdr", args: []string{kind, "focus", existing}, mut: true, quiet: l.tab, limit: hcReadTimeout}); rc == toolTimedOut {
+	if _, rc := l.sh(cmdSpec{name: "herdr", args: []string{kind, "focus", existing}, mut: true, quiet: l.tab, limit: hcReadTimeout}); rc == proc.ToolTimedOut {
 		focused = "NOT focused (herdr timed out)"
 	}
 	if agent == mux.Absent {
-		l.die(name + " " + l.label + " exists (" + existing + ") but holds NO agent pane — herdr reports no agent in any of its panes, so there is nothing to reuse and nothing was started." + note + " Close it and dispatch again:  hw done " + l.proj + " " + l.task + flag + "  &&  <this same hw command>")
+		l.Die(name + " " + l.label + " exists (" + existing + ") but holds NO agent pane — herdr reports no agent in any of its panes, so there is nothing to reuse and nothing was started." + note + " Close it and dispatch again:  hw done " + l.proj + " " + l.task + flag + "  &&  <this same hw command>")
 	}
-	l.ok(name + " " + l.label + " already exists (" + existing + ") — " + focused + ", nothing rebuilt (an agent is live in it)")
+	l.Ok(name + " " + l.label + " already exists (" + existing + ") — " + focused + ", nothing rebuilt (an agent is live in it)")
 	return true
 }
 
@@ -136,22 +138,22 @@ func (l *lch) run() {
 // repolessArm is the `repoless)` arm of bin/hw's `case "$_LANE"`.
 func (l *lch) repolessArm() {
 	l.hcLaneGate()
-	l.wt = filepath.Join(l.c.work, l.proj, l.task)
-	l.step("1/3  work directory")
+	l.wt = filepath.Join(l.c.Work, l.proj, l.task)
+	l.Step("1/3  work directory")
 	if st, err := os.Stat(l.wt); err == nil && st.IsDir() {
-		l.ok("reusing " + l.wt + " (" + strconv.Itoa(countFiles(l.wt)) + " files already there)")
+		l.Ok("reusing " + l.wt + " (" + strconv.Itoa(countFiles(l.wt)) + " files already there)")
 	} else {
 		l.fs.mkdirAll(l.wt)
-		l.ok("created " + l.wt)
+		l.Ok("created " + l.wt)
 	}
-	l.info("artifacts belong here, not in brain/ and not in any repo")
+	l.Info("artifacts belong here, not in brain/ and not in any repo")
 	l.laneRules("", l.wt, laneScopeFull)
 	if l.here {
 		l.runHere(l.wt)
 		return
 	}
 	l.trustDir(l.wt)
-	l.step("2/3  space + layout")
+	l.Step("2/3  space + layout")
 	l.exportHwEnv(l.wt)
 	if l.artifactsDirFor(l.proj, l.wt) != l.wt {
 		l.ensureArtifactsDir(l.wt)
@@ -160,12 +162,12 @@ func (l *lch) repolessArm() {
 	l.pAgent = l.paneByLabel(l.layoutOut, "agent")
 	l.pShell = l.paneByLabel(l.layoutOut, "shell")
 	if l.pAgent == "" || l.pShell == "" {
-		l.die("layout applied but a labelled pane is missing (agent=" + l.pAgent + " shell=" + l.pShell + ") — check " + l.layoutDir() + "/repoless.json")
+		l.Die("layout applied but a labelled pane is missing (agent=" + l.pAgent + " shell=" + l.pShell + ") — check " + l.layoutDir() + "/repoless.json")
 	}
-	l.ok("agent=" + l.pAgent + "  shell=" + l.pShell)
-	l.step("3/3  agent")
+	l.Ok("agent=" + l.pAgent + "  shell=" + l.pShell)
+	l.Step("3/3  agent")
 	l.agentStep()
-	l.printf("\n  %s%s%s  %s\n  no repo, no branch, no ports, no database\n\n", l.cB, l.label, l.c0, l.wt)
+	l.Printf("\n  %s%s%s  %s\n  no repo, no branch, no ports, no database\n\n", l.CB, l.label, l.C0, l.wt)
 }
 
 // layoutDir is $LAYOUT_DIR ("$HW_BIN_DIR/../layouts", unnormalised, as bin/hw builds it).
@@ -188,25 +190,25 @@ func countFiles(dir string) int {
 func (l *lch) launchRollback(main string) {
 	if !l.launchWTCreated {
 		if l.launchWT != "" {
-			l.info("worktree " + l.launchWT + " existed before this command — left untouched")
+			l.Info("worktree " + l.launchWT + " existed before this command — left untouched")
 		}
 		return
 	}
-	l.warn("rolling back what this launch created")
+	l.Warn("rolling back what this launch created")
 	removed := false
-	if _, rc := l.sh(cmdSpec{name: "git", args: []string{"-C", main, "worktree", "remove", "-f", "-f", l.launchWT}, mut: true, merge: true, limit: toolChangeLimit}); rc == 0 {
-		l.ok("removed worktree " + l.launchWT)
+	if _, rc := l.sh(cmdSpec{name: "git", args: []string{"-C", main, "worktree", "remove", "-f", "-f", l.launchWT}, mut: true, merge: true, limit: proc.ToolChangeLimit}); rc == 0 {
+		l.Ok("removed worktree " + l.launchWT)
 		removed = true
 	} else {
-		l.warn("could not remove " + l.launchWT + " — remove it by hand:")
-		l.warn("  git -C " + main + " worktree remove --force " + l.launchWT)
+		l.Warn("could not remove " + l.launchWT + " — remove it by hand:")
+		l.Warn("  git -C " + main + " worktree remove --force " + l.launchWT)
 	}
 	if l.launchBranchCreated && l.launchBranch != "" {
-		if _, rc := l.sh(cmdSpec{name: "git", args: []string{"-C", main, "branch", "-D", l.launchBranch}, mut: true, merge: true, limit: toolChangeLimit}); removed && rc == 0 {
-			l.ok("deleted branch " + l.launchBranch)
+		if _, rc := l.sh(cmdSpec{name: "git", args: []string{"-C", main, "branch", "-D", l.launchBranch}, mut: true, merge: true, limit: proc.ToolChangeLimit}); removed && rc == 0 {
+			l.Ok("deleted branch " + l.launchBranch)
 		} else {
-			l.warn("branch " + l.launchBranch + " was created by this launch and is still there:")
-			l.warn("  git -C " + main + " branch -D " + l.launchBranch)
+			l.Warn("branch " + l.launchBranch + " was created by this launch and is still there:")
+			l.Warn("  git -C " + main + " branch -D " + l.launchBranch)
 		}
 	}
 }
@@ -233,10 +235,10 @@ func (d *dsp) writeEngramMcp() {
 		q(label) + ",\n        \"--\",\n        " + q(eng) + ",\n        \"mcp\",\n        \"--tools=agent\"\n      ]\n    }\n  }\n}\n"
 	dir := file[:strings.LastIndexByte(file, '/')]
 	if err := d.sharedFs().mkdirAll(dir); err != nil {
-		d.die("could not write the engram proxy's --mcp-config at " + file)
+		d.Die("could not write the engram proxy's --mcp-config at " + file)
 	}
 	if err := d.sharedFs().write(file, []byte(doc), 0o666); err != nil {
-		d.die("could not write the engram proxy's --mcp-config at " + file)
+		d.Die("could not write the engram proxy's --mcp-config at " + file)
 	}
 }
 

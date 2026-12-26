@@ -6,6 +6,8 @@ package main
 import (
 	"os"
 	"strings"
+
+	"hwcore/internal/lanes"
 )
 
 // reviewQAPrompt fills {{qa}} when the reviewer's list has `qa`: the lane's qa-tester, once, against the dev server hw started on the
@@ -29,12 +31,12 @@ The cases, from the build brief:
 // reviewer (the tab, done-invoker's auto-dispatch) is `hw review`, so this one check covers them all.
 // even in a lane that has one: it exits before a dev server would start (t5_manifest.go).
 func (a *app) reviewQAGate(p *reviewPlan) {
-	if !has(p.list, reviewQAItem) {
+	if !lanes.Has(p.list, reviewQAItem) {
 		return
 	}
-	miss := a.c.reviewQAMissing(p.lane)
+	miss := reviewQAMissing(a.c, p.lane)
 	if miss != "" {
-		a.die("hw review: the reviewer's list has qa, which runs the lane's qa-tester against the dev server hw starts on the reviewer's worktree, but lane " + p.lane + " has " + miss + ". NOTHING was dispatched.")
+		a.Die("hw review: the reviewer's list has qa, which runs the lane's qa-tester against the dev server hw starts on the reviewer's worktree, but lane " + p.lane + " has " + miss + ". NOTHING was dispatched.")
 	}
 }
 
@@ -44,10 +46,10 @@ func (a *app) reviewQAGate(p *reviewPlan) {
 // as UI is the lane's config, never a list hw carries.
 func (a *app) reviewQADefault(lane, raw string, codeFiles []string) []string {
 	list, _ := reviewListOf(raw)
-	if mode, _ := reviewModeOf(raw); raw != "" && mode == "none" || has(list, reviewQAItem) { // "" is no review: line, which gets the default
+	if mode, _ := reviewModeOf(raw); raw != "" && mode == "none" || lanes.Has(list, reviewQAItem) { // "" is no review: line, which gets the default
 		return nil
 	}
-	if ui := reviewUIFiles(codeFiles, a.c.t.reviewUIPaths(lane)); ui != nil && a.c.reviewQAMissing(lane) == "" {
+	if ui := reviewUIFiles(codeFiles, reviewUIPaths(a.c.T, lane)); ui != nil && reviewQAMissing(a.c, lane) == "" {
 		return ui
 	}
 	return nil

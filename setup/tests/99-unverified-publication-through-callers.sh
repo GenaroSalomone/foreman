@@ -43,7 +43,8 @@ case "$2" in
     esac ;;
 esac
 '''}
-STUBS = tuple(scripts)
+INVOKERS = ('ask-invoker', 'done-invoker')
+STUBS = (*scripts, *INVOKERS)
 stubs = temporary / 'stubs'
 stubs.mkdir()
 for name, body in scripts.items():
@@ -53,6 +54,12 @@ for name, body in scripts.items():
     warm.mkdir(exist_ok=True)
     subprocess.run([str(stubs / name)], env=dict(base_env, CASE=str(warm), DELIVERY='0', PUBLICATION='mismatch'),
                    capture_output=True, timeout=30 * int(os.environ.get('HW_TEST_SLOW', '1')))
+
+# bin/ask-invoker and bin/done-invoker are links to the binary: one copy, linked into every case, run by its name.
+for name in INVOKERS:
+    shutil.copy2(source / 'bin' / name, stubs / name)
+    # warmed like the stubs: the first exec of a new binary can take longer than a case's cap on a loaded machine
+    subprocess.run([str(stubs / name)], env=base_env, capture_output=True, timeout=60 * int(os.environ.get('HW_TEST_SLOW', '1')))
 
 def run_case(publication, caller, route, delivery):
             label = f'{caller}/{publication}/{route}/{delivery}'
@@ -70,8 +77,6 @@ def run_case(publication, caller, route, delivery):
             tmp = case / 'tmp'
             tmp.mkdir()
             (state / 'ask-count').write_text('1')
-            for name in ('ask-invoker', 'done-invoker'):
-                shutil.copy2(source / 'bin' / name, binary / name)
             for name in STUBS:
                 os.link(stubs / name, binary / name)
             env = dict(base_env, PATH=str(binary)+':'+base_env['PATH'], CASE=str(case),
@@ -82,7 +87,7 @@ def run_case(publication, caller, route, delivery):
                        HW_INVOKER_VENDOR='claude',
                        HW_CLOSE_GRACE_SECONDS='0', HW_INVOKER_SESSION='ses_fixture', HW_INVOKER_ENDPOINT='http://127.0.0.1:1',
                        TMPDIR=str(tmp))
-            result = subprocess.run(['bash', str(binary/caller), 'Probe message; evidence #1'], env=env,
+            result = subprocess.run([str(binary/caller), 'Probe message; evidence #1'], env=env,
                                     cwd=case/'work', capture_output=True, text=True, timeout=10 * int(os.environ.get('HW_TEST_SLOW', '1')))
             output = result.stdout + result.stderr
             assert (case/'channel').is_file(), (label, 'caller never reached delivery', output)

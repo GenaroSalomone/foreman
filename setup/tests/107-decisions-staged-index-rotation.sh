@@ -67,20 +67,8 @@ with tempfile.TemporaryDirectory() as temporary:
     require(initial.returncode == 0, initial.stderr)
     baseline_head = git(repo, 'rev-parse', 'HEAD').strip()
 
-    # pre-commit now sources its sibling setup/hooks/suite-trigger-pattern.sh
-    # unconditionally (see setup/tests/120) — a fixture that copies pre-commit
-    # standalone needs that sibling present too, or every commit through it
-    # fails on a missing-file error, regardless of what is staged.
-    shutil.copy(root/'setup/hooks/suite-trigger-pattern.sh',
-                repo/'setup/hooks/suite-trigger-pattern.sh')
     hook = repo/'.git/hooks/pre-commit'
-    old_ref = os.environ.get('DECISIONS_OLD_REF')
-    if old_ref:
-        hook.write_bytes(subprocess.check_output(
-            ['git', 'show', old_ref + ':setup/hooks/pre-commit'], cwd=root,
-        ))
-    else:
-        shutil.copy(root/'setup/hooks/pre-commit', hook)
+    hook.write_text('#!/bin/sh\nexec python3 setup/hooks/decisions-check.py --staged\n')
     hook.chmod(0o755)
 
     live.write_text(staged_text)

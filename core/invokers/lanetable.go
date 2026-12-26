@@ -8,9 +8,7 @@ import (
 )
 
 // The lane table, read the way the invokers need it: three facts, straight from projects.json. They were three calls into
-// bin/project-spaces.sh (lane_config_load, then lane_get <lane> engram, HW_OPERATOR and all_lane_worktree_roots), run in a
-// bash of their own. project-spaces.sh stays for install.sh and scripts/init.sh, which read the table before Go exists;
-// these callers do not need it. lane_config_load validated the whole table before answering and this reads three keys, so a
+// The former Bash loader validated the whole table before answering; this reads three keys, so a
 // table it would refuse but that still parses answers here: the invokers are the last thing to run in a broken install, and
 // every other command already stopped at the loader.
 
@@ -38,7 +36,7 @@ func (c *Ctx) laneTableDoc() map[string]any {
 }
 
 // tableWork is the table's work root as written: `work` when it is a string, else `root` + "/work" (docs/layout.md: the
-// agents root is written once, as `root`), else "". project-spaces.sh's _LC_WORK_DEFAULT and core/lanes.go say the same.
+// agents root is written once, as `root`), else "". The Go lane loader resolves this the same way.
 func tableWork(doc map[string]any) string {
 	if w, ok := doc["work"].(string); ok {
 		return w

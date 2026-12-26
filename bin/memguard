@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
-# memguard — is this machine out of memory? ONE reading, read by setup/heavy (before it hands out a slot) and by the dispatch gate
-# (core/t5_loadgate.go, beside the load cap), and callable by any lane script that is about to start something big (a browser).
+# memguard — is this machine out of memory? ONE reading, read by setup/heavy (before it hands out a slot) and, as the same rules in Go
+# (core/internal/machine, Full), by the dispatch gate (core/t5_loadgate.go, beside the load cap); callable by any lane script that is about to start something big (a browser).
 #
 #   memguard            prints one line naming the reading and exits 1 when the machine is FULL; prints nothing and exits 0 when it
 #                       is clear, or when this machine cannot say (a machine that cannot report its memory is not held)

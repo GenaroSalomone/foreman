@@ -13,11 +13,11 @@ import (
 func (l *lch) sendBrief(pane string) int {
 	ticket, err := l.prepareWorkLaunch(pane)
 	if err != nil {
-		l.die("work reservation: " + err.Error() + "; NOTHING was sent")
+		l.Die("work reservation: " + err.Error() + "; NOTHING was sent")
 	}
 	rollback, err := l.assignmentBeforeBrief(pane)
 	if err != nil {
-		l.die("assignment gate: " + err.Error() + "; NOTHING was sent")
+		l.Die("assignment gate: " + err.Error() + "; NOTHING was sent")
 	}
 	// Before the brief guard: a brief-less run saves to engram too.
 	l.engramRegisterSession()
@@ -32,7 +32,7 @@ func (l *lch) sendBrief(pane string) int {
 		definitelyNotSent = true
 		if rollback != nil {
 			if err := rollback(); err != nil {
-				l.warn("assignment gate: " + err.Error())
+				l.Warn("assignment gate: " + err.Error())
 			}
 		}
 	})
@@ -42,10 +42,10 @@ func (l *lch) sendBrief(pane string) int {
 	} else if definitelyNotSent {
 		kind, evidence = "not-sent", "herdr preflight refused before submission"
 	} else if ticket != nil {
-		l.warn("brief admission is unknown; reconcile the reserved attempt without resending")
+		l.Warn("brief admission is unknown; reconcile the reserved attempt without resending")
 	}
 	if err := ticket.save(kind, evidence); err != nil {
-		l.warn("work receipt not committed: " + err.Error() + "; reconcile the attempt; do not resend")
+		l.Warn("work receipt not committed: " + err.Error() + "; reconcile the attempt; do not resend")
 		drc = 1
 	}
 	l.ledgerDispatch(pane, drc)
@@ -68,7 +68,7 @@ func (l *lch) agentGet(pane string) string {
 
 // redeliverLine is the dim line every undelivered branch prints for the herdr route.
 func (l *lch) redeliverHerdrLine(pane string) {
-	l.printf("  %s%s%s\n", l.cDim, "  "+l.binDir()+"/channel-send herdr "+pane+" - \"$(cat "+l.brief+")\"", l.c0)
+	l.Printf("  %s%s%s\n", l.CDim, "  "+l.binDir()+"/channel-send herdr "+pane+" - \"$(cat "+l.brief+")\"", l.C0)
 }
 
 // turnOpened is _turn_opened: did a turn actually open, asked of herdr.
@@ -82,12 +82,12 @@ func (l *lch) turnOpened(pane string) bool {
 
 // briefUndelivered is _brief_undelivered: the brief is NOT in the executor's context; only re-delivering it helps.
 func (l *lch) briefUndelivered(pane string) {
-	l.warn("THE BRIEF IS NOT IN " + pane + "'s CONTEXT. Nothing was given to this executor.")
-	l.warn("do NOT tell it to start, and do NOT send a generic nudge — it has nothing")
-	l.warn("to read, and no way to tell you so. Re-deliver the brief itself:")
+	l.Warn("THE BRIEF IS NOT IN " + pane + "'s CONTEXT. Nothing was given to this executor.")
+	l.Warn("do NOT tell it to start, and do NOT send a generic nudge — it has nothing")
+	l.Warn("to read, and no way to tell you so. Re-deliver the brief itself:")
 	l.redeliverHerdrLine(pane)
-	l.warn("if that fails too, close the run with `hw done` and dispatch again —")
-	l.warn("an executor holding no brief is not behind, it is empty")
+	l.Warn("if that fails too, close the run with `hw done` and dispatch again —")
+	l.Warn("an executor holding no brief is not behind, it is empty")
 }
 
 // dlHead is `printf '%s\n' "$text" | head -N >&2`.
@@ -98,7 +98,7 @@ func (l *lch) dlHead(text string, n int) {
 		lines = lines[:n]
 	}
 	for _, ln := range lines {
-		l.errf("%s\n", ln)
+		l.Errf("%s\n", ln)
 	}
 }
 
@@ -136,7 +136,7 @@ func (l *lch) deliverBrief(pane string, onNoSend ...func()) int {
 	if paneVendor == "" {
 		paneVendor = l.agent
 		if paneVendor == "" {
-			l.warn("could not measure " + pane + "'s vendor and none was requested — vendor-specific delivery checks are SKIPPED for this delivery")
+			l.Warn("could not measure " + pane + "'s vendor and none was requested — vendor-specific delivery checks are SKIPPED for this delivery")
 		}
 	}
 
@@ -161,19 +161,19 @@ func (l *lch) deliverBrief(pane string, onNoSend ...func()) int {
 			}
 			return 1
 		}
-		l.ok("brief IN THE CONVERSATION on " + pane + " (" + nbytes + " bytes, from " + l.brief + ") — a turn opened")
+		l.Ok("brief IN THE CONVERSATION on " + pane + " (" + nbytes + " bytes, from " + l.brief + ") — a turn opened")
 		return 0
 	}
-	migrated := obligationEnabled(l.c.brain, l.proj)
+	migrated := obligationEnabled(l.c.Brain, l.proj)
 	switch {
 	case strings.Contains(pout, "agent_prompt_stalled"):
-		l.warn("herdr did not observe a turn after submission (agent_prompt_stalled)")
+		l.Warn("herdr did not observe a turn after submission (agent_prompt_stalled)")
 		if migrated {
 			break // preserve the binding; no replay or legacy re-delivery advice
 		}
-		l.warn("submission is not proof of admission; replay remains subject to the delivery checks below")
+		l.Warn("submission is not proof of admission; replay remains subject to the delivery checks below")
 		// ONE EXACT REPLAY, AUTOMATICALLY: exactly once, and exactly the same bytes.
-		l.warn("replaying the exact brief once over herdr")
+		l.Warn("replaying the exact brief once over herdr")
 		rOut, rRC := l.channelSend("--wait", "herdr", pane, "-", l.briefText)
 		if paneVendor == "pi" && rRC == 0 && l.turnOpened(pane) {
 			if l.piAdmit(pane, "replayed once over herdr", nbytes, piBase) {
@@ -183,23 +183,23 @@ func (l *lch) deliverBrief(pane string, onNoSend ...func()) int {
 		}
 		if rRC == 0 && l.turnOpened(pane) { // # MUTATION-ANCHOR: 847-C-24
 			l.receipt("brief_admitted", "yes — replayed once over herdr", "channel-send herdr + herdr agent get "+pane+" showed a turn")
-			l.ok("brief IN THE CONVERSATION on " + pane + " (" + nbytes + " bytes, from " + l.brief + ") — replayed once over herdr, turn confirmed")
+			l.Ok("brief IN THE CONVERSATION on " + pane + " (" + nbytes + " bytes, from " + l.brief + ") — replayed once over herdr, turn confirmed")
 			return 0
 		}
-		l.warn("the replay did not produce a turn either (exit " + strconv.Itoa(rRC) + ")")
+		l.Warn("the replay did not produce a turn either (exit " + strconv.Itoa(rRC) + ")")
 		if rOut != "" {
 			l.dlHead(rOut, 3)
 		}
 		l.receipt("brief_admitted", "no — first attempt stalled, replay over herdr also failed", "herdr agent prompt --until working, then channel-send herdr")
 	case strings.Contains(pout, "agent_blocked"):
 		noSend()
-		l.warn(pane + " is blocked and refused the submission before any input was sent")
+		l.Warn(pane + " is blocked and refused the submission before any input was sent")
 	default:
 		first := pout
 		if i := strings.IndexByte(first, '\n'); i >= 0 {
 			first = first[:i]
 		}
-		l.warn("herdr could not put the brief into " + pane + ": " + first)
+		l.Warn("herdr could not put the brief into " + pane + ": " + first)
 	}
 	if !migrated {
 		l.briefUndelivered(pane)

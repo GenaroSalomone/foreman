@@ -46,7 +46,7 @@ pass "outside an hw executor (no HW_TASK/HW_RUN/HW_WORKDIR) the adapter does not
 
 # Offline integration: real adapter and real Go turn-end/close guard. Only the terminal transport is fake.
 export WORK="$TMP/work"
-BIN="$TMP/bin"; mkdir -p "$BIN"; cp -R "$ROOT/bin/." "$BIN/"
+BIN="$TMP/bin"; mkdir -p "$BIN"; cp -RL "$ROOT/bin/." "$BIN/"
 cat > "$BIN/hc" <<'STUB'
 #!/bin/sh
 case "$1" in

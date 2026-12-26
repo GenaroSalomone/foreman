@@ -18,6 +18,10 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"hwcore/internal/jsonval"
+
+	"hwcore/internal/proc"
 )
 
 // deliveryOfferEnv names the offer file to channel-send; unset for a message no outbox keeps.
@@ -79,16 +83,16 @@ func (o piOffer) received(matches func(string) bool) bool {
 }
 
 // hcRunsPi: the terminal was launched as a pi, or hc sees one in it. Neither a Claude child's transcript nor generic turn movement proves a Pi report.
-func hcRunsPi(m jmap) bool {
+func hcRunsPi(m jsonval.Jmap) bool {
 	argv, _ := m["argv"].([]any)
-	app, _ := bjGet(m, "status", "app").(string)
+	app, _ := proc.BjGet(m, "status", "app").(string)
 	return app == "pi" || piArgvSession(argv) != ""
 }
 
 // piAdapter dials the adapter of terminal m (as hc reports it) and checks who answers: the socket is named by the pid hc reports for the terminal, in
 // a directory only this user can write, and the hello must name that pid and that terminal. No conn: no such adapter, or (busy) one
 // that is alive and does not speak, to which nothing may be typed.
-func piAdapter(m jmap, isReport bool) (conn net.Conn, r *bufio.Reader, o piOffer, busy bool) {
+func piAdapter(m jsonval.Jmap, isReport bool) (conn net.Conn, r *bufio.Reader, o piOffer, busy bool) {
 	if m == nil || hcStr(m, "state") != "live" {
 		return nil, nil, o, false
 	}
@@ -97,7 +101,7 @@ func piAdapter(m jmap, isReport bool) (conn net.Conn, r *bufio.Reader, o piOffer
 	if err != nil || !st.IsDir() || st.Mode().Perm() != 0o700 {
 		return nil, nil, o, false
 	}
-	fg, _ := m["foreground"].(jmap)
+	fg, _ := m["foreground"].(jsonval.Jmap)
 	suffixes := []string{".sock"}
 	if isReport {
 		suffixes = append(suffixes, "-report.sock")
@@ -162,7 +166,7 @@ func (c *chanSend) forgetOffer() {
 
 // handToPi gives the message to the receiver's pi adapter. True: delivered, proven by the receiver. False: no adapter answers and
 // nothing was ever handed to one, so the message may be typed. Anything uncertain exits 5, and the same offer may be made again.
-func (c *chanSend) handToPi(term jmap, old piOffer) bool {
+func (c *chanSend) handToPi(term jsonval.Jmap, old piOffer) bool {
 	text := c.message
 	if from := c.getenv("HC_TERMINAL_ID"); from != "" { // who speaks, as hc writes it on what it types
 		text = `<hc from="` + from + `">` + text + `</hc>`
@@ -176,7 +180,7 @@ func (c *chanSend) handToPi(term jmap, old piOffer) bool {
 	if conn != nil {
 		defer conn.Close()
 	}
-	if pid, _ := strconv.Atoi(old.pid); old.session != "" && old.pid != offer.pid && pid > 0 && t3PidAlive(pid) {
+	if pid, _ := strconv.Atoi(old.pid); old.session != "" && old.pid != offer.pid && pid > 0 && proc.T3PidAlive(pid) {
 		c.die("this report was already handed to the pi adapter of pid " + old.pid + ", which is alive and may still take it, so sending it elsewhere could deliver it twice. NOTHING was sent; the same offer is made again later.")
 	}
 	if busy && conn == nil { // as with a dialog, nothing was sent and it clears by itself: done-invoker queues its report and a flush delivers it

@@ -28,6 +28,11 @@ import (
 
 	"hwcore/internal/mux"
 	"hwcore/internal/runlock"
+
+	"hwcore/internal/jsonval"
+
+	"hwcore/internal/lanes"
+	"hwcore/internal/proc"
 )
 
 // channel_send_help.txt is `channel-send --help`. The history behind its stdin sentinel stays here, out of the help:
@@ -121,7 +126,7 @@ func newChanSend(stdout, stderr io.Writer, getenv func(string) string, stdin io.
 		sleep: func(s float64) { sleepSeconds(s) },
 	}
 	c.binDir = c.resolveBinDir()
-	c.a = &app{term: newTerm(c.out, c.err, false), getenv: getenv, stdin: stdin, c: &ctx{brain: filepath.Dir(c.binDir), getenv: getenv}}
+	c.a = &app{Term: proc.NewTerm(c.out, c.err, false), getenv: getenv, stdin: stdin, c: &lanes.Ctx{Brain: filepath.Dir(c.binDir), Getenv: getenv}}
 	return c
 }
 
@@ -129,12 +134,9 @@ func (c *chanSend) resolveBinDir() string {
 	if d := c.getenv("HW_CORE_BIN_DIR"); d != "" {
 		return d
 	}
-	exe, err := os.Executable()
+	exe, err := selfExe()
 	if err != nil {
 		return "."
-	}
-	if r, err := filepath.EvalSymlinks(exe); err == nil {
-		exe = r
 	}
 	return filepath.Dir(exe)
 }
@@ -513,7 +515,7 @@ func (c *chanSend) checkHold() {
 				hold = readSettleHold(c.replyHold)
 			}
 		}
-		r := extRun(extCall{Name: c.binDir + "/holdfacts", Args: hargs, Env: childEnv(), Merge: true})
+		r := proc.ExtRun(proc.ExtCall{Name: c.binDir + "/holdfacts", Args: hargs, Env: childEnv(), Merge: true})
 		if r.RC == 0 && hold.Facts != "" {
 			c.settleHold = &hold
 		}
@@ -610,7 +612,7 @@ func (c *chanSend) clearReplyHold() {
 
 // hcLabelAsked writes the ask state onto an hc terminal's labels, which keep their value until someone writes them. Best effort.
 func hcLabelAsked(terminal, state string) {
-	extRun(extCall{Name: "hc", Args: []string{"label", terminal, "hw_ask_state=" + state}, Env: childEnv(), Merge: true})
+	proc.ExtRun(proc.ExtCall{Name: "hc", Args: []string{"label", terminal, "hw_ask_state=" + state}, Env: childEnv(), Merge: true})
 }
 
 // csTranscriptAppend is transcript_append (the bash state witness): best effort, always.
@@ -693,7 +695,7 @@ func (c *chanSend) route() {
 
 // ── helpers shared by the routes ────────────────────────────────────────────
 
-func (c *chanSend) herdr() herdrClient { return herdrClient{getenv: c.getenv} }
+func (c *chanSend) herdr() proc.HerdrClient { return proc.HerdrClient{Getenv: c.getenv} }
 
 // csRun runs a program the way the bash ran it in the background and `wait`ed: its process is known to the
 // signal handler while it runs. stdout is kept when keep, otherwise dropped; stderr is dropped.
@@ -737,7 +739,7 @@ func (c *chanSend) csChildWait(cmd *exec.Cmd, inflight ...bool) int {
 		c.mu.Unlock()
 		c.exit(rc)
 	}
-	return exitStatus(err)
+	return proc.ExitStatus(err)
 }
 
 var csVendors = map[string]bool{"claude": true, "herdr": true, "hc": true}
@@ -752,7 +754,7 @@ func (c *chanSend) bareTargetVendor(tgt string) string {
 	if raw, ok := hcOut(hcReadTimeout, "ls", "--json"); ok {
 		terms, _ := hcLsTerminals(raw)
 		for _, e := range terms {
-			if t, isMap := e.(jmap); isMap && (hcStr(t, "address") == tgt || hcStr(t, "name") == tgt) && hcStr(t, "address") != "" {
+			if t, isMap := e.(jsonval.Jmap); isMap && (hcStr(t, "address") == tgt || hcStr(t, "name") == tgt) && hcStr(t, "address") != "" {
 				return "hc"
 			}
 		}

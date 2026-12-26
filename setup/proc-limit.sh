@@ -1,5 +1,5 @@
-# proc-limit.sh — what this user's process table allows, in one place. Sourced by setup/heavy (its process-headroom refusal) and setup/go-test-core.sh
-# (the FORK FAILED report), so the two never name different limits for one machine. Held by setup/tests/1387.
+# proc-limit.sh — what this user's process table allows, in one place. Sourced by setup/go-test-core.sh (the FORK FAILED report);
+# core/internal/machine reads the same limit for setup/heavy's refusal. Held by setup/tests/1387.
 #
 # proc_limit   the number fork(2) enforces: the smaller of kern.maxprocperuid and `ulimit -u`; HW_HEAVY_PROC_LIMIT forces it (a subject's stub). Empty when the
 #              machine cannot say (a number that is not one, `unlimited`).

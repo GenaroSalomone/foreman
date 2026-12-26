@@ -1,7 +1,7 @@
 {
   "comment": [
     "The lanes this harness dispatches, and the only place their data lives.",
-    "Read by bin/project-spaces.sh (lane_config_load) for bin/hw, bin/brain,",
+    "Read by the Go lane loader for bin/hw, bin/brain,",
     "the invokers and shell/hw-restore-env.zsh. Why each value is what it is",
     "stays in the code comment beside its reader; this file carries values.",
     "",
@@ -13,8 +13,8 @@
     "`survey_order` is the order surveys walk them (`hw reap`, `hw status`,",
     "the invoker roots); a lane missing from it is walked last, in `lanes` order.",
     "",
-    "`build` names the file, relative to this one, that hw sources to build a",
-    "task's worktree for that lane (lanes/<lane>.sh). A lane with a worktree and",
+    "`build` is the name of the hw builder that makes a task's worktree for that",
+    "lane (`git-worktree` is the plain one). A lane with a worktree and",
     "no `build` gets a complete dry run and a refusal to launch."
   ],
   "work": "~/work",
@@ -36,7 +36,7 @@
       "branch": "task/{task}",
       "worktree_root": "{work}/{lane}",
       "worktree": "{work}/{lane}/{task}",
-      "build": "lanes/git-worktree.sh",
+      "build": "git-worktree",
       "brain_guard": false,
       "deps": {
         "line": "none — the harness is shell, Python and tests; nothing in this lane installs"

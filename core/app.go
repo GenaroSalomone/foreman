@@ -6,6 +6,7 @@ package main
 
 import (
 	"fmt"
+	"hwcore/invokers"
 	"io"
 	"os"
 	"os/exec"
@@ -13,11 +14,15 @@ import (
 	"strings"
 
 	"hwcore/internal/mux"
+
+	"hwcore/internal/lanes"
+	"hwcore/internal/machine"
+	"hwcore/internal/proc"
 )
 
 type app struct {
-	*term
-	c      *ctx
+	*proc.Term
+	c      *lanes.Ctx
 	args   []string
 	getenv func(string) string
 	stdin  io.Reader
@@ -65,6 +70,9 @@ func brainRoot(getenv func(string) string) string {
 
 // run is main without the process: it returns the exit status.
 func run(args []string, stdout, stderr *os.File) (rc int) {
+	if len(args) > 0 && args[0] == "--bin-dir" { // ask-invoker and done-invoker (launcher.go)
+		return runInvoker(args, stderr)
+	}
 	if len(args) > 0 && args[0] == "stop-hook" { // the Stop hook (stop_hook.go): its stdout is the hook's, its stderr is never written
 		return runStopHook(args[1:], stdout, realGetenv, os.Stdin)
 	}
@@ -95,21 +103,27 @@ func run(args []string, stdout, stderr *os.File) (rc int) {
 		return 0
 	}
 	if len(args) > 0 && args[0] == "channel-send" { // the delivery transport (channel_send.go): raw bytes, no colour, no lane table
-		return runChannelSend(args[1:], stdout, stderr, realGetenv, os.Stdin, isTerminal(stdout), isTerminal(os.Stdin))
+		return runChannelSend(args[1:], stdout, stderr, realGetenv, os.Stdin, proc.IsTerminal(stdout), proc.IsTerminal(os.Stdin))
 	}
 	if len(args) > 0 && isWrapperTool(args[0]) { // the small runtime wrappers of bin/ (wrappers.go): raw bytes, no colour, no lane table
 		return runWrapper(args[0], args[1:], stdout, stderr, realGetenv, os.Stdin, os.Stdin)
 	}
-	if len(args) > 0 && args[0] == "json" { // the few questions the shell side asked jq (json_verb.go): raw bytes, no lane table
-		return runJSON(args[1:], stdout, stderr, realGetenv, os.Stdin)
+	if len(args) > 0 && args[0] == "json" { // the lane table for the shell side (json_verb.go): raw bytes, no lane table
+		return runJSON(args[1:], stdout, stderr, realGetenv)
+	}
+	if len(args) > 0 && args[0] == "restore-env" { // shell/hw-restore-env.zsh asks it in a restored pane (invokers/restore_env.go)
+		return invokers.RestoreEnv(args[1:], stdout, stderr)
+	}
+	if len(args) > 0 && args[0] == "setup" { // the installer's Go half (setup_verb.go): raw bytes, no lane table
+		return runSetup(args[1:], stdout, stderr)
 	}
 	if len(args) > 0 && args[0] == "hw-secret" { // the Bitwarden path (hw_secret.go): never prints a value, exec's the command
 		return hwSecretMain(args[1:], stdout, stderr)
 	}
 	color := getenvColor(realGetenv, stdout, stderr)
 	if color {
-		enableVT(stdout)
-		enableVT(stderr)
+		proc.EnableVT(stdout)
+		proc.EnableVT(stderr)
 	}
 	return runWith(args, stdout, stderr, color, realGetenv, os.Stdin)
 }
@@ -121,15 +135,15 @@ func getenvColor(getenv func(string) string, out, err *os.File) bool {
 	if getenv("HW_CORE_COLOR") == "1" {
 		return getenv("NO_COLOR") == "" && getenv("TERM") != "dumb"
 	}
-	return getenv("NO_COLOR") == "" && getenv("TERM") != "dumb" && isTerminal(out) && isTerminal(err) // # MUTATION-ANCHOR: 816-G23
+	return getenv("NO_COLOR") == "" && getenv("TERM") != "dumb" && proc.IsTerminal(out) && proc.IsTerminal(err) // # MUTATION-ANCHOR: 816-G23
 }
 
 func runWith(args []string, stdout, stderr io.Writer, color bool, getenv func(string) string, stdin io.Reader) (rc int) {
-	t := newTerm(stdout, stderr, color)
+	t := proc.NewTerm(stdout, stderr, color)
 	defer func() {
 		if r := recover(); r != nil {
-			if e, ok := r.(exitNow); ok {
-				rc = e.code
+			if e, ok := r.(proc.ExitNow); ok {
+				rc = e.Code
 				return
 			}
 			panic(r)
@@ -147,12 +161,15 @@ func runWith(args []string, stdout, stderr io.Writer, color bool, getenv func(st
 	if verb == "brain" { // bin/brain, ported (brain.go): its own --help and --version answer with no lane table
 		return brainEntry(args[1:], stdout, stderr, getenv, stdin)
 	}
+	if verb == "heavy" && len(args) > 1 { // setup/heavy: its file execs this with the directory it is in
+		return machine.Main(args[1], args[2:], getenv, stdout, stderr)
+	}
 	switch verb {
 	case "receipt", "log", "help", "status", "executor-gate", "picker": // picker: `hw` with no arguments on a terminal (picker.go)
 	case "review-range", "review-delta", "preflight", "outbox", "reports", "sweep", "reap", "wait", "_wait-one", "_wait-monitor", "status-full": // T2; status-full is all of `hw status`
 		for _, tool := range []string{"herdr", "git"} { // bin/hw's `need herdr; need git`, before any verb
 			if _, err := exec.LookPath(tool); err != nil {
-				t.die("missing required command: " + tool)
+				t.Die("missing required command: " + tool)
 			}
 		}
 	default:
@@ -165,7 +182,7 @@ func runWith(args []string, stdout, stderr io.Writer, color bool, getenv func(st
 		if verb == "dispatch" { // train T5, the dispatch: its dry run (t5.go) and its launch (t5l*.go)
 			for _, tool := range []string{"herdr", "git"} { // bin/hw:696 `need herdr; need git`, before any verb
 				if _, err := exec.LookPath(tool); err != nil {
-					t.die("missing required command: " + tool)
+					t.Die("missing required command: " + tool)
 				}
 			}
 			break
@@ -176,7 +193,7 @@ func runWith(args []string, stdout, stderr io.Writer, color bool, getenv func(st
 		if isT6Verb(verb) { // train T6, the verbs that were bash-only (t6.go)
 			for _, tool := range []string{"herdr", "git"} { // bin/hw:696 `need herdr; need git`, before any verb
 				if _, err := exec.LookPath(tool); err != nil {
-					t.die("missing required command: " + tool)
+					t.Die("missing required command: " + tool)
 				}
 			}
 			break
@@ -186,7 +203,7 @@ func runWith(args []string, stdout, stderr io.Writer, color bool, getenv func(st
 	}
 	if verb == "status" { // bin/hw's `need herdr`, not an empty "herdr unreachable: "
 		if _, err := exec.LookPath("herdr"); err != nil {
-			t.die("missing required command: herdr")
+			t.Die("missing required command: herdr")
 		}
 	}
 	if verb == "-V" || verb == "--version" { // bin/hw:749, before the lane table: it answers from a brain whose table is broken
@@ -198,19 +215,19 @@ func runWith(args []string, stdout, stderr io.Writer, color bool, getenv func(st
 	if file == "" {
 		file = filepath.Join(brain, "projects.json")
 	}
-	tab, errs := loadTable(file, home)
+	tab, errs := lanes.LoadTable(file, home)
 	if tab == nil {
 		for _, l := range errs {
 			fmt.Fprintln(stderr, l)
 		}
-		t.die("the lane table did not load, so no lane is known — fix " + brain + "/projects.json (the reason is above)")
+		t.Die("the lane table did not load, so no lane is known — fix " + brain + "/projects.json (the reason is above)")
 	}
 	work := getenv("WORK")
 	if work == "" {
-		work = tab.work
+		work = tab.Work
 	}
-	a := &app{term: t, args: args[1:], getenv: getenv, stdin: stdin}
-	a.c = &ctx{t: tab, brain: brain, work: work, home: home, getenv: getenv}
+	a := &app{Term: t, args: args[1:], getenv: getenv, stdin: stdin}
+	a.c = &lanes.Ctx{T: tab, Brain: brain, Work: work, Home: home, Getenv: getenv}
 	// An executor does not have the brainer's verbs (bin/hw's gate, which comes after its lane table): refused here, in Go,
 	// for every verb hw-core answers, and for the ones it does not by the shim's `executor-gate` call (executor_gate.go).
 	if verb == "executor-gate" {
@@ -272,8 +289,11 @@ func runWith(args []string, stdout, stderr io.Writer, color bool, getenv func(st
 }
 
 func main() {
+	if l := newLauncher(os.Args); l != nil {
+		os.Exit(l.launch())
+	}
 	args := os.Args[1:]
-	os.Exit(traced(realGetenv, args, func() int { return run(args, os.Stdout, os.Stderr) }))
+	os.Exit(proc.Traced(realGetenv, args, func() int { return run(args, os.Stdout, os.Stderr) }))
 }
 
 // outsideAppGate refuses, before the verb runs, an app terminal address (`t3`, `machine/t3`) named from a process that is
@@ -303,7 +323,7 @@ func (a *app) outsideAppGate(verb string) {
 	}
 	for _, addr := range addrs {
 		if why := mux.OutsideAppRefusal(a.getenv, addr); why != "" {
-			a.die(why)
+			a.Die(why)
 		}
 	}
 }

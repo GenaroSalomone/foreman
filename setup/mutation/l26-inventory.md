@@ -92,7 +92,7 @@ were owed only because nobody had looked at the corpus, which already carried th
 | 770 | a fast verdict never covers a full pin | `core/t4_done_verify.go:47-51,72-74` | no read test for the candidate selection or the isFast/gate mismatch |
 | 770 | the docs-only drift cover | `core/t4_done_verify.go:129` (`doneDocsCoverScript`) | `done-z-vcached` may cover the hit; its code-drift negatives are unread |
 | 798 | `hw ruling` kicks the cockpit (`cockpitKick`) | `core/t3_ruling.go:323` | the only arm needs a real herdr, and it is a live assertion, not a golden |
-| 900 | the preflight checks every manifest row | `core/deps.go:34` (`depsRows`) | D03/D04 notice it through the real preflight; no corpus case holds a preflight golden |
+| 900 | the preflight checks every manifest row | `core/internal/deps/deps.go:34` (`depsRows`) | D03/D04 notice it through the real preflight; no corpus case holds a preflight golden |
 | 991 | the pi start prepares the project skills (`piProjectSkillsPrepare`) | `core/t5l_agent.go:332` | no test of the wiring; `TestPiProjectSkillsPrepare` holds the prepare only |
 | 1003 | claude's explorer injection decision | `core/t5_explorer.go:155` | positive assertion; no case golden moves on the decision alone |
 | 1003 | pi's explorer reaches the agent dir | `core/t5_explorer.go` (pi arm) | positive assertion only |
@@ -139,7 +139,7 @@ were owed only because nobody had looked at the corpus, which already carried th
 | 90 | `_wt_irreplaceable`'s fd/git-ignored failures | no pipeline to fail silently in Go |
 | 141 | one detector at both moments | Go has two detectors, each unit-tested; a structural claim |
 | 827 | parallel == serial (`HW_STATUS_SERIAL`) | `hw-core` has no serial mode; replaced by determinism |
-| 930 | `hw help flags` dying on a missing deps.conf | `core/deps.go` returns no rows; the bash-only startup death has no twin |
+| 930 | `hw help flags` dying on a missing deps.conf | `core/internal/deps/deps.go` returns no rows; the bash-only startup death has no twin |
 | 68 | `${VAR+set}` vs `${VAR:-}` | bash spelling; Go has one condition (`done.go`, `ask.go`) |
 | 703 | the brief's `requested_by` replaces the flag's | Go has no preset-citation path |
 | 700 | the old-binary pair | the old binary needs deleted `lib/hw/*.sh`; cannot run |

@@ -9,12 +9,14 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"hwcore/internal/proc"
 )
 
 // reapApplyExec runs name with args (in dir when it is not empty, feeding stdin), and answers both streams and the
 // status: 127 when the program cannot be run at all, as the shell says.
 func reapApplyExec(dir, stdin, name string, args ...string) (string, string, int) {
-	r := extRun(extCall{Dir: dir, Stdin: stdin, Name: name, Args: args, KeepErr: true})
+	r := proc.ExtRun(proc.ExtCall{Dir: dir, Stdin: stdin, Name: name, Args: args, KeepErr: true})
 	return r.Out, r.Err, r.RC
 }
 

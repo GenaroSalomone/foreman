@@ -3,9 +3,9 @@
 
     python3 setup/gate-select <root> <changed-paths-file> [<trigger-regex>]
 
-<changed-paths-file> holds one repo-relative path per line (what pre-commit
-stages). The answer is printed one fact per line, for setup/test-hw and
-setup/hooks/pre-commit to read:
+<changed-paths-file> holds one repo-relative path per line (what a commit
+touches). The answer is printed one fact per line, for setup/test-hw and
+core/internal/gate to read:
 
     all <why>              run the WHOLE fast gate (a path this cannot map)
     subject <name> <path>  a fast subject, and the first changed path reaching it
@@ -45,8 +45,8 @@ tests/_common.sh, which every subject sources, plus the bodies of the
 _common.sh helpers it calls — names a changed path or anything that reaches it.
 
 "ANYTHING THAT REACHES IT" is a closure over the code: a changed
-`bin/project-spaces.sh` is reached by every script whose text names
-`project-spaces.sh`, and a subject that runs any of those is selected. Names
+`bin/suite-gate` is reached by every script whose text names
+`suite-gate`, and a subject that runs any of those is selected. Names
 match as bare words (`hw status` counts, not only `bin/hw`), comments
 excluded. Every imprecision in that rule over-selects, which costs seconds;
 none of it under-selects a subject whose text names what it runs.
@@ -63,6 +63,7 @@ A path OUTSIDE the trigger (a README, CLAUDE.md, an export overlay) never ran
 the gate and never makes it `all`: it adds only the subjects that name it by
 its exact repo-relative path — the ones that read that document.
 """
+import functools
 import fnmatch
 import json
 import os
@@ -73,7 +74,8 @@ SUBJECT = re.compile(r"^setup/tests/[0-9][0-9]*-[^/]*\.sh$")
 # The runner and everything it loads: a change here can move any verdict.
 RUNNER = re.compile(
     r"^setup/(test-hw|test-hw-snapshot\.py|fast-gate-budget\.sh"
-    r"|mutation/mutation-coverage|gate-select|suite-data/retired-subjects\.txt|go-test-core\.sh)$|^setup/tests/(?!contract-hw/golden)")
+    r"|mutation/mutation-coverage|gate-select|suite-data/retired-subjects\.txt|go-test-core\.sh)$|^setup/tests/(?!contract-hw/golden)"
+    r"|^core/(internal/(deps|devtools|gate|jsonval|lanes|machine|proc|release|runstate|suite|verdict)|cmd/foreman-dev)/|^setup/runner-shim\.sh$")
 GUARD = re.compile(
     r"^setup/guards/|^([^/]+/)?\.claude/hooks/deny-repo-writes\.py$")
 # Where the code a subject can run lives: the closure is taken over these.
@@ -127,6 +129,7 @@ def code_text(path):
     return COMMENT.sub("", read(path))
 
 
+@functools.lru_cache(maxsize=None)  # the 500 goldens of one commit are all called out or err
 def names(text, word):
     """<word> as a bare name: not glued to another name on either side."""
     if word not in text:  # the pattern costs 200 times this, and most pairs end here
@@ -171,12 +174,16 @@ def universe(root):
     return files
 
 
+@functools.lru_cache(maxsize=None)
 def loads(text, base):
     """<text> SOURCES or IMPORTS a file named <base>: its code runs as part of it.
 
     <base> is the LAST component of the sourced path: `. "$LIB/hw/deps.sh"` sources deps.sh,
     not a file called hw (the `/` after the name is a directory, so it does not count)."""
-    stem = re.escape(re.sub(r"\.(py|js|mjs|sh)$", "", base))
+    stem = re.sub(r"\.(py|js|mjs|sh)$", "", base)
+    if stem not in text and base not in text:
+        return False
+    stem = re.escape(stem)
     b = re.escape(base)
     return re.search(
         r"(^|[;&|({\s])(\.|source)\s+[\"']?[^\s\"';]*" + b + r"(?![A-Za-z0-9_./-])"
@@ -472,7 +479,10 @@ def main(argv):
         print("usage: gate-select <root> <changed-paths-file> [<trigger-regex>]", file=sys.stderr)
         return 2
     root, changed_file = argv[1], argv[2]
-    trigger = re.compile(argv[3]) if len(argv) > 3 and argv[3] else None
+    # core/, setup/heavy, setup/verify-for-push, setup/hooks/ and setup/release/ are in the pattern for the push's verdict only: here they stay
+    # documents. As code, a core/ file no subject names answers `all`, and bare words like `cut` select hundreds of subjects.
+    push_only = "core/|setup/(?:heavy|verify-for-push|hooks/|release/)"
+    trigger = re.compile("^(?!%s)(?:%s)" % (push_only, argv[3])) if len(argv) > 3 and argv[3] else None
     changed = [l.strip() for l in read(changed_file).split("\n") if l.strip()]
     if len(argv) > 4 and argv[4] == "touched":
         return touched(root, changed, trigger)

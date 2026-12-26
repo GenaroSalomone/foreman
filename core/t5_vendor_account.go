@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"strings"
-	"unicode/utf8"
 )
 
 // accountConfigDirOf is account_config_dir: the CLAUDE_CONFIG_DIR an account names ("" for the default), false for
@@ -108,52 +107,9 @@ func (d *dsp) resolveAccount() {
 // or capability parity not established).
 func (d *dsp) refuseUnestablishedAccount() {
 	if d.accountVerdict == "refused" {
-		d.warn(d.accountRefusal)
-		d.die("account '" + d.account + "' was selected (" + d.accountSrc + ") and hw could not establish it. Nothing was built. Fix what the line above names, or dispatch under the default account with --account default.")
+		d.Warn(d.accountRefusal)
+		d.Die("account '" + d.account + "' was selected (" + d.accountSrc + ") and hw could not establish it. Nothing was built. Fix what the line above names, or dispatch under the default account with --account default.")
 	}
-}
-
-// vdLoadDict is the python helper of claude_first_run_pending: a JSON object from a file, {} otherwise.
-func vdLoadDict(path string) jmap {
-	data, err := os.ReadFile(path)
-	if err != nil || !utf8.Valid(data) {
-		return jmap{}
-	}
-	v, ok := pyLoads(string(data))
-	if !ok {
-		return jmap{}
-	}
-	return pyDict(v)
-}
-
-// claudeFirstRunPending is claude_first_run_pending: the once-per-account steps still ahead, one word each.
-func (d *dsp) claudeFirstRunPending(cfgDir string) []string {
-	home := d.env("HOME")
-	jsonPath := home + "/.claude.json" // claude_account_json
-	if cfgDir != "" {
-		jsonPath = cfgDir + "/.claude.json" // # MUTATION-ANCHOR: 844-B96
-	}
-	settings := home + "/.claude/settings.json"
-	if cfgDir != "" {
-		settings = cfgDir + "/settings.json" // # MUTATION-ANCHOR: 844-B97
-	}
-	g, s := vdLoadDict(jsonPath), vdLoadDict(settings)
-	var out []string
-	if g["hasCompletedOnboarding"] != true { // # MUTATION-ANCHOR: 844-B98
-		out = append(out, "onboarding")
-	}
-	if g["bypassPermissionsModeAccepted"] != true && s["skipDangerousModePermissionPrompt"] != true { // # MUTATION-ANCHOR: 844-B99
-		out = append(out, "bypass")
-	}
-	return out
-}
-
-// claudeFirstRunCommand is claude_first_run_command: the one command that clears both steps.
-func (d *dsp) claudeFirstRunCommand(cfgDir string) string {
-	if cfgDir != "" {
-		return "CLAUDE_CONFIG_DIR=" + cfgDir + " claude --dangerously-skip-permissions"
-	}
-	return "claude --dangerously-skip-permissions"
 }
 
 // resolveSubagentModel is _resolve_subagent_model: the manifest line for the model the executor's subagents run on.

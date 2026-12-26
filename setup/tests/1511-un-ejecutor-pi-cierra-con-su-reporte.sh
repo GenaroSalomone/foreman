@@ -17,7 +17,7 @@ if [ -z "${RC_INVOKERS:-}" ]; then need_invokers; RC_INVOKERS="$HW_INVOKERS"; fi
 
 # macOS scans every new executable file once, one at a time machine-wide (4-9 s each under load, no CPU of ours). The
 # cases hardlink one read-only copy, so each tool is scanned once and not once per case.
-mkdir -p "$TMP/tools" && cp -R "$SRC/bin/." "$TMP/tools/" && find "$TMP/tools" -type f -exec chmod a-w {} +
+mkdir -p "$TMP/tools" && cp -RL "$SRC/bin/." "$TMP/tools/" && find "$TMP/tools" -type f -exec chmod a-w {} +
 # Nothing a case started outlives the subject, red or cut too: its brainer, and an `hc serve` a tool opened in the case's HOME.
 end_cases() {
   local p
@@ -37,7 +37,7 @@ one() {  # <scenario> <short slot for the socket path>
   chmod +x "$d/bin/cockpit-state"
   if [ "$s" = stallLivePi ]; then
     mv "$d/bin/stall-watch" "$d/bin/stall-watch.real"
-    printf '#!/usr/bin/env bash\nexport RC_STALL_PROBE=1\nexec %q "$@"\n' "$d/bin/stall-watch.real" > "$d/bin/stall-watch"
+    printf '#!/usr/bin/env bash\nexport RC_STALL_PROBE=1\nexec -a %q %q "$@"\n' "$d/bin/stall-watch" "$d/bin/stall-watch.real" > "$d/bin/stall-watch"
     chmod +x "$d/bin/stall-watch"
   fi
   mkdir -p "$d/setup"; ln -s "$SRC/setup/guards" "$d/setup/guards"; ln -s "$SRC/core" "$d/core"

@@ -16,6 +16,10 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"hwcore/internal/jsonval"
+
+	"hwcore/internal/proc"
 )
 
 // bashSub is what `$(...)` does to a command's text: NULs are dropped and
@@ -25,12 +29,12 @@ func bashSub(s string) string {
 	return strings.TrimRight(s, "\n") // # MUTATION-ANCHOR: 816-G22
 }
 
-func readStream(path string) ([]*jval, bool) {
+func readStream(path string) ([]*jsonval.Jval, bool) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, false
 	}
-	vals, perr := parseStream(data)
+	vals, perr := jsonval.ParseStream(data)
 	return vals, perr != nil
 }
 
@@ -55,16 +59,16 @@ func receiptLast(receipt, key string) string {
 	vals, _ := readStream(receipt)
 	var outs []string
 	for _, v := range vals {
-		k, ok := v.get("key")
+		k, ok := v.Get("key")
 		if !ok {
 			continue
 		}
-		if k.kind == vStr && k.s == key {
-			val, ok := v.get("value")
+		if k.Kind == jsonval.VStr && k.S == key {
+			val, ok := v.Get("value")
 			if !ok {
 				continue
 			}
-			outs = append(outs, val.raw())
+			outs = append(outs, val.Raw())
 		}
 	}
 	return bashSub(lastLine(outs))
@@ -79,8 +83,8 @@ func hasReportSummary(rundir, seq string) bool {
 	}
 	vals, _ := readStream(rundir + "/receipt.jsonl")
 	for _, v := range vals {
-		if k, ok := v.get("key"); ok && k.kind == vStr && k.s == "report_summary" {
-			if at, ok := v.get("at"); since == "" || ok && at.s >= since {
+		if k, ok := v.Get("key"); ok && k.Kind == jsonval.VStr && k.S == "report_summary" {
+			if at, ok := v.Get("at"); since == "" || ok && at.S >= since {
 				return true
 			}
 		}
@@ -91,7 +95,7 @@ func hasReportSummary(rundir, seq string) bool {
 // herdrAgent runs `herdr agent <args>` and returns what it printed, whatever
 // its status (the bash is `... 2>/dev/null || true`).
 func herdrOut(timeout time.Duration, args ...string) (string, bool) {
-	_, cmd, cancel := boundedCmd(timeout, 0, "herdr", args...)
+	_, cmd, cancel := proc.BoundedCmd(timeout, 0, "herdr", args...)
 	defer cancel()
 	cmd.Env = childEnv()
 	var out bytes.Buffer
@@ -103,19 +107,19 @@ func herdrOut(timeout time.Duration, args ...string) (string, bool) {
 // jqRaw is `jq -r '<path> // empty'` over a stream: the raw text of each
 // output, errors skipped, none for null and false.
 func jqRaw(text string, path ...string) []string {
-	vals, _ := parseStream([]byte(text))
+	vals, _ := jsonval.ParseStream([]byte(text))
 	var outs []string
 	for _, v := range vals {
 		cur, ok := v, true
 		for _, p := range path {
-			if cur, ok = cur.get(p); !ok {
+			if cur, ok = cur.Get(p); !ok {
 				break
 			}
 		}
-		if !ok || !cur.truthy() {
+		if !ok || !cur.Truthy() {
 			continue
 		}
-		outs = append(outs, cur.raw())
+		outs = append(outs, cur.Raw())
 	}
 	return outs
 }
@@ -134,22 +138,22 @@ func (a *app) receiptInto(dir, key, val, src string) {
 		return
 	}
 	if src == "" {
-		a.warn("internal: receipt '" + key + "' has no source; not recorded")
+		a.Warn("internal: receipt '" + key + "' has no source; not recorded")
 		return
 	}
 	if os.MkdirAll(dir, 0o777) != nil {
 		return
 	}
-	obj := &jval{kind: vObj, obj: []member{
-		{"key", jstr(key)}, {"value", jstr(strings.ToValidUTF8(val, "�"))}, {"source", jstr(src)},
-		{"at", jstr(time.Now().UTC().Format("2006-01-02T15:04:05Z"))},
+	obj := &jsonval.Jval{Kind: jsonval.VObj, Obj: []jsonval.Member{
+		{K: "key", V: jsonval.Jstr(key)}, {K: "value", V: jsonval.Jstr(strings.ToValidUTF8(val, "�"))}, {K: "source", V: jsonval.Jstr(src)},
+		{K: "at", V: jsonval.Jstr(time.Now().UTC().Format("2006-01-02T15:04:05Z"))},
 	}}
 	f, err := os.OpenFile(filepath.Join(dir, "receipt.jsonl"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o666)
 	if err != nil {
 		return
 	}
 	defer f.Close()
-	f.WriteString(obj.toJSON() + "\n")
+	f.WriteString(obj.ToJSON() + "\n")
 }
 
 func digitsOnly(s string) string {
@@ -201,7 +205,7 @@ func (a *app) snapshotDoneReport(rundir string) {
 		if u == "" {
 			u = "<unknown>"
 		}
-		a.warn("report tokens on " + pane + " belong to run " + u + ", not " + base + "; receipt unchanged")
+		a.Warn("report tokens on " + pane + " belong to run " + u + ", not " + base + "; receipt unchanged")
 		return
 	}
 	marker := rundir + "/done"
@@ -240,34 +244,34 @@ func (a *app) snapshotDoneReport(rundir string) {
 
 // jqTokens is  jq -c '.result.agent.tokens // {}'  over what herdr printed.
 func jqTokens(info string) []string {
-	vals, _ := parseStream([]byte(info))
+	vals, _ := jsonval.ParseStream([]byte(info))
 	var outs []string
 	for _, v := range vals {
 		cur, ok := v, true
 		for _, p := range []string{"result", "agent", "tokens"} {
-			if cur, ok = cur.get(p); !ok {
+			if cur, ok = cur.Get(p); !ok {
 				break
 			}
 		}
 		if !ok {
 			continue
 		}
-		if !cur.truthy() {
+		if !cur.Truthy() {
 			outs = append(outs, "{}")
 			continue
 		}
-		outs = append(outs, cur.toJSON())
+		outs = append(outs, cur.ToJSON())
 	}
 	return outs
 }
 
 // jqRawOrNull is `jq -r '.k'`: null reads as the word null.
 func jqRawOrNull(text, k string) string {
-	vals, _ := parseStream([]byte(text))
+	vals, _ := jsonval.ParseStream([]byte(text))
 	var outs []string
 	for _, v := range vals {
-		if c, ok := v.get(k); ok {
-			outs = append(outs, c.raw())
+		if c, ok := v.Get(k); ok {
+			outs = append(outs, c.Raw())
 		}
 	}
 	return bashSub(strings.Join(outs, "\n"))
@@ -289,21 +293,21 @@ func doneAtEpoch(tokens string) *int64 {
 
 // summaryOf is  jq -r '[.sum,.sum2,...,.sum7] | map(select(. != null)) | join("")'.
 func summaryOf(tokens string) string {
-	vals, _ := parseStream([]byte(tokens))
+	vals, _ := jsonval.ParseStream([]byte(tokens))
 	var outs []string
 	for _, v := range vals {
 		var sb strings.Builder
 		bad := false
 		for _, k := range []string{"sum", "sum2", "sum3", "sum4", "sum5", "sum6", "sum7"} {
-			c, ok := v.get(k)
+			c, ok := v.Get(k)
 			if !ok {
 				bad = true
 				break
 			}
-			switch c.kind {
-			case vNull:
-			case vStr, vNum, vBool:
-				sb.WriteString(c.tostring())
+			switch c.Kind {
+			case jsonval.VNull:
+			case jsonval.VStr, jsonval.VNum, jsonval.VBool:
+				sb.WriteString(c.Tostring())
 			default:
 				bad = true
 			}
@@ -450,7 +454,7 @@ func (a *app) receiptContextLine(receipt string) {
 	if pane == "" {
 		return
 	}
-	a.printf("    %s%s  (pane %s, read now)%s\n\n", a.cDim, a.ctxLineFor(pane), pane, a.c0)
+	a.Printf("    %s%s  (pane %s, read now)%s\n\n", a.CDim, a.ctxLineFor(pane), pane, a.C0)
 }
 
 // hcTerminal says whether a receipt's pane is an app terminal: herdr pane ids always carry a colon (`w3Z:p2`), hc addresses
@@ -465,12 +469,12 @@ func hcTokensInfo(addr string) string {
 	if !ok {
 		return ""
 	}
-	v, parsed := bjParse(brTrimNL(raw))
-	m, isMap := v.(jmap)
+	v, parsed := proc.BjParse(proc.BrTrimNL(raw))
+	m, isMap := v.(jsonval.Jmap)
 	if !parsed || !isMap {
 		return ""
 	}
-	labels, _ := m["labels"].(jmap)
+	labels, _ := m["labels"].(jsonval.Jmap)
 	tokens := map[string]any{}
 	for k, val := range labels {
 		tokens[k] = val

@@ -25,6 +25,10 @@ import (
 	"time"
 
 	"hwcore/internal/mux"
+
+	"hwcore/internal/jsonval"
+
+	"hwcore/internal/proc"
 )
 
 // the exit contract of the wait family (bin/hw cmd_wait_one): one code per fact. 3 and 4 are herdr-rpc's own
@@ -41,7 +45,7 @@ func (a *app) binDir() string {
 	if d := a.getenv("HW_CORE_BIN_DIR"); d != "" {
 		return d
 	}
-	return filepath.Join(a.c.brain, "bin")
+	return filepath.Join(a.c.Brain, "bin")
 }
 
 // operator is ${HW_OPERATOR:-<the table's operator>}.
@@ -49,7 +53,7 @@ func (a *app) operator() string {
 	if o := a.getenv("HW_OPERATOR"); o != "" {
 		return o
 	}
-	return a.c.t.operator
+	return a.c.T.Operator
 }
 
 // nowSec is `date +%s`; a variable so the loop of witness.wait can be driven by a clock a test owns.
@@ -61,7 +65,7 @@ func (a *app) envInt(name string, def int64) int64 {
 	if v == "" {
 		return def
 	}
-	n, ok := pyInt64(v)
+	n, ok := jsonval.PyInt64(v)
 	if !ok {
 		return def
 	}
@@ -82,19 +86,19 @@ func (a *app) agentGet(pane string) string {
 // jqE is `printf '%s' text | jq -e <path>` as a condition: the last document's value at the path is neither
 // null nor false, and every document parsed.
 func jqE(text string, path ...string) bool {
-	vals, err := parseStream([]byte(text))
+	vals, err := jsonval.ParseStream([]byte(text))
 	if err != nil || len(vals) == 0 {
 		return false
 	}
 	cur := vals[len(vals)-1]
 	for _, p := range path {
-		next, ok := cur.get(p)
+		next, ok := cur.Get(p)
 		if !ok {
 			return false
 		}
 		cur = next
 	}
-	return cur.truthy()
+	return cur.Truthy()
 }
 
 func tokenOf(info, key string) string { return jqRawOr(info, "", "result", "agent", "tokens", key) }
@@ -153,30 +157,30 @@ func (w *witness) screenHash(pane string) (string, bool) {
 	if out == "" {
 		return "", false
 	}
-	vals, perr := parseStream([]byte(out))
+	vals, perr := jsonval.ParseStream([]byte(out))
 	if perr != nil || len(vals) == 0 {
 		return "", false
 	}
 	root := vals[len(vals)-1]
-	if root.kind != vObj {
+	if root.Kind != jsonval.VObj {
 		return "", false
 	}
-	read, ok := root.get("read")
-	if !ok || read.kind != vObj {
+	read, ok := root.Get("read")
+	if !ok || read.Kind != jsonval.VObj {
 		return "", false
 	}
-	for _, m := range root.obj {
-		if m.k == "read" {
-			read = m.v
+	for _, m := range root.Obj {
+		if m.K == "read" {
+			read = m.V
 		}
 	}
-	var text *jval
-	for _, m := range read.obj {
-		if m.k == "text" {
-			text = m.v
+	var text *jsonval.Jval
+	for _, m := range read.Obj {
+		if m.K == "text" {
+			text = m.V
 		}
 	}
-	if text == nil || text.kind != vStr {
+	if text == nil || text.Kind != jsonval.VStr {
 		return "", false
 	}
 	// `jq -j '.read.text'` prints the text of EVERY document of the stream, run together: a first
@@ -184,15 +188,15 @@ func (w *witness) screenHash(pane string) (string, bool) {
 	// would error on contributes nothing, as there.
 	var all strings.Builder
 	for _, doc := range vals {
-		r, ok := doc.get("read")
+		r, ok := doc.Get("read")
 		if !ok {
 			continue
 		}
-		t, ok := r.get("text")
+		t, ok := r.Get("text")
 		if !ok {
 			continue
 		}
-		all.WriteString(t.raw())
+		all.WriteString(t.Raw())
 	}
 	sum := sha256.Sum256([]byte(all.String()))
 	return hex.EncodeToString(sum[:])[:16], true
@@ -234,7 +238,7 @@ func (w *witness) state(pane string) {
 			claim += ":" + scope
 		}
 	}
-	samples, interval := itoa(int(a.envInt("WITNESS_SAMPLES", 3))), orStr(a.getenv("WITNESS_INTERVAL_S"), "2")
+	samples, interval := proc.Itoa(int(a.envInt("WITNESS_SAMPLES", 3))), orStr(a.getenv("WITNESS_INTERVAL_S"), "2")
 	screenState, _, ok := w.screen(pane)
 	if !ok {
 		screenState = "unreadable"
@@ -263,7 +267,7 @@ func (w *witness) rpcWait(pane string, ms int64) int {
 		return w.a.nextWaitIdle(pane, ms)
 	}
 	cmd := exec.Command(w.rpc, "wait-agent", pane, "idle,done", "--timeout-ms", strconv.FormatInt(ms, 10))
-	return exitStatus(cmd.Run())
+	return proc.ExitStatus(cmd.Run())
 }
 
 // wait is witness_wait: 0 idle/done, 2 the budget was spent, 6 a person is waited on, else herdr-rpc's own.
@@ -326,9 +330,9 @@ func (p *waitProgress) progress(verdict, detail string, elapsed, remaining int64
 	if p.printed {
 		switch verdict {
 		case "live":
-			a.info(target + ": still LIVE after " + s + "s (" + r + "s left)")
+			a.Info(target + ": still LIVE after " + s + "s (" + r + "s left)")
 		case "unknown":
-			a.info(target + ": cross-check still unavailable after " + s + "s (" + r + "s left)")
+			a.Info(target + ": cross-check still unavailable after " + s + "s (" + r + "s left)")
 		}
 		return
 	}
@@ -336,9 +340,9 @@ func (p *waitProgress) progress(verdict, detail string, elapsed, remaining int64
 	p.printed = true
 	switch verdict {
 	case "live":
-		a.info("still LIVE after " + s + "s (" + r + "s of budget left) — its screen moved between samples, so this is a real wait. " + detail)
+		a.Info("still LIVE after " + s + "s (" + r + "s of budget left) — its screen moved between samples, so this is a real wait. " + detail)
 	case "unknown":
-		a.info("cross-check UNAVAILABLE after " + s + "s (" + r + "s left) — keeping the ordinary budget. " + detail)
+		a.Info("cross-check UNAVAILABLE after " + s + "s (" + r + "s left) — keeping the ordinary budget. " + detail)
 	}
 }
 
@@ -375,78 +379,78 @@ func (a *app) cmdWaitOne() int {
 		case args[0] == "--timeout-ms":
 			args = args[1:]
 			if len(args) == 0 {
-				a.die(usageOne)
+				a.Die(usageOne)
 			}
 			waitMS = args[0]
 			args = args[1:]
 		case strings.HasPrefix(args[0], "-"):
-			a.die("unknown option: " + args[0] + " (" + usageOne + ")")
+			a.Die("unknown option: " + args[0] + " (" + usageOne + ")")
 		default:
 			if pane != "" {
-				a.die(usageOne + " — one pane at a time")
+				a.Die(usageOne + " — one pane at a time")
 			}
 			pane = args[0]
 			args = args[1:]
 		}
 	}
 	if pane == "" {
-		a.die(usageOne + " — the pane of the executor you are waiting on, e.g. `hw wait w41:p7B`")
+		a.Die(usageOne + " — the pane of the executor you are waiting on, e.g. `hw wait w41:p7B`")
 	}
 	if !allDigits(waitMS) {
-		a.die("--timeout-ms must be a whole number of milliseconds, got: " + waitMS)
+		a.Die("--timeout-ms must be a whole number of milliseconds, got: " + waitMS)
 	}
-	ms, _ := pyInt64(waitMS)
+	ms, _ := jsonval.PyInt64(waitMS)
 	info := a.agentGet(pane)
 	// an unreadable pane is a REFUSAL, not a verdict: hw never waited, so it has nothing to report about the target
 	if !jqE(info, "result", "agent") {
-		a.die(pane + " is not an agent pane herdr can read (herdr agent get returned nothing usable). Nothing was waited on. Check the id with `herdr agent list`.")
+		a.Die(pane + " is not an agent pane herdr can read (herdr agent get returned nothing usable). Nothing was waited on. Check the id with `herdr agent list`.")
 	}
 	if tokenOf(info, "turn_state") == "handback_refused" {
-		a.warn(pane + " ended a turn with no report, no delivered ask/challenge outstanding, and no named human-boundary exception.")
-		a.dieRC(rcRefused, "HAND-BACK REFUSED: no wait was started. The executor has every legal exit in front of it: continue working; report with `done-invoker`; report the blocking question with `done-invoker --blocked \"<question and what would unblock it>\"`; or, only for money/third-party/irreversible-outward/priority decisions, record `hw human-boundary \"<specific boundary and why only "+a.operator()+" can decide>\"` before ending the turn.")
+		a.Warn(pane + " ended a turn with no report, no delivered ask/challenge outstanding, and no named human-boundary exception.")
+		a.DieRC(rcRefused, "HAND-BACK REFUSED: no wait was started. The executor has every legal exit in front of it: continue working; report with `done-invoker`; report the blocking question with `done-invoker --blocked \"<question and what would unblock it>\"`; or, only for money/third-party/irreversible-outward/priority decisions, record `hw human-boundary \"<specific boundary and why only "+a.operator()+" can decide>\"` before ending the turn.")
 	}
 	// BEFORE ANY BUDGET IS SPENT: the one state where waiting is provably pointless
 	if pair := waitFalsePair(info); pair != "" {
-		a.warn(pane + " ENDED AND NEVER REPORTED: " + pair + ".")
-		a.dieRC(rcStranded, "no wait was started, because none can end well: nothing inside that pane is going to deliver the report. Read what it established with `herdr agent get "+pane+"` (tokens sum/sum2/…) and its engram observations, then close it with `hw done`. Do NOT reach for a larger budget — the work is finished, only the delivery failed.")
+		a.Warn(pane + " ENDED AND NEVER REPORTED: " + pair + ".")
+		a.DieRC(rcStranded, "no wait was started, because none can end well: nothing inside that pane is going to deliver the report. Read what it established with `herdr agent get "+pane+"` (tokens sum/sum2/…) and its engram observations, then close it with `hw done`. Do NOT reach for a larger budget — the work is finished, only the delivery failed.")
 	}
 	w := a.newWitness()
 	if dry {
 		w.state(pane)
 		switch w.verdict {
 		case "live":
-			a.info("WOULD WAIT, and correctly. " + w.detail)
+			a.Info("WOULD WAIT, and correctly. " + w.detail)
 			return 0
 		}
-		a.info("UNDETERMINED, so a real `hw wait` would keep its ordinary " + waitMS + "ms budget and say the cross-check was unavailable. " + w.detail)
+		a.Info("UNDETERMINED, so a real `hw wait` would keep its ordinary " + waitMS + "ms budget and say the cross-check was unavailable. " + w.detail)
 		return rcTimeout
 	}
 	slice := a.getenv("WITNESS_SLICE_MS")
 	if slice == "" {
 		slice = "20000"
 	}
-	sliceN, _ := pyInt64(slice)
-	a.info("waiting on " + pane + " for up to " + strconv.FormatInt(ms/1000, 10) + "s, cross-checked every " + strconv.FormatInt(sliceN/1000, 10) + "s. Ctrl-C is safe: nothing is sent to that pane, ever.")
+	sliceN, _ := jsonval.PyInt64(slice)
+	a.Info("waiting on " + pane + " for up to " + strconv.FormatInt(ms/1000, 10) + "s, cross-checked every " + strconv.FormatInt(sliceN/1000, 10) + "s. Ctrl-C is safe: nothing is sent to that pane, ever.")
 	prog := &waitProgress{a: a, pane: pane}
 	w.onVerdict = prog.progress
 	rc := w.wait(pane, ms)
 	w.onVerdict = nil
 	switch rc {
 	case 0:
-		a.ok(pane + " reached idle/done. It is ready for `hw next`, or for you to read its report.")
+		a.Ok(pane + " reached idle/done. It is ready for `hw next`, or for you to read its report.")
 		return 0
 	case rcHuman:
 		if !prog.printed {
-			a.warn(w.detail)
+			a.Warn(w.detail)
 		}
-		a.warn(pane + " is blocked on a prompt: a person has to answer it on the pane — or have " + a.operator() + " answer it — and then re-run this identical command. No budget answers a question.")
+		a.Warn(pane + " is blocked on a prompt: a person has to answer it on the pane — or have " + a.operator() + " answer it — and then re-run this identical command. No budget answers a question.")
 		return rcHuman
 	case 2:
-		a.warn(timeoutSummary(w, prog, pane, ms))
+		a.Warn(timeoutSummary(w, prog, pane, ms))
 		return rcTimeout
 	}
 	// herdr-rpc's own transport codes, passed through exactly as the raw wait would: facts about the multiplexer
-	a.warn("the wait itself failed (herdr-rpc exit " + itoa(rc) + ": 3 = could not connect, 4 = rpc error). That is a fact about herdr, NOT about " + pane + ", and nothing was established about that executor.")
+	a.Warn("the wait itself failed (herdr-rpc exit " + proc.Itoa(rc) + ": 3 = could not connect, 4 = rpc error). That is a fact about herdr, NOT about " + pane + ", and nothing was established about that executor.")
 	return rc
 }
 
@@ -457,8 +461,8 @@ func (a *app) hwBin() string { return filepath.Join(a.binDir(), "hw") }
 // waitMonitorOne is _wait_monitor_one: one target in the monitor tab, its own process.
 func (a *app) waitMonitorOne(pane, waitMS string) int {
 	cmd := exec.Command(a.hwBin(), "_wait-one", pane, "--timeout-ms", waitMS)
-	cmd.Stdout, cmd.Stderr = a.out, a.err
-	return exitStatus(cmd.Run())
+	cmd.Stdout, cmd.Stderr = a.Out, a.Err
+	return proc.ExitStatus(cmd.Run())
 }
 
 func (a *app) cmdWaitMonitor() int {
@@ -471,21 +475,21 @@ func (a *app) cmdWaitMonitor() int {
 		case args[0] == "--timeout-ms":
 			args = args[1:]
 			if len(args) == 0 {
-				a.die(usage)
+				a.Die(usage)
 			}
 			waitMS = args[0]
 			args = args[1:]
 		case strings.HasPrefix(args[0], "-"):
-			a.die("unknown internal wait-monitor option: " + args[0])
+			a.Die("unknown internal wait-monitor option: " + args[0])
 		default:
 			panes = append(panes, args[0])
 			args = args[1:]
 		}
 	}
 	if waitMS == "" || len(panes) == 0 {
-		a.die(usage)
+		a.Die(usage)
 	}
-	a.printf("Monitoring %d executor(s) concurrently. This tab owns the waits; the brainer remains reachable.\n", len(panes))
+	a.Printf("Monitoring %d executor(s) concurrently. This tab owns the waits; the brainer remains reachable.\n", len(panes))
 	rcs := make([]int, len(panes))
 	var wg sync.WaitGroup
 	for i, p := range panes {
@@ -502,7 +506,7 @@ func (a *app) cmdWaitMonitor() int {
 			rc = c
 		}
 	}
-	a.printf("Monitor complete: every target reached a verdict. Close this tab when you have read it.\n")
+	a.Printf("Monitor complete: every target reached a verdict. Close this tab when you have read it.\n")
 	a.removeOwnHCTerminal()
 	return rc
 }
@@ -553,29 +557,29 @@ func (a *app) cmdWait() int {
 		case args[0] == "--timeout-ms":
 			args = args[1:]
 			if len(args) == 0 {
-				a.die(usage)
+				a.Die(usage)
 			}
 			waitMS = args[0]
 			args = args[1:]
 		case strings.HasPrefix(args[0], "-"):
-			a.die("unknown option: " + args[0] + " (" + usage + ")")
+			a.Die("unknown option: " + args[0] + " (" + usage + ")")
 		default:
 			panes = append(panes, args[0])
 			args = args[1:]
 		}
 	}
 	if len(panes) == 0 {
-		a.die(usage)
+		a.Die(usage)
 	}
 	if !allDigits(waitMS) {
-		a.die("--timeout-ms must be a whole number of milliseconds, got: " + waitMS)
+		a.Die("--timeout-ms must be a whole number of milliseconds, got: " + waitMS)
 	}
 	if dry {
 		rc := 0
 		for _, p := range panes {
 			cmd := exec.Command(a.hwBin(), "_wait-one", p, "--timeout-ms", waitMS, "--dry-run")
-			cmd.Stdout, cmd.Stderr = a.out, a.err
-			if c := exitStatus(cmd.Run()); c != 0 {
+			cmd.Stdout, cmd.Stderr = a.Out, a.Err
+			if c := proc.ExitStatus(cmd.Run()); c != 0 {
 				rc = c
 			}
 		}
@@ -586,37 +590,37 @@ func (a *app) cmdWait() int {
 	}
 	ws := a.getenv("HERDR_WORKSPACE_ID")
 	if a.getenv("HERDR_ENV") != "1" || ws == "" {
-		a.die("a non-blocking wait needs a Herdr-managed caller so hw can create a separate monitor tab. Run from the brainer pane, or use --dry-run for a synchronous one-shot verdict.")
+		a.Die("a non-blocking wait needs a Herdr-managed caller so hw can create a separate monitor tab. Run from the brainer pane, or use --dry-run for a synchronous one-shot verdict.")
 	}
 	// validate the complete set first: a typo must not leave a monitor watching N-1 targets
 	for _, p := range panes {
 		if !jqE(a.agentGet(p), "result", "agent") {
-			a.die(p + " is not an agent pane herdr can read. No monitor tab was created; fix the set and retry.")
+			a.Die(p + " is not an agent pane herdr can read. No monitor tab was created; fix the set and retry.")
 		}
 	}
 	cwd, _ := os.Getwd()
-	h := herdrClient{getenv: a.getenv}
-	raw, rc := h.capture("tab", "create", "--workspace", ws, "--cwd", cwd, "--label", "wait · "+itoa(len(panes))+" executors", "--no-focus")
+	h := proc.HerdrClient{Getenv: a.getenv}
+	raw, rc := h.Capture("tab", "create", "--workspace", ws, "--cwd", cwd, "--label", "wait · "+proc.Itoa(len(panes))+" executors", "--no-focus")
 	raw = bashSub(raw)
 	if rc != 0 {
-		a.die("could not create the wait monitor tab: " + head3(raw))
+		a.Die("could not create the wait monitor tab: " + head3(raw))
 	}
 	tab := firstOf(raw, [][]string{{"result", "tab", "tab_id"}, {"result", "tab_id"}})
 	monitor := firstOf(raw, [][]string{{"result", "root_pane", "pane_id"}, {"result", "pane", "pane_id"}})
 	if tab == "" || monitor == "" {
-		a.die("Herdr created no usable monitor tab/pane: " + head3(raw))
+		a.Die("Herdr created no usable monitor tab/pane: " + head3(raw))
 	}
 	command := bashQ(a.hwBin()) + " _wait-monitor --timeout-ms " + bashQ(waitMS)
 	for _, p := range panes {
 		command += " " + bashQ(p)
 	}
-	if _, ok := h.stdout("pane", "run", monitor, command); !ok {
+	if _, ok := h.Stdout("pane", "run", monitor, command); !ok {
 		herdrOut(0, "tab", "close", tab)
-		a.die("created monitor tab " + tab + " but could not start its command, so hw closed the tab and started no wait")
+		a.Die("created monitor tab " + tab + " but could not start its command, so hw closed the tab and started no wait")
 	}
-	a.ok("monitoring " + itoa(len(panes)) + " executor(s) in tab " + tab + " (pane " + monitor + "); this brainer is NOT waiting and remains reachable")
-	a.info("targets: " + strings.Join(panes, " "))
-	a.info("the monitor prints each witness explanation once, then short heartbeats")
+	a.Ok("monitoring " + proc.Itoa(len(panes)) + " executor(s) in tab " + tab + " (pane " + monitor + "); this brainer is NOT waiting and remains reachable")
+	a.Info("targets: " + strings.Join(panes, " "))
+	a.Info("the monitor prints each witness explanation once, then short heartbeats")
 	return 0
 }
 
@@ -626,7 +630,7 @@ func (a *app) cmdWait() int {
 func (a *app) waitMonitorHC(panes []string, waitMS string) int {
 	for _, p := range panes {
 		if !jqE(a.agentGet(p), "result", "agent") {
-			a.die(p + " is not a live app terminal hc can read. No monitor was started; fix the set and retry.")
+			a.Die(p + " is not a live app terminal hc can read. No monitor was started; fix the set and retry.")
 		}
 	}
 	cwd, _ := os.Getwd()
@@ -635,20 +639,20 @@ func (a *app) waitMonitorHC(panes []string, waitMS string) int {
 		keepS = "300"
 	}
 	args := []string{"run", "--bg", "--json", "--no-parent", "--no-notify",
-		"--name", "wait-" + itoa(os.Getpid()), "--cwd", cwd, "--label", "hw_wait=1", "--",
+		"--name", "wait-" + proc.Itoa(os.Getpid()), "--cwd", cwd, "--label", "hw_wait=1", "--",
 		"env", "-u", "HERDR_ENV", "-u", "HERDR_PANE_ID", "-u", "HERDR_SOCKET_PATH", "-u", "HERDR_TAB_ID", "-u", "HERDR_WORKSPACE_ID", "-u", "HW_INVOKER_PANE",
 		"HW_WAIT_MONITOR_KEEP_S=" + keepS,
 		hcPathWord(a.binDir(), a.getenv("PATH")), a.hwBin(), "_wait-monitor", "--timeout-ms", waitMS}
 	raw, ok := hcOut(10*time.Second, append(args, panes...)...)
-	v, _ := bjParse(brTrimNL(raw))
-	m, _ := v.(jmap)
+	v, _ := proc.BjParse(proc.BrTrimNL(raw))
+	m, _ := v.(jsonval.Jmap)
 	addr := hcStr(m, "address")
 	if !ok || addr == "" {
-		a.die("could not start the wait monitor on herdr-core (`hc run`): " + head3(raw) + " — no wait was started")
+		a.Die("could not start the wait monitor on herdr-core (`hc run`): " + head3(raw) + " — no wait was started")
 	}
-	a.ok("monitoring " + itoa(len(panes)) + " executor(s) in terminal " + addr + "; this brainer is NOT waiting and remains reachable")
-	a.info("targets: " + strings.Join(panes, " "))
-	a.info("read its verdicts with `hc read " + addr + "` (also once it has finished); it removes itself " + keepS + "s after its last verdict (HW_WAIT_MONITOR_KEEP_S), or `hc rm " + addr + "` now")
+	a.Ok("monitoring " + proc.Itoa(len(panes)) + " executor(s) in terminal " + addr + "; this brainer is NOT waiting and remains reachable")
+	a.Info("targets: " + strings.Join(panes, " "))
+	a.Info("read its verdicts with `hc read " + addr + "` (also once it has finished); it removes itself " + keepS + "s after its last verdict (HW_WAIT_MONITOR_KEEP_S), or `hc rm " + addr + "` now")
 	return 0
 }
 

@@ -279,9 +279,9 @@ OTHER COMMANDS
 
     hw ruling <pane> "<correction>" [--dry-run]
         Queue a correction for an executor that is STILL WORKING. Every
-        queued one (up to 5 undelivered) is delivered at that executor's next
-        turn end, in the order sent -- nothing is stopped, no
-        session is killed, and you do not wait. This is the third exit
+        correction (up to 5 undelivered) arrives in order. For Claude and Pi,
+        it arrives after the tool call in flight or at the next turn end,
+        whichever comes first. Nothing is stopped or killed, and you do not wait. This is the third exit
         `channel-send --ruling` refuses into; `hw done` is NOT one, and using it
         for a correction costs the executor its whole session context.
         For a receiver already idle or done, channel-send --ruling delivers now.
@@ -329,6 +329,8 @@ A red sends back only its own task. The red jobs run again alone on the same tre
 A push that fails for any other reason (the runner died, the base moved twice) holds the train (`<lane>.held`). A hold stops only the pushes nobody typed (auto-land, the revival of a dead push): one that names the tree that went red makes them skip that tree alone; any other, or one a person wrote into the file, stops them all until a green push clears it or the file is removed. A person's hold is removed only by a push you type or by hand. `hw train push` typed by hand works on a held train. Each check stands on the verdict of the landing before it; `HW_VERDICT_MAX_CHAIN` caps that chain (see [Environment variables](#environment-variables)), and a cold run restarts it.
 
 Whether `hw review` is sent is one decision, which `hw help commands` prints and [the review tier](CONCEPTS.md#review-tier) tabulates (`hw help review` is not a topic): no code, none; a clean rebase of an approved head, carried; a fix round of up to 40 code-only lines after an approve, not sent, closed with `hw done --accept-review "<why>"`; more than 40, named and not sent; after a `changes-needed`, an automatic re-review of the delta; a guard, hook, secret, auth, send or install path, a full review. A review launch skips the load1 cap; the live-executor cap and memguard still hold it.
+
+For loose folders (outside Git worktrees), `hw reap` requires a readable `.hw/<run>/dispatch` that names that run and points to the same resolved work directory. Without that proof, `--apply` explains why it keeps the folder before considering artifacts or age.
 
 `hw reap --apply` also removes a worktree whose `hw` lock outlived its dead executor, and a detached tree under the cache over 24 hours old. The dirty or unmerged worktree of a task that reported over 24 hours ago is removed after its uncommitted diff, untracked files and unrebuildable ignored files are archived to `archive/<lane>/<date>/<task>/` (its branch stays); archive entries over 30 days are pruned. Occupied work (a live pane or lease), and dirty or unmerged work of a task that has not reported, is never removed. `hw status` starts this in the background, once a day, for a lane over its worktree threshold.
 
@@ -378,8 +380,8 @@ ADVANCED
     --permissions <ask|skip>
                        skip (recommended, and the default): Claude Code gets
                        --dangerously-skip-permissions. ask: not that flag, so every
-                       permission prompt stays on; an unattended executor then waits
-                       on it and a person must answer in its pane. Order: the flag,
+                       permission prompt stays on; an executor's is then refused at
+                       once, since nobody is at its pane. Order: the flag,
                        HW_PERMISSIONS, the machine file ~/.config/hw/permissions
                        (one word; install.sh --permissions writes it), the default.
                        The manifest's `permissions` line says which and from where.
@@ -830,7 +832,7 @@ name and `{task}` the task name.
 | `branch` | string | The branch name template for a task. | `task/{task}` |
 | `worktree_root` | path | The directory that holds the lane's worktrees. | none |
 | `worktree` | path | One task's worktree. | none |
-| `build` | path | The script, relative to `projects.json`, that builds a worktree (`lanes/<lane>.sh`). A lane with a worktree and no `build` refuses to launch. | none |
+| `build` | name | The `hw` builder that makes a worktree: `git-worktree`. A lane with a worktree and no `build` refuses to launch. | none |
 | `repoless` | boolean | The lane has no repository: no checkout, no worktree. | `false` |
 | `product_repo` | boolean | The checkout is a product repository: its agents and worktrees are looked up there. | `false` |
 | `agents_from` | string | Where a task's `.claude/agents/` come from: `checkout` or `base`. | none |
@@ -876,8 +878,8 @@ The variables a person may set, for `hw`, `brain`, the invokers and the tools be
 | Variable | What it does | Default |
 |---|---|---|
 | `HW_PROJECTS_JSON` | The lane table to read, instead of the brain's `projects.json`. | `<brain>/projects.json` |
-| `HW_CORE` | The `hw-core` binary the `bin/` shims run. | the `hw-core` beside `hw` in an installed brain, else `core/dist/<os>-<arch>/hw-core` |
-| `HW_INVOKERS` | The binary `ask-invoker` and `done-invoker` run. | `core/dist/<os>-<arch>/invokers` |
+| `HW_CORE` | Another `hw-core` binary for the names of `bin/` to run; it is never rebuilt. | `core/dist/native/hw-core` |
+| `HW_INVOKERS` | The binary `ask-invoker` and `done-invoker` run. | `core/dist/<os>-<arch>/hw-core` |
 | `CLAUDE_CODE_AUTO_COMPACT_WINDOW` | The context size, in tokens, at which a Claude brainer compacts. Export it before `brain` to change it. Executors and reviewers never get it: they follow your account's `autoCompactWindow`. | `300000` for brainers |
 | `FOREMAN_COCKPIT` | `0` opens the brainer without the cockpit, like `brain <lane> --no-cockpit`. | on |
 | `HW_PERMISSIONS` | `ask` or `skip`: the permission mode agents start in. The order is the flag, this variable, the machine file `~/.config/hw/permissions`, then the default. | `skip` |
@@ -932,8 +934,7 @@ The variables a person may set, for `hw`, `brain`, the invokers and the tools be
 | `HW_HEAVY_SLOTS` | How many heavy runs go at once. | `3` |
 | `HW_HEAVY_MIN_FREE` | Percent of free memory the second slot needs. | `20` |
 | `HW_HEAVY_MIN_FREE_3` | Percent of free memory the third slot and above need. | `30` |
-| `HW_HEAVY_RESUME_FREE` | Percent of free memory at which a paused run resumes. | `26` |
-| `HW_HEAVY_REQUIRE_FREE` | `1` refuses to start (exit 75) under low memory. | off |
+| `HW_HEAVY_RESUME_FREE` | The memory guard's resume line, as the FROZEN alert names it. | `26` |
 | `HW_HEAVY_POLL` | Seconds between a waiter's looks for a slot. | `5` |
 | `HW_HEAVY_REPORT` | Seconds between a waiter's "still waiting" lines. | `60` |
 | `HW_HEAVY_WATCH` | Seconds between the watchdog's reads of the process tree. | `60` |
@@ -942,7 +943,7 @@ The variables a person may set, for `hw`, `brain`, the invokers and the tools be
 | `HW_HEAVY_SETUP_STARVE_MIN` | Minutes a setup run may queue before it is served. | `60` |
 | `HW_HEAVY_SHORT_GRACE` | Seconds between TERM and KILL on the short lane. | `5` |
 | `HW_HEAVY_KILL_GRACE` | Seconds between the stop signal and KILL. | `3` |
-| `HW_HEAVY_WHEN_IDLE` | `1` runs only while the machine is idle and pauses the run when it is used; `stop` ends the run instead when the console becomes active (TERM, exit 75), so it keeps no slot. | `0` |
+| `HW_HEAVY_WHEN_IDLE` | `1` starts a run only once the machine is idle and never pauses it; `stop` also ends the run when the console becomes active (TERM, exit 75), so it keeps no slot. | `0` |
 | `HW_VERDICT_MAX_CHAIN` | Hops an incremental verdict may stand from a full run before a cold one is needed. The train raises it for its own pushes. | `3` (`50` on the train) |
 | `HW_HEAVY_IDLE_MIN` | Minutes of idle that `HW_HEAVY_WHEN_IDLE` needs. | `15` |
 | `HW_HEAVY_IDLE_POLL` | Seconds between idle checks. | `30` |
@@ -1102,7 +1103,6 @@ homebrew-core already has a different formula with that name.
 `bin/hw` and `bin/brain` are shims. They find `hw-core`, the Go
 binary built from `core/` (one `main` package, standard library only) by
 `setup/build-core`, and run it; every verb lives in `core/`, and so does a fix
-to one. `lib/hw/deps.sh` and `lib/hw/deps.conf` hold the tool floors `install.sh`
-checks. The invokers and `channel-send` are shims to the same core. The cockpit
+to one. `lib/hw/deps.conf` holds the tool floors `install.sh` checks. The invokers and `channel-send` are shims to the same core. The cockpit
 is `cockpit/` (the mod) plus `bin/cockpit-state` and `bin/hw-actions`, which
 write the state it reads and decide which buttons are live.

@@ -2,7 +2,7 @@ package main
 
 // `hw-core brain <args>` is bin/brain: open (or focus) a lane's long-lived brainer, replace its agent in place
 // (--reset, --resume, --self), and relaunch the open claude brainers. The bash it ports is bin/brain with the
-// functions of bin/project-spaces.sh it sources; every refusal says whether anything was sent, exactly as there.
+// the Bash lane helpers it once sourced; every refusal says whether anything was sent, exactly as there.
 //
 // The exit codes: 0 opened, focused or reset; 64 a usage error; 3 the brainer is in the WRONG LANE; 75 a resume
 // that stopped the agent and did not start one; everything else 1.
@@ -14,6 +14,11 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"hwcore/internal/jsonval"
+
+	"hwcore/internal/lanes"
+	"hwcore/internal/proc"
 )
 
 const brainHelp = `brain — open (or focus) a lane's long-lived brainer.
@@ -71,7 +76,7 @@ func brainEntry(args []string, stdout, stderr io.Writer, getenv func(string) str
 		in, ok1 := stdin.(*os.File)
 		o, ok2 := stdout.(*os.File)
 		e, ok3 := stderr.(*os.File)
-		return ok1 && ok2 && ok3 && isTerminal(in) && isTerminal(o) && isTerminal(e)
+		return ok1 && ok2 && ok3 && proc.IsTerminal(in) && proc.IsTerminal(o) && proc.IsTerminal(e)
 	}
 	b.execve = realExecve
 	b.detach = realDetach
@@ -80,14 +85,14 @@ func brainEntry(args []string, stdout, stderr io.Writer, getenv func(string) str
 }
 
 func (b *brainRun) main(args []string) (rc int) {
-	b.a = &app{term: newTerm(b.out, b.errw, false), getenv: func(k string) string { return b.getenv(k) }, stdin: b.stdin}
+	b.a = &app{Term: proc.NewTerm(b.out, b.errw, false), getenv: func(k string) string { return b.getenv(k) }, stdin: b.stdin}
 	defer func() {
 		if r := recover(); r != nil {
-			e, ok := r.(exitNow)
+			e, ok := r.(proc.ExitNow)
 			if !ok {
 				panic(r)
 			}
-			rc = e.code
+			rc = e.Code
 		}
 		// the EXIT trap a resume sets once the pane is touched: any status but 0 is 75 from then on
 		if b.trap75 && rc != 0 { // # MUTATION-ANCHOR: go-806-M08 // # MUTATION-ANCHOR: go-806-M10
@@ -116,7 +121,7 @@ func (b *brainRun) main(args []string) (rc int) {
 	if file == "" {
 		file = b.brain + "/projects.json"
 	}
-	tab, errs := loadTable(file, b.home)
+	tab, errs := lanes.LoadTable(file, b.home)
 	if tab == nil {
 		for _, l := range errs {
 			b.errf("%s\n", l)
@@ -127,9 +132,9 @@ func (b *brainRun) main(args []string) (rc int) {
 	b.tab = tab
 	b.work = b.getenv("WORK")
 	if b.work == "" {
-		b.work = tab.work
+		b.work = tab.Work
 	}
-	b.a.c = &ctx{t: tab, brain: b.brain, work: b.work, home: b.home, getenv: func(k string) string { return b.getenv(k) }}
+	b.a.c = &lanes.Ctx{T: tab, Brain: b.brain, Work: b.work, Home: b.home, Getenv: func(k string) string { return b.getenv(k) }}
 
 	if first == "__flush" { // brain's own: the detached half of an in-pane start (see launch)
 		if len(args) == 3 {
@@ -151,7 +156,7 @@ func (b *brainRun) main(args []string) (rc int) {
 
 	proj := ""
 	if first != "" {
-		if tab.known(first) {
+		if tab.Known(first) {
 			proj = first
 		} else {
 			proj = b.laneAlias(first)
@@ -178,10 +183,10 @@ func (b *brainRun) main(args []string) (rc int) {
 					b.outf("  %s\n", n)
 				}
 			}
-			b.outf("\nusage: brain <%s> [--claude] [--reset [--self] [--force]]\n", strings.Join(tab.names, "|"))
+			b.outf("\nusage: brain <%s> [--claude] [--reset [--self] [--force]]\n", strings.Join(tab.Names, "|"))
 			return 0
 		}
-		b.errf("unknown lane: %s — try: %s\n", first, strings.Join(tab.names, ", "))
+		b.errf("unknown lane: %s — try: %s\n", first, strings.Join(tab.Names, ", "))
 		return 64
 	}
 	b.proj = proj
@@ -193,10 +198,10 @@ func (b *brainRun) laneAlias(word string) string {
 	if word == "" || strings.Trim(word, "abcdefghijklmnopqrstuvwxyz0123456789-") != "" {
 		return ""
 	}
-	return b.tab.aliasB[word]
+	return b.tab.AliasB[word]
 }
 
-func (b *brainRun) laneKnown(name string) bool { return b.tab.known(name) }
+func (b *brainRun) laneKnown(name string) bool { return b.tab.Known(name) }
 
 // relaunch is brain_relaunch: each open claude brainer relaunched in place, resuming its own conversation.
 // relaunchArgs is relaunch's command line, shared by both backends: done is true when the call ends here with rc
@@ -246,19 +251,19 @@ func (b *brainRun) relaunch(args []string) int {
 	}
 	// A FAILED LIST IS NOT AN EMPTY LIST: nothing is relaunched on a herdr that did not answer.
 	r := b.herdr(brainCmd{KeepErr: true}, "pane", "list") // stderr kept: it is where "server_not_running" is said
-	if b.herdrGone(r) { // no herdr server, the app's core answers: its brainers are the ones to relaunch
+	if b.herdrGone(r) {                                   // no herdr server, the app's core answers: its brainers are the ones to relaunch
 		return b.relaunchHC(args)
 	}
 	listed := r.Out
-	v, ok := bjParse(listed)
-	if _, isArr := bjGet(v, "result", "panes").([]any); r.RC != 0 || !ok || !isArr {
+	v, ok := proc.BjParse(listed)
+	if _, isArr := proc.BjGet(v, "result", "panes").([]any); r.RC != 0 || !ok || !isArr {
 		b.errf("brain relaunch: herdr did not answer `pane list`, so there is nothing to relaunch from.\n")
 		return 1
 	}
-	list, _ := bjGet(v, "result", "panes").([]any)
+	list, _ := proc.BjGet(v, "result", "panes").([]any)
 	n, fails, rc := 0, 0, 0
 	for _, e := range list {
-		p, isMap := e.(jmap)
+		p, isMap := e.(jsonval.Jmap)
 		if !isMap {
 			continue
 		}
@@ -270,7 +275,7 @@ func (b *brainRun) relaunch(args []string) int {
 		}
 		pane := bjRaw(p["pane_id"])
 		cwd := bjRaw(bjAlt(p["cwd"], ""))
-		sid := bjRaw(bjAlt(bjGet(p["agent_session"], "value"), ""))
+		sid := bjRaw(bjAlt(proc.BjGet(p["agent_session"], "value"), ""))
 		st := bjRaw(bjAlt(p["agent_status"], ""))
 		if pane == "" {
 			continue
@@ -321,7 +326,7 @@ func (b *brainRun) relaunch(args []string) int {
 			continue
 		}
 		res := b.run(brainCmd{Name: b.binDir + "/brain", Args: []string{lane, "--resume", sid, "--in-pane", pane}, Merge: true}) // # MUTATION-ANCHOR: go-806-M01
-		out := brTrimNL(res.Out)
+		out := proc.BrTrimNL(res.Out)
 		rc = res.RC
 		if rc == 75 { // # MUTATION-ANCHOR: go-806-M05
 			b.outf("FAILED %s (%s): the agent was stopped and did not come back, rc=%d: %s\n", pane, lane, rc, tail2(out))
@@ -377,13 +382,13 @@ func (b *brainRun) relaunch(args []string) int {
 
 func (b *brainRun) paneIsClaudeBrainer(pane string) bool {
 	r := b.herdr(brainCmd{}, "pane", "list")
-	v, ok := bjParse(r.Out)
+	v, ok := proc.BjParse(r.Out)
 	if !ok {
 		return false
 	}
-	list, _ := bjGet(v, "result", "panes").([]any)
+	list, _ := proc.BjGet(v, "result", "panes").([]any)
 	for _, e := range list {
-		p, isMap := e.(jmap)
+		p, isMap := e.(jsonval.Jmap)
 		if !isMap {
 			continue
 		}

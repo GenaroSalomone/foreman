@@ -1,6 +1,6 @@
-# foreman 2.4.0
+# foreman 2.5.0
 
-foreman 2.4.0 is about reports and answers you can trust: a finished task closes once, its report arrives once, and "could not read" is never taken for "it is gone".
+foreman 2.5.0 runs on one program: `hw`, the installer, the hooks and `setup/heavy` are now Go, and most of the Bash they replaced is gone.
 
 ```sh
 foreman-setup upgrade --brain DIR
@@ -8,63 +8,79 @@ foreman-setup upgrade --brain DIR
 
 ## Highlights
 
-- **A report arrives once.** A run that dies while it reports, or that you reopen with `hw revive`, no longer loses its report, sends it twice or reads as finished when it was blocked.
-- **"Could not read" is not "gone".** Queries to herdr, git and engram have a time limit. When one fails, `hw done` and `hw reap` refuse and say so, instead of closing or deleting on a guess.
-- **A stuck run tells you.** A heavy run with no output and almost no CPU for 10 minutes is reported to its terminal and to its brainer. Nothing is killed.
-- **One reading of a task's state.** `hw status`, `hw done` and the train read the state of a task from one place, so they no longer disagree.
-- **Orders that cannot be read are announced.** A brainer whose ledger cannot be read at start or after a compaction is told so, and how to read it.
+- **One binary.** `brain`, `hw` and the other commands of `bin/` are the same program, `hw-core`. They keep their names, flags and output.
+- **The installer is Go too.** `install.sh` only gets the release and hands over. A download with a wrong checksum stops the install.
+- **Clean-up touches only what it can prove is its own.** `hw reap --apply` keeps any loose folder with no valid record that `hw` dispatched a task there.
+- **No executor waits on a permission prompt.** A Claude executor is refused at once and told to go on another way, and `hw status` shows a pane that is blocked on one.
+- **Corrections reach a working Pi executor.** `hw ruling` delivers after the tool in flight or at the end of the turn, once.
+- **Fewer false alarms.** `setup/heavy` no longer calls a run hung while it keeps starting new processes, nor dead because one `ps` failed.
+
+## Upgrade notes
+
+- From a version under 2.0, upgrade to 2.4.0 first.
+- In a source checkout, run `setup/build-core --native` once: the commands of `bin/` need the built binary to start.
+- On the upgrade that turns `bin/` into links, a call starting at that instant may fail once, loudly (`cannot execute binary file`, non-zero exit): run it again. Later upgrades do not.
 
 ## What changed
 
-31 changes since 2.3.0.
-
-### Added
-- A heavy job with no output and almost no CPU for 10 minutes, one that only polls included, is reported once; `--status` shows `STILL since`.
+41 changes since 2.4.0.
 
 ### Changed
-- A finished task's report that arrived sends no second "landed" notice; the notice comes only when the report did not arrive.
-
-### Fixed
 
 <details>
-<summary>29 fixes</summary>
+<summary>23 changes</summary>
 
-- A pi executor closes after the "[delivery-settler] … landed" notice of an earlier report: the notice no longer counts as a turn.
-- A message that quotes `[delivery-settler]` counts as input, on Claude and on pi. Only the notice by itself does not.
-- `done-invoker` that dies while it reports leaves an outbox entry `hw outbox flush` can finish: the report is no longer sent twice, and a blocked one no longer reads as finished.
-- `done-invoker` exits 1 instead of saying a report is held in the outbox when it could not be written there.
-- A done report that follows an unconfirmed blocked one no longer reads as blocked.
-- The second report of a run reopened by `hw revive` is delivered: it was taken for the first one and lost, or refused as already delivered. A first report that never landed still reaches the brainer.
-- `hw status` and the `already notified` refusal of `done-invoker` no longer say a ruling resumed a task that `hw revive` reopened.
-- `hw ruling` and `hw outbox flush` recover a task whose ruling died midway: it waits for a ruling again if nothing was sent, and is open if the ruling may have arrived. It used to block every later report.
-- `hw ruling` refuses an executor whose report is queued, and says how to deliver that report. It used to accept a ruling that no turn end handed over.
-- `hw status` shows a task as `unknown`, with the reason, when `herdr` or `hc` fails or hangs. It used to call live executors gone.
-- `hw done` refuses to close, and records nothing, when it cannot read whether the task's pane is open. With no herdr server it closes the task as already gone.
-- `hw done` says when git could not count a branch's commits or psql could not be asked. It used to answer "nothing to merge" and "no database".
-- `hw` no longer builds a second space, advises closing a live task or says nothing is running when `herdr` or `hc` did not answer.
-- `hw review` no longer starts a second reviewer when `herdr` cannot say whether the first one is alive.
-- `done-invoker` no longer calls a saved engram observation missing when engram is slow or fails.
-- `hw status`, `hw done`, `hw review` and the dispatch no longer wait forever on a hung `herdr`, `hc`, `git` or `psql`: each call they make to read or close a task has a time limit.
-- Subject 480's budget books its measured time.
-- A message typed to a Pi executor before it had a session is reported as seen there, not as unconfirmable.
-- A turn that waits on a background child that does nothing (no CPU, no other sign of life) raises the stall alert, naming the process, though the pane reads as working.
-- A brainer on Claude or pi is told when its ledger cannot be read, instead of going on without its orders in force.
-- `hw train` tells a reopened executor that its task was ejected, and `hw next` finds that executor. Both looked for the pane it was first launched in and said there was no live executor.
-- An ejection whose executor cannot be told reaches the brainer when it happens, not after the train's push ends.
-- `hw status` no longer calls a re-dispatched task done because an older run of it reported: only the newest run answers.
-- `hw status` shows a task that reported blocked and lost its pane as blocked, and one whose report is still in the outbox as unconfirmed.
-- `hw status` names the pane `hw revive` opened, not the one it replaced.
-- `hw outbox flush` sends a report that waits beside an unconfirmed `ask-invoker` question. It used to drop that report unsent, as if a later one had replaced it.
-- `hw status` no longer calls a finished task blocked because it had reported blocked before `hw revive`.
-- `bin/ledger show` on a file that is not UTF-8 names the file and why, instead of a traceback.
-- An Antigravity brainer is told when its ledger cannot be read, as a Claude or pi one is.
+- `gh-attach` is part of `hw-core`. The installer of its pinned uploader is now `gh-attach --install [--from <dir>]`; `setup/install/install-gh-image.sh` is gone.
+- `herdr-isolated` and the `docker` shim are now links to the hw-core binary, like the other commands of `bin/`. Flags, output and exit codes are the same.
+- The status line tools (`statusline-usage-tee`, `opencode-usage-tee`) are part of `hw-core` instead of Bash and Python scripts, with the same output.
+- The installer is the Go half of hw (`hw-core setup`): `install.sh` only gets the release and its binary, then hands over.
+- A wrong checksum on a downloaded `hw-core` stops the install; upgrading from a version under 2.0 asks for 2.4.0 first.
+- `--check` and `--help` on a tree with no prebuilt `hw-core` build it first, in a temporary directory (only Go's build cache is written).
+- `install.sh init` shares the installer's help text and argument rules: a usage error exits 1, not 2.
+- `git push` asks for a suite verdict when it changes only `core/`, the gate scripts or the git hooks.
+- `hw` lane tables: `build` is now a builder name, such as `git-worktree`; existing `lanes/git-worktree.sh` entries keep working.
+- The dispatch load gate and `hw done`/train tree kills read the machine in Go (`core/internal/machine`): a `hw done` killed during its gate now ends it from the binary itself, not a Bash watcher.
+- The stall watcher now alerts when the `setup/heavy` job it waits on is a zombie, or its pid was reused by another program.
+- `setup/heavy` refuses for lack of process headroom in one line (count, limit, `HW_HEAVY_PROC_HEADROOM`), without the orphan report. A job started with closed stdin reads empty.
+- `setup/heavy` now runs `hw-core heavy`, building it first when missing or stale.
+- `setup/heavy` keeps its flags, messages and exit codes, and old and new holders share one queue.
+- A command that is a shell builtin, or a script with no `#!`, still runs: it is handed to bash.
+- A command that is both a builtin and a program now runs the program.
+- A `setup/heavy` killed with SIGKILL now breaks its job's output pipe.
+- A release cut's clock now counts the time its heavy step waits for an idle console.
+- `git commit` and `setup/commit-tree` answer from `foreman-dev`; a commit runs the touched subjects of seconds, not the fast gate. For one landing, `HW_GATE=bash` runs the Bash fallback in a maintainer checkout only.
+- The push and commit-message hooks, the push verification and the task merge now decide in Go. Run `setup/install/install-hooks.sh` once.
+- `setup/mutation/safe-mutate` is now `foreman-dev safe-mutate`, built with `go build -C core -o <path> ./cmd/foreman-dev`. It keeps a copy of each file and restores its bytes and mode on exit, error or signal.
+- `brain` and the other commands of `bin/` are now links to the one hw-core binary, which answers by the name it was called by; `bin/hw` is a few lines that run it.
+- The Claude Code hooks run `hw-stop-hook.sh` itself, no longer `bash <path>`. Run the installer again: it rewrites the three entries in place, and `install.sh --check` names the ones still in the old form.
 
 </details>
 
-1 internal change not listed ([compare](https://github.com/GenaroSalomone/foreman/compare/v2.3.0...v2.4.0)).
+### Removed
+- The suite runner, push verifier, merge gate and installed push and commit-message hooks no longer switch back to their retired Bash implementations.
+- `install.sh --no-core`, `scripts/init.sh` and `scripts/install-deps.sh`; the same commands run from `install.sh`.
+- `upgrade` no longer lists open tasks before it writes: since 2.0 a lease timer survives the upgrade.
+- `--check` names hooks still run through `bash` in one line, without line numbers.
+- `$VAR` in the `work` of `projects.json` is no longer expanded by the installer, as `hw` never did.
+- The low-memory warning of `setup/heavy`.
+- `--when-idle` no longer pauses a running job (nor its Docker containers) when the console is used; it only waits to start. `HW_HEAVY_WHEN_IDLE=stop` still ends it.
+- `HW_HEAVY_PAUSE_FILE`, `HW_HEAVY_REQUIRE_FREE`, `HW_HEAVY_FREE`, `HW_HEAVY_CLOCK`, `HW_HEAVY_IOREG` and `HW_HEAVY_MEMGUARD` are no longer read, and `waits.log` is no longer trimmed to 30 days.
+- `safe-mutate` no longer pins the dirty tree under `refs/hw-mutation-safety`, no longer needs a git work tree, and no longer restores the modification time.
+
+### Fixed
+- `setup/heavy` no longer reports as hung a silent run that keeps starting new processes (a test run waiting on short children); a `sleep` poll loop is still reported.
+- Incremental suite runs name the partitions selected, explain when no jobs need to run, and identify the base tree when verification passes.
+- `hw reap` keeps loose folders whose dispatch record is missing, invalid, or belongs to a different run or work directory. `hw status` still counts artifacts in folders without dispatch proof.
+- `hw reap --apply` no longer deletes loose folders without a record that `hw` dispatched a task there.
+- A `ps` that fails or is cut short no longer makes the stall watcher read a live `setup/heavy` holder as dead.
+- `go-test-core.sh --affected --run` runs the focused tests for a change under `core/internal/`.
+- A Claude executor no longer waits on a permission prompt: it is refused and the agent is told to go on another way. `hw status` shows a blocked pane as waiting on a prompt.
+- `hw ruling` queues corrections for working Pi executors without contacting the old terminal server. Pi delivers the correction after an in-flight tool or at turn end, without duplicating it when parallel tools finish together.
+
+6 internal changes not listed ([compare](https://github.com/GenaroSalomone/foreman/compare/v2.4.0...v2.5.0)).
 
 Every limit: [`KNOWN-LIMITATIONS.md`](https://github.com/GenaroSalomone/foreman/blob/main/docs/KNOWN-LIMITATIONS.md).
 
 ---
 
-[Full changelog](https://github.com/GenaroSalomone/foreman/blob/main/CHANGELOG.md#240--2026-12-25) · [Compare v2.3.0…v2.4.0](https://github.com/GenaroSalomone/foreman/compare/v2.3.0...v2.4.0) · [Install and upgrade](https://github.com/GenaroSalomone/foreman/blob/main/docs/INSTALL.md)
+[Full changelog](https://github.com/GenaroSalomone/foreman/blob/main/CHANGELOG.md#250--2026-12-26) · [Compare v2.4.0…v2.5.0](https://github.com/GenaroSalomone/foreman/compare/v2.4.0...v2.5.0) · [Install and upgrade](https://github.com/GenaroSalomone/foreman/blob/main/docs/INSTALL.md)

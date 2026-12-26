@@ -9,6 +9,9 @@ import (
 	"time"
 
 	"hwcore/invokers"
+
+	"hwcore/internal/jsonval"
+	"hwcore/internal/lanes"
 )
 
 const assignmentApprovedReviews = "approved-reviews"
@@ -30,7 +33,7 @@ func assignmentSameReviewHead(a, b string) bool {
 // confirmed-report journal, so reaping a worktree cannot lose or revive one.
 func assignmentReviewVerdicts(brain, lane string, g func(string) string) assignmentReviewEvidence {
 	t := assignmentTable(brain, g)
-	if t.get(lane, "turn_close") != "enforce" {
+	if t.Get(lane, "turn_close") != "enforce" {
 		return nil
 	}
 	latest := assignmentReviewEvidence{}
@@ -42,7 +45,7 @@ func assignmentReviewVerdicts(brain, lane string, g func(string) string) assignm
 	}
 	invokers.AssignmentReviewReports(brain, lane, remember)
 	ledger, _ := os.ReadFile(filepath.Join(brain, lane, "ledger.md"))
-	c := &ctx{t: t, brain: brain, work: orDefaultStr(g("WORK"), t.work), getenv: g}
+	c := &lanes.Ctx{T: t, Brain: brain, Work: orDefaultStr(g("WORK"), t.Work), Getenv: g}
 	owed := false
 	for _, line := range strings.Split(string(ledger), "\n") {
 		if strings.HasPrefix(line, "## ") {
@@ -61,7 +64,7 @@ func assignmentReviewVerdicts(brain, lane string, g func(string) string) assignm
 			continue
 		}
 		of := nextFmValue("review_of", brief)
-		for _, wt := range []string{c.lanePath(lane, "worktree", reviewer), filepath.Join(c.work, lane, reviewer)} {
+		for _, wt := range []string{c.LanePath(lane, "worktree", reviewer), filepath.Join(c.Work, lane, reviewer)} {
 			if wt == "" {
 				continue
 			}
@@ -158,12 +161,12 @@ func assignmentReconcileReviews(b assignmentBook, verdicts assignmentReviewEvide
 // Only the dispatch ledger's admitted rows count, never a staged assignment
 // or receipt alone. The latter can already exist when the target disappears.
 // The executor's subsequent report (including BLOCKED) is not a release gate.
-func assignmentLinkDeliveredReviews(c *ctx, lane string, approvals assignmentReviewEvidence) {
-	rows := assignmentDispatchRows(lane, c.work, c.getenv)
-	checkout := c.checkout(lane)
+func assignmentLinkDeliveredReviews(c *lanes.Ctx, lane string, approvals assignmentReviewEvidence) {
+	rows := assignmentDispatchRows(lane, c.Work, c.Getenv)
+	checkout := c.Checkout(lane)
 	for _, row := range rows {
-		get := func(key string) string { return ledgerGet(row, key).s }
-		if delivered := ledgerGet(row, "delivered"); delivered.kind != vBool || !delivered.b || get("lane") != lane || !RunIDPattern.MatchString(get("run")) {
+		get := func(key string) string { return ledgerGet(row, key).S }
+		if delivered := ledgerGet(row, "delivered"); delivered.Kind != jsonval.VBool || !delivered.B || get("lane") != lane || !RunIDPattern.MatchString(get("run")) {
 			continue
 		}
 		at, err := time.Parse(time.RFC3339Nano, get("ts"))
@@ -177,7 +180,7 @@ func assignmentLinkDeliveredReviews(c *ctx, lane string, approvals assignmentRev
 		if !later {
 			continue
 		}
-		seq, dir := ledgerSeq(row).s, get("rundir")
+		seq, dir := ledgerSeq(row).S, get("rundir")
 		if !assignmentPositiveSeq(seq) {
 			continue
 		}
@@ -190,7 +193,7 @@ func assignmentLinkDeliveredReviews(c *ctx, lane string, approvals assignmentRev
 		}
 		// Read the dispatched brief (not a subsequently edited version). A review
 		// re-dispatch cannot count as acting on an approval it is meant to judge.
-		fm, known := assignmentDispatchedFrontmatter(c.brain, get("brief"), get("brief_sha"))
+		fm, known := assignmentDispatchedFrontmatter(c.Brain, get("brief"), get("brief_sha"))
 		if kind := nextFmValueOf("kind", fm); kind == "review" || lastLineReceipt(receipt, "review_of_t"+seq) != "" {
 			continue
 		}
@@ -225,7 +228,7 @@ func assignmentLinkDeliveredReviews(c *ctx, lane string, approvals assignmentRev
 	}
 }
 
-func assignmentDispatchRows(lane, work string, g func(string) string) []*jval {
+func assignmentDispatchRows(lane, work string, g func(string) string) []*jsonval.Jval {
 	dir := orDefaultStr(g("HW_LEDGER_DIR"), filepath.Join(orDefaultStr(work, filepath.Join(g("HOME"), "work")), ".hw-ledger"))
 	rows, _, _ := ledgerRecs(filepath.Join(dir, lane+".jsonl"))
 	return rows
@@ -250,10 +253,10 @@ func assignmentEscalationAdmissions(brain, lane string, b assignmentBook, g func
 	if len(candidates) == 0 {
 		return nil
 	}
-	work := orDefaultStr(g("WORK"), assignmentTable(brain, g).work)
+	work := orDefaultStr(g("WORK"), assignmentTable(brain, g).Work)
 	for _, row := range assignmentDispatchRows(lane, work, g) {
-		if delivered := ledgerGet(row, "delivered"); delivered.kind == vBool && delivered.b && ledgerGet(row, "lane").s == lane {
-			key := [3]string{ledgerGet(row, "run").s, ledgerSeq(row).s, ledgerGet(row, "task").s}
+		if delivered := ledgerGet(row, "delivered"); delivered.Kind == jsonval.VBool && delivered.B && ledgerGet(row, "lane").S == lane {
+			key := [3]string{ledgerGet(row, "run").S, ledgerSeq(row).S, ledgerGet(row, "task").S}
 			if _, staged := candidates[key]; staged {
 				candidates[key] = true
 			}

@@ -7,14 +7,16 @@ package main
 import (
 	"os"
 	"strings"
+
+	"hwcore/internal/jsonval"
 )
 
 // reviveJqPath is `.a.b.c` on one value: null indexes to null, an object to its member (null when absent),
 // and anything else is a jq error (ok == false).
-func reviveJqPath(v *jval, path ...string) (*jval, bool) {
+func reviveJqPath(v *jsonval.Jval, path ...string) (*jsonval.Jval, bool) {
 	cur := v
 	for _, p := range path {
-		n, ok := cur.get(p)
+		n, ok := cur.Get(p)
 		if !ok {
 			return nil, false
 		}
@@ -24,50 +26,50 @@ func reviveJqPath(v *jval, path ...string) (*jval, bool) {
 }
 
 // revivePretty is jq's default (`-r` of an array or an object): two-space indentation.
-func revivePretty(v *jval, depth int, sb *strings.Builder) {
+func revivePretty(v *jsonval.Jval, depth int, sb *strings.Builder) {
 	pad := strings.Repeat("  ", depth+1)
-	switch v.kind {
-	case vArr:
-		if len(v.arr) == 0 {
+	switch v.Kind {
+	case jsonval.VArr:
+		if len(v.Arr) == 0 {
 			sb.WriteString("[]")
 			return
 		}
 		sb.WriteString("[\n")
-		for i, e := range v.arr {
+		for i, e := range v.Arr {
 			sb.WriteString(pad)
 			revivePretty(e, depth+1, sb)
-			if i < len(v.arr)-1 {
+			if i < len(v.Arr)-1 {
 				sb.WriteByte(',')
 			}
 			sb.WriteByte('\n')
 		}
 		sb.WriteString(strings.Repeat("  ", depth) + "]")
-	case vObj:
-		if len(v.obj) == 0 {
+	case jsonval.VObj:
+		if len(v.Obj) == 0 {
 			sb.WriteString("{}")
 			return
 		}
 		sb.WriteString("{\n")
-		for i, m := range v.obj {
+		for i, m := range v.Obj {
 			sb.WriteString(pad)
-			writeJSONString(sb, m.k)
+			jsonval.WriteJSONString(sb, m.K)
 			sb.WriteString(": ")
-			revivePretty(m.v, depth+1, sb)
-			if i < len(v.obj)-1 {
+			revivePretty(m.V, depth+1, sb)
+			if i < len(v.Obj)-1 {
 				sb.WriteByte(',')
 			}
 			sb.WriteByte('\n')
 		}
 		sb.WriteString(strings.Repeat("  ", depth) + "}")
 	default:
-		v.write(sb)
+		v.Write(sb)
 	}
 }
 
 // reviveRaw is one output of `jq -r`.
-func reviveRaw(v *jval) string {
-	if v.kind == vStr {
-		return v.s
+func reviveRaw(v *jsonval.Jval) string {
+	if v.Kind == jsonval.VStr {
+		return v.S
 	}
 	var sb strings.Builder
 	revivePretty(v, 0, &sb)
@@ -86,18 +88,18 @@ func reviveReceiptLast(path, key string) (string, int) {
 	if err != nil {
 		return "", 2
 	}
-	vals, perr := parseStream(data)
+	vals, perr := jsonval.ParseStream(data)
 	var outs []string
 	rc := 0
 	for _, v := range vals {
-		k, ok := v.get("key")
+		k, ok := v.Get("key")
 		if !ok {
 			rc = 5 // # MUTATION-ANCHOR: 863-G17
 			continue
 		}
 		rc = 0
-		if k.kind == vStr && k.s == key {
-			val, _ := v.get("value")
+		if k.Kind == jsonval.VStr && k.S == key {
+			val, _ := v.Get("value")
 			outs = append(outs, reviveRaw(val))
 		}
 	}
@@ -123,7 +125,7 @@ func reviveLastLine(outs []string) string {
 // other than null and false, as jq 1.7 prints it. A path that cannot be indexed is an error that `//` does NOT
 // swallow (measured on jq 1.7.1): that document prints nothing.
 func reviveFirstTruthy(text string, paths ...[]string) string {
-	vals, _ := parseStream([]byte(text))
+	vals, _ := jsonval.ParseStream([]byte(text))
 	var outs []string
 docs:
 	for _, v := range vals {
@@ -132,7 +134,7 @@ docs:
 			if !ok {
 				continue docs
 			}
-			if cur.truthy() {
+			if cur.Truthy() {
 				outs = append(outs, reviveRaw(cur))
 				continue docs
 			}
@@ -143,8 +145,8 @@ docs:
 
 // reviveJqTrue is `jq -e '<expr>'` as a condition, for an expression that yields a boolean: the last document
 // answers, an error or a syntax error is a failure.
-func reviveJqTrue(text string, expr func(*jval) (bool, bool)) bool {
-	vals, perr := parseStream([]byte(text))
+func reviveJqTrue(text string, expr func(*jsonval.Jval) (bool, bool)) bool {
+	vals, perr := jsonval.ParseStream([]byte(text))
 	if perr != nil || len(vals) == 0 {
 		return false
 	}
@@ -153,7 +155,9 @@ func reviveJqTrue(text string, expr func(*jval) (bool, bool)) bool {
 }
 
 // reviveStrEq is `.p == "s"`: a member that is that string.
-func reviveStrEq(v *jval, s string) bool { return v != nil && v.kind == vStr && v.s == s }
+func reviveStrEq(v *jsonval.Jval, s string) bool {
+	return v != nil && v.Kind == jsonval.VStr && v.S == s
+}
 
 // reviveHead is `head -N` of a text without its final newline, as `$(printf '%s' "$x" | head -N)` leaves it.
 func reviveHead(text string, n int) string {
@@ -196,7 +200,7 @@ func (a *app) reviveBinDir() string {
 	if d := a.getenv("HW_CORE_BIN_DIR"); d != "" {
 		return d
 	}
-	return a.c.brain + "/bin"
+	return a.c.Brain + "/bin"
 }
 
 // reviveBrainRoot is bin/hw's _brain_root: the checkout the toolchain runs from (the shim hands it down).
@@ -204,5 +208,5 @@ func (a *app) reviveBrainRoot() string {
 	if d := a.getenv("HW_CORE_ROOT"); d != "" {
 		return d
 	}
-	return a.c.brain
+	return a.c.Brain
 }

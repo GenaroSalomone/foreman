@@ -15,6 +15,10 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"hwcore/internal/jsonval"
+
+	"hwcore/internal/proc"
 )
 
 // t3LeaseField is _chaining_lease_field: the value of the LAST `key=` line.
@@ -56,7 +60,7 @@ func (t *t3) chainingLease() int {
 	case "verdict":
 		return t.leaseVerdict()
 	}
-	t.die("internal chaining-lease needs start, expire or verdict")
+	t.Die("internal chaining-lease needs start, expire or verdict")
 	return 1
 }
 
@@ -72,17 +76,17 @@ func (t *t3) leaseStart() int {
 		holder = "unknown"
 	}
 	if seconds == "" || strings.Trim(seconds, "0123456789") != "" {
-		t.die("delivered, but chaining lease duration is absent or invalid")
+		t.Die("delivered, but chaining lease duration is absent or invalid")
 	}
 	if reason == "" {
-		t.die("delivered, but chaining lease reason is absent")
+		t.Die("delivered, but chaining lease reason is absent")
 	}
 	if !isFile(doneMarker(rundir)) { // # MUTATION-ANCHOR: 841-L01
-		t.die("refusing to start a chaining lease before task " + seq + " has a done marker")
+		t.Die("refusing to start a chaining lease before task " + seq + " has a done marker")
 	}
 	var tok [16]byte
 	if _, err := rand.Read(tok[:]); err != nil {
-		t.die("could not create chaining lease identity")
+		t.Die("could not create chaining lease identity")
 	}
 	token := hex.EncodeToString(tok[:])
 	secs, ok := t3Arith(seconds)
@@ -109,7 +113,7 @@ func (t *t3) leaseStart() int {
 		"state=live",                          // # MUTATION-ANCHOR: 841-L18
 	)
 	if err := t.fs.write(lease, body, 0o666); err != nil {
-		t.die("could not write " + lease)
+		t.Die("could not write " + lease)
 	}
 	pid := 0
 	if t.fs.readonly {
@@ -131,23 +135,23 @@ func (t *t3) leaseStart() int {
 		if err := cmd.Start(); err != nil {
 			os.Remove(lease)
 			logf.Close()
-			t.die("could not schedule chaining lease expiry")
+			t.Die("could not schedule chaining lease expiry")
 		}
 		logf.Close()
 		pid = cmd.Process.Pid
 		time.Sleep(0) // the scheduler is a child of the hook: it is not waited for
-		if !t3PidAlive(pid) {
+		if !proc.T3PidAlive(pid) {
 			os.Remove(lease)
-			t.die("could not schedule chaining lease expiry")
+			t.Die("could not schedule chaining lease expiry")
 		}
 		if err := t.fs.appendTo(lease, []byte("scheduler_pid="+strconv.Itoa(pid)+"\n"), 0o666); err != nil { // # MUTATION-ANCHOR: 841-L03
 			cmd.Process.Kill()
 			os.Remove(lease)
-			t.die("could not record chaining lease scheduler")
+			t.Die("could not record chaining lease scheduler")
 		}
 		cmd.Process.Release()
 	}
-	t.ok("chaining lease active until " + untilH + " — holder " + holder + "; expiry closes the owned pane")
+	t.Ok("chaining lease active until " + untilH + " — holder " + holder + "; expiry closes the owned pane")
 	return 0
 }
 
@@ -165,13 +169,13 @@ func endBlockedWait(taskdir string) bool {
 
 func (t *t3) leaseExpire() int {
 	if len(t.args) != 3 {
-		t.die("internal chaining-lease expire needs rundir token task")
+		t.Die("internal chaining-lease expire needs rundir token task")
 	}
 	rundir, token, seq := t.args[0], t.args[1], t.args[2]
 	lease := rundir + "/chaining-lease"
 	lock, ok := t.nextLockTake(rundir)
 	if !ok {
-		t.die("could not acquire the run lock to expire " + lease)
+		t.Die("could not acquire the run lock to expire " + lease)
 	}
 	release := func() { nextLockRelease(lock) }
 	// # MUTATION-ANCHOR: 841-L04
@@ -239,7 +243,7 @@ func (t *t3) closeRunPane(rundir string) string {
 func (t *t3) closeHCRun(proj, task, own string) bool {
 	addrs, ok := hcOwned(proj, task)
 	if !ok {
-		t.warn("CLOSE FAILED: `hc ls` could not answer, so whether " + proj + ":" + task + " is still running on herdr-core is UNKNOWN")
+		t.Warn("CLOSE FAILED: `hc ls` could not answer, so whether " + proj + ":" + task + " is still running on herdr-core is UNKNOWN")
 		return false
 	}
 	mine := false
@@ -247,29 +251,29 @@ func (t *t3) closeHCRun(proj, task, own string) bool {
 		mine = mine || a == own
 	}
 	if !mine { // MUTATION-ANCHOR: lease-hc-own
-		t.info("terminal " + own + " of this run is already gone; " + strconv.Itoa(len(addrs)) + " live terminal(s) of " + proj + ":" + task + " belong to another run and are left")
+		t.Info("terminal " + own + " of this run is already gone; " + strconv.Itoa(len(addrs)) + " live terminal(s) of " + proj + ":" + task + " belong to another run and are left")
 		return true
 	}
 	for _, a := range addrs {
 		hcOut(10*time.Second, "kill", a)
 		hcOut(10*time.Second, "rm", a)
-		t.ok("closed expired chaining terminal " + a + " (" + proj + ":" + task + ")")
+		t.Ok("closed expired chaining terminal " + a + " (" + proj + ":" + task + ")")
 	}
 	if left, ok := hcOwned(proj, task); !ok || len(left) > 0 {
-		t.warn("CLOSE FAILED: " + proj + ":" + task + " still has a live terminal on herdr-core")
+		t.Warn("CLOSE FAILED: " + proj + ":" + task + " still has a live terminal on herdr-core")
 		return false
 	}
 	if len(addrs) == 0 {
-		t.info("terminal for " + proj + ":" + task + " already gone")
+		t.Info("terminal for " + proj + ":" + task + " already gone")
 	}
 	return true
 }
 
 func (t *t3) closeHerdrObject(kind, id, success, absent string) bool {
-	h := herdrClient{getenv: t.getenv}
-	out, rc := h.capture(kind, "close", id)
+	h := proc.HerdrClient{Getenv: t.getenv}
+	out, rc := h.Capture(kind, "close", id)
 	if rc == 0 {
-		t.ok(success)
+		t.Ok(success)
 		return true
 	}
 	out = bashSub(out)
@@ -280,14 +284,14 @@ func (t *t3) closeHerdrObject(kind, id, success, absent string) bool {
 	exists, why := t.herdrObjectExists(kind, id)
 	switch exists {
 	case 0:
-		t.warn("CLOSE FAILED: " + kind + " " + id + " still exists (close exit " + strconv.Itoa(rc) + ": " + reason + ")")
+		t.Warn("CLOSE FAILED: " + kind + " " + id + " still exists (close exit " + strconv.Itoa(rc) + ": " + reason + ")")
 		return false
 	case 1:
-		t.info(absent)
+		t.Info(absent)
 		return true
 	}
-	t.warn("CLOSE FAILED: " + kind + " " + id + " could not be closed (exit " + strconv.Itoa(rc) + ": " + reason + ")")
-	t.warn("absence could not be verified: " + why)
+	t.Warn("CLOSE FAILED: " + kind + " " + id + " could not be closed (exit " + strconv.Itoa(rc) + ": " + reason + ")")
+	t.Warn("absence could not be verified: " + why)
 	return false
 }
 
@@ -304,20 +308,20 @@ func (t *t3) herdrObjectExists(kind, id string) (int, string) {
 	default:
 		return 2, "unknown herdr object kind: " + kind
 	}
-	out, rc := herdrClient{getenv: t.getenv}.capture(kind, "list")
+	out, rc := proc.HerdrClient{Getenv: t.getenv}.Capture(kind, "list")
 	out = bashSub(out)
 	if rc != 0 {
 		return 2, "list exited " + strconv.Itoa(rc) + ": " + t3Head3TR(out)
 	}
-	vals, _ := parseStream([]byte(out))
-	var list *jval
+	vals, _ := jsonval.ParseStream([]byte(out))
+	var list *jsonval.Jval
 	for _, v := range vals {
-		r, ok := v.get("result")
+		r, ok := v.Get("result")
 		if !ok {
 			break
 		}
-		a, ok := r.get(array)
-		if ok && a.kind == vArr {
+		a, ok := r.Get(array)
+		if ok && a.Kind == jsonval.VArr {
 			list = a
 		} else {
 			list = nil
@@ -326,12 +330,12 @@ func (t *t3) herdrObjectExists(kind, id string) (int, string) {
 	if list == nil {
 		return 2, "list returned no parseable .result." + array + " array"
 	}
-	for _, e := range list.arr {
-		f, ok := e.get(field)
+	for _, e := range list.Arr {
+		f, ok := e.Get(field)
 		if !ok {
 			return 1, "" // jq errors on a non-object element: `-e` exits non-zero, which reads as absent
 		}
-		if f.kind == vStr && f.s == id {
+		if f.Kind == jsonval.VStr && f.S == id {
 			return 0, ""
 		}
 	}

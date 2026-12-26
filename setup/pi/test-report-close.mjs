@@ -212,9 +212,12 @@ const retired = (what, success) => until(what, async () => {
 });
 const replaceCommand = (name, script) => {
   const path = join(bin, name), moved = `${path}.real`;
-  renameSync(path, moved);
+  // a command that is the binary is picked by its name: kept beside as <name>.bin, and told it was called <name>
+  const binary = readFileSync(path).subarray(0, 2).toString() !== "#!", kept = binary ? `${path}.bin` : moved;
+  renameSync(path, kept);
+  if (binary) writeFileSync(moved, `#!/bin/bash\nexec -a "${path}" "${kept}" "$@"\n`, { mode: 0o755 });
   writeFileSync(path, `#!/bin/sh\n${script(moved)}\n`, { mode: 0o755 });
-  return () => renameSync(moved, path);
+  return () => renameSync(kept, path);
 };
 // SIGKILL is not instant: a wrapper that returns straight after `kill` can let its parent reap it and carry on before the
 // signal takes effect. It returns only once the parent is gone, so the parent never sees the command finish.

@@ -13,6 +13,8 @@ import (
 	"sort"
 	"strings"
 	"unicode/utf8"
+
+	"hwcore/internal/jsonval"
 )
 
 // RunIDPattern is the name of a run directory: YYYYMMDD-HHMMSS-PID
@@ -57,18 +59,7 @@ var (
 	reEnvBare = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*)=(.*)$`)
 )
 
-// pyIsSpace is Python's str.isspace for one rune.
-func pyIsSpace(r rune) bool {
-	switch {
-	case r >= 0x09 && r <= 0x0d, r >= 0x1c && r <= 0x20, r == 0x85, r == 0xa0, r == 0x1680,
-		r >= 0x2000 && r <= 0x200a, r == 0x2028, r == 0x2029, r == 0x202f, r == 0x205f, r == 0x3000:
-		return true
-	}
-	return false
-}
-
-func pyStrip(s string) string  { return strings.TrimFunc(s, pyIsSpace) }
-func pyLStrip(s string) string { return strings.TrimLeftFunc(s, pyIsSpace) }
+func pyLStrip(s string) string { return strings.TrimLeftFunc(s, jsonval.PyIsSpace) }
 
 // pyLines splits the way Python's text mode reads a file: \n, \r\n and a lone
 // \r all end a line (universal newlines), and the terminator is dropped.
@@ -113,7 +104,7 @@ func ParseEnv(data []byte, lenient, bare bool) ([]KV, error) {
 		lenient = true
 	}
 	for n, line := range pyLines(string(data)) {
-		if pyStrip(line) == "" || strings.HasPrefix(pyLStrip(line), "#") {
+		if jsonval.PyStrip(line) == "" || strings.HasPrefix(pyLStrip(line), "#") {
 			continue
 		}
 		if m := reEnvLine.FindStringSubmatch(line); m != nil {
@@ -122,7 +113,7 @@ func ParseEnv(data []byte, lenient, bare bool) ([]KV, error) {
 		}
 		if bare {
 			if b := reEnvBare.FindStringSubmatch(line); b != nil {
-				set(b[1], pyStrip(b[2]))
+				set(b[1], jsonval.PyStrip(b[2]))
 			}
 			continue
 		}

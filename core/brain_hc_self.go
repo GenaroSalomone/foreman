@@ -11,7 +11,10 @@ package main
 // from (the kill is a SIGHUP to the terminal's program: `hc get` says signal 1), so the arm outlives the terminal it ends.
 // Before this file the flag was refused: "--self has no herdr-core mapping yet: this step of foreman on the herdr app…".
 
-import "time"
+import (
+	"hwcore/internal/jsonval"
+	"time"
+)
 
 // hcArmSelfReset is armSelfReset on the app: measure while alive, reset from outside, later. addr is the lane's brainer
 // terminal ("" when the lane has none).
@@ -83,7 +86,7 @@ func (b *brainRun) hcAwaitIdle(addr string) int {
 			break
 		}
 		// ONLY A STATUS THAT WAS READ FROM A LIVE RECORD ENDS THE WAIT: a record in any other state (`starting`, `lost`, `{}`) is unknown.
-		status, _ := m["status"].(jmap)
+		status, _ := m["status"].(jsonval.Jmap)
 		if st := hcStr(status, "state"); !read || hcStr(m, "state") != "live" || st == "" {
 			last = "unreadable"
 		} else if last = st; st != "working" { // MUTATION-ANCHOR: hc-self-wait

@@ -16,44 +16,23 @@ import (
 	"strings"
 	"syscall"
 	"time"
-)
 
-// doneTreePids is root and every descendant of it, by ps's parent pids.
-func doneTreePids(root int) []int {
-	out, _ := doneTool("", nil, "ps", "-axo", "pid=,ppid=")
-	kids := map[int][]int{}
-	for _, ln := range strings.Split(out, "\n") {
-		var p, pp int
-		f := strings.Fields(ln)
-		if len(f) != 2 {
-			continue
-		}
-		p, _ = strconv.Atoi(f[0])
-		pp, _ = strconv.Atoi(f[1])
-		kids[pp] = append(kids[pp], p)
-	}
-	order := []int{root}
-	for i := 0; i < len(order); i++ {
-		order = append(order, kids[order[i]]...)
-	}
-	return order
-}
+	"hwcore/internal/machine"
+	"hwcore/internal/proc"
+)
 
 // doneRunGate is `out="$( cd "$dir" && timeout "$secs" bash -c "$cmd" 2>&1 )"`, with a ceiling (secs > 0) that reaches the whole tree.
 func doneRunGate(dir string, secs int64, cmd string, env []string) (string, int) {
 	// the delay: a survivor holding the output pipe must not hold hw done
-	ctx, c, cancel := boundedCmd(time.Duration(secs)*time.Second, 2*time.Second, "bash", "-c", cmd)
+	ctx, c, cancel := proc.BoundedCmd(time.Duration(secs)*time.Second, 2*time.Second, "bash", "-c", cmd)
 	defer cancel()
 	c.Dir, c.Env, c.Stdin = dir, env, os.Stdin
 	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	var buf strings.Builder
 	c.Stdout, c.Stderr = &buf, &buf
 	c.Cancel = func() error {
-		pgid := c.Process.Pid
-		for _, p := range doneTreePids(pgid) {
-			syscall.Kill(p, syscall.SIGKILL)
-		}
-		return syscall.Kill(-pgid, syscall.SIGKILL)
+		machine.New(os.Getenv).EndTree(c.Process.Pid, 0)
+		return nil
 	}
 	err := c.Start()
 	if err == nil {
@@ -64,30 +43,42 @@ func doneRunGate(dir string, secs int64, cmd string, env []string) (string, int)
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return bashSub(buf.String() + "\nhw done: the verification outlived its " + strconv.FormatInt(secs, 10) + " s ceiling (HW_VERIFY_TIMEOUT_SECONDS): its process group and every descendant were killed\n" + doneCeilingWaited(cmd, buf.String())), 124
 	}
-	rc := doneExit(err)
+	rc := proc.DoneExit(err)
 	if errors.Is(err, exec.ErrWaitDelay) { // it exited by itself and only a descendant still held the pipe: the command's own status stands
 		rc = c.ProcessState.ExitCode()
 	}
 	return bashSub(buf.String()), rc
 }
 
-// doneWatchScript waits on a pipe only hw done writes to. A word means the run ended on its own; end of file means hw done died
-// first (a signal, a SIGKILL, a crash), and then the run goes with it: every descendant of $1, then its group — what c.Cancel above does
-// at the ceiling, here in shell because it has to outlive hw done.
-const doneWatchScript = `read -r _ && exit 0
-tree() { local k; for k in $(pgrep -P "$1"); do tree "$k"; done; echo "$1"; }
-kill -KILL $(tree "$1") 2>/dev/null
-kill -KILL -- "-$1" 2>/dev/null`
+// watchVerb is the hidden verb that watches a run from a process that outlives `hw done`.
+const watchVerb = "__watch-tree"
+
+// init, not a verb of the app: the watcher is this same binary, a test's included.
+func init() {
+	if len(os.Args) != 3 || os.Args[1] != watchVerb {
+		return
+	}
+	// a word on the pipe: the run ended on its own. End of file: hw done died first (a signal, a SIGKILL, a crash).
+	if n, _ := os.Stdin.Read(make([]byte, 1)); n == 0 {
+		pid, _ := strconv.Atoi(os.Args[2])
+		machine.New(os.Getenv).EndTree(pid, 0)
+	}
+	os.Exit(0)
+}
 
 // doneWatch starts the watcher of the run led by pid, in its own group so that what kills hw done's group spares it. The returned
 // func dismisses it. A watcher that cannot start leaves the run as unwatched as before, never unrun.
 func doneWatch(pid int) (release func()) {
+	self, err := os.Executable()
+	if err != nil {
+		return func() {}
+	}
 	r, w, err := os.Pipe()
 	if err != nil {
 		return func() {}
 	}
 	defer r.Close()
-	wc := exec.Command("bash", "-c", doneWatchScript, "hw-watch", strconv.Itoa(pid))
+	wc := exec.Command(self, watchVerb, strconv.Itoa(pid))
 	wc.Stdin, wc.SysProcAttr = r, &syscall.SysProcAttr{Setpgid: true}
 	if wc.Start() != nil {
 		w.Close()

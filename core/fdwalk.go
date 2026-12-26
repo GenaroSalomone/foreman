@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"hwcore/internal/proc"
 )
 
 // fdFind lists a tree for the callers that used to run `fd`, with no outside tool: -H (hidden), -I (do not honour ignore rules;
@@ -207,7 +209,7 @@ func fdGit(dir string, args ...string) (string, int) {
 	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
 	cmd.Env = childEnv()
 	out, err := cmd.Output()
-	return string(out), exitStatus(err)
+	return string(out), proc.ExitStatus(err)
 }
 
 // ignores is whether git ignores the path p (a directory when isDir) under this work tree.

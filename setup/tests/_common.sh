@@ -163,7 +163,11 @@ unset _v _HW_TEST_INPUTS 2>/dev/null || true
 unset ENGRAM_PROJECT AGENT_BROWSER_NAMESPACE 2>/dev/null || true  # MUTATION-ANCHOR: 54-M03
 # install.sh builds hw-core, and the suite's HOME is empty: a cold Go cache, a minute per installer run. The suite's
 # installs build nothing; 993 holds the build, the switch file and the way back, and unsets this.
-export FOREMAN_NO_CORE=1
+# stage_core <tree> — <tree>/core/dist/<os>-<arch>/ with this tree's hw-core and its SHA256SUMS, as a packed release carries it: install.sh then builds nothing.
+stage_core() {
+  local os arch; os="$(uname -s | tr 'A-Z' 'a-z')"; arch="$(uname -m)"; case "$arch" in x86_64) arch=amd64 ;; aarch64) arch=arm64 ;; esac
+  mkdir -p "$1/core/dist/$os-$arch" && cp "$HW_CORE" "$1/core/dist/$os-$arch/hw-core" && (cd "$1/core/dist/$os-$arch" && shasum -a 256 hw-core > SHA256SUMS)
+}
 
 # AND THE HERDR ADDRESS FAMILY — THE FOURTH INSTANCE, AND THE FIRST ONE THAT
 # MUTATED SOMETHING OUTSIDE THIS SUITE.
@@ -251,7 +255,7 @@ done
 # terminal, so those names are in the environment of whoever runs the suite; left in, `hw --dry-run` plans an hc terminal instead
 # of a herdr tab (174), done-invoker/ask-invoker try to verify metadata on the live core (492, 493) and `hw` finds a live `hc ls` (824).
 # A subject that needs one sets it on its own command line. Held by 145 (C05, M04).
-for _v in ${!HC_@}; do  # MUTATION-ANCHOR: 145-M04
+for _v in ${!HC_@} ${!AGY_@}; do  # MUTATION-ANCHOR: 145-M04
   unset "$_v" 2>/dev/null || true
 done
 # The same for a lane's remote-route tool: its stub seam. A subject that drives the tool sets it on its own command line.
@@ -369,6 +373,32 @@ _gocache_fallback() {
 if [ -f "$ROOT/setup/gocache.sh" ]; then . "$ROOT/setup/gocache.sh"; HW_GOCACHE_DEFAULT="$(gocache_default)"   # a harness that copies only _common.sh (145) has none
 else HW_GOCACHE_DEFAULT="$(_gocache_fallback)"   # no gocache.sh beside it
 fi
+# bin/'s commands are links to core/dist/native: an unbuilt tree (the export's, a fresh checkout) is built before a subject runs one.
+if [ -L "$ROOT/bin/brain" ] && [ ! -x "$ROOT/bin/brain" ] && [ -x "$ROOT/setup/build-core" ]; then
+  "$ROOT/setup/build-core" --native >/dev/null 2>&1 || { printf 'runner: setup/build-core --native failed, so bin/ has nothing to run\n' >&2; exit 1; }
+fi
+# hw_real <path> — `hw` under another file name, for a subject that puts its own stub at <dir>/hw: the binary is told it was
+# called <dir>/hw, since the name it is called by is the command.
+hw_real() { printf '#!/usr/bin/env bash\nexec -a "$(dirname "$0")/hw" %q "$@"\n' "$ROOT/core/dist/native/hw-core" > "$1"; chmod +x "$1"; }
+# go_shim <fixture>/setup/<dir>/<name> <command> — a fixture's script is this tree's Go command: the binary takes the fixture
+# for its tree by the name it was run under, so it reads that tree's manifest and tools.
+go_shim() {
+  local bin="$ROOT/core/dist/dev/foreman-dev"
+  if [ -z "${_GO_SHIM_BUILT:-}" ]; then
+    (. "$ROOT/setup/runner-shim.sh" && runner_build "$ROOT") || { printf 'go_shim: foreman-dev did not build\n' >&2; exit 1; }
+    _GO_SHIM_BUILT=1
+  fi
+  mkdir -p "$(dirname "$1")"
+  printf '#!/usr/bin/env bash\nexec -a "$(cd -P "$(dirname "$0")" && pwd)/%s" %q %s "$@"\n' "${1##*/}" "$bin" "$2" > "$1"; chmod +x "$1"
+}
+# installer_at <file> — writes <file>, the installer of this checkout with the suite's hw-core: what install.sh hands over to,
+# without the build. $ROOT is never written into.
+installer_at() {
+  stage_core "$TMP/staged"
+  printf '#!/usr/bin/env bash\nHW_SETUP_SRC=%q HW_SETUP_STAGED=%q HW_SETUP_CORE=prebuilt exec %q setup "$@"\n' "$ROOT" "$TMP/staged/core/dist" "$HW_CORE" > "$1"; chmod +x "$1"
+}
+# brain_dist <brain> — a brain installed with FOREMAN_NO_CORE=1 has nothing behind the links of its bin/: give it this tree's binary.
+brain_dist() { mkdir -p "$1/core/dist/native" && ln -sf "$ROOT/core/dist/native/hw-core" "$1/core/dist/native/hw-core"; }
 # HW_CORE IS A SEAM, like HW_LIB_DIR above: a subject that runs hw from a COPY of bin/ has no
 # core/dist beside it, and hw-core is REQUIRED (go-060 S2): hw, brain, channel-send and the invokers die without one. So when the
 # suite runs, it hands the shim the hw-core it has (the built one, or one built here)
@@ -390,16 +420,16 @@ if [ -z "${HW_CORE:-}" ]; then
 fi
 # need_invokers — hands ask-invoker and done-invoker the Go binary they require (HW_INVOKERS, the seam the invokers read
 # first), for a subject that runs them from a copy of bin/ with no core/dist beside it. They die without it (go-060 S2) and it is a
-# build of its own (core/cmd/invokers), so only the subjects that run an invoker pay for it: the go toolchain is here or the
+# build of its own (core/, asked for by --bin-dir), so only the subjects that run an invoker pay for it: the go toolchain is here or the
 # subject stops, never on bash. A caller that already exports HW_INVOKERS keeps its own.
 need_invokers() {
   [ -z "${HW_INVOKERS:-}" ] || return 0
-  [ -d "$ROOT/core/cmd/invokers" ] && command -v go >/dev/null 2>&1 \
+  [ -f "$ROOT/core/launcher.go" ] && command -v go >/dev/null 2>&1 \
     || { printf 'runner: this subject runs ask-invoker/done-invoker, which are Go (go-060 S2): install Go 1.22 or newer (https://go.dev/dl) and run setup/build-core --native\n' >&2; exit 1; }
   mkdir -p "$TMP/invokers-build"
   ( cd "$ROOT/core" && GOCACHE="${GOCACHE:-$HW_GOCACHE_DEFAULT}" GOPATH="$TMP/invokers-build/gopath" CGO_ENABLED=0 GOTOOLCHAIN=local \
-      go build -trimpath -o "$TMP/invokers-build/invokers" ./cmd/invokers ) >&2 \
-    || { printf 'runner: go build of core/cmd/invokers failed\n' >&2; exit 1; }
+      go build -trimpath -o "$TMP/invokers-build/invokers" . ) >&2 \
+    || { printf 'runner: go build of core/ for the invokers failed\n' >&2; exit 1; }
   export HW_INVOKERS="$TMP/invokers-build/invokers"
 }
 # copy_tracked_tree <src> <dst> [<glob>] — a release ships the TRACKED tree, so a fixture that stands for a
@@ -522,9 +552,7 @@ export HW_AGENT_TOOLS=off
 # So every subject runs with HOME pointed at an empty directory this run owns.
 # What a subject needs from HOME it builds there itself, from a fixture in
 # setup/fixtures/ or with the helpers below; nothing is inherited. The
-# properties of the LIVE machine that used to be asserted here have not been
-# dropped: they moved to setup/check-machine, which is outside this suite on
-# purpose and says, per check, which subject used to carry it.
+# suite asserts nothing about the LIVE machine.
 #
 # XDG_CONFIG_HOME is pinned inside it, and the per-vendor config pointers are
 # removed, because each is a second road to the same live state: an exported
@@ -572,23 +600,6 @@ export HW_BRAIN_ROOT="$HOME/${_brain_rel#\~/}"
 # The agents root under the home (projects.json `root`), where `work/<lane>/<task>` sits: a fixture names it from here, never as a literal.
 AGENTS_HOME="${HW_BRAIN_ROOT%/brain}"
 export HW_PROJECTS_JSON="$ROOT/projects.json"
-
-# lane_harness <hw> <out.sh> <fn>... — the named functions extracted from <hw>,
-# behind the lane table they read: project-spaces.sh from the same bin/, loaded
-# from $HW_PROJECTS_JSON. A lane fact that used to be a literal in the function
-# is a table value now, so an extraction without the table proves nothing.
-lane_harness() {
-  local hw="$1" out="$2" fn; shift 2
-  { lane_preamble "$hw"
-    for fn in "$@"; do sed -n "/^$fn() {/,/^}/p" "$hw"; done; } > "$out"
-}
-
-# lane_preamble [<hw>] — the two lines an extracted harness needs first:
-# project-spaces.sh from <hw>'s bin/ (the tree's by default) and the table.
-lane_preamble() {
-  printf '. %q\nlane_config_load %q >/dev/null || exit 97\n' \
-    "$(dirname "${1:-$ROOT/bin/hw}")/project-spaces.sh" "$HW_BRAIN_ROOT"
-}
 
 # table_mutant <out.json> <python on `t`> — the lane table under test with one
 # edit. A subject whose mutant used to rewrite a `case` arm in bin/hw now
@@ -673,7 +684,7 @@ home_brain() {
 }
 
 # home_repo <path under HOME> [<branch>] — a one-commit git repository where
-# bin/ expects a product checkout (project-spaces.sh's *_MAIN defaults). It
+# bin/ expects a product checkout (the lane table's checkout defaults). It
 # stands in for the live checkout the subject used to read; add what the
 # subject needs to it after calling this.
 home_repo() {
@@ -1143,4 +1154,21 @@ accept_review() {
   head="$(git -C "${HW_BRAIN_ROOT:?accept_review needs HW_BRAIN_ROOT exported}" rev-parse "task/$1")" || return 1
   mkdir -p "$d"
   printf '{"key":"review_accepted","value":"fixture","source":"hw done setup %s --accept-review at %s — overrides: fixture","at":"2026-12-08T00:00:00Z"}\n' "$1" "$head" >> "$d/receipt.jsonl"
+}
+
+# A runner that stamps $STAMPS that it ran and leaves the green fast verdict of the tree it saw (the pre-commit hook's subjects).
+stub_fast_runner() { # <path to write>
+  cat > "$1" <<EOF
+#!/usr/bin/env bash
+# stub runner: stamps that the gate ran and leaves the green fast verdict of the tree it saw
+set -euo pipefail
+printf 'ran\\n' >> "$STAMPS"
+cd "\$(dirname "\$0")/.."
+idx="\$(mktemp)"; cp "\$(git rev-parse --git-path index)" "\$idx"
+GIT_INDEX_FILE="\$idx" git add -A .
+tree="\$(GIT_INDEX_FILE="\$idx" git write-tree)"; rm -f "\$idx"
+dir="\$(git rev-parse --path-format=absolute --git-common-dir)/hw-push-verified"
+mkdir -p "\$dir"
+printf 'tree=%s\\ngate=fast\\nheadline=FAST GATE: 1 tests passed\\n' "\$tree" > "\$dir/\$tree.fast"
+EOF
 }

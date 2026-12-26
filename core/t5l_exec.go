@@ -13,6 +13,8 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+
+	"hwcore/internal/proc"
 )
 
 type cmdSpec struct {
@@ -45,7 +47,7 @@ func (l *lch) sh(c cmdSpec) (string, int) {
 			}
 		}
 	}
-	ctx, cmd, cancel := boundedCmd(c.limit, pipeWait(c.limit), c.name, c.args...)
+	ctx, cmd, cancel := proc.BoundedCmd(c.limit, proc.PipeWait(c.limit), c.name, c.args...)
 	defer cancel()
 	cmd.Dir = c.dir
 	cmd.Env = append(l.environ(), c.env...)
@@ -55,7 +57,7 @@ func (l *lch) sh(c cmdSpec) (string, int) {
 	var buf bytes.Buffer
 	switch {
 	case c.pass:
-		cmd.Stdout, cmd.Stderr = l.out, l.err
+		cmd.Stdout, cmd.Stderr = l.Out, l.Err
 	case c.merge:
 		cmd.Stdout, cmd.Stderr = &buf, &buf
 	case c.errTo != nil:
@@ -63,11 +65,11 @@ func (l *lch) sh(c cmdSpec) (string, int) {
 	case c.quiet:
 		cmd.Stdout = &buf
 	default:
-		cmd.Stdout, cmd.Stderr = &buf, l.err
+		cmd.Stdout, cmd.Stderr = &buf, l.Err
 	}
 	err := cmd.Run()
-	rc := boundedRC(ctx, err, exitStatus(err))
-	if rc == toolTimedOut && c.limit > 0 && c.mut && c.merge {
+	rc := proc.BoundedRC(ctx, err, proc.ExitStatus(err))
+	if rc == proc.ToolTimedOut && c.limit > 0 && c.mut && c.merge {
 		buf.WriteString(c.name + " did not answer within " + c.limit.String() + ": it may have happened all the same\n")
 	}
 	return buf.String(), rc

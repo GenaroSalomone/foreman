@@ -13,6 +13,10 @@ import (
 
 	"hwcore/internal/mux"
 	"hwcore/invokers"
+
+	"hwcore/internal/jsonval"
+
+	"hwcore/internal/proc"
 )
 
 func obligationEnabled(brain, lane string) bool {
@@ -458,24 +462,24 @@ func prepareWorkDispatch(brain, lane, slug string, identity workIdentity, hasBri
 }
 
 func (l *lch) prepareWorkLaunch(pane string) (*workTicket, error) {
-	if l.dispatchDry || l.env("HW_CORE_READONLY") == "1" || !obligationEnabled(l.c.brain, l.proj) {
+	if l.dispatchDry || l.env("HW_CORE_READONLY") == "1" || !obligationEnabled(l.c.Brain, l.proj) {
 		return nil, nil
 	}
 	identity := workIdentity{l.hwRun, "1", filepath.Join(l.wt, ".hw", l.hwRun), pane, l.invokerPane(), l.task}
 	opts := workLaunchOptions{Selection: l.workSelection}
 	if l.brief != "" {
-		opts.Base, opts.RoundOf, opts.Checkout = l.taskBase(), l.briefDecl("round_of"), l.c.checkout(l.proj)
+		opts.Base, opts.RoundOf, opts.Checkout = l.taskBase(), l.briefDecl("round_of"), l.c.Checkout(l.proj)
 		opts.ReviewOf, opts.Reviewer = l.reviewerOf(), l.briefDecl("kind") == "review"
 		if l.nextTask != "" {
 			opts.Next = &workPlan{l.nextTask, l.nextOrder}
 		}
 	}
-	return prepareWorkDispatch(l.c.brain, l.proj, l.task, identity, l.brief != "", opts, obligationNow(), l.env)
+	return prepareWorkDispatch(l.c.Brain, l.proj, l.task, identity, l.brief != "", opts, obligationNow(), l.env)
 }
 
 // The launch task digest is written before hc run; an address or a spinner
 // alone is never evidence. Match the terminal's exact launch labels and cwd.
-func workHCTerminal(lane string, id workIdentity, pane string, limit time.Duration, g func(string) string) jmap {
+func workHCTerminal(lane string, id workIdentity, pane string, limit time.Duration, g func(string) string) jsonval.Jmap {
 	if g == nil || g("HC_TERMINAL_ID") == "" || !strings.HasPrefix(pane, "t") || id.Pane != "" && id.Pane != pane {
 		return nil
 	}
@@ -484,7 +488,7 @@ func workHCTerminal(lane string, id workIdentity, pane string, limit time.Durati
 	}
 	raw, ok := hcOut(limit, "get", pane, "--json")
 	m, valid := bjParseMap(raw, ok)
-	labels, _ := m["labels"].(jmap)
+	labels, _ := m["labels"].(jsonval.Jmap)
 	wd := filepath.Dir(filepath.Dir(id.Dir))
 	if !valid || hcStr(m, "address") != pane || filepath.Clean(hcStr(m, "cwd")) != wd ||
 		hcStr(labels, "hw_project") != lane || hcStr(labels, "hw_run") != id.Run || hcStr(labels, "hw_task") != id.Task || hcStr(labels, "hw_role") == "dev" {
@@ -519,7 +523,7 @@ func workHCAddress(lane string, id workIdentity) string {
 	if !valid || len(list) != 1 {
 		return ""
 	}
-	return bjRaw(bjGet(list[0], "address"))
+	return bjRaw(proc.BjGet(list[0], "address"))
 }
 
 // Probe outside the lane lock. Only a current, admitted initial launch gains
@@ -570,9 +574,9 @@ func recoverWorkHC(brain, lane string, now time.Time, g func(string) string) {
 		if m == nil {
 			continue
 		}
-		turn := pyStr(m["turn"])
+		turn := jsonval.PyStr(m["turn"])
 		state := hcStr(m, "state")
-		working := state == "live" && bjRaw(bjGet(m, "status", "state")) == "working"
+		working := state == "live" && bjRaw(proc.BjGet(m, "status", "state")) == "working"
 		if needAdmission {
 			var source string
 			if base := receiptValue(id.Dir, "pi_launch_input_base"); base != "" || hcRunsPi(m) {
@@ -661,10 +665,10 @@ func followWorkOwner(brain, lane, dir, seq, pane, owner string, g func(string) s
 	}
 	raw, ok := hcOut(hcReadTimeout, "get", pane, "--json")
 	m, valid := bjParseMap(raw, ok)
-	if !valid || bjRaw(bjGet(m, "labels", "hw_run")) != a.Identity.Run {
+	if !valid || bjRaw(proc.BjGet(m, "labels", "hw_run")) != a.Identity.Run {
 		return
 	}
-	if bjRaw(bjGet(m, "labels", "hw_invoker")) == old {
+	if bjRaw(proc.BjGet(m, "labels", "hw_invoker")) == old {
 		if _, ok := hcOut(hcReadTimeout, "label", pane, "hw_invoker="+live); !ok {
 			return
 		}

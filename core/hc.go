@@ -17,6 +17,10 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"hwcore/internal/jsonval"
+
+	"hwcore/internal/proc"
 )
 
 // hcOut is herdrOut's hc twin: what `hc <args>` printed, and whether it succeeded.
@@ -26,37 +30,33 @@ func hcOut(timeout time.Duration, args ...string) (string, bool) {
 }
 
 // hcRun is hcOut with the status, for a caller that says why hc did not answer.
-func hcRun(timeout time.Duration, args ...string) extResult {
-	run := func() extResult { return hcExec(timeout, args) }
-	r, shared := memoRun("hc", args, func() string { return callKey(extCall{Name: "hc", Args: args, Timeout: timeout}) }, run)
+func hcRun(timeout time.Duration, args ...string) proc.ExtResult {
+	run := func() proc.ExtResult { return hcExec(timeout, args) }
+	r, shared := proc.MemoRun("hc", args, func() string { return proc.CallKey(proc.ExtCall{Name: "hc", Args: args, Timeout: timeout}) }, run)
 	if !shared {
 		r = run()
 	}
 	return r
 }
 
-func hcExec(timeout time.Duration, args []string) extResult {
+func hcExec(timeout time.Duration, args []string) proc.ExtResult {
 	// a child that outlives the deadline still holds the stdout pipe
-	ctx, cmd, cancel := boundedCmd(timeout, 100*time.Millisecond, "hc", args...)
+	ctx, cmd, cancel := proc.BoundedCmd(timeout, 100*time.Millisecond, "hc", args...)
 	defer cancel()
 	cmd.Env = childEnv()
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	if err := cmd.Run(); err != nil {
-		return extResult{Out: out.String(), RC: boundedRC(ctx, err, exitStatus(err))}
+		return proc.ExtResult{Out: out.String(), RC: proc.BoundedRC(ctx, err, proc.ExitStatus(err))}
 	}
-	return extResult{Out: out.String()}
+	return proc.ExtResult{Out: out.String()}
 }
-
-// herdrNoServer says whether text (a herdr reply or its stderr) is herdr's "no server is running" answer: the one failure
-// that lets the app's core stand in for it (brain, status and occupancy each ask it).
-func herdrNoServer(text string) bool { return strings.Contains(text, `"server_not_running"`) }
 
 // hcLsTerminals is the terminals array of an `hc ls --json` reply; ok is false when it is not a reply that holds one
 // ("not answered", never "none").
 func hcLsTerminals(raw string) (terms []any, ok bool) {
-	v, parsed := bjParse(brTrimNL(raw))
-	terms, isList := bjGet(v, "terminals").([]any)
+	v, parsed := proc.BjParse(proc.BrTrimNL(raw))
+	terms, isList := proc.BjGet(v, "terminals").([]any)
 	return terms, parsed && isList
 }
 
@@ -72,8 +72,8 @@ func hcPaneListJSON(named ...string) string {
 	if !ok {
 		return ""
 	}
-	v, parsed := bjParse(brTrimNL(raw))
-	list, isList := bjGet(v, "terminals").([]any)
+	v, parsed := proc.BjParse(proc.BrTrimNL(raw))
+	list, isList := proc.BjGet(v, "terminals").([]any)
 	if !parsed || !isList { // a reply hw cannot read is not "no brainer": see hcTerminals
 		return ""
 	}
@@ -84,10 +84,10 @@ func hcPaneListJSON(named ...string) string {
 			return
 		}
 		seen[id] = true
-		panes = append(panes, jmap{"pane_id": id, "label": label, "cwd": cwd, "agent": "hc"})
+		panes = append(panes, jsonval.Jmap{"pane_id": id, "label": label, "cwd": cwd, "agent": "hc"})
 	}
 	for _, e := range list {
-		if m, isMap := e.(jmap); isMap {
+		if m, isMap := e.(jsonval.Jmap); isMap {
 			add(hcStr(m, "address"), "brain", hcStr(m, "cwd"))
 		}
 	}
@@ -101,16 +101,16 @@ func hcPaneListJSON(named ...string) string {
 		if !got {
 			continue // not a live terminal: the resolver's own liveness refusal says so
 		}
-		v, parsed := bjParse(brTrimNL(one))
+		v, parsed := proc.BjParse(proc.BrTrimNL(one))
 		if !parsed {
 			continue
 		}
-		m, isMap := v.(jmap)
+		m, isMap := v.(jsonval.Jmap)
 		if !isMap || hcStr(m, "state") != "live" { // a finished terminal is not a pane to report to
 			continue
 		}
 		label := ""
-		if labels, isMap := m["labels"].(jmap); isMap {
+		if labels, isMap := m["labels"].(jsonval.Jmap); isMap {
 			label = hcStr(labels, "label")
 		}
 		add(hcStr(m, "address"), label, hcStr(m, "cwd"))
@@ -142,13 +142,13 @@ func hcAgentGetJSON(id string) (string, bool) {
 // The contract is the predicate's alone: a reader that needs a record that IS live reads "not live" as "not listed", never as gone, and
 // bin/cockpit-state hc_gone (Python, the cockpit writer) has its own, wider definition that ends a writer and starts nothing. The
 // inventory of readers is in the findings (topic_key setup/hc-gone-one-predicate/findings), not here: a hand-kept list drifts.
-func hcRecordGone(m jmap, asked string) bool {
+func hcRecordGone(m jsonval.Jmap, asked string) bool {
 	addr := hcStr(m, "address")
 	return addr != "" && asked != "" && (addr == asked || hcStr(m, "name") == asked) && hcStr(m, "state") == "finished"
 }
 
 // hcFirstArg is argv[0] of a `foreground` record ("" when it has none).
-func hcFirstArg(fg jmap) string {
+func hcFirstArg(fg jsonval.Jmap) string {
 	if argv, _ := fg["argv"].([]any); len(argv) > 0 {
 		s, _ := argv[0].(string)
 		return s
@@ -165,16 +165,16 @@ func hcAgentRead(id string) (info string, live, read bool) {
 	if !ok {
 		return "", false, false
 	}
-	v, parsed := bjParse(brTrimNL(raw))
-	m, isMap := v.(jmap)
+	v, parsed := proc.BjParse(proc.BrTrimNL(raw))
+	m, isMap := v.(jsonval.Jmap)
 	if !parsed || !isMap {
 		return "", false, false
 	}
 	if hcStr(m, "state") != "live" {
 		return "", false, hcRecordGone(m, id)
 	}
-	tokens := jmap{}
-	labels, _ := m["labels"].(jmap)
+	tokens := jsonval.Jmap{}
+	labels, _ := m["labels"].(jsonval.Jmap)
 	for k, val := range labels {
 		tokens[k], _ = val.(string)
 	}
@@ -186,12 +186,12 @@ func hcAgentRead(id string) (info string, live, read bool) {
 		}
 	}
 	status, app := "unknown", ""
-	if st, isSt := m["status"].(jmap); isSt {
+	if st, isSt := m["status"].(jsonval.Jmap); isSt {
 		app = hcStr(st, "app")
 		if s := hcStr(st, "state"); s != "" {
 			status = s
 		}
-	} else if fg, _ := m["foreground"].(jmap); filepath.Base(hcFirstArg(fg)) == "claude" {
+	} else if fg, _ := m["foreground"].(jsonval.Jmap); filepath.Base(hcFirstArg(fg)) == "claude" {
 		// a claude that never reported a status (its startup probe went unanswered) leaves status=null for good; its own title is
 		// the witness hcBriefProved already reads, so the idle gate of `hw next` and channel-send is not blind to it
 		status = "idle"
@@ -199,7 +199,7 @@ func hcAgentRead(id string) (info string, live, read bool) {
 			status = "working"
 		}
 	}
-	out, err := json.Marshal(map[string]any{"result": map[string]any{"agent": jmap{
+	out, err := json.Marshal(map[string]any{"result": map[string]any{"agent": jsonval.Jmap{
 		"agent_status": status, "cwd": hcStr(m, "cwd"), "agent": app, "turn": m["turn"], "tokens": tokens}}})
 	if err != nil {
 		return "", false, false

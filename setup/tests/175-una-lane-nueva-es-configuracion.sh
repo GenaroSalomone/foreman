@@ -18,7 +18,7 @@ unset HW_BRAIN_ROOT HW_PROJECTS_JSON   # this subject is about the derivation it
 
 B="$TMP/brain"
 mkdir -p "$B"
-cp -R "$ROOT/bin" "$ROOT/layouts" "$B/"
+cp -RL "$ROOT/bin" "$ROOT/layouts" "$B/"
 # The brain guard launches with every product executor; without it the
 # launch would refuse on the guard before it reached the build path.
 mkdir -p "$B/setup"; cp -R "$ROOT/setup/guards" "$B/setup/"

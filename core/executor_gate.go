@@ -53,7 +53,7 @@ func (a *app) executorRefuse(verb, why string) {
 	if task == "" {
 		task = "?"
 	}
-	a.die("hw " + verb + " is a brainer verb: this shell is executor " + proj + "/" + task + " (HW_TASK/HW_RUN are set), and an executor " + why + ". Report with done-invoker, or ask-invoker \"…\" if your brainer must act; do not work around it.")
+	a.Die("hw " + verb + " is a brainer verb: this shell is executor " + proj + "/" + task + " (HW_TASK/HW_RUN are set), and an executor " + why + ". Report with done-invoker, or ask-invoker \"…\" if your brainer must act; do not work around it.")
 }
 
 // executorGate refuses what an executor may not run. argv is bash's "$@".
@@ -113,7 +113,7 @@ func (a *app) executorGate(argv []string) {
 			if task == "" {
 				task = "?"
 			}
-			if !(a.c.t.canonProject(argv[1]) == a.c.t.canonProject(proj) && argv[2] == task) { // # MUTATION-ANCHOR: 826-G33
+			if !(a.c.T.CanonProject(argv[1]) == a.c.T.CanonProject(proj) && argv[2] == task) { // # MUTATION-ANCHOR: 826-G33
 				a.executorRefuse("done "+argv[1]+" "+argv[2], "closes only its own task ("+proj+" "+task+")")
 			}
 		}

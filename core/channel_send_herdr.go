@@ -14,6 +14,10 @@ import (
 	"time"
 
 	"hwcore/internal/runlock"
+
+	"hwcore/internal/jsonval"
+
+	"hwcore/internal/proc"
 )
 
 func sleepSeconds(s float64) { time.Sleep(time.Duration(s * float64(time.Second))) }
@@ -248,12 +252,12 @@ func (c *chanSend) takeLock(budgetS int64) {
 		startNow, startWas, ownerCmd := "", "", ""
 		if owner == "" || strings.Trim(owner, "0123456789") != "" {
 			// No owner recorded: a holder mid-claim, or a lock left by a version that wrote nothing.
-			if r := extRun(extCall{Name: "find", Args: []string{lock, "-maxdepth", "0", "-mmin", "+1"}, Env: childEnv()}); bashSub(r.Out) != "" {
+			if r := proc.ExtRun(proc.ExtCall{Name: "find", Args: []string{lock, "-maxdepth", "0", "-mmin", "+1"}, Env: childEnv()}); bashSub(r.Out) != "" {
 				dead = 1
 			}
 		} else {
 			pid, _ := strconv.Atoi(owner)
-			if pid > 0 && t3PidAlive(pid) {
+			if pid > 0 && proc.T3PidAlive(pid) {
 				sb, _ := os.ReadFile(lock + "/owner.start")
 				startWas = bashSub(string(sb))
 				if startWas != "" { // # MUTATION-ANCHOR: 101-G03
@@ -414,7 +418,7 @@ func (c *chanSend) routeHerdr() {
 		c.die(fmt.Sprintf("%s was still working after %ds, so NOTHING was sent. A prompt delivered mid-turn IS acted on — it is not dropped — but not necessarily where you meant it: it lands wherever the receiver's loop is, which may be after the work you were trying to change. This gate is what keeps that from happening silently. Nothing was lost; retry, or give it a longer budget with a matching Bash timeout: HW_INVOKER_WAIT_MS=540000 channel-send …", c.tgt, waitMS/1000))
 	}
 	c.setSent(csInflight) // # MUTATION-ANCHOR: 42-G04
-	prOut, promptRC := c.herdr().capture("agent", "prompt", c.tgt, c.message)
+	prOut, promptRC := c.herdr().Capture("agent", "prompt", c.tgt, c.message)
 	promptOut := bashSub(prOut)
 	if promptRC != 0 {
 		c.setSent(csNotSent)
@@ -452,7 +456,7 @@ func (c *chanSend) routeHerdr() {
 			}
 		}
 		if fallback != "" {
-			stOut, stRC := c.herdr().capture("pane", "send-text", c.tgt, c.message)
+			stOut, stRC := c.herdr().Capture("pane", "send-text", c.tgt, c.message)
 			if stRC != 0 {
 				c.die(fmt.Sprintf("agent_blocked was diagnosed, but the proved-%s fallback failed before input reached %s (pane send-text exit %d: %s). NOTHING was sent.", fallback, c.tgt, stRC, bashSub(stOut)))
 			}
@@ -464,7 +468,7 @@ func (c *chanSend) routeHerdr() {
 				}
 			}
 			c.setSent(csInflight)
-			skOut, skRC := c.herdr().capture("pane", "send-keys", c.tgt, "enter")
+			skOut, skRC := c.herdr().Capture("pane", "send-keys", c.tgt, "enter")
 			if skRC != 0 {
 				c.printf("channel-send: pane send-text reached %s after agent_blocked, but pane send-keys enter failed (exit %d: %s). The %s is in the input buffer, not confirmed yet; %s.\n", c.tgt, skRC, bashSub(skOut), fallback, c.settleNote())
 				c.exit(5)
@@ -507,17 +511,17 @@ func (c *chanSend) setBudgetText(s string) {
 // that jq read fine prints nothing at all, which the caller then reports as `(got )`.
 func (c *chanSend) preStatus(t string) string {
 	info, ok := c.agentGet(t)
-	vals, perr := parseStream([]byte(info))
+	vals, perr := jsonval.ParseStream([]byte(info))
 	var outs []string
 	for _, v := range vals {
 		cur, okp := v, true
 		for _, p := range []string{"result", "agent", "agent_status"} {
-			if cur, okp = cur.get(p); !okp {
+			if cur, okp = cur.Get(p); !okp {
 				break
 			}
 		}
-		if okp && cur.truthy() {
-			outs = append(outs, cur.raw())
+		if okp && cur.Truthy() {
+			outs = append(outs, cur.Raw())
 		} else if okp {
 			outs = append(outs, "unknown")
 		}

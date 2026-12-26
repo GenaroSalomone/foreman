@@ -1,6 +1,6 @@
 package main
 
-// Where the session compacts, for `hw-core json ctx` (statusline-seg's denominator). Claude Code's status-line JSON
+// Where the session compacts, for statusline-seg's denominator. Claude Code's status-line JSON
 // carries only the model's context size, so the window is resolved the way Claude Code documents it (model-config.md
 // "Set the auto-compact window"): CLAUDE_CODE_AUTO_COMPACT_WINDOW, else the model's modelSettings entry, else
 // autoCompactWindow, both from the user settings.json of the session's config dir. Not visible from here: the
@@ -15,12 +15,14 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"hwcore/internal/jsonval"
 )
 
 // compactCeiling is the token count the bar fills towards (window, then the PCT override, never above size) and the
 // window itself, which used_percentage is relative to. ceil is 0 when nothing is configured, compaction is off or
 // the settings cannot be read: the segment then shows the model's size.
-func compactCeiling(doc *jval, size float64, getenv func(string) string) (ceil, window float64) {
+func compactCeiling(doc *jsonval.Jval, size float64, getenv func(string) string) (ceil, window float64) {
 	for _, off := range []string{"DISABLE_AUTO_COMPACT", "DISABLE_COMPACT"} {
 		switch strings.ToLower(getenv(off)) {
 		case "1", "true", "yes", "on":
@@ -28,20 +30,20 @@ func compactCeiling(doc *jval, size float64, getenv func(string) string) (ceil, 
 		}
 	}
 	dir := orDefaultStr(getenv("CLAUDE_CONFIG_DIR"), filepath.Join(getenv("HOME"), ".claude"))
-	settings := jnull
+	settings := jsonval.Jnull
 	data, err := os.ReadFile(filepath.Join(dir, "settings.json"))
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 	case err != nil:
 		return 0, size
 	default:
-		vals, perr := parseStream(data)
-		if perr != nil || len(vals) == 0 || vals[0].kind != vObj {
+		vals, perr := jsonval.ParseStream(data)
+		if perr != nil || len(vals) == 0 || vals[0].Kind != jsonval.VObj {
 			return 0, size
 		}
 		settings = vals[0]
 	}
-	if v := walk(settings, ".autoCompactEnabled"); v != nil && v.kind == vBool && !v.b {
+	if v := walk(settings, ".autoCompactEnabled"); v != nil && v.Kind == jsonval.VBool && !v.B {
 		return 0, size
 	}
 	window = cmp.Or(envWindow(getenv("CLAUDE_CODE_AUTO_COMPACT_WINDOW")), modelWindow(settings, walk(doc, ".model.id")),
@@ -59,22 +61,22 @@ func compactCeiling(doc *jval, size float64, getenv func(string) string) (ceil, 
 
 // modelWindow is the running model's modelSettings window, 0 when it has none and -1 when it says "auto" (Claude
 // Code tunes it: nothing configured, and the global key does not apply); `x[1m]` is the model x.
-func modelWindow(settings, id *jval) (window float64) {
+func modelWindow(settings, id *jsonval.Jval) (window float64) {
 	models := walk(settings, ".modelSettings")
-	if models == nil || id == nil || id.kind != vStr {
+	if models == nil || id == nil || id.Kind != jsonval.VStr {
 		return 0
 	}
-	for _, m := range models.obj {
-		if strings.TrimSuffix(m.k, "[1m]") == strings.TrimSuffix(id.s, "[1m]") {
-			window = cmp.Or(settingWindow(walk(m.v, ".autoCompactWindow")), window)
+	for _, m := range models.Obj {
+		if strings.TrimSuffix(m.K, "[1m]") == strings.TrimSuffix(id.S, "[1m]") {
+			window = cmp.Or(settingWindow(walk(m.V, ".autoCompactWindow")), window)
 		}
 	}
 	return window
 }
 
 // settingWindow is a settings window: 0 when unset, -1 for "auto" (chosen, but no number).
-func settingWindow(v *jval) float64 {
-	if v != nil && v.kind == vStr && v.s == "auto" {
+func settingWindow(v *jsonval.Jval) float64 {
+	if v != nil && v.Kind == jsonval.VStr && v.S == "auto" {
 		return -1
 	}
 	if n, ok := jsonNum(v); ok && n > 0 {

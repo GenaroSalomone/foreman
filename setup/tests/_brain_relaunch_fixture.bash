@@ -7,7 +7,7 @@ brain_relaunch_fixture() {
   BH="$1"
   mkdir -p "$BH/bin" "$BH/setup" "$TMP/stub" "$TMP/state"
   cp "${BRAIN_SOURCE:-$ROOT/bin/brain}" "$BH/bin/brain"
-  cp "$ROOT/bin/engram-label-proxy" "$ROOT/bin/project-spaces.sh" "$ROOT/bin/runenv" "$BH/bin/"
+  cp "$ROOT/bin/engram-label-proxy" "$ROOT/bin/runenv" "$BH/bin/"
   cp "$ROOT/projects.json" "$BH/"
   chmod +x "$BH/bin/brain"
   printf '# setup brainer\n' > "$BH/setup/CLAUDE.md"

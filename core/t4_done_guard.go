@@ -15,6 +15,9 @@ import (
 	"time"
 
 	"hwcore/internal/runstate"
+
+	"hwcore/internal/lanes"
+	"hwcore/internal/proc"
 )
 
 var doneReSessionResume = regexp.MustCompile(`"key": *"session_resume"`)
@@ -62,8 +65,8 @@ func (d *doneRun) explainEvidence(pane, ev, marker string) {
 	if len(f) > 2 {
 		f3 = f[2]
 	}
-	d.warn("no " + marker + ", but " + pane + "'s own tokens say the executor reported: done_status=" + f2 + ", done_state=" + f3)
-	d.warn("the report was made and its delivery to you failed — that is a transport fact, not an unfinished task")
+	d.Warn("no " + marker + ", but " + pane + "'s own tokens say the executor reported: done_status=" + f2 + ", done_state=" + f3)
+	d.Warn("the report was made and its delivery to you failed — that is a transport fact, not an unfinished task")
 }
 
 // postReportTurns is _done_post_report_turns: disk first, the token when the run has no record; "" for none.
@@ -130,12 +133,12 @@ func doneReasons(ev, status string, selfClose bool, post, seq, pane, marker stri
 // is merged into the lane's base BY ANCESTRY, and it is a branch that did work — its reflog holds more than the line that created it,
 // so a report-only task (a branch still at its start point is an ancestor of everything) is never called delivered on this evidence.
 func (a *app) branchActedOn(proj, task string) bool {
-	main := a.c.checkout(proj)
-	branch := a.c.lanePath(proj, "branch", task)
+	main := a.c.Checkout(proj)
+	branch := a.c.LanePath(proj, "branch", task)
 	if main == "" || branch == "" {
 		return false
 	}
-	base := a.c.t.baseOrMain(proj)
+	base := a.c.T.BaseOrMain(proj)
 	if _, rc := doneGit(main, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch); rc != 0 {
 		return false
 	}
@@ -181,7 +184,7 @@ func (d *doneRun) paneRead(pane, rundir string) (info string, st paneState) {
 
 // paneFinished is the answer for an hc pane whose record says `finished`: a terminal that is gone has nothing in it to be in use.
 func (d *doneRun) paneFinished(pane string) {
-	d.app.info("pane " + pane + " is a finished terminal on herdr-core: nothing in it to be in use")
+	d.app.Info("pane " + pane + " is a finished terminal on herdr-core: nothing in it to be in use")
 }
 
 // hcPaneFree is inUseGuard's answer for an hc pane whose `hc get` is unknown. It is free only when `hc ls` answered and does not
@@ -189,8 +192,8 @@ func (d *doneRun) paneFinished(pane string) {
 func (d *doneRun) hcPaneFree(proj, task, pane string) {
 	a := d.app
 	addrs, answered := hcOwned(proj, task)
-	if answered && !has(addrs, pane) {
-		a.info("pane " + pane + " has no live record and `hc ls` does not list it among the live terminals of " + proj + ":" + task + ": nothing in it to be in use")
+	if answered && !lanes.Has(addrs, pane) {
+		a.Info("pane " + pane + " has no live record and `hc ls` does not list it among the live terminals of " + proj + ":" + task + ": nothing in it to be in use")
 		return
 	}
 	why := "could not answer"
@@ -269,16 +272,16 @@ type piCloseCheck struct {
 func (d *doneRun) inUseGuard(proj, task, rundir string) *piCloseCheck {
 	a := d.app
 	if d.force { // # MUTATION-ANCHOR: 861-G17
-		a.warn("--force: closing " + proj + ":" + task + " WITHOUT establishing that its pane is free")
+		a.Warn("--force: closing " + proj + ":" + task + " WITHOUT establishing that its pane is free")
 		return nil
 	}
 	if rundir == "" {
-		a.info("no hw run record for " + proj + ":" + task + ", so there is no pane to establish ownership of")
+		a.Info("no hw run record for " + proj + ":" + task + ", so there is no pane to establish ownership of")
 		return nil
 	}
 	pane, revived := runstate.Pane(rundir)
 	if pane == "" {
-		a.info("run " + doneBasename(rundir) + " recorded no pane receipt, so hw cannot tell whose pane this was")
+		a.Info("run " + doneBasename(rundir) + " recorded no pane receipt, so hw cannot tell whose pane this was")
 		return nil
 	}
 	selfClose := false
@@ -313,7 +316,7 @@ func (d *doneRun) inUseGuard(proj, task, rundir string) *piCloseCheck {
 				d.refuseClose("nothing was closed: herdr did not say whether revived pane " + pane + " is free. Look at it — and then close it deliberately with: hw done " + proj + " " + task + " --force")
 			}
 		}
-		a.warn("could NOT establish whether pane " + pane + " is free: herdr returned nothing usable for it. It may be long gone, or herdr may simply not have answered — this close cannot tell those apart, and is proceeding WITHOUT the check.")
+		a.Warn("could NOT establish whether pane " + pane + " is free: herdr returned nothing usable for it. It may be long gone, or herdr may simply not have answered — this close cannot tell those apart, and is proceeding WITHOUT the check.")
 		return nil
 	}
 	if !pi {
@@ -322,7 +325,7 @@ func (d *doneRun) inUseGuard(proj, task, rundir string) *piCloseCheck {
 	ev := d.reportEvidence(pane, rundir)
 	checkTask()
 	if doneReStranded.MatchString(ev) && a.branchActedOn(proj, task) {
-		a.info("the report of " + proj + ":" + task + " exited 5 (not confirmed) but its branch is already merged into the lane's base: the brainer received and acted on it — treated as delivered")
+		a.Info("the report of " + proj + ":" + task + " exited 5 (not confirmed) but its branch is already merged into the lane's base: the brainer received and acted on it — treated as delivered")
 		ev = strings.TrimSuffix(strings.TrimRight(ev, "\n"), "undelivered") + "delivered"
 	}
 	status := doneJqRawEmpty(info, "result", "agent", "agent_status")
@@ -388,10 +391,10 @@ func (d *doneRun) inUseGuard(proj, task, rundir string) *piCloseCheck {
 		capN := doneAtoi(capS)
 		poll, perr := strconv.ParseFloat(pollS, 64)
 		t0 := doneNow()
-		a.info(pane + " reported and is finishing the turn that sent it — waiting up to " + capS + "s for it to end before closing " + proj + ":" + task)
+		a.Info(pane + " reported and is finishing the turn that sent it — waiting up to " + capS + "s for it to end before closing " + proj + ":" + task)
 		for doneNow()-t0 < capN {
 			if perr != nil {
-				panic(exitNow{1}) // `sleep .` fails, and set -e ends hw done there
+				panic(proc.ExitNow{Code: 1}) // `sleep .` fails, and set -e ends hw done there
 			}
 			time.Sleep(time.Duration(poll * float64(time.Second)))
 			var ninfo string // st is the outer one: the last read of the wait outlives the loop
@@ -408,7 +411,7 @@ func (d *doneRun) inUseGuard(proj, task, rundir string) *piCloseCheck {
 				if pi {
 					d.refuseClose("nothing was closed: could not establish that Pi pane " + pane + " finished the turn that sent its report")
 				}
-				a.warn("herdr stopped answering for " + pane + " while hw waited for its last turn — it may be gone; closing WITHOUT the rest of the check.")
+				a.Warn("herdr stopped answering for " + pane + " while hw waited for its last turn — it may be gone; closing WITHOUT the rest of the check.")
 				return nil
 			}
 			info = ninfo
@@ -424,7 +427,7 @@ func (d *doneRun) inUseGuard(proj, task, rundir string) *piCloseCheck {
 					d.refuseClose("nothing was closed: Pi pane " + pane + " did not reach idle after its report (status: " + status + ")")
 				}
 				check := allow()
-				a.info(pane + " finished the turn that sent the report — closing " + proj + ":" + task)
+				a.Info(pane + " finished the turn that sent the report — closing " + proj + ":" + task)
 				return check
 			}
 		}
@@ -434,21 +437,21 @@ func (d *doneRun) inUseGuard(proj, task, rundir string) *piCloseCheck {
 		}
 	}
 	if finishing {
-		a.warn("hw done REFUSED for " + proj + ":" + task + " — its pane has REPORTED and is STILL FINISHING its last turn:")
+		a.Warn("hw done REFUSED for " + proj + ":" + task + " — its pane has REPORTED and is STILL FINISHING its last turn:")
 	} else {
-		a.warn("hw done REFUSED for " + proj + ":" + task + " — this pane is in use:")
+		a.Warn("hw done REFUSED for " + proj + ":" + task + " — this pane is in use:")
 	}
 	for _, r := range strings.Split(reasons, "\n") {
 		if r != "" {
-			a.warn(r)
+			a.Warn(r)
 		}
 	}
 	d.explainEvidence(pane, ev, doneMarker(rundir))
 	if focus == "true" {
-		a.warn("  · and it is FOCUSED: a human has this pane on screen right now. (Evidence only — an unfocused pane can be just as much in use, so this never decides on its own.)")
+		a.Warn("  · and it is FOCUSED: a human has this pane on screen right now. (Evidence only — an unfocused pane can be just as much in use, so this never decides on its own.)")
 	}
 	if note := d.reviveLine(proj, task, rundir); note != "" {
-		a.info(note)
+		a.Info(note)
 	}
 	if finishing {
 		d.refuseClose("NOT CLOSED YET — nothing was closed: the report is in and hw sees no turn after it, so this is most likely the turn that sent it ending (hw already waited HW_DONE_TURN_WAIT seconds for it and it is still working, so somebody is talking to it — hw status). Run the same command again: hw done " + proj + " " + task + "   (--force would cut that turn)")

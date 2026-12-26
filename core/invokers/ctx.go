@@ -38,7 +38,7 @@ type Ctx struct {
 	envFile         string // INVOKER_ENV_FILE
 	paneFromFile    bool   // INVOKER_ENV_PANE_FROM_FILE
 	envRoots        string // INVOKER_ENV_ROOTS
-	operatorDefault string // HW_OPERATOR as project-spaces.sh's lane table gave it
+	operatorDefault string // HW_OPERATOR resolved from the lane table
 	cleanups        []func()
 	piReportTurn    string // the `pi_report_turn=` line of every record this report leaves, "" when no pi adapter named its turn
 	pushed          bool   // reviewAutoProbe: the run pushed a branch other than its task's

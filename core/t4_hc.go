@@ -13,6 +13,10 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"hwcore/internal/jsonval"
+
+	"hwcore/internal/proc"
 )
 
 // hcRunRecord is the run's hc record: its project, task and dispatch address, ok=false for a TUI run.
@@ -32,13 +36,13 @@ func hcRunRecord(rundir string) (proj, task, addr string, ok bool) {
 // not "none": reading it so reports a running executor as gone.
 func hcOwned(proj, task string) (addrs []string, ok bool) {
 	raw, rc := hcOut(10*time.Second, "ls", "--json", "--label", "hw_project="+proj, "--label", "hw_task="+task)
-	v, parsed := bjParse(brTrimNL(raw))
-	list, isList := bjGet(v, "terminals").([]any)
+	v, parsed := proc.BjParse(proc.BrTrimNL(raw))
+	list, isList := proc.BjGet(v, "terminals").([]any)
 	if !rc || !parsed || !isList {
 		return nil, false
 	}
 	for _, e := range list {
-		if m, isMap := e.(jmap); isMap && hcStr(m, "address") != "" {
+		if m, isMap := e.(jsonval.Jmap); isMap && hcStr(m, "address") != "" {
 			addrs = append(addrs, hcStr(m, "address"))
 		}
 	}
@@ -56,15 +60,15 @@ type hcLabelled struct {
 // `hc ls --label k=v…` carries every label it is given, so asking it for each of 285 tasks is the same answer as matching these
 // in Go. answered is false when the memo is off, or when any of the reads failed: the caller then asks `hc ls --label` itself.
 func hcLiveLabelled() (live []hcLabelled, answered bool) {
-	r, shared := memoRun("hc", []string{"ls", "--json"}, func() string { return "hc:live-labelled" }, func() extResult {
+	r, shared := proc.MemoRun("hc", []string{"ls", "--json"}, func() string { return "hc:live-labelled" }, func() proc.ExtResult {
 		raw, ok := hcOut(hcReadTimeout, "ls", "--json")
 		list, listed := hcLsTerminals(raw)
 		if !ok || !listed {
-			return extResult{RC: 1}
+			return proc.ExtResult{RC: 1}
 		}
 		got := make([]*hcLabelled, len(list))
-		forEachWide(warmWidth, len(list), func(i int) {
-			m, isMap := list[i].(jmap)
+		proc.ForEachWide(proc.WarmWidth, len(list), func(i int) {
+			m, isMap := list[i].(jsonval.Jmap)
 			if !isMap || hcStr(m, "address") == "" {
 				return
 			}
@@ -74,24 +78,24 @@ func hcLiveLabelled() (live []hcLabelled, answered bool) {
 				return
 			}
 			t := &hcLabelled{Addr: hcStr(m, "address"), Labels: map[string]string{}}
-			labels, _ := g["labels"].(jmap)
+			labels, _ := g["labels"].(jsonval.Jmap)
 			for k, v := range labels {
-				t.Labels[k] = pyStr(v)
+				t.Labels[k] = jsonval.PyStr(v)
 			}
 			got[i] = t
 		})
 		var out []hcLabelled
 		for i, t := range got {
 			if t == nil {
-				if m, isMap := list[i].(jmap); isMap && hcStr(m, "address") == "" {
+				if m, isMap := list[i].(jsonval.Jmap); isMap && hcStr(m, "address") == "" {
 					continue // a listing entry with no address names nothing
 				}
-				return extResult{RC: 1} // a terminal that was listed and could not be read: not answered, never "no labels"
+				return proc.ExtResult{RC: 1} // a terminal that was listed and could not be read: not answered, never "no labels"
 			}
 			out = append(out, *t)
 		}
 		b, _ := json.Marshal(out)
-		return extResult{Out: string(b)}
+		return proc.ExtResult{Out: string(b)}
 	})
 	if !shared || r.RC != 0 {
 		return nil, false
@@ -118,7 +122,7 @@ func (d *doneRun) closeHC(proj, task string, pi *piCloseCheck) bool {
 	addrs, ok := hcOwned(proj, task)
 	if !ok {
 		d.closeResult = "failed"
-		d.warn("CLOSE FAILED: `hc ls` could not answer, so whether " + proj + ":" + task + " is still running on herdr-core is UNKNOWN")
+		d.Warn("CLOSE FAILED: `hc ls` could not answer, so whether " + proj + ":" + task + " is still running on herdr-core is UNKNOWN")
 		return false
 	}
 	d.closeResult = "absent"
@@ -149,20 +153,20 @@ func (d *doneRun) closeHC(proj, task string, pi *piCloseCheck) bool {
 		}
 		if _, ok := hcOut(10*time.Second, "kill", a); !ok && pi != nil {
 			d.closeResult = "failed"
-			d.warn("CLOSE FAILED: `hc kill " + a + "` did not confirm that the terminal was killed")
+			d.Warn("CLOSE FAILED: `hc kill " + a + "` did not confirm that the terminal was killed")
 			return false
 		}
 		hcOut(10*time.Second, "rm", a)
 		d.closeResult = "closed"
-		d.ok("terminal " + a + " closed (" + proj + ":" + task + ")")
+		d.Ok("terminal " + a + " closed (" + proj + ":" + task + ")")
 	}
 	if left, ok := hcOwned(proj, task); !ok || len(left) > 0 {
 		d.closeResult = "failed"
-		d.warn("CLOSE FAILED: " + proj + ":" + task + " still has a live terminal on herdr-core")
+		d.Warn("CLOSE FAILED: " + proj + ":" + task + " still has a live terminal on herdr-core")
 		return false
 	}
 	if len(addrs) == 0 {
-		d.info("terminal for " + proj + ":" + task + " is already gone")
+		d.Info("terminal for " + proj + ":" + task + " is already gone")
 	}
 	return true
 }
@@ -216,7 +220,7 @@ func hcCwdOccupants(dir string, win bool) (addrs, unplaced []string, answered bo
 	}
 	d := onePath(dir, win)
 	for _, e := range terms {
-		m, isMap := e.(jmap)
+		m, isMap := e.(jsonval.Jmap)
 		if !isMap || hcStr(m, "address") == "" {
 			continue
 		}
@@ -237,7 +241,7 @@ func hcCwdOccupants(dir string, win bool) (addrs, unplaced []string, answered bo
 func (d *statusData) addHCPanes() {
 	owned := make([][]string, len(d.taskOrder))
 	why := make([]string, len(d.taskOrder))
-	forEachWide(warmWidth, len(d.taskOrder), func(i int) {
+	proc.ForEachWide(proc.WarmWidth, len(d.taskOrder), func(i int) {
 		owned[i], _, why[i] = hcOwnedIn(d.tasks[d.taskOrder[i]].workdir)
 	})
 	for i, key := range d.taskOrder {
@@ -247,7 +251,7 @@ func (d *statusData) addHCPanes() {
 		}
 		t := d.tasks[key]
 		for _, addr := range owned[i] {
-			d.panesByTask[key] = append(d.panesByTask[key], jmap{"pane_id": addr, "label": t.task, "cwd": t.workdir})
+			d.panesByTask[key] = append(d.panesByTask[key], jsonval.Jmap{"pane_id": addr, "label": t.task, "cwd": t.workdir})
 		}
 	}
 }

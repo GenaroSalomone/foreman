@@ -61,9 +61,9 @@ OTHER COMMANDS
 
     hw ruling <pane> "<correction>" [--dry-run]
         Queue a correction for an executor that is STILL WORKING. Every
-        queued one (up to 5 undelivered) is delivered at that executor's next
-        turn end, in the order sent -- nothing is stopped, no
-        session is killed, and you do not wait. This is the third exit
+        correction (up to 5 undelivered) arrives in order. For Claude and Pi,
+        it arrives after the tool call in flight or at the next turn end,
+        whichever comes first. Nothing is stopped or killed, and you do not wait. This is the third exit
         `channel-send --ruling` refuses into; `hw done` is NOT one, and using it
         for a correction costs the executor its whole session context.
         For a receiver already idle or done, channel-send --ruling delivers now.

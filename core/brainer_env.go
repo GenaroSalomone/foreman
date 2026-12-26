@@ -8,7 +8,11 @@ package main
 // environment and not the caller's (MEASURED 2026-11-08, P3). One resolution,
 // two spellings, so the two backends cannot drift.
 
-import "strings"
+import (
+	"hwcore/internal/claudecfg"
+	"hwcore/internal/lanes"
+	"strings"
+)
 
 // A brainer lives long and rereads its whole context every turn, so it compacts early. This variable wins over the
 // account's autoCompactWindow, which is the executors' value: no executor may inherit it (t5l_env.go, t5l_hc.go,
@@ -75,12 +79,12 @@ func (b *brainRun) planBrainer(proj string) (brainerLaunch, bool) {
 	// The caller's environment can select observation only. The turn close (and its enforcement) is the lane's own
 	// `turn_close` in projects.json, for a personal Pi brainer.
 	turnClose := ""
-	if b.kind == "pi" && b.tab.get(proj, "account") == "personal" && b.tab.get(proj, "pi_profile") == piPersonalProfile {
-		turnClose = b.tab.get(proj, "turn_close")
+	if b.kind == "pi" && b.tab.Get(proj, "account") == "personal" && b.tab.Get(proj, "pi_profile") == lanes.PiPersonalProfile {
+		turnClose = b.tab.Get(proj, "turn_close")
 	}
 	if turnClose != "" {
 		p.pairs = append(p.pairs, "HW_CONTINUITY="+turnClose)
-	} else if b.tab.get(proj, "account") == "personal" && assignmentMode(b.getenv) == "observe" {
+	} else if b.tab.Get(proj, "account") == "personal" && assignmentMode(b.getenv) == "observe" {
 		p.pairs = append(p.pairs, "HW_CONTINUITY=observe")
 	}
 	// what brain read is what the pi brainer runs with (the core's own environment is not ours): the agent directory of pi's
@@ -91,15 +95,15 @@ func (b *brainRun) planBrainer(proj string) (brainerLaunch, bool) {
 		}
 		// Always overwrite a stale grant, even if this lane keeps the pane's CLAUDE_CONFIG_DIR.
 		jobs, profile, context := "0", "", "0"
-		if b.tab.get(proj, "account") == "personal" {
-			jobs, profile = "1", piPersonalProfile
+		if b.tab.Get(proj, "account") == "personal" {
+			jobs, profile = "1", lanes.PiPersonalProfile
 			models := ""
 			d := &dsp{app: b.a, proj: proj}
 			if d.piPersonal() {
 				models = d.piSubagentModelsEnv()
 			}
 			// Account selection alone does not opt a lane into native Personal Pi context.
-			if b.tab.get(proj, "pi_profile") == piPersonalProfile {
+			if b.tab.Get(proj, "pi_profile") == lanes.PiPersonalProfile {
 				context = "1"
 			}
 			p.pairs = append(p.pairs, "HW_BRAINER_DIR="+b.dir, "HW_PI_SUBAGENT_MODELS="+models)
@@ -156,7 +160,7 @@ func (b *brainRun) brainerAgentArgs(p brainerLaunch, pane, tab string, hc bool) 
 	// THE FOLDER-TRUST QUESTION, ANSWERED THE WAY `hw` ANSWERS IT FOR EXECUTORS.
 	b.trustDir(b.dir, p.acctDir) // # MUTATION-ANCHOR: go-122-M03
 	// AND WHAT IS THE PERSON'S, SAID BEFORE THE PANE STOPS ON IT.
-	firstRun := strings.Join(b.firstRunPending(p.acctDir), " ")
+	firstRun := strings.Join(claudecfg.FirstRunPending(p.acctDir, b.home), " ")
 	if firstRun != "" { // # MUTATION-ANCHOR: go-188-M01
 		b.errf("brain: Claude Code's first run is not finished in this account (%s).\n", firstRun)
 		b.errf("brain: the brainer's pane opens on it and answering it is yours, there: finish the welcome and\n")
@@ -181,7 +185,7 @@ func (b *brainRun) brainerAgentArgs(p brainerLaunch, pane, tab string, hc bool) 
 	// THE TOOLS AND LISTINGS NO BRAINER USES stay out of its first turn, as they do for executors (same table, same settings JSON).
 	// MEASURED 2026-12-11: dead tools -4.6k tokens, a plugin tool source a lane does not list -16.4k.
 	settingsFile := cache + "/hw/brainer-settings-" + b.proj + ".json"
-	doc := brainerSettings(compactFile(b.brain, "brainer"), brainerHiddenPlugins(b.tab.sources, b.tab.getList(b.proj, "mcp")))
+	doc := brainerSettings(compactFile(b.brain, "brainer"), brainerHiddenPlugins(b.tab.Sources, getList(b.tab, b.proj, "mcp")))
 	if err := writeFileAtomic(settingsFile, []byte(doc+"\n")); err != nil {
 		b.errf("brain: could not write the brainer's --settings at %s\n", settingsFile)
 		return nil, 1

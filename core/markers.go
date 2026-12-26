@@ -6,9 +6,12 @@ package main
 // markers is not one of them: that is internal/runstate's answer.
 
 import (
+	"hwcore/internal/runstate"
 	"os"
 	"strings"
 	"time"
+
+	"hwcore/internal/jsonval"
 )
 
 // bashTaskSeq is the digits of the `task` counter file, as `tr -dc '0-9'` leaves them ("" when none).
@@ -72,17 +75,17 @@ func (a *app) blockedSecondsLeft(marker string) int64 {
 	since := blockedField(marker, "since")
 	var s int64
 	if allDigits(since) {
-		s, _ = pyInt64(since)
+		s, _ = jsonval.PyInt64(since)
 	} else if st, err := os.Stat(marker); err == nil {
 		s = st.ModTime().Unix()
 	} else {
 		s = time.Now().Unix()
 	}
-	hours, _ := pyInt64(blockedWaitHoursBash(a.getenv))
+	hours, _ := jsonval.PyInt64(blockedWaitHoursBash(a.getenv))
 	// the clock is HW_ST_NOW when it is a whole number of seconds: the shadow gives bash and Go one reading for the pair
 	now := time.Now().Unix()
 	if v := a.getenv("HW_ST_NOW"); allDigits(v) {
-		now, _ = pyInt64(v)
+		now, _ = jsonval.PyInt64(v)
 	}
 	left := s + hours*3600 - now
 	if left < 0 {
@@ -93,17 +96,7 @@ func (a *app) blockedSecondsLeft(marker string) int64 {
 
 // leaseField is _chaining_lease_field: the value of the LAST `key=` line of the run's chaining lease.
 func leaseField(rundir, key string) string {
-	body, ok := readText(rundir + "/chaining-lease")
-	if !ok {
-		return ""
-	}
-	val := ""
-	for _, l := range strings.Split(body, "\n") {
-		if strings.HasPrefix(l, key+"=") {
-			val = l[len(key)+1:]
-		}
-	}
-	return val
+	return runstate.LastField(rundir+"/chaining-lease", key)
 }
 
 // leaseLive is _chaining_lease_live: state=live and `until` not yet reached.
@@ -115,6 +108,6 @@ func leaseLive(rundir string) bool {
 	if !allDigits(until) {
 		return false
 	}
-	u, ok := pyInt64(until)
+	u, ok := jsonval.PyInt64(until)
 	return ok && time.Now().Unix() < u
 }

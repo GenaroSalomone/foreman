@@ -58,7 +58,7 @@ func (w *wenv) selfDir() string {
 		}
 		dir := physDir(filepath.Dir(src))
 		to, err := os.Readlink(src)
-		if err != nil {
+		if err != nil || filepath.Base(to) == binaryName { // bin/<name> itself is the link to the binary
 			break
 		}
 		if !filepath.IsAbs(to) {

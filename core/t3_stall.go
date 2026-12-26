@@ -14,33 +14,35 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"hwcore/internal/jsonval"
 )
 
 // t3RunningTasks is the shape rule of `background_tasks`, the one reader every caller uses (t3LiveChildren, t3RunningWhat, t3OnlyShells); it
 // mirrors the jq program of bash's _executor_live_children, quirks included: an array's elements or an object's values; a falsy value holds none;
 // anything else is not a shape (ok false). Only the literal "running" counts and only objects can be children.
-func t3RunningTasks(payload *jval) (tasks []*jval, ok bool) {
-	bt, ok := payload.get("background_tasks")
+func t3RunningTasks(payload *jsonval.Jval) (tasks []*jsonval.Jval, ok bool) {
+	bt, ok := payload.Get("background_tasks")
 	if !ok {
 		return nil, false
 	}
-	var elems []*jval
+	var elems []*jsonval.Jval
 	switch {
-	case !bt.truthy():
-	case bt.kind == vArr:
-		elems = bt.arr
-	case bt.kind == vObj:
-		for _, m := range bt.obj {
-			elems = append(elems, m.v)
+	case !bt.Truthy():
+	case bt.Kind == jsonval.VArr:
+		elems = bt.Arr
+	case bt.Kind == jsonval.VObj:
+		for _, m := range bt.Obj {
+			elems = append(elems, m.V)
 		}
 	default:
 		return nil, false
 	}
 	for _, e := range elems {
-		if e.kind != vObj {
+		if e.Kind != jsonval.VObj {
 			continue
 		}
-		if st, _ := e.get("status"); st.kind == vStr && st.s == "running" { // # MUTATION-ANCHOR: 841-C01
+		if st, _ := e.Get("status"); st.Kind == jsonval.VStr && st.S == "running" { // # MUTATION-ANCHOR: 841-C01
 			tasks = append(tasks, e)
 		}
 	}
@@ -49,7 +51,7 @@ func t3RunningTasks(payload *jval) (tasks []*jval, ok bool) {
 
 // t3RunningWhat names what the running background children are: "shell `sleep 3600`", "subagent explore".
 func t3RunningWhat(payload string) string {
-	vals, _ := parseStream([]byte(payload))
+	vals, _ := jsonval.ParseStream([]byte(payload))
 	var parts []string
 	for _, v := range vals {
 		tasks, ok := t3RunningTasks(v)
@@ -57,15 +59,15 @@ func t3RunningWhat(payload string) string {
 			break
 		}
 		for _, e := range tasks {
-			ty, _ := e.get("type")
+			ty, _ := e.Get("type")
 			name := "task"
-			if ty.kind == vStr && ty.s != "" {
-				name = ty.s
+			if ty.Kind == jsonval.VStr && ty.S != "" {
+				name = ty.S
 			}
 			what := ""
 			for _, k := range []string{"command", "description"} {
-				if w, ok := e.get(k); ok && w.kind == vStr && w.s != "" {
-					what = w.s
+				if w, ok := e.Get(k); ok && w.Kind == jsonval.VStr && w.S != "" {
+					what = w.S
 					break
 				}
 			}
@@ -85,7 +87,7 @@ func t3RunningWhat(payload string) string {
 // t3OnlyShells is true when every running background child of the payload is a shell: the one kind whose life the process
 // table shows (a subagent lives inside claude, with no process of its own).
 func t3OnlyShells(payload string) bool {
-	vals, _ := parseStream([]byte(payload))
+	vals, _ := jsonval.ParseStream([]byte(payload))
 	n := 0
 	for _, v := range vals {
 		tasks, ok := t3RunningTasks(v)
@@ -93,7 +95,7 @@ func t3OnlyShells(payload string) bool {
 			break
 		}
 		for _, e := range tasks {
-			if ty, _ := e.get("type"); !(ty.kind == vStr && ty.s == "shell") {
+			if ty, _ := e.Get("type"); !(ty.Kind == jsonval.VStr && ty.S == "shell") {
 				return false
 			}
 			n++
@@ -205,7 +207,7 @@ func (t *t3) stallWatchStart(stateDir string, turns int64, why string, childWait
 // t3PiJobs binds this watcher to precisely the jobs the Pi turn named, not whatever
 // happens to be running in the terminal when the stall timer expires.
 func t3PiJobs(payload string) string {
-	vals, _ := parseStream([]byte(payload))
+	vals, _ := jsonval.ParseStream([]byte(payload))
 	if len(vals) != 1 || jqRawOr(payload, "", "vendor") != "pi" {
 		return ""
 	}
@@ -216,9 +218,9 @@ func t3PiJobs(payload string) string {
 	jobs := []string{owner}
 	tasks, _ := t3RunningTasks(vals[0])
 	for _, task := range tasks {
-		id, _ := task.get("id")
-		if id.kind == vStr && strings.HasPrefix(id.s, "bg-") && allDigits(strings.TrimPrefix(id.s, "bg-")) {
-			jobs = append(jobs, id.s)
+		id, _ := task.Get("id")
+		if id.Kind == jsonval.VStr && strings.HasPrefix(id.S, "bg-") && allDigits(strings.TrimPrefix(id.S, "bg-")) {
+			jobs = append(jobs, id.S)
 		}
 	}
 	if len(jobs) == 1 {

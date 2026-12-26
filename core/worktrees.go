@@ -9,6 +9,10 @@ import (
 	"runtime"
 	"strings"
 	"unicode/utf8"
+
+	"hwcore/internal/jsonval"
+
+	"hwcore/internal/proc"
 )
 
 // occupants is _wt_occupants: the three-valued answer. observed is false when
@@ -20,7 +24,7 @@ type occupancy struct {
 }
 
 type occupantsReader struct {
-	h   herdrClient
+	h   proc.HerdrClient
 	win bool // compare paths the way bash does under msys/cygwin: one spelling, through realpath
 }
 
@@ -76,25 +80,25 @@ func onePath(p string, win bool) string {
 }
 
 // agentList is `herdr agent list`, read: its reply, or why it could not be.
-func (o *occupantsReader) agentList() (jmap, string) {
-	r := extRun(extCall{Name: "herdr", Args: []string{"agent", "list"}, KeepErr: true})
+func (o *occupantsReader) agentList() (jsonval.Jmap, string) {
+	r := proc.ExtRun(proc.ExtCall{Name: "herdr", Args: []string{"agent", "list"}, KeepErr: true})
 	if r.RC != 0 {
-		return nil, "herdr agent list exited " + itoa(r.RC) + ": " + trimTR(r.Err, 200)
+		return nil, "herdr agent list exited " + proc.Itoa(r.RC) + ": " + trimTR(r.Err, 200)
 	}
 	raw := bashSub(r.Out)
-	v, ok := pyLoads(raw)
-	m, isMap := v.(jmap)
-	if !ok || !isMap || !eqStr(pyDict(m["result"])["type"], "agent_list") {
+	v, ok := jsonval.PyLoads(raw)
+	m, isMap := v.(jsonval.Jmap)
+	if !ok || !isMap || !eqStr(jsonval.PyDict(m["result"])["type"], "agent_list") {
 		return nil, "herdr agent list exited 0 but its reply is not an agent_list: " + trimTR(raw, 200)
 	}
 	return m, ""
 }
 
 // occupantsIn lists the agents of a reply whose cwd is dir or under it.
-func (o *occupantsReader) occupantsIn(reply jmap, dir string) string {
+func (o *occupantsReader) occupantsIn(reply jsonval.Jmap, dir string) string {
 	d := onePath(dir, o.win)
 	var lines []string
-	for _, a := range pyDicts(pyDict(reply["result"])["agents"]) {
+	for _, a := range jsonval.PyDicts(jsonval.PyDict(reply["result"])["agents"]) {
 		cwd := ""
 		if c, ok := a["cwd"].(string); ok {
 			cwd = onePath(c, o.win)
@@ -116,7 +120,7 @@ func (o *occupantsReader) of(dir string) occupancy {
 	switch {
 	case reply != nil:
 		list = o.occupantsIn(reply, dir)
-	case herdrNoServer(why):
+	case proc.HerdrNoServer(why):
 		// herdr says there is no server, so it holds no pane: whoever works in dir lives in the app's core. `hc ls` names every
 		// live terminal and its cwd, so a dir with no hc run recorded (a worktree an earlier herdr run left) is judged by it
 		// too. A core that cannot answer keeps the refusal for EVERY dir, recorded or not: a label-filtered `hc ls` that answers
@@ -184,11 +188,11 @@ func pyJSONCompact(v any) string {
 	if n, ok := v.(interface{ String() string }); ok {
 		return n.String()
 	}
-	return pyStr(v)
+	return jsonval.PyStr(v)
 }
 
 func gitOut(dir string, args ...string) (string, bool) {
-	r := extRun(extCall{Name: "git", Args: append([]string{"-C", dir}, args...)})
+	r := proc.ExtRun(proc.ExtCall{Name: "git", Args: append([]string{"-C", dir}, args...)})
 	return r.Out, r.RC == 0
 }
 
@@ -196,20 +200,20 @@ func gitOut(dir string, args ...string) (string, bool) {
 // says nothing when there is none, and moves nothing.
 func (a *app) strayWorktrees() int {
 	strays := 0
-	occ := &occupantsReader{h: herdrClient{getenv: a.getenv}, win: windowsPaths(a.getenv)}
+	occ := &occupantsReader{h: proc.HerdrClient{Getenv: a.getenv}, win: windowsPaths(a.getenv)}
 	a.warmWorktreeReads()
-	for _, proj := range a.c.t.survey {
-		main := a.c.checkout(proj)
+	for _, proj := range a.c.T.Survey {
+		main := a.c.Checkout(proj)
 		if main == "" { // _repo_lanes: a lane with a checkout
 			continue
 		}
-		wtDir := a.c.lanePath(proj, "worktree", "__probe__")
+		wtDir := a.c.LanePath(proj, "worktree", "__probe__")
 		if wtDir == "" {
 			continue
 		}
 		root := filepath.Dir(wtDir)
 		if !isDir(main) {
-			a.warn(proj + ": no checkout at " + main)
+			a.Warn(proj + ": no checkout at " + main)
 			continue
 		}
 		listing, _ := gitOut(main, "worktree", "list", "--porcelain")
@@ -237,7 +241,7 @@ func (a *app) strayWorktrees() int {
 						n++
 					}
 				}
-				dirty = itoa(n)
+				dirty = proc.Itoa(n)
 			} else {
 				dirty = "unreadable (" + trimTR(st, 80) + ")" // # MUTATION-ANCHOR: 826-G25
 			}
@@ -248,8 +252,8 @@ func (a *app) strayWorktrees() int {
 				leaf = branch[strings.LastIndexByte(branch, '/')+1:]
 			}
 			target := root + "/" + leaf
-			a.printf("\n  %sworktrees%s\n", a.cB, a.c0)
-			a.warn("OUTSIDE " + proj + "'s canonical root: " + path)
+			a.Printf("\n  %sworktrees%s\n", a.CB, a.C0)
+			a.Warn("OUTSIDE " + proj + "'s canonical root: " + path)
 			plural := "ies"
 			if dirty == "1" {
 				plural = "y"
@@ -262,34 +266,34 @@ func (a *app) strayWorktrees() int {
 				return bashSub(b)
 			}
 			if strings.HasPrefix(dirty, "unreadable") {
-				a.printf("      %sbranch %s · uncommitted entries %s%s\n", a.cDim, branchShown(), dirty, a.c0)
+				a.Printf("      %sbranch %s · uncommitted entries %s%s\n", a.CDim, branchShown(), dirty, a.C0)
 			} else {
-				a.printf("      %sbranch %s · %s uncommitted entr%s%s\n", a.cDim, branchShown(), dirty, plural, a.c0)
+				a.Printf("      %sbranch %s · %s uncommitted entr%s%s\n", a.CDim, branchShown(), dirty, plural, a.C0)
 			}
 			if !o.observed { // # MUTATION-ANCHOR: 826-G13
-				a.printf("      %sUNDETERMINED — could not read who is working in it: %s%s\n", a.cWarn, o.why, a.c0)
-				a.printf("      %sNOT moving it. This is not a verdict that somebody is in it;%s\n", a.cDim, a.c0)
-				a.printf("      %sit is the absence of one. Fix what could not be read, then re-run.%s\n", a.cDim, a.c0)
+				a.Printf("      %sUNDETERMINED — could not read who is working in it: %s%s\n", a.CWarn, o.why, a.C0)
+				a.Printf("      %sNOT moving it. This is not a verdict that somebody is in it;%s\n", a.CDim, a.C0)
+				a.Printf("      %sit is the absence of one. Fix what could not be read, then re-run.%s\n", a.CDim, a.C0)
 				continue
 			}
 			if o.list != "" { // # MUTATION-ANCHOR: 826-G14
-				a.printf("      %sheld by %s — NOT moving it%s\n", a.cDim, strings.ReplaceAll(o.list, "\n", " "), a.c0)
-				a.printf("      %smove it once that pane is free:%s\n", a.cDim, a.c0)
-				a.printf("      %sgit -C %s worktree move %s %s%s\n", a.cDim, main, path, target, a.c0)
+				a.Printf("      %sheld by %s — NOT moving it%s\n", a.CDim, strings.ReplaceAll(o.list, "\n", " "), a.C0)
+				a.Printf("      %smove it once that pane is free:%s\n", a.CDim, a.C0)
+				a.Printf("      %sgit -C %s worktree move %s %s%s\n", a.CDim, main, path, target, a.C0)
 				continue
 			}
 			if _, err := os.Stat(target); err == nil { // # MUTATION-ANCHOR: 826-G24
-				a.printf("      %s%s already exists — resolve by hand%s\n", a.cDim, target, a.c0)
+				a.Printf("      %s%s already exists — resolve by hand%s\n", a.CDim, target, a.C0)
 				continue
 			}
-			a.printf("      %smove it: git -C %s worktree move %s %s%s\n", a.cDim, main, path, target, a.c0)
+			a.Printf("      %smove it: git -C %s worktree move %s %s%s\n", a.CDim, main, path, target, a.C0)
 		}
 	}
 	if strays == 0 {
 		return 0
 	}
-	a.printf("\n")
-	a.info(itoa(strays) + " outside the canonical root.")
+	a.Printf("\n")
+	a.Info(proc.Itoa(strays) + " outside the canonical root.")
 	return 0
 }
 
@@ -299,9 +303,9 @@ func (a *app) strayWorktrees() int {
 func (a *app) warmWorktreeReads() {
 	type lane struct{ main, root string }
 	var lanes []lane
-	for _, proj := range a.c.t.survey {
-		main := a.c.checkout(proj)
-		wtDir := a.c.lanePath(proj, "worktree", "__probe__")
+	for _, proj := range a.c.T.Survey {
+		main := a.c.Checkout(proj)
+		wtDir := a.c.LanePath(proj, "worktree", "__probe__")
 		if main == "" || wtDir == "" || !isDir(main) {
 			continue
 		}
@@ -312,7 +316,7 @@ func (a *app) warmWorktreeReads() {
 	for i, l := range lanes {
 		reads = append(reads, func() { listings[i], _ = gitOut(l.main, "worktree", "list", "--porcelain") })
 	}
-	warmReads(warmWidth, reads)
+	proc.WarmReads(proc.WarmWidth, reads)
 	reads = nil
 	for i, l := range lanes {
 		for _, line := range strings.Split(listings[i], "\n") {
@@ -325,12 +329,12 @@ func (a *app) warmWorktreeReads() {
 				func() { gitOut(p, "rev-parse", "--abbrev-ref", "HEAD") })
 		}
 	}
-	warmReads(warmWidth, reads)
+	proc.WarmReads(proc.WarmWidth, reads)
 }
 
 // gitOutErr is `git -C dir <args> 2>file`: stdout on success, the diagnostic on failure.
 func gitOutErr(dir string, args ...string) (string, bool) {
-	r := extRun(extCall{Name: "git", Args: append([]string{"-C", dir}, args...), KeepErr: true})
+	r := proc.ExtRun(proc.ExtCall{Name: "git", Args: append([]string{"-C", dir}, args...), KeepErr: true})
 	if r.RC != 0 {
 		return r.Err, false
 	}

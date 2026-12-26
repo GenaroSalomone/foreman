@@ -2,8 +2,8 @@ package main
 
 // hw ruling (bin/hw cmd_ruling) and the ruling queue it writes
 // (the bash state witness, "THE RULING QUEUE"): a correction queued into the run
-// directory of an executor that is still working, delivered at its next turn
-// end. The files are the contract — `pending-ruling.<n>`, `ruling-delivered.<n>`,
+// directory of an executor that is still working. The executor claims it at a
+// hook boundary. The files are the contract — `pending-ruling.<n>`, `ruling-delivered.<n>`,
 // `transcript.log` — and executor-turn-end and done-invoker read them.
 //
 // Resuming a task that reported --blocked (`_ruling_resume_blocked`) is resumeBlocked: it sends through
@@ -23,6 +23,8 @@ import (
 
 	"hwcore/internal/mux"
 	"hwcore/internal/runstate"
+
+	"hwcore/internal/proc"
 )
 
 const t3RulingQueueCap = 5
@@ -83,7 +85,7 @@ func t3ReportingLive(marker string) bool {
 		return false
 	}
 	pid, err := strconv.Atoi(pidS)
-	if err != nil || !t3PidAlive(pid) {
+	if err != nil || !proc.T3PidAlive(pid) {
 		return false
 	}
 	out, _ := exec.Command("ps", "-o", "lstart=", "-p", pidS).Output()
@@ -113,7 +115,7 @@ func (t *t3) agentGet(pane string) (string, bool) {
 	if mux.IsHCAddress(t.getenv, pane) {
 		return hcAgentGetJSON(pane)
 	}
-	return herdrClient{getenv: t.getenv}.stdout("agent", "get", pane)
+	return proc.HerdrClient{Getenv: t.getenv}.Stdout("agent", "get", pane)
 }
 
 func (t *t3) executorState(pane string) execState {
@@ -330,7 +332,7 @@ func (t *t3) queueAdd(d, text string) (path string, pos int, code int) {
 	} else {
 		tmp := d + "/.pending-ruling." + strconv.Itoa(os.Getpid())
 		if err := os.WriteFile(tmp, []byte(text+"\n"), 0o666); err != nil { // # MUTATION-ANCHOR: 841-R01
-			t.die("could not write the ruling beside " + d)
+			t.Die("could not write the ruling beside " + d)
 		}
 		tries := 0
 		for {
@@ -399,9 +401,8 @@ func (t *t3) queueRetract(d string, n int64) bool {
 // rename; the delivery text, and whether there was one.
 func (t *t3) queueClaimAll(d, via string) (string, bool) { return t.queueClaimOnly(d, via, nil) }
 
-// queueClaimOnly is queueClaimAll over the pending files in `only` (nil: every one). steerPi claims exactly what it sent:
-// a ruling queued after its read is not in the sent text and must stay pending for the turn end, not be recorded as
-// delivered (Judgment Day, both judges: it was lost).
+// queueClaimOnly is queueClaimAll over the pending files in `only` (nil: every one). Pi's post-tool acknowledgment
+// names what the tool result carried; a ruling queued after the read must stay pending.
 func (t *t3) queueClaimOnly(d, via string, only map[string]bool) (string, bool) {
 	at := t3IsoNow()
 	count := 0
@@ -460,7 +461,7 @@ func (t *t3) queueClaimOnly(d, via string, only map[string]bool) (string, bool) 
 
 // ── the verb ─────────────────────────────────────────────────────────────────
 
-const t3RulingUsage = "usage: hw ruling <executor-pane> \"<the correction>\" [--dry-run] | hw ruling <executor-pane> - [--dry-run] (a lone '-' reads the correction from stdin — the way for text with backticks, $, quotes or newlines that argv would mangle; MEASURED 2026-09-11: a ruling with backticked identifiers reached its receiver with every one of them missing, because the SENDER's own shell expanded them before hw ever ran). Queues a correction, delivered in the order sent (up to 5 undelivered per executor): to a claude executor between two tool calls (its PostToolUse hook) or at its next turn end, whichever comes first, and its text stays in the run dir as ruling-text.<n>. For a receiver that is already idle or done, use channel-send --ruling, which delivers now."
+const t3RulingUsage = "usage: hw ruling <executor-pane> \"<the correction>\" [--dry-run] | hw ruling <executor-pane> - [--dry-run] (a lone '-' reads the correction from stdin — the way for text with backticks, $, quotes or newlines that argv would mangle; MEASURED 2026-09-11: a ruling with backticked identifiers reached its receiver with every one of them missing, because the SENDER's own shell expanded them before hw ever ran). Queues a correction, delivered in the order sent (up to 5 undelivered per executor): to Claude and Pi executors after the tool call in flight or at the next turn end, whichever comes first, and its text stays in the run dir as ruling-text.<n>. For a receiver that is already idle or done, use channel-send --ruling, which delivers now."
 
 func (t *t3) ruling() int {
 	args := t.args
@@ -469,10 +470,10 @@ func (t *t3) ruling() int {
 		pane, args = args[0], args[1:]
 	}
 	if pane == "" {
-		t.die(t3RulingUsage)
+		t.Die(t3RulingUsage)
 	}
 	if why := mux.OutsideAppRefusal(t.getenv, pane); why != "" {
-		t.die(why)
+		t.Die(why)
 	}
 	text, expectTask, dry, stdinDash, sawWord := "", "", false, false, false
 loop:
@@ -484,7 +485,7 @@ loop:
 			args = args[1:]
 		case a == "--expect-task":
 			if expectTask != "" || len(args) < 2 || args[1] == "" || strings.HasPrefix(args[1], "-") {
-				t.die("--expect-task needs one run/task-number")
+				t.Die("--expect-task needs one run/task-number")
 			}
 			expectTask, args = args[1], args[2:]
 		case a == "--":
@@ -502,7 +503,7 @@ loop:
 			stdinDash = true
 			args = args[1:]
 		case strings.HasPrefix(a, "-"):
-			t.die("unknown option: " + a)
+			t.Die("unknown option: " + a)
 		default:
 			sawWord = true
 			if text != "" {
@@ -515,34 +516,34 @@ loop:
 	}
 	if stdinDash {
 		if sawWord {
-			t.die("the ruling was given on argv AND as '-' for stdin — pass it ONE way, not both")
+			t.Die("the ruling was given on argv AND as '-' for stdin — pass it ONE way, not both")
 		}
-		if f, ok := t.stdin.(*os.File); ok && isTerminal(f) {
-			t.die("'-' reads the ruling from stdin, but stdin is a terminal — pipe or redirect the text in")
+		if f, ok := t.stdin.(*os.File); ok && proc.IsTerminal(f) {
+			t.Die("'-' reads the ruling from stdin, but stdin is a terminal — pipe or redirect the text in")
 		}
 		data, err := io.ReadAll(t.stdin)
 		if err != nil {
-			t.die("could not read the ruling from stdin")
+			t.Die("could not read the ruling from stdin")
 		}
 		text = bashSub(string(data))
 		if text == "" {
-			t.die("stdin for '-' produced no bytes — an empty ruling delivered would be worse than this refusal")
+			t.Die("stdin for '-' produced no bytes — an empty ruling delivered would be worse than this refusal")
 		}
 	}
 	if text == "" {
-		t.die("the ruling is empty — there is nothing to deliver")
+		t.Die("the ruling is empty — there is nothing to deliver")
 	}
 
 	st := t.executorState(pane)
 	// A cockpit row names the run and generation it observed, not whatever now occupies the address.
 	if expectTask != "" && (st.run == "" || st.rundir == "" || expectTask != st.run+"/"+st.seq) {
-		t.die(pane + " no longer holds the expected run/task. Nothing was written or sent.")
+		t.Die(pane + " no longer holds the expected run/task. Nothing was written or sent.")
 	}
 	if st.verdict == "absent" {
-		t.die(t3RulingRefusal("absent", st.status, st.seq, pane))
+		t.Die(t3RulingRefusal("absent", st.status, st.seq, pane))
 	}
 	if why := t3RulingScopeRefusal(pane, st.cwd, st.rundir); why != "" {
-		t.die(why)
+		t.Die(why)
 	}
 	taskdir := runstate.Current(st.rundir)
 	if !dry {
@@ -550,7 +551,7 @@ loop:
 			err := t.endDeadRulings(taskdir)
 			unlock()
 			if err != nil {
-				t.die("a ruling for " + pane + " died midway and what it left could not be put right: " + err.Error() + ". Nothing was sent.")
+				t.Die("a ruling for " + pane + " died midway and what it left could not be put right: " + err.Error() + ". Nothing was sent.")
 			}
 			if st.verdict != "reported" && isFile(taskdir+"/done") { // the dead ruling had it aside
 				st = t.executorState(pane)
@@ -561,23 +562,20 @@ loop:
 		return t.resumeBlocked(pane, st.rundir, st.seq, text, dry)
 	}
 	if why := t3RulingRefusal(st.verdict, st.status, st.seq, pane); why != "" {
-		t.die(why)
+		t.Die(why)
 	}
 	t.warnStaleChild(pane, st)
 	rundir := st.rundir
-	steer := st.verdict == "working" && st.vendor == "pi" && !t.fs.readonly
-	if dry && steer {
-		t.printf("  would deliver a ruling to %s (pi, working, task %s) NOW, through pi's native steering (it lands after the tool call in flight), and record it in %s/ruling-delivered.N; nothing is queued for the turn end by this dry run\n",
-			pane, st.seq, rundir)
-		return 0
-	}
 	when := "at its next turn end"
-	if st.vendor == agyVendor { // agy_hook.py invocation hands the queue over before every model call (agy's PreInvocation, MEASURED)
+	switch st.vendor {
+	case "claude", "pi":
+		when = "after the tool call in flight or at its next turn end, whichever comes first"
+	case agyVendor: // agy's PreInvocation hands the queue over before every model call
 		when = "before its next model call (antigravity's PreInvocation), at its next turn end at the latest"
 	}
 	if dry {
 		waiting := len(t3QueuePending(rundir))
-		t.printf("  would queue a ruling for %s (%s, task %s) in %s, behind %d undelivered (cap %d)\n  delivered %s, or by its done-invoker if it reports first; nothing is queued by this dry run\n",
+		t.Printf("  would queue a ruling for %s (%s, task %s) in %s, behind %d undelivered (cap %d)\n  delivered %s, or by its done-invoker if it reports first; nothing is queued by this dry run\n",
 			pane, st.verdict, st.seq, rundir, waiting, t3RulingQueueCap, when)
 		return 0
 	}
@@ -585,37 +583,22 @@ loop:
 	switch code {
 	case 0:
 	case 3:
-		t.die(pane + " already has " + itoa(t3RulingQueueCap) + " undelivered rulings queued in " + rundir + " (pending-ruling.*), the cap. Nothing was written. An executor that has not reached a turn end for that many corrections is stuck or deep in one long turn: read what is queued, and if the brief itself has changed, it belongs in a new brief, not in a sixth correction.")
+		t.Die(pane + " already has " + proc.Itoa(t3RulingQueueCap) + " undelivered rulings queued in " + rundir + " (pending-ruling.*), the cap. Nothing was written. An executor that has not reached a turn end for that many corrections is stuck or deep in one long turn: read what is queued, and if the brief itself has changed, it belongs in a new brief, not in a sixth correction.")
 	default:
-		t.die("could not queue the ruling in " + rundir + ". Nothing was written.")
+		t.Die("could not queue the ruling in " + rundir + ". Nothing was written.")
 	}
 	// WRITE, THEN LOOK (cmd_ruling): done-invoker writes `reporting` and then claims rulings; this
 	// writes the ruling and then looks for `reporting`. One of the two sees the other.
 	if reporting, takenBack := t.queueRaced(rundir, entry); reporting {
 		if takenBack {
-			t.die(pane + " began reporting task " + st.seq + " while this ruling was being queued, so it was taken back rather than left where nothing reads it. Nothing is queued. A correction for its NEXT task belongs in the brief you hand it with hw next.")
+			t.Die(pane + " began reporting task " + st.seq + " while this ruling was being queued, so it was taken back rather than left where nothing reads it. Nothing is queued. A correction for its NEXT task belongs in the brief you hand it with hw next.")
 		}
-		t.ok("ruling for " + pane + " was claimed at once by its reporting done-invoker, which shows it to the executor and refuses to report until it is addressed.")
+		t.Ok("ruling for " + pane + " was claimed at once by its reporting done-invoker, which shows it to the executor and refuses to report until it is addressed.")
 		return 0
 	}
 	num := entry[strings.LastIndexByte(entry, '.')+1:]
 	t.transcriptAppend(rundir, "RULING-QUEUED", "ruling:"+num+" task="+st.seq, text) // # MUTATION-ANCHOR: 841-Q01
-	if steer {
-		if t.steerPi(pane, rundir, st.seq, num, st.vendor) {
-			return 0
-		}
-	} else if st.vendor != "claude" && st.vendor != agyVendor {
-		// A pi pane that was NOT steered left no trace in the run dir (retro herdr-app-viewer: 4 rulings queued 40 min). claude
-		// keeps the queue by design and is not logged; an unreadable vendor is, because it may be the pi pane.
-		why := "verdict=" + st.verdict + " is not working"
-		if st.vendor != "pi" {
-			why = "vendor=" + strconv.Quote(st.vendor) + " is not pi"
-		} else if t.fs.readonly {
-			why = "read-only run"
-		}
-		t.transcriptAppend(rundir, "RULING-STEER-SKIPPED", "ruling:"+num+" task="+st.seq+" vendor="+st.vendor+" exit=-", why)
-	}
-	t.ok("ruling queued for " + pane + " (" + st.verdict + ", task " + st.seq + "), number " + itoa(pos) + " in its queue — delivered " + when + ", or by its done-invoker if it reports first; either way before the task can close, and after every ruling queued ahead of it. It is NOT delivered yet; " + rundir + "/ruling-delivered." + num + " records it once it lands.")
+	t.Ok("ruling queued for " + pane + " (" + st.verdict + ", task " + st.seq + "), number " + proc.Itoa(pos) + " in its queue — delivered " + when + ", or by its done-invoker if it reports first; either way before the task can close, and after every ruling queued ahead of it. It is NOT delivered yet; " + rundir + "/ruling-delivered." + num + " records it once it lands.")
 	return 0
 }
 
@@ -648,34 +631,6 @@ func queueBody(d string, only map[string]bool) (string, map[string]bool) {
 	return strconv.Itoa(count) + " RULINGS, in the order your brainer sent them. Where a later one disagrees with an earlier one, the later one stands.\n\n" + strings.TrimSuffix(body, "\n\n"), files
 }
 
-// steerPi delivers the queue to a WORKING pi executor now, through pi's own steering: text typed into a pi session while
-// it works is delivered after the tool call in flight, with no wait for a turn end. Measured 2026-11-04: pi turns last
-// hours, four executors held 3-5 queued rulings for over an hour, and the brainer delivered them by hand with
-// `herdr pane send-text`. The route is `herdr agent prompt`, the one channel-send uses for every pane; claude
-// keeps the queue (its gate refuses mid-turn delivery on purpose: a ruling lands where the loop happens to be).
-// ORDER: send, THEN claim. A claim first would record a delivery that did not happen when the send fails; a send first
-// leaves the rulings queued for the turn end if it fails, and claiming after a good send writes the delivered records
-// (via=pi-steer) and removes the pending files THAT WERE SENT, so the turn end finds nothing to repeat and a ruling queued
-// after the read stays pending for it. The window where the turn end claims between the send and the claim can repeat
-// one delivery, never lose one. Returns whether it was delivered.
-func (t *t3) steerPi(pane, rundir, seq, num, vendor string) bool {
-	text, sent := queueBody(rundir, nil)
-	if text == "" {
-		t.transcriptAppend(rundir, "RULING-STEER-SKIPPED", "ruling:"+num+" task="+seq+" vendor="+vendor+" exit=-", "the pending queue read back empty")
-		return false
-	}
-	msg := "RULING FROM YOUR BRAINER, delivered while you work because it changes the premise of your task. Read it before your next step, and if it contradicts what you have already done, say so rather than quietly redoing it.\n\n" + text
-	out, rc := herdrClient{getenv: t.getenv}.capture("agent", "prompt", pane, msg)
-	if rc != 0 {
-		t.transcriptAppend(rundir, "RULING-STEER-FAILED", "ruling:"+num+" task="+seq+" vendor="+vendor+" exit="+itoa(rc), "herdr agent prompt: "+strings.TrimSpace(bashSub(out)))
-		t.warn("pi steering did not reach " + pane + " (herdr agent prompt exit " + itoa(rc) + ": " + strings.TrimSpace(bashSub(out)) + "): the ruling stays queued and is delivered at its next turn end")
-		return false
-	}
-	t.queueClaimOnly(rundir, "pi-steer", sent)
-	t.ok("ruling " + num + " delivered to " + pane + " NOW through pi's native steering (task " + seq + "); recorded in " + rundir + "/ruling-delivered." + num + " (via=pi-steer), nothing left queued for the turn end")
-	return true
-}
-
 // resumeBlocked is _ruling_resume_blocked: RESUME A TASK THAT REPORTED BLOCKED, in the pane done-invoker kept for it.
 // The executor is idle — its turn ended with the report — so there is no turn end to queue for: the ruling is SENT now,
 // through the same route `hw next` uses. The task counter does not move: this is the same task, and its next
@@ -693,18 +648,18 @@ func (t *t3) resumeBlocked(pane, rundir, seq, text string, dry bool) int {
 		if n, err := strconv.ParseInt(blockedField(marker, "since"), 10, 64); err == nil {
 			when = time.Unix(n, 0).Format("02 Jan 15:04")
 		}
-		t.printf("  would RESUME %s: task %s reported BLOCKED and is waiting for a ruling (since %s); the ruling is sent to it now, the task reopens in the same session, and it reports again with its own done-invoker. Nothing is sent by this dry run\n",
+		t.Printf("  would RESUME %s: task %s reported BLOCKED and is waiting for a ruling (since %s); the ruling is sent to it now, the task reopens in the same session, and it reports again with its own done-invoker. Nothing is sent by this dry run\n",
 			pane, seq, when)
 		return 0
 	}
 	unlock, held, lockErr := tryLockExisting(taskdir)
 	if lockErr != nil || !held {
-		t.die("could not claim the blocked task for ruling; nothing was sent, retry once settlement releases it")
+		t.Die("could not claim the blocked task for ruling; nothing was sent, retry once settlement releases it")
 	}
 	defer unlock()
 	stopped := pane + "'s blocked task " + seq + " stopped waiting while this ruling was being sent — it was resumed or closed by someone else. Nothing was sent."
 	if !isFile(marker) {
-		t.die(stopped)
+		t.Die(stopped)
 	}
 	// Everything slow comes first, while the task still waits whole.
 	t.dockerResumeTask(filepath.Dir(filepath.Dir(rundir))) // the database it was blocked on is up before the ruling lands
@@ -717,16 +672,16 @@ func (t *t3) resumeBlocked(pane, rundir, seq, text string, dry bool) int {
 	history := taskdir + "/blocked-resumed"
 	before, readErr := os.ReadFile(history)
 	if readErr != nil && !os.IsNotExist(readErr) {
-		t.die("could not read the blocked report generation; nothing was sent: " + readErr.Error())
+		t.Die("could not read the blocked report generation; nothing was sent: " + readErr.Error())
 	}
 	row := strconv.FormatInt(time.Now().Unix(), 10) + rulingRowEnd(marker)
 	if err := t.fs.writeAtomic(history, append(before, row...), 0o666); err != nil {
-		t.die("could not reserve the successor report generation; nothing was sent: " + err.Error())
+		t.Die("could not reserve the successor report generation; nothing was sent: " + err.Error())
 	}
 	successor := outboxGeneration(taskdir)
 	undo := func() {
 		if err := t.endDeadRulings(taskdir); err != nil {
-			t.die("could not restore the blocked report generation after definite non-delivery: " + err.Error())
+			t.Die("could not restore the blocked report generation after definite non-delivery: " + err.Error())
 		}
 	}
 	// `done` goes before blocked-waiting, so no reader ever finds a done task that waits for nothing. blocked-waiting is the last to
@@ -735,11 +690,11 @@ func (t *t3) resumeBlocked(pane, rundir, seq, text string, dry bool) int {
 	claim, doneClaim := taskdir+"/.blocked-waiting.resuming."+pid, taskdir+"/.done.resuming."+pid
 	if t.fs.rename(taskdir+"/done", doneClaim) != nil {
 		undo()
-		t.die("could not reopen task " + seq + " of " + t3Base(rundir) + " (its done marker would not move). Nothing was sent; it is still blocked-waiting.")
+		t.Die("could not reopen task " + seq + " of " + t3Base(rundir) + " (its done marker would not move). Nothing was sent; it is still blocked-waiting.")
 	}
 	if t.fs.rename(marker, claim) != nil {
 		t.fs.rename(doneClaim, taskdir+"/done")
-		t.die(stopped)
+		t.Die(stopped)
 	}
 
 	// The turns counted against the report being answered are zeroed BEFORE the send: pi can act on the ruling, report again
@@ -754,11 +709,11 @@ func (t *t3) resumeBlocked(pane, rundir, seq, text string, dry bool) int {
 	}
 	msg := "RULING FROM YOUR BRAINER, answering your --blocked report on task " + seq + ". It RESUMES THE SAME TASK in this session: keep what you have, act on the ruling — and if it contradicts what you already did, say so rather than quietly redoing it — then report again with done-invoker (no --retask: the task counter did not move).\n\n" + text
 	cmd := exec.Command(t.binDir()+"/channel-send", "--wait", route, target, ep, msg)
-	cmd.Stderr = t.err
-	sendRC := exitStatus(cmd.Run()) // stdout to /dev/null, as bash sends it
+	cmd.Stderr = t.Err
+	sendRC := proc.ExitStatus(cmd.Run()) // stdout to /dev/null, as bash sends it
 	delivered, uncertain := mux.DeliveredRC(route, sendRC)
 	if uncertain {
-		t.warn("delivery to " + pane + " is not confirmed yet (channel-send exit 5), so the task is treated as resumed: " + csSettleNote + ".")
+		t.Warn("delivery to " + pane + " is not confirmed yet (channel-send exit 5), so the task is treated as resumed: " + csSettleNote + ".")
 	}
 	if !delivered && !uncertain {
 		t.fs.rename(claim, marker) // first: from here a death reads as never sent
@@ -769,7 +724,7 @@ func (t *t3) resumeBlocked(pane, rundir, seq, text string, dry bool) int {
 		}
 		t.clearReportMarkers(taskdir, successor)
 		undo()
-		t.die("delivery to " + pane + " failed via " + route + " (exit " + itoa(sendRC) + "). Nothing changed: task " + seq + " is still blocked-waiting and its pane is untouched. Fix the transport and retry.")
+		t.Die("delivery to " + pane + " failed via " + route + " (exit " + proc.Itoa(sendRC) + "). Nothing changed: task " + seq + " is still blocked-waiting and its pane is untouched. Fix the transport and retry.")
 	}
 	clearReport()
 	t.clearReportMarkers(taskdir, predecessor)
@@ -785,7 +740,7 @@ func (t *t3) resumeBlocked(pane, rundir, seq, text string, dry bool) int {
 	}
 	t.endResume(taskdir, claim, doneClaim)
 	t.transcriptAppend(rundir, "RULING-RESUMED", "ruling:resume task="+seq, text)
-	t.ok(pane + " RESUMED: task " + seq + " had reported BLOCKED and was waiting; the ruling was sent via " + route + " and the task is open again in the same session. It reports again with its own done-invoker.")
+	t.Ok(pane + " RESUMED: task " + seq + " had reported BLOCKED and was waiting; the ruling was sent via " + route + " and the task is open again in the same session. It reports again with its own done-invoker.")
 	return 0
 }
 
@@ -864,6 +819,6 @@ func (t *t3) warnStaleChild(pane string, st execState) {
 	if err != nil || age <= t3StaleChildAge {
 		return
 	}
-	t.printf("hw ruling: WARNING %s says awaiting_child (children_running=%s) but its turn_ended_at %s is %d min old — probablemente obsoleto: a turn that died on an API error or a spent quota leaves those tokens behind, and a queued ruling waits for a turn end that may never come. If the pane is idle, `channel-send <vendor> %s - -` with the text on stdin (a plain send, NOT --ruling) delivers to it now. The ruling is queued all the same.\n",
+	t.Printf("hw ruling: WARNING %s says awaiting_child (children_running=%s) but its turn_ended_at %s is %d min old — probablemente obsoleto: a turn that died on an API error or a spent quota leaves those tokens behind, and a queued ruling waits for a turn end that may never come. If the pane is idle, `channel-send <vendor> %s - -` with the text on stdin (a plain send, NOT --ruling) delivers to it now. The ruling is queued all the same.\n",
 		pane, st.children, st.endedAt, int(age.Minutes()), pane)
 }

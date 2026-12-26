@@ -339,7 +339,7 @@ saw_mutant "M03 drops the two names outside the HW_ prefix, and pane state survi
 # runner; the real file is never touched.
 CS_MUT="$TMP/mutant-M04"
 mkdir -p "$CS_MUT/setup"
-cp -R "$ROOT/bin" "$CS_MUT/bin"
+cp -RL "$ROOT/bin" "$CS_MUT/bin"
 cp "$ROOT/setup/test-channel-send" "$CS_MUT/setup/"
 chmod +x "$CS_MUT/setup/test-channel-send"
 mutate_anchor 54-M04 "$CS_MUT/setup/test-channel-send" $'printf \'M04-ENUMERATION-RESTORED\\n\' >&2\nunset HW_CHAINING_ENABLED HW_DONE_KEEP_PANE'

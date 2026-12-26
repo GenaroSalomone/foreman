@@ -7,6 +7,8 @@ package main
 import (
 	"strings"
 	"time"
+
+	"hwcore/internal/proc"
 )
 
 // ownPaneGate is brain_own_pane_gate: the pane brain is running in is not a pane it can type into.
@@ -301,7 +303,7 @@ func (b *brainRun) replaceAgent(pane, paneAgent string) int {
 		total, alive := 0, 0
 		for _, p := range bgPids {
 			total++
-			if pidAlive(atoiDefault(p, -1)) {
+			if proc.PidAlive(atoiDefault(p, -1)) {
 				alive++
 			}
 		}

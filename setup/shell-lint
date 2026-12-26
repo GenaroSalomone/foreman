@@ -10,7 +10,7 @@
 #   QUOTING. `bash -n` passes an edit that opens a quote it never closes when a later quote happens to balance it. `shellcheck -i
 #   SC2026,SC1078,SC1079` catches it and has 0 hits on the tree it was introduced with (740 files, 2026-11-10). Without shellcheck
 #   on PATH the quoting check does not run: it says so on stderr and exits 0 (a commit is not refused for a tool that is not
-#   here). Exit 0 is not silence: setup/commit-tree and setup/hooks/pre-commit print this output on a clean run too.
+#   here). Exit 0 is not silence: a commit prints this output on a clean run too.
 #
 #   SILENT PIPEFAIL GREPS. `printf '%s\n' "$x" | grep -q PAT` under `set -o pipefail` fails when grep leaves at its first match and
 #   printf dies of SIGPIPE: a line that IS there reads as missing once $x passes the pipe buffer (setup/commit-tree's own deps

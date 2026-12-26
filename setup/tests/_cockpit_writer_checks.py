@@ -544,17 +544,20 @@ def debounce():
     loader = importlib.machinery.SourceFileLoader("cs", os.path.join(BIN, "cockpit-state"))
     mod = importlib.util.module_from_spec(importlib.util.spec_from_loader("cs", loader))
     loader.exec_module(mod)
+    started, popen = [], subprocess.Popen
+    subprocess.Popen = lambda *a, **k: started.append(popen(*a, **k)) or started[-1]
     for i in range(15):
         mod.kick(w.invoker, path)
         if i == 3:
             w.executor(task="late", status="working")
             w.publish()
+    subprocess.Popen = popen
+    writes = len(started)  # counted where they start: a loaded machine had not run them all when a clock said so
     deadline = hang_guard()
-    while time.time() < deadline and os.path.isdir(path + ".kick"):
-        time.sleep(0.1)
-    time.sleep(1.0)
+    for p in started:
+        p.wait(max(deadline - time.time(), 1))
     d = json.load(open(path))
-    writes = d["writer"]["seq"] - base
+    assert d["writer"]["seq"] > base, "no write followed the burst"
     assert 1 <= writes <= 3, "%d writes for 15 events" % writes                                              # 797-M02
     assert any(r["task"] == "late" for r in d["rows"]), "the event that arrived mid-burst never reached the file"
 

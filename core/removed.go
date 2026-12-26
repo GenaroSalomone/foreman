@@ -1,5 +1,7 @@
 package main
 
+import "hwcore/internal/proc"
+
 // The verbs hw 1.x had and 2.0 removed: calling one fails and names what replaced it.
 var removedVerbs = map[string]string{
 	"wait-one":               "hw wait <pane>",
@@ -17,8 +19,8 @@ var removedVerbs = map[string]string{
 }
 
 // refuseRemoved dies for a removed verb.
-func refuseRemoved(t *term, verb string) {
+func refuseRemoved(t *proc.Term, verb string) {
 	if use, ok := removedVerbs[verb]; ok {
-		t.die("hw " + verb + " was removed in 2.0 — use: " + use)
+		t.Die("hw " + verb + " was removed in 2.0 — use: " + use)
 	}
 }

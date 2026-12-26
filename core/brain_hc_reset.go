@@ -15,6 +15,10 @@ import (
 	"os"
 	"regexp"
 	"time"
+
+	"hwcore/internal/jsonval"
+
+	"hwcore/internal/proc"
 )
 
 var reHCAddr = regexp.MustCompile(`^t[0-9]+$`)
@@ -36,7 +40,7 @@ func (b *brainRun) hcEnd(addr string) bool {
 		b.errf("brain: `hc get %s` is not a record of a live or a finished terminal, so whether it is still running is UNKNOWN. Nothing was ended or started.\n", addr)
 		return false
 	}
-	st, _ := m["status"].(jmap) // the status of the read that just succeeded, not a second read that may fail
+	st, _ := m["status"].(jsonval.Jmap) // the status of the read that just succeeded, not a second read that may fail
 	if s := hcStr(st, "state"); (s == "working" || s == "blocked") && !b.force {
 		b.errf("brain: %s is %s: replacing it would cut a turn in flight or drop the question it waits on. Wait for it, or add --force to --reset.\n", addr, s)
 		return false
@@ -96,8 +100,8 @@ func claudeSessionOf(pid, cwd string, dirs ...string) string {
 		if d == "" || err != nil {
 			continue
 		}
-		v, parsed := bjParse(string(raw))
-		s, isMap := v.(jmap)
+		v, parsed := proc.BjParse(string(raw))
+		s, isMap := v.(jsonval.Jmap)
 		if parsed && isMap && sameDir(hcStr(s, "cwd"), cwd) && reUUID.MatchString(hcStr(s, "sessionId")) {
 			return hcStr(s, "sessionId")
 		}
@@ -189,7 +193,7 @@ func (b *brainRun) relaunchHC(args []string) int {
 		}
 		res := b.run(brainCmd{Name: b.binDir + "/brain", Args: args, Merge: true})
 		if res.RC != 0 {
-			b.outf("FAILED %s (%s): brain refused, rc=%d: %s\n", t.addr, lane, res.RC, tail2(brTrimNL(res.Out)))
+			b.outf("FAILED %s (%s): brain refused, rc=%d: %s\n", t.addr, lane, res.RC, tail2(proc.BrTrimNL(res.Out)))
 			fails++
 			continue
 		}

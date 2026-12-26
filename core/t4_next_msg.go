@@ -9,38 +9,40 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"hwcore/internal/jsonval"
 )
 
 // nextLaneField is lane_get for the fields the Go lane table does not keep: brief_note, qa_note,
 // base_ref_prefix (default "origin/") and base, read from the table file as
-// project-spaces.sh emits them. "" for a lane the table does not know.
+// the lane loader returns them. "" for a lane the table does not know.
 func (a *app) nextLaneField(lane, key string) string {
-	if !a.c.t.known(lane) {
+	if !a.c.T.Known(lane) {
 		return ""
 	}
-	data, err := os.ReadFile(a.c.t.file)
+	data, err := os.ReadFile(a.c.T.File)
 	if err != nil {
 		return ""
 	}
-	vals, _ := parseStream(data)
+	vals, _ := jsonval.ParseStream(data)
 	if len(vals) == 0 {
 		return ""
 	}
 	v, ok := nextPath(vals[0], "lanes", lane, key)
 	switch key {
 	case "base_ref_prefix":
-		if !ok || !v.truthy() {
+		if !ok || !v.Truthy() {
 			return "origin/"
 		}
 	default:
-		if !ok || !v.truthy() {
+		if !ok || !v.Truthy() {
 			return ""
 		}
 	}
-	if v.kind == vStr {
-		return v.s
+	if v.Kind == jsonval.VStr {
+		return v.S
 	}
-	return v.toJSON()
+	return v.ToJSON()
 }
 
 // nextMsgEnv is what _next_message's subshell rebuilds from the RUN, never from the brainer's shell.
@@ -152,19 +154,19 @@ func nextReceiptValue(path, key string) string {
 	vals, _ := readStream(path)
 	var outs []string
 	for _, v := range vals {
-		if v.kind != vObj {
-			if v.kind == vNull {
+		if v.Kind != jsonval.VObj {
+			if v.Kind == jsonval.VNull {
 				continue
 			}
 			break // .key of a non-object: jq stops there
 		}
-		if k, ok := v.get("key"); ok && k.kind == vStr && k.s == key {
-			val, ok := v.get("value")
+		if k, ok := v.Get("key"); ok && k.Kind == jsonval.VStr && k.S == key {
+			val, ok := v.Get("value")
 			if !ok {
 				outs = append(outs, "null")
 				continue
 			}
-			outs = append(outs, val.raw())
+			outs = append(outs, val.Raw())
 		}
 	}
 	return bashSub(lastLine(outs))

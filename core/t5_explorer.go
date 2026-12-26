@@ -10,6 +10,8 @@ import (
 	"os"
 	"regexp"
 	"strings"
+
+	"hwcore/internal/jsonval"
 )
 
 const (
@@ -249,14 +251,14 @@ func (d *dsp) checkTopTierCeiling() {
 		if d.taskKind == "design" {
 			relaunch = "Launch with --model sonnet, or split it: a consultant is kind: design + asked: investigate, and the build is its own brief"
 		}
-		d.die("this task is declared " + what + " and " + d.model + " is the top tier. A build implements what was already decided, and the top tier reading files itself is the cost this ceiling exists to stop (road-pace-build ran on opus, kind build, 2026-10-14). NOTHING was built. " + relaunch + ", or, if this build really needs " + d.model + ", say why with --top-tier-why \"<reason>\" or a top_tier_why: line in the brief's frontmatter — it is written to the manifest and the receipt.")
+		d.Die("this task is declared " + what + " and " + d.model + " is the top tier. A build implements what was already decided, and the top tier reading files itself is the cost this ceiling exists to stop (road-pace-build ran on opus, kind build, 2026-10-14). NOTHING was built. " + relaunch + ", or, if this build really needs " + d.model + ", say why with --top-tier-why \"<reason>\" or a top_tier_why: line in the brief's frontmatter — it is written to the manifest and the receipt.")
 	}
 	if strings.Contains(why, "\n") {
-		d.die("--top-tier-why must be one line so the manifest and the receipt stay parseable")
+		d.Die("--top-tier-why must be one line so the manifest and the receipt stay parseable")
 	}
 	d.topTierWhy = why
 	d.topTierLine = d.model + " is top tier on kind " + d.taskKind + " — allowed by " + src + ": " + why
-	d.warn("model ceiling: " + d.model + " is the top tier on a " + what + " task; launching on the stated reason: " + why)
+	d.Warn("model ceiling: " + d.model + " is the top tier on a " + what + " task; launching on the stated reason: " + why)
 }
 
 // checkTopTierDecision is the ceiling's mirror for what is not a build: opus or fable on explore, audit or design must
@@ -291,28 +293,28 @@ func (d *dsp) checkTopTierDecision() {
 		lower = "or, if this task really must run lower, --model sonnet with --below-floor-why \"<reason>\""
 	}
 	if who == "" { // the generic wording keeps its order: what was refused, then the way out
-		d.die(head + " NOTHING was built. " + named + ", " + lower + ".")
+		d.Die(head + " NOTHING was built. " + named + ", " + lower + ".")
 	}
-	d.die(head + " " + named + ", " + lower + ". NOTHING was built.")
+	d.Die(head + " " + named + ", " + lower + ". NOTHING was built.")
 }
 
 // explorerFor is the explorer's source for a re-task or a revive, which hold no dispatch state: the brain's root and
 // the lane's pin of haiku, read from the lane table the way lane_get reads model_pins ("" when the lane pins none).
 func (a *app) explorerFor(proj string) explorerSrc {
-	x := explorerSrc{root: a.reviveBrainRoot(), piHome: piAgentDirOf(a.getenv), piModel: a.c.t.piRoster().explorer}
-	if proj == "" || !a.c.t.known(proj) {
+	x := explorerSrc{root: a.reviveBrainRoot(), piHome: piAgentDirOf(a.getenv), piModel: piRosterOf(a.c.T).explorer}
+	if proj == "" || !a.c.T.Known(proj) {
 		return x
 	}
-	data, err := os.ReadFile(a.c.t.file)
+	data, err := os.ReadFile(a.c.T.File)
 	if err != nil {
 		return x
 	}
-	vals, _ := parseStream(data)
+	vals, _ := jsonval.ParseStream(data)
 	if len(vals) == 0 {
 		return x
 	}
-	if v, ok := nextPath(vals[0], "lanes", proj, "model_pins", explorerModelClaude); ok && v.kind == vStr {
-		x.haikuPin = v.s
+	if v, ok := nextPath(vals[0], "lanes", proj, "model_pins", explorerModelClaude); ok && v.Kind == jsonval.VStr {
+		x.haikuPin = v.S
 	}
 	return x
 }

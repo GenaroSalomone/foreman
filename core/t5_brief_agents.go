@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"hwcore/internal/jsonval"
 )
 
 // brIFSCollapse is what an unquoted expansion becomes inside one `warn` argument: each run of space, tab and
@@ -70,12 +72,12 @@ func (d *dsp) checkCapabilities(list string) {
 			}
 		default:
 			// the bash writes '"'$want'"' with $want unquoted: IFS runs in it become one space (globs: UNESTABLISHED)
-			d.warn("brief requires '\"" + brIFSCollapse(want) + "\"', which hw cannot check. Known: browser subagents repo database")
+			d.Warn("brief requires '\"" + brIFSCollapse(want) + "\"', which hw cannot check. Known: browser subagents repo database")
 		}
 	}
 	if bad != "" {
-		d.warn("the brief requires capabilities this target may not have:" + bad)
-		d.warn("this is a WARNING, not a refusal — hw knows the vendor, not what the session can reach. If it matters, change --agent or the brief before the work reaches minute 40.")
+		d.Warn("the brief requires capabilities this target may not have:" + bad)
+		d.Warn("this is a WARNING, not a refusal — hw knows the vendor, not what the session can reach. If it matters, change --agent or the brief before the work reaches minute 40.")
 	} else {
 		d.brAppendDeclared("requires") // # MUTATION-ANCHOR: 844-A128
 	}
@@ -87,16 +89,16 @@ var brReName = regexp.MustCompile(`^name[` + brS + `]*:[` + brS + `]*(.*?)[` + b
 
 // brClaudeDeclared is `declared(text)` of _claude_agent_index: the frontmatter `name:`.
 func brClaudeDeclared(text string) string {
-	lines := pySplitlines(text)
-	if len(lines) == 0 || pyStrip(lines[0]) != "---" {
+	lines := jsonval.PySplitlines(text)
+	if len(lines) == 0 || jsonval.PyStrip(lines[0]) != "---" {
 		return ""
 	}
 	for _, line := range lines[1:] {
-		if pyStrip(line) == "---" {
+		if jsonval.PyStrip(line) == "---" {
 			break
 		}
 		if m := brReName.FindStringSubmatch(line); m != nil {
-			return pyStrip(strings.Trim(pyStrip(m[1]), "'\""))
+			return jsonval.PyStrip(strings.Trim(jsonval.PyStrip(m[1]), "'\""))
 		}
 	}
 	return ""
@@ -104,7 +106,7 @@ func brClaudeDeclared(text string) string {
 
 // brClaudeIndexDir is `_claude_agent_index dir <root>`: "name<TAB>path" per definition.
 func brClaudeIndexDir(root string) []string {
-	if !pyIsDir(root) {
+	if !jsonval.PyIsDir(root) {
 		return nil
 	}
 	ents, err := os.ReadDir(root)
@@ -119,7 +121,7 @@ func brClaudeIndexDir(root string) []string {
 	var out []string
 	for _, f := range names {
 		path := root + "/" + f
-		if !strings.HasSuffix(f, ".md") || !pyIsFile(path) {
+		if !strings.HasSuffix(f, ".md") || !jsonval.PyIsFile(path) {
 			continue
 		}
 		data, err := os.ReadFile(path)
@@ -178,7 +180,7 @@ func brIndexLookup(entries []string, name string) string {
 
 // claudeAgentSource is _claude_agent_source: where an agent named `name` is defined, or false.
 func (d *dsp) claudeAgentSource(name, projectDir string) (string, bool) {
-	taskDir := d.c.work + "/" + d.proj + "/" + d.task
+	taskDir := d.c.Work + "/" + d.proj + "/" + d.task
 	hit := brIndexLookup(brClaudeIndexDir(taskDir+"/.claude/agents"), name)
 	if hit == "" && projectDir != "" && d.wantWT { // # MUTATION-ANCHOR: 844-A131
 		switch d.brLaneGet(d.proj, "agents_from") {
@@ -189,14 +191,14 @@ func (d *dsp) claudeAgentSource(name, projectDir string) (string, bool) {
 		}
 	}
 	if hit == "" { // # MUTATION-ANCHOR: 844-A134
-		hit = brIndexLookup(brClaudeIndexDir(d.c.home+"/.claude/agents"), name)
+		hit = brIndexLookup(brClaudeIndexDir(d.c.Home+"/.claude/agents"), name)
 	}
 	return hit, hit != ""
 }
 
 // claudeAgentReachable is _claude_agent_reachable.
 func (d *dsp) claudeAgentReachable(name string) bool {
-	_, ok := d.claudeAgentSource(name, d.c.checkout(d.proj))
+	_, ok := d.claudeAgentSource(name, d.c.Checkout(d.proj))
 	return ok
 }
 
@@ -242,14 +244,14 @@ func (d *dsp) checkRequiredAgents(list string) bool {
 			role, required = "subagent", strings.TrimPrefix(spec, "subagent:")
 		}
 		if !brNameOK(required) { // # MUTATION-ANCHOR: 844-A138
-			d.warn("brief requires agent '" + spec + "', but the accepted shape is [primary:|subagent:]name and names may only contain letters, digits, dot, underscore and dash")
+			d.Warn("brief requires agent '" + spec + "', but the accepted shape is [primary:|subagent:]name and names may only contain letters, digits, dot, underscore and dash")
 			bad = true
 			continue
 		}
 		// THE EXPLORER IS INJECTED BY hw, NOT FOUND ON DISK: met when this dispatch put it in the launch, as a subagent.
 		if required == explorerName && d.explorerInjected {
 			if role == "primary" {
-				d.warn("brief requires agent '" + required + "' as primary, but the cheap explorer hw injects is a subagent")
+				d.Warn("brief requires agent '" + required + "' as primary, but the cheap explorer hw injects is a subagent")
 				bad = true
 			}
 			continue
@@ -257,28 +259,28 @@ func (d *dsp) checkRequiredAgents(list string) bool {
 		switch d.agent {
 		case "claude", "pi": // pi registers the same .claude/agents definitions (worktree's, then the account's) with pi-subagents
 			if d.agent == "pi" && !d.piSubagentsReady() {
-				d.warn("brief requires agent '" + spec + "', but pi-subagents is not loaded in this pi executor, so no named agent can be called")
+				d.Warn("brief requires agent '" + spec + "', but pi-subagents is not loaded in this pi executor, so no named agent can be called")
 				bad = true
 				continue
 			}
 			projectDir := ""
 			if d.brIsProductRepo() {
-				projectDir = d.c.checkout(d.proj)
+				projectDir = d.c.Checkout(d.proj)
 			}
 			_, found := d.claudeAgentSource(required, projectDir)
 			if !found { // # MUTATION-ANCHOR: 844-A145
-				d.warn("brief requires agent '" + spec + "', but " + d.agent + " cannot reach an agent named '" + required + "' (frontmatter name:, or the file name when name: is absent) in .claude/agents from the intended workdir")
+				d.Warn("brief requires agent '" + spec + "', but " + d.agent + " cannot reach an agent named '" + required + "' (frontmatter name:, or the file name when name: is absent) in .claude/agents from the intended workdir")
 				bad = true
 			} else if role == "primary" { // # MUTATION-ANCHOR: 844-A146
 				only := "Claude .claude/agents/*.md definitions are Task-only subagents"
 				if d.agent == "pi" {
 					only = "pi registers .claude/agents/*.md definitions as subagents only"
 				}
-				d.warn("brief requires agent '" + required + "' as primary, but " + only)
+				d.Warn("brief requires agent '" + required + "' as primary, but " + only)
 				bad = true
 			}
 		default:
-			d.warn("brief requires agent '" + required + "', but hw cannot verify named agents for vendor " + d.agent)
+			d.Warn("brief requires agent '" + required + "', but hw cannot verify named agents for vendor " + d.agent)
 			bad = true
 		}
 	}
@@ -293,8 +295,8 @@ func (d *dsp) checkRequiredAgents(list string) bool {
 
 // knownAgentNames is _known_agent_names: every name some agent registry defines, one per line, `sort -u`.
 func (d *dsp) knownAgentNames() []string {
-	taskDir := d.c.work + "/" + d.proj + "/" + d.task
-	projectDir := d.c.checkout(d.proj)
+	taskDir := d.c.Work + "/" + d.proj + "/" + d.task
+	projectDir := d.c.Checkout(d.proj)
 	var names []string
 	add := func(l string) {
 		if l != "" {
@@ -307,7 +309,7 @@ func (d *dsp) knownAgentNames() []string {
 			add(n)
 		}
 	}
-	for _, dir := range []string{taskDir + "/.claude/agents", projectDir + "/.claude/agents", d.c.home + "/.claude/agents"} {
+	for _, dir := range []string{taskDir + "/.claude/agents", projectDir + "/.claude/agents", d.c.Home + "/.claude/agents"} {
 		if !isDir(dir) {
 			continue
 		}
@@ -328,10 +330,10 @@ func (d *dsp) warnBriefBodyAgents() {
 	if err != nil {
 		return
 	}
-	lines := pySplitlines(brDecodeReplace(data))
-	if len(lines) > 0 && pyStrip(lines[0]) == "---" {
+	lines := jsonval.PySplitlines(brDecodeReplace(data))
+	if len(lines) > 0 && jsonval.PyStrip(lines[0]) == "---" {
 		for i := 1; i < len(lines); i++ {
-			if pyStrip(lines[i]) == "---" {
+			if jsonval.PyStrip(lines[i]) == "---" {
 				lines = lines[i+1:]
 				break
 			}
@@ -362,9 +364,9 @@ func (d *dsp) warnBriefBodyAgents() {
 		if hit == "" {
 			continue
 		}
-		d.warn("the brief's TEXT names the agent '" + name + "': " + hit)                                                                          // # MUTATION-ANCHOR: 844-A152
-		d.warn("hw is NOT refusing this launch — prose carries no role, so it cannot prove the brief uses '" + name + "' the way that fails.")     // # MUTATION-ANCHOR: 844-A153
-		d.warn("say the ROLE and the FALLBACK in the brief, or declare 'requires-agents: subagent:" + name + "' to be refused instead of warned.") // # MUTATION-ANCHOR: 844-A154
+		d.Warn("the brief's TEXT names the agent '" + name + "': " + hit)                                                                          // # MUTATION-ANCHOR: 844-A152
+		d.Warn("hw is NOT refusing this launch — prose carries no role, so it cannot prove the brief uses '" + name + "' the way that fails.")     // # MUTATION-ANCHOR: 844-A153
+		d.Warn("say the ROLE and the FALLBACK in the brief, or declare 'requires-agents: subagent:" + name + "' to be refused instead of warned.") // # MUTATION-ANCHOR: 844-A154
 	}
 }
 

@@ -310,7 +310,7 @@ def root_session(rd):
 def stop_hook(action, payload):
     """bin/hw-stop-hook.sh <action>'s last JSON line, {} when it said nothing or could not run."""
     try:
-        r = subprocess.run(["bash", os.path.join(BRAIN, "bin", "hw-stop-hook.sh"), action], input=json.dumps(payload),
+        r = subprocess.run([os.path.join(BRAIN, "bin", "hw-stop-hook.sh"), action], input=json.dumps(payload),
                            capture_output=True, text=True, timeout=55)
         lines = [ln for ln in r.stdout.splitlines() if ln.strip()]
         out = json.loads(lines[-1]) if lines else {}

@@ -45,6 +45,10 @@ func newHsT(t *testing.T) *hsT {
 			t.Skipf("no %s: the stubs need it", tool)
 		}
 	}
+	// hc's child gets the last in-process dispatch's exports (childEnv); this world's process is a fresh one.
+	if exportedEnv != nil { // written only on a leak: parallel subtests share the global
+		exportedEnv = nil
+	}
 	dir := t.TempDir()
 	h := &hsT{t: t, home: filepath.Join(dir, "home"), state: filepath.Join(dir, "bwstate"), sec: filepath.Join(dir, "secstate"), stubBin: filepath.Join(dir, "bin")}
 	for _, d := range []string{h.home, h.state, h.sec, h.stubBin} {

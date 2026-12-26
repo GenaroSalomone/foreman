@@ -14,6 +14,10 @@ import (
 	"strings"
 
 	"hwcore/internal/mux"
+
+	"hwcore/internal/jsonval"
+
+	"hwcore/internal/proc"
 )
 
 // onHC is core/internal/mux's choice — the same one the turn-end tokens make, not
@@ -58,11 +62,11 @@ func (d *dsp) listCommand() string {
 // paneListText is the pane list the resolver reads: herdr's own, or the hc
 // terminals normalised into herdr's shape so that one resolver serves both
 // backends (herdr-app-brain, step 2). "" is unreachable, exactly as before.
-// failedIsEmpty is the resolver's `|| panes=''`: a failed `herdr pane list` reads as "".
+// failedIsEmpty is the resolver's `|| panes=""`: a failed `herdr pane list` reads as "".
 // The lane verdict ignored that status, so it keeps whatever the command printed.
 func (d *dsp) paneListText(failedIsEmpty bool) string {
 	if d.onHC() {
-		return brTrimNL(hcPaneListJSON(d.getenv("HW_INVOKER_PANE"), d.env("HC_TERMINAL_ID")))
+		return proc.BrTrimNL(hcPaneListJSON(d.getenv("HW_INVOKER_PANE"), d.env("HC_TERMINAL_ID")))
 	}
 	text, ok := herdrOut(0, "pane", "list")
 	if !ok && failedIsEmpty {
@@ -92,15 +96,15 @@ func rtPyRun(f func() string) (out string, crashed bool) {
 // rtPanes is `json.load(stdin)["result"]["panes"]` followed by iterating it calling .get on every element:
 // the panes (all dicts), false when json.load or the indexing raises (inside the script's try), and a crash
 // when the iteration itself raises (outside it).
-func rtPanes(text string) ([]jmap, bool) {
+func rtPanes(text string) ([]jsonval.Jmap, bool) {
 	if !utf8Valid(text) {
 		return nil, false
 	}
-	v, ok := pyLoads(text)
+	v, ok := jsonval.PyLoads(text)
 	if !ok {
 		return nil, false
 	}
-	res, isMap := v.(jmap)
+	res, isMap := v.(jsonval.Jmap)
 	if !isMap {
 		return nil, false
 	}
@@ -108,7 +112,7 @@ func rtPanes(text string) ([]jmap, bool) {
 	if !has {
 		return nil, false
 	}
-	rm, isMap := rv.(jmap)
+	rm, isMap := rv.(jsonval.Jmap)
 	if !isMap {
 		return nil, false
 	}
@@ -118,16 +122,16 @@ func rtPanes(text string) ([]jmap, bool) {
 	}
 	switch x := pv.(type) {
 	case []any:
-		out := make([]jmap, 0, len(x))
+		out := make([]jsonval.Jmap, 0, len(x))
 		for _, e := range x {
-			m, isMap := e.(jmap)
+			m, isMap := e.(jsonval.Jmap)
 			if !isMap {
 				rtPyCrash()
 			}
 			out = append(out, m)
 		}
 		return out, true
-	case jmap:
+	case jsonval.Jmap:
 		if len(x) == 0 {
 			return nil, true
 		}
@@ -145,7 +149,7 @@ func utf8Valid(s string) bool { return strings.ToValidUTF8(s, "\x00") == s }
 // rtHashable is whether Python can use the value as a dict key (a list or dict cannot).
 func rtHashable(v any) bool {
 	switch v.(type) {
-	case []any, jmap:
+	case []any, jsonval.Jmap:
 		return false
 	}
 	return true
@@ -176,7 +180,7 @@ func (d *dsp) invokerPaneResolve() string {
 			unverified = d.selfPaneID()
 		}
 		if unverified != "" { // # MUTATION-ANCHOR: 844-R85
-			d.warn("HW_INVOKER_PANE unverified (" + d.listCommand() + " unreachable): " + unverified) // # MUTATION-ANCHOR: 844-R86
+			d.Warn("HW_INVOKER_PANE unverified (" + d.listCommand() + " unreachable): " + unverified) // # MUTATION-ANCHOR: 844-R86
 			return unverified + "\tunverified"
 		}
 		return ""
@@ -193,16 +197,16 @@ func (d *dsp) invokerPaneResolve() string {
 		return "!refuse " + how
 	}
 	if pane == "" { // # MUTATION-ANCHOR: 844-R88
-		d.warn("HW_INVOKER_PANE UNRESOLVED — ask-invoker and done-invoker will refuse, so the executor cannot report back. Inherited " + d.selfPaneVar() + "=" + orDefaultStr(d.selfPaneID(), "unset") + " is not a live pane.") // # MUTATION-ANCHOR: 844-R89
-		d.warn("if you know your own pane id, export it and re-run: HW_INVOKER_PANE=$(" + d.listCommand() + " | jq -r ...) hw …  — an explicit id is honoured first, and still checked for liveness.")                           // # MUTATION-ANCHOR: 844-R90
+		d.Warn("HW_INVOKER_PANE UNRESOLVED — ask-invoker and done-invoker will refuse, so the executor cannot report back. Inherited " + d.selfPaneVar() + "=" + orDefaultStr(d.selfPaneID(), "unset") + " is not a live pane.") // # MUTATION-ANCHOR: 844-R89
+		d.Warn("if you know your own pane id, export it and re-run: HW_INVOKER_PANE=$(" + d.listCommand() + " | jq -r ...) hw …  — an explicit id is honoured first, and still checked for liveness.")                           // # MUTATION-ANCHOR: 844-R90
 		return ""
 	}
 	if how == "explicit" { // # MUTATION-ANCHOR: 844-R91
 		// info … >&2: the announcement must not be captured as part of the pane id
-		fmt.Fprintf(d.err, "  %s·%s %s\n", d.cDim, d.c0, "invoker pane taken from HW_INVOKER_PANE="+pane+" (named explicitly; verified live and not an executor pane)") // # MUTATION-ANCHOR: 844-R92
+		fmt.Fprintf(d.Err, "  %s·%s %s\n", d.CDim, d.C0, "invoker pane taken from HW_INVOKER_PANE="+pane+" (named explicitly; verified live and not an executor pane)") // # MUTATION-ANCHOR: 844-R92
 	}
 	if how == "cwd" {
-		d.warn("invoker pane resolved by " + how + " to " + pane + "; inherited " + d.selfPaneVar() + "=" + orDefaultStr(d.selfPaneID(), "unset") + " is STALE (this pane was moved)")
+		d.Warn("invoker pane resolved by " + how + " to " + pane + "; inherited " + d.selfPaneVar() + "=" + orDefaultStr(d.selfPaneID(), "unset") + " is STALE (this pane was moved)")
 	}
 	return pane + "\t" + how
 }
@@ -214,10 +218,10 @@ func (d *dsp) rtResolveScript(panesText string) string {
 		return ""
 	}
 	envID := d.selfPaneID()
-	byID := map[string]jmap{}
+	byID := map[string]jsonval.Jmap{}
 	for _, p := range panes {
 		id := p["pane_id"]
-		if !pyTruthy(id) {
+		if !jsonval.PyTruthy(id) {
 			continue
 		}
 		if !rtHashable(id) {
@@ -231,7 +235,7 @@ func (d *dsp) rtResolveScript(panesText string) string {
 	// assigns the shell variable without exporting it, which the script therefore never sees
 	wantID := ""
 	if d.getenv("HW_INVOKER_PANE") != "" {
-		wantID = pyStrip(d.env("HW_INVOKER_PANE"))
+		wantID = jsonval.PyStrip(d.env("HW_INVOKER_PANE"))
 	}
 	if wantID != "" { // # MUTATION-ANCHOR: 844-R94
 		p, live := byID[wantID]
@@ -248,9 +252,9 @@ func (d *dsp) rtResolveScript(panesText string) string {
 			return envID + "\tenv" // # MUTATION-ANCHOR: 844-R99
 		}
 	}
-	var agents []jmap
+	var agents []jsonval.Jmap
 	for _, p := range panes {
-		if pyTruthy(p["agent"]) && pyTruthy(p["pane_id"]) {
+		if jsonval.PyTruthy(p["agent"]) && jsonval.PyTruthy(p["pane_id"]) {
 			agents = append(agents, p)
 		}
 	}
@@ -264,7 +268,7 @@ func (d *dsp) rtResolveScript(panesText string) string {
 	if len(cands) == 1 {
 		return rtPaneID(cands[0]) + "\tcwd"
 	}
-	want := d.c.brain + "/" + d.proj
+	want := d.c.Brain + "/" + d.proj
 	cands = nil
 	for _, p := range agents {
 		if p["label"] == "brain" && rtSame(p["cwd"], want) { // # MUTATION-ANCHOR: 844-R104
@@ -290,7 +294,7 @@ func (d *dsp) invokerPaneInit() {
 	}
 	r := d.invokerPaneResolve()
 	if strings.HasPrefix(r, "!refuse ") { // # MUTATION-ANCHOR: 844-R108
-		d.die(strings.TrimPrefix(r, "!refuse "))
+		d.Die(strings.TrimPrefix(r, "!refuse "))
 	}
 	if r == "" && d.dispatchDry { // # MUTATION-ANCHOR: 844-R119
 		// a dry run builds nothing, so it needs no return channel: the manifest says UNRESOLVED instead of dying
@@ -298,7 +302,7 @@ func (d *dsp) invokerPaneInit() {
 		return
 	}
 	if r == "" { // # MUTATION-ANCHOR: 844-R109
-		d.die("HW_INVOKER_PANE is UNRESOLVED — every executor launched here would have nowhere to report. Export the id `" + d.listCommand() + "` actually shows for your brainer, or pass --no-report for a deliberate fire-and-forget dispatch.") // # MUTATION-ANCHOR: 844-R110
+		d.Die("HW_INVOKER_PANE is UNRESOLVED — every executor launched here would have nowhere to report. Export the id `" + d.listCommand() + "` actually shows for your brainer, or pass --no-report for a deliberate fire-and-forget dispatch.") // # MUTATION-ANCHOR: 844-R110
 	}
 	if i := strings.Index(r, "\t"); i >= 0 { // # MUTATION-ANCHOR: 844-R111
 		d.invokerResolved, d.invokerHow = r[:i], r[i+1:]
@@ -329,7 +333,7 @@ func (d *dsp) invokerHowWord() string {
 func (d *dsp) laneBrainerVerdict(panesText, pane, expected string) string {
 	out, crashed := rtPyRun(func() string { return d.rtVerdictScript(panesText, pane, expected) })
 	if crashed {
-		panic(exitNow{1}) // verdict="$( … )" is a plain assignment: set -e ends hw
+		panic(proc.ExitNow{Code: 1}) // verdict="$( … )" is a plain assignment: set -e ends hw
 	}
 	return out
 }
@@ -338,15 +342,15 @@ func (d *dsp) rtVerdictScript(panesText, pane, expected string) string {
 	if !utf8Valid(panesText) {
 		return ""
 	}
-	v, ok := pyLoads(panesText)
+	v, ok := jsonval.PyLoads(panesText)
 	if !ok {
 		return ""
 	}
-	top, isMap := v.(jmap)
+	top, isMap := v.(jsonval.Jmap)
 	if !isMap {
 		return ""
 	}
-	res, isMap := top["result"].(jmap)
+	res, isMap := top["result"].(jsonval.Jmap)
 	if !isMap {
 		return ""
 	}
@@ -358,7 +362,7 @@ func (d *dsp) rtVerdictScript(panesText, pane, expected string) string {
 	switch x := pv.(type) {
 	case []any:
 		list = x
-	case jmap:
+	case jsonval.Jmap:
 		if len(x) != 0 {
 			rtPyCrash()
 		}
@@ -369,9 +373,9 @@ func (d *dsp) rtVerdictScript(panesText, pane, expected string) string {
 	default:
 		rtPyCrash()
 	}
-	canon := func(p string) string { return pyCasefold(strings.TrimRight(pyRealpath(p), "/")) }
+	canon := func(p string) string { return jsonval.PyCasefold(strings.TrimRight(jsonval.PyRealpath(p), "/")) }
 	for _, e := range list {
-		p, isMap := e.(jmap)
+		p, isMap := e.(jsonval.Jmap)
 		if !isMap {
 			rtPyCrash()
 		}
@@ -380,7 +384,7 @@ func (d *dsp) rtVerdictScript(panesText, pane, expected string) string {
 		}
 		cwd := p["cwd"]
 		cwdStr := ""
-		if pyTruthy(cwd) {
+		if jsonval.PyTruthy(cwd) {
 			s, isStr := cwd.(string)
 			if !isStr {
 				rtPyCrash()
@@ -392,11 +396,11 @@ func (d *dsp) rtVerdictScript(panesText, pane, expected string) string {
 			return "ok"
 		}
 		label, cw := "<none>", "<none>" // # MUTATION-ANCHOR: 844-R122
-		if pyTruthy(p["label"]) {
-			label = pyStr(p["label"])
+		if jsonval.PyTruthy(p["label"]) {
+			label = jsonval.PyStr(p["label"])
 		}
-		if pyTruthy(cwd) {
-			cw = pyStr(cwd)
+		if jsonval.PyTruthy(cwd) {
+			cw = jsonval.PyStr(cwd)
 		}
 		return "mismatch\tlabel=" + label + " cwd=" + cw
 	}
@@ -416,7 +420,7 @@ func (d *dsp) validateInvokerLane() {
 		return
 	}
 	pane := d.invokerResolved
-	expected := d.c.brain + "/" + d.proj
+	expected := d.c.Brain + "/" + d.proj
 	if pane == "" {
 		return
 	}
@@ -426,7 +430,7 @@ func (d *dsp) validateInvokerLane() {
 		if d.reportToChosen {
 			return
 		}
-		d.die("invoker resolved to " + pane + " by " + how + ", but " + d.listCommand() + " is unreachable, so hw cannot prove it is the " + d.proj + " brainer (label brain, cwd " + expected + "). Run `brain " + d.proj + "` and launch from that pane, or deliberately route elsewhere with `--report-to " + pane + "`. NOTHING was built.")
+		d.Die("invoker resolved to " + pane + " by " + how + ", but " + d.listCommand() + " is unreachable, so hw cannot prove it is the " + d.proj + " brainer (label brain, cwd " + expected + "). Run `brain " + d.proj + "` and launch from that pane, or deliberately route elsewhere with `--report-to " + pane + "`. NOTHING was built.")
 	}
 	verdict := d.laneBrainerVerdict(panesText, pane, expected)
 	if verdict == "ok" { // # MUTATION-ANCHOR: 844-R114
@@ -437,10 +441,10 @@ func (d *dsp) validateInvokerLane() {
 		why = verdict[i+1:]
 	}
 	if d.reportToChosen { // # MUTATION-ANCHOR: 844-R116
-		d.warn("--report-to deliberately routes " + d.proj + " reports to " + pane + " despite lane mismatch (" + why + ")") // # MUTATION-ANCHOR: 844-R117
+		d.Warn("--report-to deliberately routes " + d.proj + " reports to " + pane + " despite lane mismatch (" + why + ")") // # MUTATION-ANCHOR: 844-R117
 		return
 	}
-	d.die("invoker resolved to " + pane + " by " + how + ", but it is not the " + d.proj + " brainer: " + why + "; expected label=brain cwd=" + expected + ". Run `brain " + d.proj + "` and re-run the launch there. If a human deliberately wants this foreign target, add `--report-to " + pane + "`; that choice is recorded in the manifest and receipt. NOTHING was built.") // # MUTATION-ANCHOR: 844-R118
+	d.Die("invoker resolved to " + pane + " by " + how + ", but it is not the " + d.proj + " brainer: " + why + "; expected label=brain cwd=" + expected + ". Run `brain " + d.proj + "` and re-run the launch there. If a human deliberately wants this foreign target, add `--report-to " + pane + "`; that choice is recorded in the manifest and receipt. NOTHING was built.") // # MUTATION-ANCHOR: 844-R118
 }
 
 // resolveInvokerContext is `_resolve_invoker_context`: the brainer's typed receiver address, from the pane that
@@ -475,14 +479,14 @@ func (d *dsp) resolveInvokerContext() {
 }
 
 // rtIter is jq's `.[]?` over a value: its elements (array order, object member order), none for a scalar.
-func rtIter(v *jval) []*jval {
-	switch v.kind {
-	case vArr:
-		return v.arr
-	case vObj:
-		out := make([]*jval, len(v.obj))
-		for i, m := range v.obj {
-			out[i] = m.v
+func rtIter(v *jsonval.Jval) []*jsonval.Jval {
+	switch v.Kind {
+	case jsonval.VArr:
+		return v.Arr
+	case jsonval.VObj:
+		out := make([]*jsonval.Jval, len(v.Obj))
+		for i, m := range v.Obj {
+			out[i] = m.V
 		}
 		return out
 	}
@@ -494,18 +498,18 @@ func (d *dsp) checkAgentNameFree(name string) {
 	if d.reusePane != "" { // # MUTATION-ANCHOR: 844-R129
 		return
 	}
-	text, _ := herdrClient{getenv: d.getenv, env: d.environ()}.stdout("agent", "list")
+	text, _ := proc.HerdrClient{Getenv: d.getenv, Env: d.environ()}.Stdout("agent", "list")
 	text = bashSub(text)
-	vals, perr := parseStream([]byte(text))
+	vals, perr := jsonval.ParseStream([]byte(text))
 	// `jq -e` exits by its LAST input: it must have been read without error and have been an array.
 	isArr := false
 	if perr == nil && len(vals) > 0 {
 		if ag, ok := rtJqSteps(vals[len(vals)-1], []any{"result", "agents"}); ok {
-			isArr = ag.kind == vArr
+			isArr = ag.Kind == jsonval.VArr
 		}
 	}
 	if !isArr { // # MUTATION-ANCHOR: 844-R131
-		d.warn("UNESTABLISHED  agent name: herdr's agent registry could not be read, so whether '" + name + "' is free in every lane was not checked") // # MUTATION-ANCHOR: 844-R132
+		d.Warn("UNESTABLISHED  agent name: herdr's agent registry could not be read, so whether '" + name + "' is free in every lane was not checked") // # MUTATION-ANCHOR: 844-R132
 		return
 	}
 	// One `first(...)` per input; an error in an input (`.name` on a scalar) ends that input's output only.
@@ -516,22 +520,22 @@ func (d *dsp) checkAgentNameFree(name string) {
 			continue
 		}
 		for _, a := range rtIter(ag) {
-			if a.kind != vObj && a.kind != vNull { // # MUTATION-ANCHOR: 844-R133
+			if a.Kind != jsonval.VObj && a.Kind != jsonval.VNull { // # MUTATION-ANCHOR: 844-R133
 				break
 			}
-			n, ok := a.get("name")
-			if !ok || n.kind != vStr || n.s != name { // # MUTATION-ANCHOR: 844-R134
+			n, ok := a.Get("name")
+			if !ok || n.Kind != jsonval.VStr || n.S != name { // # MUTATION-ANCHOR: 844-R134
 				continue
 			}
-			pid, _ := a.get("pane_id")
-			cwd, _ := a.get("cwd")
+			pid, _ := a.Get("pane_id")
+			cwd, _ := a.Get("cwd")
 			cw := "unknown" // # MUTATION-ANCHOR: 844-R135
-			if cwd != nil && cwd.truthy() {
-				cw = cwd.tostring()
+			if cwd != nil && cwd.Truthy() {
+				cw = cwd.Tostring()
 			}
 			ps := "null"
 			if pid != nil {
-				ps = pid.tostring()
+				ps = pid.Tostring()
 			}
 			holders = append(holders, ps+" (cwd "+cw+")")
 			break
@@ -539,7 +543,7 @@ func (d *dsp) checkAgentNameFree(name string) {
 	}
 	holder := bashSub(strings.Join(holders, "\n"))
 	if holder != "" {
-		d.die("herdr agent name '" + name + "' is already held by " + holder + ", and herdr requires agent names to be unique across EVERY lane — this launch would build its worktree and tab and then die at agent start with agent_name_taken. Rename the task (for example " + d.proj + "-" + name + "), or close that executor first. NOTHING was built.") // # MUTATION-ANCHOR: 844-R137
+		d.Die("herdr agent name '" + name + "' is already held by " + holder + ", and herdr requires agent names to be unique across EVERY lane — this launch would build its worktree and tab and then die at agent start with agent_name_taken. Rename the task (for example " + d.proj + "-" + name + "), or close that executor first. NOTHING was built.") // # MUTATION-ANCHOR: 844-R137
 	}
 }
 

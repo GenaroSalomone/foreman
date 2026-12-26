@@ -12,6 +12,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"hwcore/internal/jsonval"
+	"hwcore/internal/lanes"
 )
 
 // vdRoot is bash's $_brain_root: the install root the shim hands down.
@@ -81,33 +84,33 @@ func (d *dsp) brainGuardCheck() {
 	if !d.brainGuardApplies() {
 		return
 	}
-	work := d.c.work
+	work := d.c.Work
 	cdWork := orDefaultStr(work, "/nonexistent")
 	bgWork, ok := vdPhysDir(cdWork)
 	if !ok {
 		bgWork = work // # MUTATION-ANCHOR: 844-B70
 	}
-	bgBrain, ok := vdPhysDir(d.c.brain)
+	bgBrain, ok := vdPhysDir(d.c.Brain)
 	if !ok {
-		bgBrain = d.c.brain
+		bgBrain = d.c.Brain
 	}
 	if strings.HasPrefix(bgWork+"/", bgBrain+"/") { // # MUTATION-ANCHOR: 844-B71
 		if d.dispatchDry { // # MUTATION-ANCHOR: 844-B72
-			d.warn("work root " + work + " is inside the brain " + d.c.brain + ": this dry run goes on, and a launch would refuse — the brain guard denies every command a product executor runs in its own worktree there. Set \"work\" in projects.json outside the brain")
+			d.Warn("work root " + work + " is inside the brain " + d.c.Brain + ": this dry run goes on, and a launch would refuse — the brain guard denies every command a product executor runs in its own worktree there. Set \"work\" in projects.json outside the brain")
 		} else {
-			d.die("work root " + work + " is inside the brain " + d.c.brain + ": the brain guard denies every command a product executor runs in its own worktree there, so it could execute nothing. Set \"work\" in projects.json to a directory outside the brain (install.sh puts it beside it), or declare the lane \"brain_guard\": false")
+			d.Die("work root " + work + " is inside the brain " + d.c.Brain + ": the brain guard denies every command a product executor runs in its own worktree there, so it could execute nothing. Set \"work\" in projects.json to a directory outside the brain (install.sh puts it beside it), or declare the lane \"brain_guard\": false")
 		}
 	}
 	if vdSpace(d.vdRoot()) {
-		d.die("the brain guard cannot be passed as one word: the checkout path has whitespace (" + d.vdRoot() + ")")
+		d.Die("the brain guard cannot be passed as one word: the checkout path has whitespace (" + d.vdRoot() + ")")
 	}
 	if d.brainGuardPresent() { // # MUTATION-ANCHOR: 844-B73
 		return
 	}
 	if !d.dispatchDry {
-		d.die("the brain guard is not on disk under " + d.brainGuardDir() + ", and a product executor is not launched without it")
+		d.Die("the brain guard is not on disk under " + d.brainGuardDir() + ", and a product executor is not launched without it")
 	}
-	d.warn("the brain guard is not on disk under " + d.brainGuardDir() + ": this dry run shows no guard, and a launch would refuse")
+	d.Warn("the brain guard is not on disk under " + d.brainGuardDir() + ": this dry run shows no guard, and a launch would refuse")
 }
 
 // brainGuardArgs is _brain_guard_args: the Claude half, onto the agent args.
@@ -146,16 +149,16 @@ func (d *dsp) engramProxyArgs() {
 	}
 	file := cache + "/hw/engram-mcp-" + label + ".json"
 	if label == "" || strings.Trim(label, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-") != "" { // # MUTATION-ANCHOR: 844-B76
-		d.die("engram label '" + label + "' cannot travel as one word to the engram proxy")
+		d.Die("engram label '" + label + "' cannot travel as one word to the engram proxy")
 	}
 	if vdSpace(proxy + eng + file) {
-		d.die("the engram proxy cannot be passed as one word: a path has whitespace (" + proxy + ", " + eng + ", " + file + ")")
+		d.Die("the engram proxy cannot be passed as one word: a path has whitespace (" + proxy + ", " + eng + ", " + file + ")")
 	}
 	if st, err := os.Stat(proxy); err != nil || st.Mode()&0111 == 0 { // # MUTATION-ANCHOR: 844-B77
 		if !d.dispatchDry {
-			d.die("the engram label proxy is not on disk at " + proxy + ", and an executor is not launched with an unguarded engram")
+			d.Die("the engram label proxy is not on disk at " + proxy + ", and an executor is not launched with an unguarded engram")
 		}
-		d.warn("the engram label proxy is not on disk at " + proxy + ": this dry run shows no proxy, and a launch would refuse")
+		d.Warn("the engram label proxy is not on disk at " + proxy + ": this dry run shows no proxy, and a launch would refuse")
 		return
 	}
 	switch d.agent {
@@ -231,27 +234,20 @@ var vdHiddenSkills = []string{"deep-research", "docs", "docx", "google-workspace
 // brainRulesPath is the file a claude executor's worktree must not load: the root CLAUDE.md of a checkout of <brain> IS
 // brain/CLAUDE.md (rules for dispatching executors, 3k tokens), which `brain/CLAUDE.md` itself says executors do not load.
 // "" for any other lane, or a path that cannot travel as one word.
-func brainRulesPath(lane *jval, workdir string) string {
-	if c := field(lane, "checkout"); c == nil || c.tostring() != "{brain}" || vdSpace(workdir) {
+func brainRulesPath(lane *jsonval.Jval, workdir string) string {
+	if c := lanes.Field(lane, "checkout"); c == nil || c.Tostring() != "{brain}" || vdSpace(workdir) {
 		return ""
 	}
 	return workdir + "/CLAUDE.md"
 }
 
-// vdMCPSource is one entry of projects.json `tool_sources`: a plugin and/or an MCP server a lane can name, with the tools of it
-// that reach a person (a message, a call). The one table both an executor's and a brainer's `--settings` read.
-type vdMCPSource struct {
-	name, plugin, server string
-	outward              []string
-}
-
 // brainerHiddenPlugins is the plugin sources a lane that names `keep` leaves out of its brainer's first turn: a brainer hides only
 // plugins (their tools and skill listings cost ~16k tokens of its first turn) and denies nothing.
-func brainerHiddenPlugins(sources []vdMCPSource, keep []string) []string {
+func brainerHiddenPlugins(sources []lanes.VdMCPSource, keep []string) []string {
 	var out []string
 	for _, t := range sources {
-		if t.plugin != "" && !slices.Contains(keep, t.name) {
-			out = append(out, t.plugin)
+		if t.Plugin != "" && !slices.Contains(keep, t.Name) {
+			out = append(out, t.Plugin)
 		}
 	}
 	return out
@@ -260,27 +256,33 @@ func brainerHiddenPlugins(sources []vdMCPSource, keep []string) []string {
 // executorSettings is the JSON of a claude executor's one `--settings` file, the declared tool sources gated by the lane's `mcp`
 // object: {"<source>": "read"} loads it with the outward tools denied, "send" leaves them callable, "brainer" keeps it for the
 // brainer alone. Absent, or "brainer", an executor does not load it. reviewerJD is claudeDoc's.
-func executorSettings(compact string, sources []vdMCPSource, exclude string, lane *jval, reviewerJD ...bool) string {
+func executorSettings(compact string, sources []lanes.VdMCPSource, exclude string, lane *jsonval.Jval, reviewerJD ...bool) string {
 	var hide, deny []string
 	var denied []map[string]string
 	for _, t := range sources {
 		mode := ""
-		if v := field(field(lane, "mcp"), t.name); v != nil && v.kind == vStr {
-			mode = v.s
+		if v := lanes.Field(lanes.Field(lane, "mcp"), t.Name); v != nil && v.Kind == jsonval.VStr {
+			mode = v.S
 		}
 		if mode == "" || mode == "brainer" {
-			if t.plugin != "" {
-				hide = append(hide, t.plugin)
+			if t.Plugin != "" {
+				hide = append(hide, t.Plugin)
 			}
-			if t.server != "" {
-				denied = append(denied, map[string]string{"serverName": t.server})
+			if t.Server != "" {
+				denied = append(denied, map[string]string{"serverName": t.Server})
 			}
 		} else if mode != "send" { // "read", and any word that is not "send": the safe reading
-			deny = append(deny, t.outward...)
+			deny = append(deny, t.Outward...)
 		}
 	}
-	return settingsJSON(claudeDoc(compact, exclude, hide, denied, deny, reviewerJD...))
+	m := claudeDoc(compact, exclude, hide, denied, deny, reviewerJD...)
+	m["hooks"].(map[string]any)["PermissionRequest"] = []any{map[string]any{"hooks": []any{map[string]any{"type": "command", "command": "echo " + shq(denyPrompt), "timeout": 5}}}}
+	return settingsJSON(m)
 }
+
+// denyPrompt answers every permission prompt of an executor: nobody is at its pane, and one opened by a background agent waits for
+// good (an hour, 2026-12-25). Never a brainer's: a person sits there.
+const denyPrompt = `{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"deny","message":"Nobody can approve here: rewrite the command so that it needs no approval, or report blocked."}}}`
 
 // compactFile is the standing instructions file of a session's compaction summary for a role ("brainer" or "executor"): text a
 // person edits.
@@ -413,17 +415,17 @@ func (d *dsp) settingsArgs() {
 	}
 	file := executorSettingsFile(d.intendedWorkdir() + "/.hw/" + d.hwRun)
 	if vdSpace(file) {
-		d.warn("the executor's settings file cannot be passed as one word (" + file + " has whitespace): this executor starts with every skill listed")
+		d.Warn("the executor's settings file cannot be passed as one word (" + file + " has whitespace): this executor starts with every skill listed")
 		return
 	}
 	var reviewerJD []bool
 	if d.independentReviewer() != "" {
 		reviewerJD = []bool{d.reviewMode() == "judgment-day"}
 	}
-	d.settingsFile, d.settingsDoc = file, executorSettings(compactFile(d.c.brain, "executor"), d.c.t.sources, exclude, lane, reviewerJD...)
+	d.settingsFile, d.settingsDoc = file, executorSettings(compactFile(d.c.Brain, "executor"), d.c.T.Sources, exclude, lane, reviewerJD...)
 	d.agentArgs = vdJoinArg(d.agentArgs, "--settings "+file)
 	if exclude != "" {
-		d.info("brainer rules left out of this worktree's context: " + exclude)
+		d.Info("brainer rules left out of this worktree's context: " + exclude)
 	}
 }
 

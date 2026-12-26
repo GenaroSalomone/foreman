@@ -10,6 +10,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"hwcore/internal/proc"
 )
 
 const trainTellLines = 40 // failing lines in one message, over all the red jobs
@@ -130,9 +132,9 @@ func (r *trainRun) tellBrainer(e trainHit, why error) {
 	msg := fmt.Sprintf("%s: %s was ejected from the train (red %s%s) and its executor could NOT be told (%s). Fix it, then `hw train add %s %s`.", r.proj, e.task, strings.Join(e.jobs, ","), log, why, r.proj, e.task)
 	sent := false
 	if pane := r.getenv("HW_INVOKER_PANE"); pane != "" { // channel-send turns `herdr` into `hc` for an app's address
-		sent = extRun(extCall{Name: filepath.Join(r.binDir(), "channel-send"), Args: []string{"--report", "herdr", pane, "-", msg}}).RC == 0
+		sent = proc.ExtRun(proc.ExtCall{Name: filepath.Join(r.binDir(), "channel-send"), Args: []string{"--report", "herdr", pane, "-", msg}}).RC == 0
 	}
-	owed := extRun(extCall{Name: r.c.brain + "/bin/ledger", Args: []string{"--lane", r.proj, "add", "owed", msg + " task:" + e.task}}).RC == 0
+	owed := proc.ExtRun(proc.ExtCall{Name: r.c.Brain + "/bin/ledger", Args: []string{"--lane", r.proj, "add", "owed", msg + " task:" + e.task}}).RC == 0
 	if !sent && !owed { // no `owed` event: auto-land still tells
 		r.say("WARNING: nobody was told and the ledger could not be marked: %s", msg)
 		return

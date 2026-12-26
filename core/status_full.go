@@ -16,6 +16,8 @@ import (
 	"io"
 	"os"
 	"strings"
+
+	"hwcore/internal/proc"
 )
 
 // heldJob is one section of `hw status`, run beside the table with its output held for the replay.
@@ -42,22 +44,22 @@ func sameStream(out, err io.Writer) bool {
 // the job with its status, as the bash subshell ended its own, and not the process.
 func (a *app) startJob(one bool, args []string, fn func(*app) int) *heldJob {
 	j := &heldJob{done: make(chan struct{}), one: one}
-	t := *a.term
-	t.out = &j.out
+	t := *a.Term
+	t.Out = &j.out
 	if one {
-		t.err = &j.out // # MUTATION-ANCHOR: 826-G28
+		t.Err = &j.out // # MUTATION-ANCHOR: 826-G28
 	} else {
-		t.err = &j.err
+		t.Err = &j.err
 	}
 	b := *a
-	b.term = &t
+	b.Term = &t
 	b.args = args
 	go func() {
 		defer close(j.done)
 		defer func() {
 			if r := recover(); r != nil {
-				if e, ok := r.(exitNow); ok {
-					j.rc = e.code
+				if e, ok := r.(proc.ExitNow); ok {
+					j.rc = e.Code
 					return
 				}
 				panic(r)
@@ -71,9 +73,9 @@ func (a *app) startJob(one bool, args []string, fn func(*app) int) *heldJob {
 // replay is `_status_par_replay`: the job finished, its stdout, then its stderr, and its status.
 func (a *app) replay(j *heldJob) int {
 	<-j.done
-	a.term.out.Write(j.out.Bytes())
+	a.Term.Out.Write(j.out.Bytes())
 	if j.err.Len() > 0 {
-		a.term.err.Write(j.err.Bytes())
+		a.Term.Err.Write(j.err.Bytes())
 	}
 	return j.rc
 }
@@ -87,17 +89,17 @@ func (a *app) cmdStatusFull() int {
 		case args[0] == "--all":
 			all = true
 		case strings.HasPrefix(args[0], "-"):
-			a.die("unknown option: " + args[0] + " (usage: hw status [<lane>] [--all])")
+			a.Die("unknown option: " + args[0] + " (usage: hw status [<lane>] [--all])")
 		default:
-			project = a.c.t.canonProject(args[0])
-			if !a.c.t.known(project) {
-				a.die("unknown lane: " + args[0] + " — try: " + a.laneNamesHint())
+			project = a.c.T.CanonProject(args[0])
+			if !a.c.T.Known(project) {
+				a.Die("unknown lane: " + args[0] + " — try: " + a.laneNamesHint())
 			}
 		}
 		args = args[1:]
 	}
-	defer memoReads()() // one `hw status` reads herdr, hc and git once however many sections ask (ext_memo.go)
-	one := sameStream(a.term.out, a.term.err)
+	defer proc.MemoReads()() // one `hw status` reads herdr, hc and git once however many sections ask (internal/proc/ext_memo.go)
+	one := sameStream(a.Term.Out, a.Term.Err)
 	// the sections that read nothing the table writes start now
 	release := a.startJob(one, nil, (*app).releaseQuiet)
 	gate := a.startJob(one, nil, (*app).gateQuiet)
@@ -138,13 +140,13 @@ func (a *app) cmdStatusFull() int {
 		if rc := a.replay(worktrees); rc != 0 {
 			return rc
 		}
-		a.info("scoped to " + project + " — `hw status` with no lane adds the cross-lane checks")
+		a.Info("scoped to " + project + " — `hw status` with no lane adds the cross-lane checks")
 	}
 	// A NEW VERB NOBODY FINDS IS A VERB NOBODY READS: the command that says what those runs REPORTED
 	p := project
 	if p == "" {
 		p = "<lane>"
 	}
-	a.info("what those runs actually REPORTED, from disk: hw reports " + p)
+	a.Info("what those runs actually REPORTED, from disk: hw reports " + p)
 	return 0
 }

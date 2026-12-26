@@ -13,6 +13,8 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+
+	"hwcore/internal/proc"
 )
 
 type wtEngine struct {
@@ -38,7 +40,7 @@ type wtEngine struct {
 
 // newWtEngine is the engine of a run of `a`: sweep is hw reap's, not hw done's.
 func newWtEngine(a *app, sweep bool) wtEngine {
-	return wtEngine{a: a, sweep: sweep, occ: occupantsReader{h: herdrClient{getenv: a.getenv}, win: windowsPaths(a.getenv)}}
+	return wtEngine{a: a, sweep: sweep, occ: occupantsReader{h: proc.HerdrClient{Getenv: a.getenv}, win: windowsPaths(a.getenv)}}
 }
 
 func (r *wtEngine) regenerable() string {
@@ -88,12 +90,12 @@ func (r *wtEngine) disposition(main, wt, branch, base string) {
 	scratch := false // a detached hwscratch-* tree: no branch, so only what it holds and who is in it can keep it
 	if branch == "" || branch == "detached" {
 		scratch = r.sweep && strings.HasPrefix(reapApplyBasename(wt), "hwscratch-")
-		cached := "detached tree under the cache, made over " + itoa(int(detachedTreeTTL/time.Hour)) + "h ago"
+		cached := "detached tree under the cache, made over " + proc.Itoa(int(detachedTreeTTL/time.Hour)) + "h ago"
 		what := cached
 		if scratch {
 			what = "detached scratch tree"
 			if !treeOlderThanTTL(wt, time.Now()) {
-				r.set("detached", "detached scratch tree made under "+itoa(int(detachedTreeTTL/time.Hour))+"h ago — a running task may still drive it with git -C, so it is kept until it is that old")
+				r.set("detached", "detached scratch tree made under "+proc.Itoa(int(detachedTreeTTL/time.Hour))+"h ago — a running task may still drive it with git -C, so it is kept until it is that old")
 				return
 			}
 		} else if !r.sweep || !expiredCacheTree(r.a.getenv, wt, time.Now()) {
@@ -121,12 +123,12 @@ func (r *wtEngine) disposition(main, wt, branch, base string) {
 			r.set("not-a-worktree", wt+" is not a git worktree at all and no branch "+branch+" exists — it is a plain directory, which is what a --worktree none task and every pre-2026-09-16 setup task leaves behind. There is nothing here for git to dispose of.")
 			return
 		}
-		r.set("undetermined", "git status exited "+itoa(rc)+" in "+wt+" — "+trimTR(statusErr, 200)+". Empty output from a FAILED status is the same bytes as a clean tree; it is not a clean tree.")
+		r.set("undetermined", "git status exited "+proc.Itoa(rc)+" in "+wt+" — "+trimTR(statusErr, 200)+". Empty output from a FAILED status is the same bytes as a clean tree; it is not a clean tree.")
 		return
 	}
 	r.agentsBlock = agentsBlock
 	if status := bashSub(statusOut); status != "" { // # MUTATION-ANCHOR: 865-G11
-		why := itoa(strings.Count(status, "\n")+1) + " uncommitted tracked change(s)"
+		why := proc.Itoa(strings.Count(status, "\n")+1) + " uncommitted tracked change(s)"
 		if scratch { // never `closed`: nothing names what a scratch tree's changes are for
 			r.set("dirty", why)
 		} else {
@@ -254,7 +256,7 @@ func (r *wtEngine) lockReason(main, wt string) (string, bool) {
 func (r *wtEngine) irreplaceable(wt string) []string {
 	ignored, _, rc := reapApplyGit(wt, "status", "--porcelain", "-z", "--ignored")
 	if rc != 0 {
-		return []string{"<the ignored-file list could not be read — git status --ignored exited " + itoa(rc) + ">"}
+		return []string{"<the ignored-file list could not be read — git status --ignored exited " + proc.Itoa(rc) + ">"}
 	}
 	var keep []string
 	regen := " " + r.regenerable() + " "
@@ -279,7 +281,7 @@ func (r *wtEngine) irreplaceable(wt string) []string {
 		if isDir(entry) {
 			fdOut, frc := reapApplyFd("-H", "-t", "f", ".", entry)
 			if frc != 0 {
-				keep = append(keep, rel+" (could not be read — fd exited "+itoa(frc)+")")
+				keep = append(keep, rel+" (could not be read — fd exited "+proc.Itoa(frc)+")")
 			} else if bashSub(fdOut) != "" {
 				keep = append(keep, rel)
 			}
@@ -292,13 +294,13 @@ func (r *wtEngine) irreplaceable(wt string) []string {
 
 // copyOfMain is _wt_copy_of_main: a copy whose original the main checkout still holds is not unreproducible.
 func (r *wtEngine) copyOfMain(wt, rel string) bool {
-	t := r.a.c.t
+	t := r.a.c.T
 	lane, main := "", ""
-	for _, c := range t.names {
-		if t.get(c, "reap_copies") == "" {
+	for _, c := range t.Names {
+		if t.Get(c, "reap_copies") == "" {
 			continue
 		}
-		m := r.a.c.checkout(c)
+		m := r.a.c.Checkout(c)
 		if m == "" {
 			continue
 		}
@@ -311,13 +313,13 @@ func (r *wtEngine) copyOfMain(wt, rel string) bool {
 		return false
 	}
 	matched := false
-	for _, c := range strings.Split(t.get(lane, "reap_copies"), "\n") {
+	for _, c := range strings.Split(t.Get(lane, "reap_copies"), "\n") {
 		if c != "" && shellGlobMatch(c, rel) {
 			matched = true
 			break
 		}
 	}
-	if from := t.get(lane, "reap_copies_from"); !matched && from != "" {
+	if from := t.Get(lane, "reap_copies_from"); !matched && from != "" {
 		_, pats, _ := r.seedPatterns(main + "/" + from)
 		for _, pat := range pats {
 			if pat != "" && shellGlobMatch(pat, rel) {
@@ -402,14 +404,14 @@ func (r *wtEngine) prList(main string) bool {
 		return false
 	}
 	args := []string{"pr", "list", "--state", "all", "--limit", "1000", "--json", "headRefName,state,headRefOid,baseRefName", "--jq", `.[] | [.headRefName, .state, .headRefOid, .baseRefName] | @tsv`}
-	call := extCall{Dir: main, Name: gh, Args: args, KeepErr: true, Timeout: 60 * time.Second} // without timeout(1), Go bounds it
+	call := proc.ExtCall{Dir: main, Name: gh, Args: args, KeepErr: true, Timeout: 60 * time.Second} // without timeout(1), Go bounds it
 	for _, to := range []string{"timeout", "gtimeout"} {
 		if _, err := lookPath(to); err == nil {
-			call = extCall{Dir: main, Name: to, Args: append([]string{"60", gh}, args...), KeepErr: true}
+			call = proc.ExtCall{Dir: main, Name: to, Args: append([]string{"60", gh}, args...), KeepErr: true}
 			break
 		}
 	}
-	res := extRun(call)
+	res := proc.ExtRun(call)
 	if res.RC != 0 {
 		return false
 	}
@@ -494,7 +496,7 @@ func (r *wtEngine) leaseState(rundir string) int {
 
 // leaseListFailed is the reason a worktree is undetermined when fd could not list its runs.
 func leaseListFailed(wt string, rc int) string {
-	return "could not list the runs under " + wt + "/.hw — fd exited " + itoa(rc) + ". An unreadable directory is not one without a live preview lease"
+	return "could not list the runs under " + wt + "/.hw — fd exited " + proc.Itoa(rc) + ". An unreadable directory is not one without a live preview lease"
 }
 
 // leasedRundirFor is _leased_rundir_for: the run of a worktree that holds a live preview lease. -I: .hw is

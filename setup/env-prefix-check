@@ -15,6 +15,7 @@ What it reads (prefix = the name up to its first `_`; a name with no `_` is not 
 A prefix read that is neither swept nor listed is red, naming the first file that reads it and both ways out (sweep it in _common.sh, or list it with a
 reason). Exit 0 ok, 1 red. Run by setup/tests/1356-*.sh.
 """
+import io
 import os
 import re
 import sys
@@ -24,6 +25,14 @@ SH_READ = re.compile(r'\$\{([A-Z][A-Z0-9_]*)(?::?[-=+?])')
 PY_READ = re.compile(r'os\.(?:environ\.get|getenv)\(\s*["\']([A-Z][A-Z0-9_]*)["\']|os\.environ\[\s*["\']([A-Z][A-Z0-9_]*)["\']\s*\]')
 SWEEP_EXPANSION = re.compile(r'\$\{!([A-Z][A-Z0-9]*)_?@\}')
 SKIP_DIRS = {".git", "node_modules", "vendor", "testdata"}
+# ELF and Mach-O (thin/fat, 32/64-bit, either byte order), as in bin/lint-shell.
+COMPILED_MAGIC = {
+    b"\x7fELF",
+    b"\xfe\xed\xfa\xce", b"\xce\xfa\xed\xfe",
+    b"\xfe\xed\xfa\xcf", b"\xcf\xfa\xed\xfe",
+    b"\xca\xfe\xba\xbe", b"\xbe\xba\xfe\xca",
+    b"\xca\xfe\xba\xbf", b"\xbf\xba\xfe\xca",
+}
 
 
 def prefix(name):
@@ -41,7 +50,12 @@ def reads(root):
                 if f.endswith("_test.go"):
                     continue
                 try:
-                    text = open(p, encoding="utf-8", errors="ignore").read()
+                    # Opening follows links; inspect the target bytes, not its name.
+                    with open(p, "rb") as source:
+                        if source.read(4) in COMPILED_MAGIC:
+                            continue
+                        source.seek(0)
+                        text = io.TextIOWrapper(source, encoding="utf-8", errors="ignore").read()
                 except OSError:
                     continue
                 rel = os.path.relpath(p, root)

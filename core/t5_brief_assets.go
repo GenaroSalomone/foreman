@@ -28,7 +28,7 @@ func briefAssetNames(text string) []string {
 	return names
 }
 
-func (d *dsp) briefAssetsDir() string { return d.c.brain + "/" + d.proj + "/briefs/assets" }
+func (d *dsp) briefAssetsDir() string { return d.c.Brain + "/" + d.proj + "/briefs/assets" }
 
 // checkBriefAssets refuses a dispatch whose brief names an asset that does not exist; it records the names that do.
 func (d *dsp) checkBriefAssets() {
@@ -51,7 +51,7 @@ func (d *dsp) checkBriefAssets() {
 		d.brAssets = append(d.brAssets, n)
 	}
 	if len(missing) > 0 {
-		d.die("the brief names assets that are not files under " + root + ": " + strings.Join(missing, ", ") + ". NOTHING was built. Put each there (briefs/assets/<file>) or take the reference out of the brief.")
+		d.Die("the brief names assets that are not files under " + root + ": " + strings.Join(missing, ", ") + ". NOTHING was built. Put each there (briefs/assets/<file>) or take the reference out of the brief.")
 	}
 }
 
@@ -62,20 +62,20 @@ func (l *lch) copyBriefAssets() string {
 	}
 	art := l.env("HW_ARTIFACTS")
 	if art == "" {
-		l.die("the brief names assets (" + strings.Join(l.brAssets, ", ") + ") and this run has no $HW_ARTIFACTS to copy them to.")
+		l.Die("the brief names assets (" + strings.Join(l.brAssets, ", ") + ") and this run has no $HW_ARTIFACTS to copy them to.")
 	}
 	dest := art + "/brief-assets"
 	for _, n := range l.brAssets {
 		data, err := os.ReadFile(filepath.Join(l.briefAssetsDir(), filepath.FromSlash(n)))
 		if err != nil {
-			l.die("cannot read the brief asset " + n + ": " + err.Error())
+			l.Die("cannot read the brief asset " + n + ": " + err.Error())
 		}
 		to := filepath.Join(dest, filepath.FromSlash(n))
 		l.fs.mkdirAll(filepath.Dir(to))
 		if err := l.fs.write(to, data, 0o644); err != nil { // # MUTATION-ANCHOR: 1200-R4-02
-			l.die("cannot copy the brief asset " + n + " to " + to + ": " + err.Error())
+			l.Die("cannot copy the brief asset " + n + " to " + to + ": " + err.Error())
 		}
 	}
-	l.info("brief assets copied to " + dest + ": " + strings.Join(l.brAssets, ", "))
+	l.Info("brief assets copied to " + dest + ": " + strings.Join(l.brAssets, ", "))
 	return "BRIEF ASSETS — hw copied the files this brief names under briefs/assets/ to " + dest + ": " + strings.Join(l.brAssets, ", ") + ".\nOpen them there; the brain path they came from is blocked for you."
 }

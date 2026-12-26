@@ -25,7 +25,7 @@ const turnCloseMaxExtra = 2 // continuations per real input, both reasons togeth
 const turnCloseAssignment = "turn"
 
 func turnCloseLane(brain, lane string, g func(string) string) bool {
-	return g("HW_PI_PROFILE") == "personal" && assignmentTable(brain, g).get(lane, "turn_close") != ""
+	return g("HW_PI_PROFILE") == "personal" && assignmentTable(brain, g).Get(lane, "turn_close") != ""
 }
 
 type turnCloseAnswer struct {
@@ -229,7 +229,7 @@ func turnWake(brain, lane string, owner dispositionOwner, now time.Time, use int
 		answer.TurnClose = "unresolved"
 	}
 	if assignmentLaneMode(brain, lane, g) == "enforce" {
-		operator := orDefaultStr(g("HW_OPERATOR"), assignmentTable(brain, g).operator)
+		operator := orDefaultStr(g("HW_OPERATOR"), assignmentTable(brain, g).Operator)
 		if err := turnAttention(brain, lane, operator, nil, seen, &answer); err != nil {
 			return "", turnCheckError(err, "escalation state could not be read or persisted")
 		}
@@ -316,7 +316,7 @@ func turnDeclare(brain, lane string, now time.Time, items []turnCloseItem, probe
 				if i.Run != "" && i.Lane == "" {
 					return errors.New(in.ID + ": this item already has its own run")
 				}
-				if in.Lane == lane || lanes.get(in.Lane, "space") == "" || !RunIDPattern.MatchString(in.Run) || in.Terminal == "" {
+				if in.Lane == lane || lanes.Get(in.Lane, "space") == "" || !RunIDPattern.MatchString(in.Run) || in.Terminal == "" {
 					return errors.New(in.ID + ": waiting for another lane needs its `lane`, `terminal` and `run`")
 				}
 				i = assignmentItem{Reference: i.Reference, Lane: in.Lane, Pane: in.Terminal, Run: in.Run}

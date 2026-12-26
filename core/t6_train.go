@@ -13,6 +13,7 @@ package main
 // cmd_train's own checks (usage, unknown project, "not brain") use `die`.
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"os"
@@ -27,7 +28,13 @@ import (
 	"syscall"
 	"time"
 
+	"hwcore/internal/gate"
 	"hwcore/internal/runlock"
+
+	"hwcore/internal/jsonval"
+
+	"hwcore/internal/proc"
+	"hwcore/internal/verdict"
 )
 
 const trainUsage = "usage: hw train add <lane> <task> | status <lane> | push <lane> [--cold]"
@@ -71,7 +78,7 @@ func (a *app) cmdTrain() int {
 	switch verb {
 	case "add", "status", "push":
 	default:
-		a.die(trainUsage)
+		a.Die(trainUsage)
 	}
 	suffix := ""
 	switch verb {
@@ -81,28 +88,28 @@ func (a *app) cmdTrain() int {
 		suffix = " [--cold]"
 	}
 	if len(args) < 2 {
-		a.die("usage: hw train " + verb + " <lane>" + suffix)
+		a.Die("usage: hw train " + verb + " <lane>" + suffix)
 	}
-	proj := a.c.t.canonProject(args[1])
-	if !a.c.t.known(proj) {
-		a.die("unknown lane: " + args[1] + " — try: " + a.laneNamesHint())
+	proj := a.c.T.CanonProject(args[1])
+	if !a.c.T.Known(proj) {
+		a.Die("unknown lane: " + args[1] + " — try: " + a.laneNamesHint())
 	}
-	co := a.c.checkout(proj)
-	if co == "" || !isDir(co) || trainPhys(co) != trainPhys(a.c.brain) {
-		a.die("hw train: " + proj + "'s checkout is not brain (" + a.c.brain + "), so it has no train — its repo lands through PRs")
+	co := a.c.Checkout(proj)
+	if co == "" || !isDir(co) || trainPhys(co) != trainPhys(a.c.Brain) {
+		a.Die("hw train: " + proj + "'s checkout is not brain (" + a.c.Brain + "), so it has no train — its repo lands through PRs")
 	}
 	r := &trainRun{app: a, co: co, proj: proj}
 	if verb == "add" {
 		if len(args) != 3 {
-			a.die("usage: hw train add <lane> <task>")
+			a.Die("usage: hw train add <lane> <task>")
 		}
 		(&dsp{app: a}).checkTask(args[2])
-		r.taskBranch = a.c.lanePath(proj, "branch", args[2])
-		r.taskWT = a.c.lanePath(proj, "worktree", args[2])
+		r.taskBranch = a.c.LanePath(proj, "branch", args[2])
+		r.taskWT = a.c.LanePath(proj, "worktree", args[2])
 	} else if verb == "push" && len(args) == 3 && args[2] == "--cold" {
 		r.cold = true
 	} else if len(args) != 2 {
-		a.die("usage: hw train " + verb + " <lane>" + suffix)
+		a.Die("usage: hw train " + verb + " <lane>" + suffix)
 	}
 	r.base = a.trainBase(proj)
 	return r.main(verb, args[2:])
@@ -122,17 +129,17 @@ func trainPhys(p string) string {
 // ── hw-train's own vocabulary ────────────────────────────────────────────────
 
 func (r *trainRun) say(format string, v ...any) {
-	r.printf("hw train: %s\n", fmt.Sprintf(format, v...))
+	r.Printf("hw train: %s\n", fmt.Sprintf(format, v...))
 }
 
 func (r *trainRun) refuse(format string, v ...any) {
-	r.errf("hw train: %s\n", fmt.Sprintf(format, v...))
-	panic(exitNow{1})
+	r.Errf("hw train: %s\n", fmt.Sprintf(format, v...))
+	panic(proc.ExitNow{Code: 1})
 }
 
 // g is `git -C "$CO" …`; stderr is kept for the caller to forward or drop.
-func (r *trainRun) g(args ...string) extResult {
-	return extRun(extCall{Name: "git", Args: append([]string{"-C", r.co}, args...), KeepErr: true})
+func (r *trainRun) g(args ...string) proc.ExtResult {
+	return proc.ExtRun(proc.ExtCall{Name: "git", Args: append([]string{"-C", r.co}, args...), KeepErr: true})
 }
 
 // gv is `$(g …)` under set -e: the output without trailing newlines, or the verb ends with git's status and its
@@ -150,18 +157,18 @@ func (r *trainRun) gx(args ...string) {
 	res := r.g(args...)
 	r.writeErr(res)
 	if res.RC != 0 {
-		panic(exitNow{res.RC})
+		panic(proc.ExitNow{Code: res.RC})
 	}
 }
 
-func (r *trainRun) gFail(res extResult) {
+func (r *trainRun) gFail(res proc.ExtResult) {
 	r.writeErr(res)
-	panic(exitNow{res.RC})
+	panic(proc.ExitNow{Code: res.RC})
 }
 
-func (r *trainRun) writeErr(res extResult) {
+func (r *trainRun) writeErr(res proc.ExtResult) {
 	if res.Err != "" {
-		io.WriteString(r.err, res.Err)
+		io.WriteString(r.Err, res.Err)
 	}
 }
 
@@ -212,7 +219,7 @@ func (r *trainRun) tryTake(dir string) string {
 		}
 		raw, _ := os.ReadFile(dir + "/pid")
 		pid := bashSub(string(raw))
-		if n, err := strconv.Atoi(pid); err == nil && n > 0 && pidAlive(n) {
+		if n, err := strconv.Atoi(pid); err == nil && n > 0 && proc.PidAlive(n) {
 			return pid
 		}
 		os.RemoveAll(dir)
@@ -296,7 +303,7 @@ func (r *trainRun) main(verb string, rest []string) (rc int) {
 	}
 	r.common, r.state = common, common+"/hw-train"
 	if err := os.MkdirAll(r.state, 0o777); err != nil {
-		r.errf("mkdir: %s: %v\n", r.state, err)
+		r.Errf("mkdir: %s: %v\n", r.state, err)
 		return 1
 	}
 	r.lockDir = r.state + "/" + r.proj + ".lock"
@@ -368,7 +375,7 @@ func (r *trainRun) mergeIn(theirs, label string) {
 // mergeCommit records the merge commit of theirs onto ours and returns it, moving no ref; "" and the conflicts when it does not merge
 // (the budgets conflict is resolved key by key, as before).
 func (r *trainRun) mergeCommit(ours, theirs, label string) (string, []string, []string) {
-	res := extRun(extCall{Name: "git", Args: []string{"-C", r.co, "merge-tree", "--write-tree", "--name-only", ours, theirs}, Merge: true})
+	res := proc.ExtRun(proc.ExtCall{Name: "git", Args: []string{"-C", r.co, "merge-tree", "--write-tree", "--name-only", ours, theirs}, Merge: true})
 	out := bashSub(res.Out)
 	rc := res.RC
 	if rc > 1 {
@@ -425,8 +432,8 @@ func (r *trainRun) gvQuiet(args ...string) string {
 }
 
 // g2 is `… | g <args>`: git with a stdin.
-func (r *trainRun) g2(stdin string, args ...string) extResult {
-	return extRun(extCall{Name: "git", Args: append([]string{"-C", r.co}, args...), Stdin: stdin, KeepErr: true})
+func (r *trainRun) g2(stdin string, args ...string) proc.ExtResult {
+	return proc.ExtRun(proc.ExtCall{Name: "git", Args: append([]string{"-C", r.co}, args...), Stdin: stdin, KeepErr: true})
 }
 
 // treeWithBudgets swaps the resolved budgets blob into the merge's tree, through a throwaway index.
@@ -437,15 +444,15 @@ func (r *trainRun) treeWithBudgets(tree, blob string) string {
 	}
 	f, err := os.CreateTemp(tmp, "hw-train-index.")
 	if err != nil {
-		r.errf("mktemp: %v\n", err)
-		panic(exitNow{1})
+		r.Errf("mktemp: %v\n", err)
+		panic(proc.ExitNow{Code: 1})
 	}
 	idx := f.Name()
 	f.Close()
 	defer os.Remove(idx)
 	env := append(os.Environ(), "GIT_INDEX_FILE="+idx)
 	run := func(args ...string) string {
-		res := extRun(extCall{Name: "git", Env: env, Args: append([]string{"-C", r.co}, args...), KeepErr: true})
+		res := proc.ExtRun(proc.ExtCall{Name: "git", Env: env, Args: append([]string{"-C", r.co}, args...), KeepErr: true})
 		if res.RC != 0 {
 			r.gFail(res)
 		}
@@ -483,12 +490,12 @@ func (r *trainRun) resolveBudgets(base, ours, theirs string) (string, bool) {
 
 // refuseConflicts is the refusal naming each conflict and who should resolve it, all on stderr.
 func (r *trainRun) refuseConflicts(label string, files, msgLines []string) {
-	r.errf("hw train: %s does not merge into %s — nothing was recorded.\n", label, r.t)
+	r.Errf("hw train: %s does not merge into %s — nothing was recorded.\n", label, r.t)
 	if len(msgLines) == 0 {
-		r.errf("    \n") // printf '%s\n' "" | sed 's/^/    /'
+		r.Errf("    \n") // printf '%s\n' "" | sed 's/^/    /'
 	}
 	for _, l := range msgLines {
-		r.errf("    %s\n", l)
+		r.Errf("    %s\n", l)
 	}
 	tasks := r.trainTasks()
 	for _, f := range files {
@@ -505,10 +512,10 @@ func (r *trainRun) refuseConflicts(label string, files, msgLines []string) {
 		if owners == "" {
 			owners = " " + r.base
 		}
-		r.errf("  %s — on the train side:%s\n", f, owners)
+		r.Errf("  %s — on the train side:%s\n", f, owners)
 	}
-	r.errf("Resolve it in %s: rebase it onto %s in its worktree, then hw train add %s again.\n", label, r.t, r.proj)
-	panic(exitNow{1})
+	r.Errf("Resolve it in %s: rebase it onto %s in its worktree, then hw train add %s again.\n", label, r.t, r.proj)
+	panic(proc.ExitNow{Code: 1})
 }
 
 // syncBase: the train starts at the base, and is rebuilt on it when it moved.
@@ -574,7 +581,7 @@ func (r *trainRun) cmdAdd(rest []string) {
 		r.refuse("task %s has no branch %s in %s", task, br, r.co)
 	}
 	if wt != "" && isDir(wt) {
-		st := extRun(extCall{Name: "git", Args: []string{"-C", wt, "status", "--porcelain", "--untracked-files=no"}})
+		st := proc.ExtRun(proc.ExtCall{Name: "git", Args: []string{"-C", wt, "status", "--porcelain", "--untracked-files=no"}})
 		if st.RC == 0 && bashSub(st.Out) != "" {
 			r.say("WARNING: %s has uncommitted tracked changes — they are not on %s and do not travel", wt, br)
 		}
@@ -622,11 +629,11 @@ func (r *trainRun) reviewCheck(task, br, wt, head string) {
 		}
 		return
 	}
-	r.errf("hw train: %s — nothing was added.\n", g.deny)
+	r.Errf("hw train: %s — nothing was added.\n", g.deny)
 	for _, l := range append(g.why, g.how...) {
-		r.errf("    %s\n", l)
+		r.Errf("    %s\n", l)
 	}
-	panic(exitNow{1})
+	panic(proc.ExitNow{Code: 1})
 }
 
 // reviewAcceptedAt is the reason of the last `review_accepted` in the receipt that was recorded at head (the source reviewGate writes
@@ -636,14 +643,14 @@ func reviewAcceptedAt(receipt, head string) string {
 	if err != nil || head == "" {
 		return ""
 	}
-	vals, _ := parseStream(data)
+	vals, _ := jsonval.ParseStream(data)
 	why := ""
 	for _, v := range vals {
-		k, ok1 := v.get("key")
-		val, ok2 := v.get("value")
-		src, ok3 := v.get("source")
-		if ok1 && ok2 && ok3 && k.s == "review_accepted" && strings.Contains(src.s, "--accept-review at "+head+" ") {
-			why = val.s
+		k, ok1 := v.Get("key")
+		val, ok2 := v.Get("value")
+		src, ok3 := v.Get("source")
+		if ok1 && ok2 && ok3 && k.S == "review_accepted" && strings.Contains(src.S, "--accept-review at "+head+" ") {
+			why = val.S
 		}
 	}
 	return why
@@ -727,7 +734,7 @@ func (r *trainRun) cmdStatus() {
 			continue
 		}
 		listed[t[1]] = true
-		r.printf("    %s\n", t[1])
+		r.Printf("    %s\n", t[1])
 	}
 	if !r.has("refs/heads/"+r.base, r.tref) {
 		r.say("%s moved since; the next add or push takes it in", r.base)
@@ -750,7 +757,7 @@ func (r *trainRun) applyDiff(h, c, f string, check bool) bool {
 // advance moves the base from H to C in the checkout, keeping every uncommitted edit in it (chain-push.sh). A dirty
 // file the advance also changes gets the advance's diff applied ON TOP of the edit; one that does not apply refuses
 // before anything moves.
-func (r *trainRun) advance(h, c, tool string) {
+func (r *trainRun) advance(h, c string) {
 	head := bashSub(r.g("symbolic-ref", "-q", "HEAD").Out)
 	if head != "refs/heads/"+r.base {
 		r.gx("update-ref", "-m", "hw train push", "refs/heads/"+r.base, c, h)
@@ -781,7 +788,7 @@ func (r *trainRun) advance(h, c, tool string) {
 			both = append(both, f)
 		}
 	}
-	F := sortLocale(both, false)
+	F := jsonval.SortLocale(both, false)
 	for _, f := range F {
 		if !r.applyDiff(h, c, f, true) {
 			r.refuse("LOCAL EDIT CONFLICT: %s/%s has an uncommitted edit the advance does not apply on top of — nothing moved", r.co, f)
@@ -824,18 +831,17 @@ func (r *trainRun) advance(h, c, tool string) {
 	if len(F) > 0 {
 		r.gx(append([]string{"checkout", h, "--"}, F...)...)
 	}
-	// THE GUARDED UPDATE IS setup/merge-task's, not a second copy of it: `--base <b> --advance <h> <c>` has git move the
-	// checked-out base with `merge --ff-only --no-overwrite-ignore` (the pins and the guards are there; it is not an exact
-	// compare-and-swap on <h>: a base moved to an ancestor of C is advanced over, losing nothing, see docs/internal-limitations.md L35), then MEASURES the end state — the ref, HEAD, the index and the disk over the touched paths, added ones included —
-	// and exits 0 (the base is at C and the checkout is C's), 1 (nothing was written) or 3 (NOT CONSISTENT, with the one
-	// `git read-tree` that reconciles it). It attempts no recovery and neither does this: a rollback that cannot be proven to
-	// finish only adds a third state (the merge-task review's rounds 2 to 6). The tool is the VERIFIED tree's copy, the one
-	// the suite just ran (the checkout is still at H and may not hold it yet).
-	mg := extRun(extCall{Name: tool, Dir: r.co, KeepErr: true,
-		Args: []string{"--base", r.base, "--advance", h, c},
-		Env:  append(os.Environ(), "GIT_REFLOG_ACTION=hw train push")})
-	if mg.RC != 0 {
-		r.writeErr(mg)
+	// THE GUARDED UPDATE IS gate.Merge's, not a second copy of it: with AdvOld it has git move the checked-out base with
+	// `merge --ff-only --no-overwrite-ignore` (the pins and the guards are there; it is not an exact compare-and-swap on <h>: a
+	// base moved to an ancestor of C is advanced over, losing nothing, see docs/internal-limitations.md L35), then MEASURES the
+	// end state — the ref, HEAD, the index and the disk over the touched paths, added ones included — and returns 0 (the base is
+	// at C and the checkout is C's), 1 (nothing was written) or 3 (NOT CONSISTENT, with the one `git read-tree` that
+	// reconciles it). It attempts no recovery and neither does this: a rollback that cannot be proven to finish only adds a
+	// third state (the merge-task review's rounds 2 to 6).
+	var said bytes.Buffer
+	rc := gate.Merge{Dir: r.co, Base: r.base, AdvOld: h, AdvNew: c, Env: []string{"GIT_REFLOG_ACTION=hw train push"}, Out: io.Discard, Errs: &said}.Run()
+	if rc != 0 {
+		r.Errf("%s", said.String())
 	}
 	// Past exit 0 and 1 the edits are NOT written back: over a checkout git half-wrote (or one nobody measured) they would make the
 	// command above fail («not uptodate»). They stay in bak: <f>.orig is the edit on H, <f>.merged is it with the train's hunks.
@@ -845,12 +851,12 @@ func (r *trainRun) advance(h, c, tool string) {
 		}
 		return fmt.Sprintf(" Your uncommitted edits to %s are NOT in the checkout: copies are in %s (<file>.orig is your edit on %s, <file>.merged is it with the train's changes on %s); copy one back after the checkout is reconciled.", strings.Join(F, " "), bak, r.short(h), r.short(c))
 	}
-	switch mg.RC {
+	switch rc {
 	case 0:
 		// its «N written, M removed» report is noise here (the advance says its own line); a deletion git could not apply is not
-		for _, ln := range strings.Split(mg.Err, "\n") {
+		for _, ln := range strings.Split(said.String(), "\n") {
 			if strings.Contains(ln, "STILL ON DISK") {
-				r.errf("%s\n", ln)
+				r.Errf("%s\n", ln)
 			}
 		}
 		var back, lost []string
@@ -859,7 +865,7 @@ func (r *trainRun) advance(h, c, tool string) {
 				continue
 			}
 			if err := trainCopyP(bak+"/"+f+".merged", r.co+"/"+f); err != nil {
-				r.errf("hw train: the carried edit to %s was not written back (%v); it stays in %s/%s.merged\n", f, err, bak, f)
+				r.Errf("hw train: the carried edit to %s was not written back (%v); it stays in %s/%s.merged\n", f, err, bak, f)
 				lost = append(lost, f)
 			} else {
 				back = append(back, f)
@@ -875,15 +881,12 @@ func (r *trainRun) advance(h, c, tool string) {
 			r.refuse("main advanced, but the uncommitted edits to %s were NOT written back: copies are in %s (<file>.merged)", strings.Join(lost, " "), bak)
 		}
 	case 3: // NOT CONSISTENT, measured: the message above names the state and the one command that reconciles it
-		r.refuseHeld(c, "ADVANCE FAILED: setup/merge-task exited 3 — %s and the checkout were not left consistent; the measured state and the command that reconciles it are above.%s", r.base, carried())
+		r.refuseHeld(c, "ADVANCE FAILED: merge-task exited 3 — %s and the checkout were not left consistent; the measured state and the command that reconciles it are above.%s", r.base, carried())
 	case 1: // measured: nothing was written and the base did not move, so the checkout is H's and the edits go back
 		if failed := restoreAll(); len(failed) > 0 {
-			r.refuseHeld(c, "ADVANCE FAILED: setup/merge-task refused and measured that nothing was written (the reason is above); the edits to %s could NOT be put back: copies in %s (<file>.orig)", strings.Join(failed, " "), bak)
+			r.refuseHeld(c, "ADVANCE FAILED: merge-task refused and measured that nothing was written (the reason is above); the edits to %s could NOT be put back: copies in %s (<file>.orig)", strings.Join(failed, " "), bak)
 		}
-		r.refuseHeld(c, "ADVANCE FAILED: setup/merge-task refused and measured that nothing was written (the reason is above); local edits restored (copies in %s)", bak)
-	default: // 2 (usage), 126/127 (the tool vanished or lost its exec bit), a signal: setup/merge-task did not run to its end
-		// and nothing was measured, so no state is claimed; 3 is its documented NOT CONSISTENT.
-		r.refuseHeld(c, "ADVANCE FAILED: setup/merge-task did not finish (exit %d); nothing was measured — read `git status` in %s before anything else, and do not commit there until %s and the checkout agree.%s", mg.RC, r.co, r.base, carried())
+		r.refuseHeld(c, "ADVANCE FAILED: merge-task refused and measured that nothing was written (the reason is above); local edits restored (copies in %s)", bak)
 	}
 }
 
@@ -910,6 +913,9 @@ func (r *trainRun) cmdPush() {
 	os.Unsetenv(trainAutoEnv) // the suite this push runs must not inherit it
 	if _, ok := r.tip(r.tref); !ok {
 		r.refuse("there is no %s — hw train add %s <task> first", r.t, r.proj)
+	}
+	if wrong := hookLines(r.co); len(wrong) > 0 {
+		r.refuse("the git hooks are not the gate's, so nothing lands: %s", strings.Join(wrong, "; "))
 	}
 	if pid := r.takePush(); pid != "" {
 		r.refuse("the %s train is being pushed by pid %s — run again when it finishes", r.t, pid)
@@ -1028,16 +1034,15 @@ func (r *trainRun) pushOnce() (goOn bool) {
 	// The suite runs in the train's own detached worktree under the shared git dir: the verdict cache
 	// setup/verify-for-push writes is then the checkout's, and `hw worktrees` lists it as internal, not as a stray.
 	w := r.state + "/" + r.proj
-	tool := w + "/setup/merge-task"
 	var h, base string // base: the tree the first run verified, the cold retake's incremental base
 	// main can move during a check: the task is checked once more on the moved main (incremental, under --cold too: see runSuite); a
 	// second move ends the push, and nothing lands unverified.
 	for retried := false; ; retried = true {
 		if _, err := os.Stat(w + "/.git"); err == nil {
-			res := extRun(extCall{Name: "git", Args: []string{"-C", w, "checkout", "-q", "--detach", "-f", c}, KeepErr: true})
+			res := proc.ExtRun(proc.ExtCall{Name: "git", Args: []string{"-C", w, "checkout", "-q", "--detach", "-f", c}, KeepErr: true})
 			r.writeErr(res)
 			if res.RC != 0 {
-				panic(exitNow{res.RC})
+				panic(proc.ExitNow{Code: res.RC})
 			}
 		} else {
 			r.gx("worktree", "prune")
@@ -1045,9 +1050,6 @@ func (r *trainRun) pushOnce() (goOn bool) {
 		}
 		if st, err := os.Stat(w + "/setup/verify-for-push"); err != nil || !st.Mode().IsRegular() {
 			r.refuse("%s has no setup/verify-for-push, so there is no full suite to run — nothing moved", r.t)
-		}
-		if !isExecutable(tool) {
-			r.refuse("%s has no executable setup/merge-task, which the advance of the checkout runs — nothing moved", r.t)
 		}
 		what := r.t
 		if task != nil {
@@ -1110,7 +1112,7 @@ func (r *trainRun) pushOnce() (goOn bool) {
 			merged = append(merged, o.task)
 		}
 	}
-	r.advance(h, c, tool)
+	r.advance(h, c)
 	r.landed++
 	r.waitLock()
 	r.rebuild("")
@@ -1122,8 +1124,8 @@ func (r *trainRun) pushOnce() (goOn bool) {
 	os.Remove(r.failed)
 	hooks := r.co + "/setup/install/install-hooks.sh"
 	if st, err := os.Stat(hooks); err == nil && st.Mode().IsRegular() {
-		if extRun(extCall{Name: "bash", Args: []string{"setup/install/install-hooks.sh"}, Dir: r.co}).RC != 0 {
-			r.say("WARNING: setup/install/install-hooks.sh failed after the advance — run it by hand")
+		if proc.ExtRun(proc.ExtCall{Name: "bash", Args: []string{"setup/install/install-hooks.sh"}, Dir: r.co}).RC != 0 {
+			r.Errf("hw train: ERROR: setup/install/install-hooks.sh failed after the advance: the git hooks are not the gate's — run it by hand\n")
 		}
 	}
 	r.say("%s advanced %s -> %s", r.base, r.short(h), r.short(c))
@@ -1142,12 +1144,11 @@ func (r *trainRun) verifiedWithMain(c, h string) string {
 	return r.gv("commit-tree", strings.SplitN(bashSub(res.Out), "\n", 2)[0], "-p", c, "-p", h, "-m", "merge(train): "+r.base+" into "+r.t)
 }
 
-// docsOnlyMove is the shared rule of merge-task and pre-push (docs_only_diff_covers): the paths when the tree the suite verified and
-// the one with main taken in differ only in lane documentation the suite does not read.
+// docsOnlyMove is the path rule of a push: the paths when the tree the suite verified and the one with main taken in differ
+// only in lane documentation the suite does not read.
 func (r *trainRun) docsOnlyMove(w, verified, tip string) (string, bool) {
-	const script = `cd "$1" && . "$4" && docs_only_init "$1" && docs_only_diff_covers "$2" "$3"`
-	res := extRun(extCall{Name: "bash", Args: []string{"-c", script, "hw", w, verified, r.gv("rev-parse", tip+"^{tree}"), w + "/setup/hooks/suite-trigger-pattern.sh"}})
-	return bashSub(res.Out), res.RC == 0
+	paths, ok, err := verdict.LoadPaths(verdict.Repo{Dir: w}, r.base).OnlyDocs(verified, r.gv("rev-parse", tip+"^{tree}"), verdict.Docs)
+	return strings.Join(paths, ", "), err == nil && ok && len(paths) > 0
 }
 
 // redJobs are the red jobs verify-for-push left beside the tree of c (<tree>.red); none when it left no list.
@@ -1198,7 +1199,7 @@ func (r *trainRun) ejectedRows() [][5]string {
 
 // taskOf is the task a train merge's label names (`task/<t>` → `<t>`); false for the base taken in ("main into train-<lane>").
 func (r *trainRun) taskOf(label string) (string, bool) {
-	pre := strings.TrimSuffix(r.c.t.get(r.proj, "branch"), "{task}")
+	pre := strings.TrimSuffix(r.c.T.Get(r.proj, "branch"), "{task}")
 	if pre == "" {
 		return "", false
 	}
@@ -1220,7 +1221,7 @@ func (r *trainRun) closeMerged(tasks []string) {
 		}
 	}
 	// after the closes, so what one of them owes about a landed task goes with it: bin/ledger `landed` drops the `task:<name>` lines
-	if isDir(r.c.brain+"/"+r.proj) && isExecutable(d.binDir+"/ledger") {
+	if isDir(r.c.Brain+"/"+r.proj) && isExecutable(d.binDir+"/ledger") {
 		d.ledgerCall(r.proj, append([]string{"landed"}, tasks...)...)
 	}
 }
@@ -1231,7 +1232,7 @@ var trainReviewSHA = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
 func (r *trainRun) reviewsOf(task string) []string {
 	var out []string
 	for _, p := range reviewNamePrefixes(task) {
-		for _, w := range reapApplyGlob(r.c.lanePath(r.proj, "worktree", p+"*")) {
+		for _, w := range reapApplyGlob(r.c.LanePath(r.proj, "worktree", p+"*")) {
 			name := w[strings.LastIndexByte(w, '/')+1:]
 			if trainReviewSHA.MatchString(strings.TrimPrefix(name, p)) && isDir(w+"/.hw") {
 				out = append(out, name)
@@ -1243,7 +1244,7 @@ func (r *trainRun) reviewsOf(task string) []string {
 
 // closeOpen runs `hw done <lane> <task>` unless that run is already closed, and prints one line for it.
 func (r *trainRun) closeOpen(d *doneRun, task string) {
-	wt := r.c.lanePath(r.proj, "worktree", task)
+	wt := r.c.LanePath(r.proj, "worktree", task)
 	if d.alreadyClosed(d.newestRundir(r.proj, task), wt) {
 		return
 	}
@@ -1256,7 +1257,7 @@ func (r *trainRun) closeOpen(d *doneRun, task string) {
 	r.say("closed %s:%s (hw done)", r.proj, task)
 	for _, l := range strings.Split(string(out), "\n") {
 		if strings.Contains(l, "ledger: acted: ") {
-			r.printf("%s\n", l)
+			r.Printf("%s\n", l)
 		}
 	}
 }
@@ -1269,7 +1270,7 @@ func (r *trainRun) coldFlag() string {
 }
 
 // trainMaxChain is the train's hop cap on incremental verdicts (HW_VERDICT_MAX_CHAIN, 3 elsewhere): each push stands on the one before
-// it and runs only what its own diff reaches; every cold full suite (the cut, setup/idle-cold) restarts the chain.
+// it and runs only what its own diff reaches; every cold full suite (the cut's) restarts the chain.
 const trainMaxChain = "50"
 
 // runSuite is `(cd "$W" && HW_VERDICT_MAX_CHAIN=<trainMaxChain> setup/heavy --tag <lane>-train -- bash setup/verify-for-push)`, or with --cold `HW_TEST_NO_CACHE=1 ... verify-for-push --full`, the
@@ -1293,8 +1294,8 @@ func (r *trainRun) runSuite(w, base string) int {
 	cmd := exec.Command(args[0], args[1:]...)
 	cmd.Dir = w
 	cmd.Env = append(os.Environ(), env...)
-	cmd.Stdout, cmd.Stderr, cmd.Stdin = r.out, r.err, r.stdin
-	return exitStatus(r.runStartedSuite(cmd))
+	cmd.Stdout, cmd.Stderr, cmd.Stdin = r.Out, r.Err, r.stdin
+	return proc.ExitStatus(r.runStartedSuite(cmd))
 }
 
 // underHeavy is args run through w's setup/heavy, unless this process already holds a slot or w has none.

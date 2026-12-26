@@ -10,6 +10,10 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"hwcore/internal/jsonval"
+
+	"hwcore/internal/proc"
 )
 
 const dispositionPrefix = "disposition-"
@@ -98,7 +102,7 @@ func (d *idleDisposition) ask(id string, i *assignmentItem) string {
 
 // A live record and its exact run directory must agree. Labels alone can
 // outlive a re-task; only the current generation's report marker counts.
-func dispositionObservation(lane, pane, cwd, status string, tokens jmap, app bool, owner dispositionOwner) *assignmentItem {
+func dispositionObservation(lane, pane, cwd, status string, tokens jsonval.Jmap, app bool, owner dispositionOwner) *assignmentItem {
 	if pane == "" || pane == owner.pane || hcStr(tokens, "hw_project") != lane || hcStr(tokens, "hw_invoker") != owner.pane || hcStr(tokens, "hw_role") != "" {
 		return nil
 	}
@@ -189,15 +193,15 @@ func dispositionScan(lane string, g func(string) string, owner dispositionOwner,
 		if !valid {
 			return nil
 		}
-		list, _ := bjGet(m, "result", "agents").([]any)
+		list, _ := proc.BjGet(m, "result", "agents").([]any)
 		var out []*assignmentItem
 		for _, row := range list {
-			a, _ := row.(jmap)
+			a, _ := row.(jsonval.Jmap)
 			pane := hcStr(a, "pane_id")
 			if only != "" && pane != only {
 				continue
 			}
-			tokens, _ := a["tokens"].(jmap)
+			tokens, _ := a["tokens"].(jsonval.Jmap)
 			if i := dispositionObservation(lane, pane, hcStr(a, "cwd"), hcStr(a, "agent_status"), tokens, false, owner); i != nil {
 				out = append(out, i)
 			}
@@ -217,7 +221,7 @@ func dispositionScan(lane string, g func(string) string, owner dispositionOwner,
 		panes = nil
 		seen := map[string]bool{owner.pane: true}
 		for _, row := range list {
-			m, _ := row.(jmap)
+			m, _ := row.(jsonval.Jmap)
 			if p := hcStr(m, "address"); dispositionTerminal.MatchString(p) && !seen[p] {
 				seen[p] = true
 				panes = append(panes, p)
@@ -225,7 +229,7 @@ func dispositionScan(lane string, g func(string) string, owner dispositionOwner,
 		}
 	}
 	out := make([]*assignmentItem, len(panes))
-	forEachWide(warmWidth, len(panes), func(n int) {
+	proc.ForEachWide(proc.WarmWidth, len(panes), func(n int) {
 		p := panes[n]
 		if !dispositionTerminal.MatchString(p) {
 			return
@@ -233,8 +237,8 @@ func dispositionScan(lane string, g func(string) string, owner dispositionOwner,
 		raw, ok := hcOut(dispositionReadLimit, "get", p, "--json")
 		m, valid := bjParseMap(raw, ok)
 		if valid && hcStr(m, "address") == p && hcStr(m, "state") == "live" {
-			tokens, _ := m["labels"].(jmap)
-			status, _ := m["status"].(jmap)
+			tokens, _ := m["labels"].(jsonval.Jmap)
+			status, _ := m["status"].(jsonval.Jmap)
 			out[n] = dispositionObservation(lane, p, hcStr(m, "cwd"), hcStr(status, "state"), tokens, true, owner)
 		}
 	})

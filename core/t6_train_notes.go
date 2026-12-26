@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"hwcore/internal/proc"
 )
 
 // deadTrainPush is the push whose process is gone with no verdict: the last push-* event of the lane's events file is a push-start (no
@@ -35,7 +37,7 @@ func deadTrainPush(state, proj string) (at time.Time, sha string, ok bool) {
 			return
 		}
 		pid, _ := os.ReadFile(state + "/" + proj + ".push.lock/pid")
-		if n, err := strconv.Atoi(bashSub(string(pid))); err == nil && n > 0 && pidAlive(n) {
+		if n, err := strconv.Atoi(bashSub(string(pid))); err == nil && n > 0 && proc.PidAlive(n) {
 			return
 		}
 		return t, f[3], true
@@ -72,12 +74,12 @@ func (r *trainRun) reviveDeadPush() {
 		at, reported := repushMark(r.state, r.proj)
 		if !reported && time.Since(at) >= repushGrace {
 			msg := fmt.Sprintf("the train-%s push %s died and its one automatic re-push died too: run `hw train push %s` by hand", r.proj, r.short(sha), r.proj)
-			extRun(extCall{Name: r.c.brain + "/bin/ledger", Args: []string{"--lane", r.proj, "add", "owed", msg, "--expires", owedInAWeek()}})
+			proc.ExtRun(proc.ExtCall{Name: r.c.Brain + "/bin/ledger", Args: []string{"--lane", r.proj, "add", "owed", msg, "--expires", owedInAWeek()}})
 			os.WriteFile(r.repush, []byte(at.UTC().Format(time.RFC3339)+" "+sha+" reported\n"), 0o666)
 		}
 		return
 	}
-	exe, err := os.Executable()
+	exe, err := selfExe()
 	if err != nil {
 		return
 	}
@@ -131,7 +133,7 @@ func strandedAdds(state, proj, base string, now time.Time) []string {
 	sort.Strings(tasks)
 	landed := func(sha string) bool {
 		for _, ref := range []string{"refs/heads/train-" + proj, base} {
-			if extRun(extCall{Name: "git", Args: []string{"--git-dir", filepath.Dir(state), "merge-base", "--is-ancestor", sha, ref}}).RC == 0 {
+			if proc.ExtRun(proc.ExtCall{Name: "git", Args: []string{"--git-dir", filepath.Dir(state), "merge-base", "--is-ancestor", sha, ref}}).RC == 0 {
 				return true
 			}
 		}
@@ -228,30 +230,30 @@ func trainAge(d time.Duration) string {
 
 // trainBase is the ref a lane's train lands on.
 func (a *app) trainBase(lane string) string {
-	return a.c.t.get(lane, "base_ref_prefix") + a.c.t.get(lane, "base")
+	return a.c.T.Get(lane, "base_ref_prefix") + a.c.T.Get(lane, "base")
 }
 
 // trainsQuiet is `hw status`'s line per train lane (a lane whose checkout is brain) with such a line; silent otherwise.
 func (a *app) trainsQuiet(only string) int {
-	gd := a.c.brain + "/.git"
+	gd := a.c.Brain + "/.git"
 	if !isDir(gd) { // a brain that is itself a linked worktree: its common dir is not ours to guess
 		return 0
 	}
 	first := true
-	for _, lane := range a.c.t.names {
+	for _, lane := range a.c.T.Names {
 		if only != "" && lane != only {
 			continue
 		}
-		co := a.c.checkout(lane)
-		if co == "" || trainPhys(co) != trainPhys(a.c.brain) {
+		co := a.c.Checkout(lane)
+		if co == "" || trainPhys(co) != trainPhys(a.c.Brain) {
 			continue
 		}
 		for _, l := range trainNotes(gd+"/hw-train", lane, a.trainBase(lane), time.Now()) {
 			if first {
-				a.printf("\n")
+				a.Printf("\n")
 				first = false
 			}
-			a.warn("train " + lane + ": " + l)
+			a.Warn("train " + lane + ": " + l)
 		}
 	}
 	return 0

@@ -17,6 +17,9 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"hwcore/internal/jsonval"
+	"hwcore/internal/lanes"
 )
 
 type lrcState struct {
@@ -31,12 +34,12 @@ var lrcNow = time.Now
 
 // receiptLine is the jq -nc object of _receipt_into plus its newline.
 func receiptLine(key, val, src string, at time.Time) []byte {
-	obj := &jval{kind: vObj, obj: []member{
-		{"key", jstr(strings.ToValidUTF8(key, "�"))}, {"value", jstr(strings.ToValidUTF8(val, "�"))},
-		{"source", jstr(strings.ToValidUTF8(src, "�"))},
-		{"at", jstr(at.UTC().Format("2006-01-02T15:04:05Z"))},
+	obj := &jsonval.Jval{Kind: jsonval.VObj, Obj: []jsonval.Member{
+		{K: "key", V: jsonval.Jstr(strings.ToValidUTF8(key, "�"))}, {K: "value", V: jsonval.Jstr(strings.ToValidUTF8(val, "�"))},
+		{K: "source", V: jsonval.Jstr(strings.ToValidUTF8(src, "�"))},
+		{K: "at", V: jsonval.Jstr(at.UTC().Format("2006-01-02T15:04:05Z"))},
 	}}
-	return []byte(obj.toJSON() + "\n")
+	return []byte(obj.ToJSON() + "\n")
 }
 
 // receiptInto is _receipt_into: append one fact, with its source, to <dir>/receipt.jsonl.
@@ -46,7 +49,7 @@ func (l *lch) receiptInto(rundir, key, val, src string) {
 	}
 	// A fact with no stated source is an assertion; refuse it rather than record it.
 	if src == "" { // # MUTATION-ANCHOR: 847-A2-02
-		l.warn("internal: receipt '" + key + "' has no source; not recorded")
+		l.Warn("internal: receipt '" + key + "' has no source; not recorded")
 		return
 	}
 	if l.fs.mkdirAll(rundir) != nil {
@@ -69,7 +72,7 @@ func (l *lch) receipt(key, val, src string) {
 // dbLedgerAdd is _db_ledger_add: the per-worktree database, recorded OUTSIDE the worktree, once.
 func (l *lch) dbLedgerAdd(proj, db, wt string) {
 	if proj != "" {
-		appendDBLedger(l.fs, l.c.brain+"/.hw-db-ledger-"+proj, db, wt)
+		appendDBLedger(l.fs, l.c.Brain+"/.hw-db-ledger-"+proj, db, wt)
 	}
 }
 
@@ -167,7 +170,7 @@ func (l *lch) receiptSession(pane string, drc int) {
 		l.receipt("session_id",
 			"none — "+lrcOr(vendor, "the agent")+" published no agent_session within "+strconv.FormatInt(budget/1000, 10)+"s after brief delivery (delivery exit "+strconv.Itoa(drc)+")",
 			src+" returned empty on every poll")
-		l.warn("NO SESSION ID: this conversation is not addressable after the fact. If it needs recovering, nothing but its title identifies it.")
+		l.Warn("NO SESSION ID: this conversation is not addressable after the fact. If it needs recovering, nothing but its title identifies it.")
 		return
 	}
 	l.receipt("session_id", sid, src+", "+strconv.FormatInt(waited, 10)+"ms after brief delivery")
@@ -190,29 +193,29 @@ func (l *lch) receiptResume(sid, vendor string) {
 		resume = "unknown vendor '" + vendor + "' — no resume command is claimed for it"
 	}
 	l.receipt("session_resume", resume, "the vendor's own documented resume for session_vendor="+lrcOr(vendor, "unknown"))
-	l.info("session " + sid + " recorded — this conversation stays addressable: hw receipt " + l.proj + " " + l.task)
+	l.Info("session " + sid + " recorded — this conversation stays addressable: hw receipt " + l.proj + " " + l.task)
 }
 
 // ── the model that RUNS ─────────────────────────────────────────────────────
 
 // lrcClaudeModel is `jq -r 'select(.type=="assistant") | .message.model // empty | select(. != "<synthetic>")' f | tail -1`.
 func lrcClaudeModel(data []byte) string {
-	vals, _ := parseStream(data)
+	vals, _ := jsonval.ParseStream(data)
 	var outs []string
 	for _, v := range vals {
-		t, ok := v.get("type")
-		if !ok || t.kind != vStr || t.s != "assistant" {
+		t, ok := v.Get("type")
+		if !ok || t.Kind != jsonval.VStr || t.S != "assistant" {
 			continue
 		}
-		m, ok := v.get("message")
+		m, ok := v.Get("message")
 		if !ok {
 			continue
 		}
-		mm, ok := m.get("model")
-		if !ok || !mm.truthy() {
+		mm, ok := m.Get("model")
+		if !ok || !mm.Truthy() {
 			continue
 		}
-		if r := mm.raw(); r != "<synthetic>" {
+		if r := mm.Raw(); r != "<synthetic>" {
 			outs = append(outs, r)
 		}
 	}
@@ -332,7 +335,7 @@ func (l *lch) receiptModel(pane string, drc int) int {
 	if running == "" { // # MUTATION-ANCHOR: 847-A2-12
 		l.receipt("model_running", "none — "+why, lrcOr(src, "_receipt_session recorded no session"))
 		l.receipt("model_verdict", "UNESTABLISHED — the model that runs could not be read ("+why+"); asked: "+lrcOr(asked, "<agent default>"), "no session record to compare")
-		l.warn("UNESTABLISHED  model: could not read the model this executor runs — asked " + lrcOr(asked, "<agent default>") + ". " + why)
+		l.Warn("UNESTABLISHED  model: could not read the model this executor runs — asked " + lrcOr(asked, "<agent default>") + ". " + why)
 		return 0
 	}
 	l.receipt("model_running", running, src)
@@ -348,7 +351,7 @@ func (l *lch) receiptModel(pane string, drc int) int {
 		case "fable", "opus", "sonnet", "haiku":
 			if strings.HasPrefix(running, "claude-"+asked) { // # MUTATION-ANCHOR: 847-A2-13
 				verdict = "unpinned — the alias " + asked + " resolved to " + running + "; " + lrcOr(l.proj, "this lane") + " does not pin it (model_pins in projects.json), so the same command can run another model tomorrow"
-				l.warn("model: alias " + asked + " is not pinned by " + lrcOr(l.proj, "this lane") + " — it resolved to " + running + " today, and nothing keeps it there")
+				l.Warn("model: alias " + asked + " is not pinned by " + lrcOr(l.proj, "this lane") + " — it resolved to " + running + " today, and nothing keeps it there")
 			} else {
 				verdict = "DIVERGENCE — asked the alias " + asked + ", the session runs " + running
 			}
@@ -362,13 +365,13 @@ func (l *lch) receiptModel(pane string, drc int) int {
 	}
 	l.receipt("model_verdict", verdict, "compared MODEL_PINNED/MODEL with model_running")
 	if strings.HasPrefix(verdict, "DIVERGENCE") {
-		l.warn("DIVERGENCE  model: " + strings.TrimPrefix(verdict, "DIVERGENCE — "))
+		l.Warn("DIVERGENCE  model: " + strings.TrimPrefix(verdict, "DIVERGENCE — "))
 	}
 	if l.agent == "pi" {
 		l.piReceiptThinking(piThinking)
 		if l.piPersonal() {
-			l.receipt("pi_roster", piPersonalProfile, "projects.json lane pi_profile")
-		} else if n := l.c.t.piRosterName; n != "" {
+			l.receipt("pi_roster", lanes.PiPersonalProfile, "projects.json lane pi_profile")
+		} else if n := l.c.T.PiRosterName; n != "" {
 			l.receipt("pi_roster", n, "projects.json pi_roster")
 		}
 	}
@@ -389,16 +392,16 @@ func (l *lch) receiptVerdict() {
 	// worktree: the axis said whether there should be one; git says whether there is
 	m := l.receiptGet("worktree")
 	if l.wantWT && m == "" { // # MUTATION-ANCHOR: 847-A2-15
-		l.warn("DIVERGENCE  worktree: the manifest said one would be created, and none was measured")
+		l.Warn("DIVERGENCE  worktree: the manifest said one would be created, and none was measured")
 		diverged = true
 	} else if !l.wantWT && m != "" {
-		l.warn("DIVERGENCE  worktree: the manifest said none, and " + m + " exists")
+		l.Warn("DIVERGENCE  worktree: the manifest said none, and " + m + " exists")
 		diverged = true
 	}
 	// database: same question, for the field that used to say `yes` everywhere
-	if l.wantWT && l.wantDB && l.c.t.get(l.proj, "db_provisioned") == "1" {
+	if l.wantWT && l.wantDB && l.c.T.Get(l.proj, "db_provisioned") == "1" {
 		if l.receiptGet("database") == "" {
-			l.warn("DIVERGENCE  database: the manifest said own-per-worktree, and none was measured")
+			l.Warn("DIVERGENCE  database: the manifest said own-per-worktree, and none was measured")
 			diverged = true
 		}
 	}
@@ -407,45 +410,45 @@ func (l *lch) receiptVerdict() {
 	switch {
 	case m == "yes":
 	case strings.HasPrefix(m, "unknown") || strings.HasPrefix(m, "unreadable"): // # MUTATION-ANCHOR: 847-A2-16
-		l.warn("UNESTABLISHED  agent: " + l.agent + " (" + m + ")")
+		l.Warn("UNESTABLISHED  agent: " + l.agent + " (" + m + ")")
 		unestablished = true
 	case m == "":
-		l.warn("DIVERGENCE  agent: nothing measured whether " + l.agent + " ever became ready")
+		l.Warn("DIVERGENCE  agent: nothing measured whether " + l.agent + " ever became ready")
 		diverged = true
 	default:
-		l.warn("DIVERGENCE  agent: " + l.agent + " did not reach interactive_ready (" + m + ")")
+		l.Warn("DIVERGENCE  agent: " + l.agent + " did not reach interactive_ready (" + m + ")")
 		diverged = true
 	}
 	// the model: what the session's own record says ran, against what was handed to the vendor
 	m = l.receiptGet("model_verdict")
 	switch {
 	case strings.HasPrefix(m, "DIVERGENCE"):
-		l.warn("DIVERGENCE  model: " + strings.TrimPrefix(m, "DIVERGENCE — "))
+		l.Warn("DIVERGENCE  model: " + strings.TrimPrefix(m, "DIVERGENCE — "))
 		diverged = true
 	case strings.HasPrefix(m, "UNESTABLISHED"):
-		l.warn("UNESTABLISHED  model: " + strings.TrimPrefix(m, "UNESTABLISHED — "))
+		l.Warn("UNESTABLISHED  model: " + strings.TrimPrefix(m, "UNESTABLISHED — "))
 		unestablished = true
 	}
 	// the thinking a pi session runs, against the one asked (pi clamps a level its model does not support); absent is not a fault
 	m = l.receiptGet("thinking_verdict")
 	switch {
 	case strings.HasPrefix(m, "DIVERGENCE"): // # MUTATION-ANCHOR: 986-G10
-		l.warn("DIVERGENCE  thinking: " + strings.TrimPrefix(m, "DIVERGENCE — "))
+		l.Warn("DIVERGENCE  thinking: " + strings.TrimPrefix(m, "DIVERGENCE — "))
 		diverged = true
 	case strings.HasPrefix(m, "UNESTABLISHED"):
-		l.warn("UNESTABLISHED  thinking: " + strings.TrimPrefix(m, "UNESTABLISHED — "))
+		l.Warn("UNESTABLISHED  thinking: " + strings.TrimPrefix(m, "UNESTABLISHED — "))
 		unestablished = true
 	}
 	switch {
 	case !diverged && !unestablished: // # MUTATION-ANCHOR: 847-A2-17
-		l.ok("receipt: every measured value matches the dispatch manifest")
+		l.Ok("receipt: every measured value matches the dispatch manifest")
 	case diverged:
-		l.warn("the dispatch manifest above describes something other than what exists")
-		l.warn("read the measurements: hw receipt " + l.proj + " " + l.task)
+		l.Warn("the dispatch manifest above describes something other than what exists")
+		l.Warn("read the measurements: hw receipt " + l.proj + " " + l.task)
 	default:
-		l.warn("receipt: incomplete — runtime readiness was not established; no runtime rejection was observed by this check")
+		l.Warn("receipt: incomplete — runtime readiness was not established; no runtime rejection was observed by this check")
 	}
-	l.info("receipt: " + l.wt + "/.hw/" + l.hwRun + "/receipt.jsonl")
+	l.Info("receipt: " + l.wt + "/.hw/" + l.hwRun + "/receipt.jsonl")
 }
 
 // ── the engram session ──────────────────────────────────────────────────────
@@ -474,7 +477,7 @@ func (l *lch) engramRegisterSession() {
 	verdict, rc := srv.verdict(url)
 	if rc == 2 { // # MUTATION-ANCHOR: 847-A2-19
 		l.receipt("engram_session", "none — "+verdict, "GET "+url+"/health vs "+srv.storeDir()+"/.instance-id")
-		l.warn("engram session NOT registered: " + verdict + ". Nothing was written to it. Stop that serve and start the real one (HOME=" + l.env("HOME") + " engram serve); until then an executor's mem_save has no session of its own and may fall into manual-save-" + project)
+		l.Warn("engram session NOT registered: " + verdict + ". Nothing was written to it. Stop that serve and start the real one (HOME=" + l.env("HOME") + " engram serve); until then an executor's mem_save has no session of its own and may fall into manual-save-" + project)
 		return
 	}
 	posted := false
@@ -489,14 +492,14 @@ func (l *lch) engramRegisterSession() {
 	if posted { // # MUTATION-ANCHOR: 847-A2-20
 		l.hwEngramSession = id
 		l.receipt("engram_session", id, "POST "+url+"/sessions project="+project+" directory="+dir)
-		l.info("engram session " + id + " registered under " + project + " for " + dir)
+		l.Info("engram session " + id + " registered under " + project + " for " + dir)
 		return
 	}
 	if rc != 0 {
 		out = verdict
 	}
 	l.receipt("engram_session", "none — POST "+url+"/sessions failed: "+lrcOr(out, "no answer"), "POST "+url+"/sessions, 5 s")
-	l.warn("engram session NOT registered (" + url + " unreachable or refused): an unlabelled mem_save may still fall into manual-save-" + project)
+	l.Warn("engram session NOT registered (" + url + " unreachable or refused): an unlabelled mem_save may still fall into manual-save-" + project)
 }
 
 // ── the ledger and the brief's commit ───────────────────────────────────────
@@ -505,7 +508,7 @@ func (l *lch) ledgerDir() string {
 	if d := l.env("HW_LEDGER_DIR"); d != "" {
 		return d
 	}
-	w := l.c.work
+	w := l.c.Work
 	if w == "" {
 		w = l.env("HOME") + "/work"
 	}
@@ -525,10 +528,10 @@ func (l *lch) lrcSubagentModelValue() string {
 }
 
 func (l *lch) assignmentBeforeBrief(pane string) (func() error, error) {
-	if l.dispatchDry || l.env("HW_CORE_READONLY") == "1" || l.c.t.get(l.proj, "turn_close") != "enforce" || obligationEnabled(l.c.brain, l.proj) {
+	if l.dispatchDry || l.env("HW_CORE_READONLY") == "1" || l.c.T.Get(l.proj, "turn_close") != "enforce" || obligationEnabled(l.c.Brain, l.proj) {
 		return nil, nil
 	}
-	return assignmentStage(l.c.brain, l.proj, l.hwRun, "1", filepath.Join(l.wt, ".hw", l.hwRun), pane, l.invokerPane(), l.task, l.task, l.env, l.nextTask, l.nextOrder, l.reviewerOf() != "")
+	return assignmentStage(l.c.Brain, l.proj, l.hwRun, "1", filepath.Join(l.wt, ".hw", l.hwRun), pane, l.invokerPane(), l.task, l.task, l.env, l.nextTask, l.nextOrder, l.reviewerOf() != "")
 }
 
 // ledgerDispatch is _ledger_dispatch for a launch (seq 1, rundir the run's): one JSONL line per real dispatch,
@@ -545,12 +548,12 @@ func (l *lch) ledgerDispatch(pane string, drc int) {
 	if l.wt != "" {
 		rundir = l.wt + "/.hw/" + l.hwRun
 	}
-	if drc == 0 && l.env("HW_CORE_READONLY") != "1" && !obligationEnabled(l.c.brain, l.proj) {
-		enforced := l.c.t.get(l.proj, "turn_close") == "enforce"
+	if drc == 0 && l.env("HW_CORE_READONLY") != "1" && !obligationEnabled(l.c.Brain, l.proj) {
+		enforced := l.c.T.Get(l.proj, "turn_close") == "enforce"
 		reviewer := l.reviewerOf() != ""
 		if !enforced && !reviewer && assignmentMode(l.env) != "" {
-			if err := assignmentDispatch(l.c.brain, l.proj, l.hwRun, rundir, pane, l.invokerPane(), l.task, l.env, l.nextTask, l.nextOrder, reviewer); err != nil {
-				l.warn("assignment gate: dispatch accounting unavailable: " + err.Error())
+			if err := assignmentDispatch(l.c.Brain, l.proj, l.hwRun, rundir, pane, l.invokerPane(), l.task, l.env, l.nextTask, l.nextOrder, reviewer); err != nil {
+				l.Warn("assignment gate: dispatch accounting unavailable: " + err.Error())
 			}
 		}
 	}
@@ -563,26 +566,26 @@ func (l *lch) ledgerDispatch(pane string, drc int) {
 	dir := l.ledgerDir()
 	f := dir + "/" + l.proj + ".jsonl"
 	if l.fs.mkdirAll(dir) != nil {
-		l.warn("ledger: cannot create " + dir + "; this dispatch is NOT recorded")
+		l.Warn("ledger: cannot create " + dir + "; this dispatch is NOT recorded")
 		return
 	}
-	nz := func(s string) *jval {
+	nz := func(s string) *jsonval.Jval {
 		if s == "" {
-			return jnull
+			return jsonval.Jnull
 		}
-		return jstr(s)
+		return jsonval.Jstr(s)
 	}
-	delivered := &jval{kind: vBool, b: drc == 0}
-	obj := &jval{kind: vObj, obj: []member{
-		{"v", &jval{kind: vNum, s: "1"}}, {"ts", jstr(lrcNow().UTC().Format("2006-01-02T15:04:05Z"))},
-		{"lane", jstr(l.proj)}, {"task", jstr(l.task)}, {"run", jstr(l.hwRun)}, {"seq", &jval{kind: vNum, s: "1"}},
-		{"brief", nz(l.brief)}, {"brief_sha", nz(sha)}, {"brief_commit", nz(l.ledgerBriefCommit)},
-		{"account", jstr(l.account)}, {"model", jstr(l.model)}, {"effort", jstr(l.effort)}, {"vendor", jstr(l.agent)},
-		{"base", jstr(base)}, {"subagent_model", jstr(l.lrcSubagentModelValue())},
-		{"pane", jstr(pane)}, {"rundir", jstr(rundir)}, {"delivered", delivered},
+	delivered := &jsonval.Jval{Kind: jsonval.VBool, B: drc == 0}
+	obj := &jsonval.Jval{Kind: jsonval.VObj, Obj: []jsonval.Member{
+		{K: "v", V: &jsonval.Jval{Kind: jsonval.VNum, S: "1"}}, {K: "ts", V: jsonval.Jstr(lrcNow().UTC().Format("2006-01-02T15:04:05Z"))},
+		{K: "lane", V: jsonval.Jstr(l.proj)}, {K: "task", V: jsonval.Jstr(l.task)}, {K: "run", V: jsonval.Jstr(l.hwRun)}, {K: "seq", V: &jsonval.Jval{Kind: jsonval.VNum, S: "1"}},
+		{K: "brief", V: nz(l.brief)}, {K: "brief_sha", V: nz(sha)}, {K: "brief_commit", V: nz(l.ledgerBriefCommit)},
+		{K: "account", V: jsonval.Jstr(l.account)}, {K: "model", V: jsonval.Jstr(l.model)}, {K: "effort", V: jsonval.Jstr(l.effort)}, {K: "vendor", V: jsonval.Jstr(l.agent)},
+		{K: "base", V: jsonval.Jstr(base)}, {K: "subagent_model", V: jsonval.Jstr(l.lrcSubagentModelValue())},
+		{K: "pane", V: jsonval.Jstr(pane)}, {K: "rundir", V: jsonval.Jstr(rundir)}, {K: "delivered", V: delivered},
 	}}
-	if l.fs.appendTo(f, []byte(obj.toJSON()+"\n"), 0o666) != nil {
-		l.warn("ledger: could not append to " + f + "; this dispatch is NOT recorded")
+	if l.fs.appendTo(f, []byte(obj.ToJSON()+"\n"), 0o666) != nil {
+		l.Warn("ledger: could not append to " + f + "; this dispatch is NOT recorded")
 	}
 	l.laneLedgerRunning(pane, drc)
 }
@@ -630,11 +633,11 @@ func (l *lch) ledgerCommitBrief() {
 		return
 	}
 	abs := dirPhys + "/" + filepath.Base(l.brief)
-	brainPhys, _ := lrcPhys(l.c.brain)
+	brainPhys, _ := lrcPhys(l.c.Brain)
 	if !lrcBriefPathMatches(abs, brainPhys) { // # MUTATION-ANCHOR: 847-A2-23
 		return
 	}
-	topOut, rc := l.git(false, l.c.brain, "rev-parse", "--show-toplevel")
+	topOut, rc := l.git(false, l.c.Brain, "rev-parse", "--show-toplevel")
 	if rc != 0 {
 		return
 	}
@@ -659,7 +662,7 @@ func (l *lch) ledgerCommitBrief() {
 	br, _ := l.git(false, top, "symbolic-ref", "--short", "-q", "HEAD")
 	branch := bashSub(br)
 	if branch != "main" { // # MUTATION-ANCHOR: 847-A2-24
-		l.warn("brief " + rel + " is not committed and the brain checkout is on '" + lrcOr(branch, "a detached HEAD") + "', not main: left uncommitted")
+		l.Warn("brief " + rel + " is not committed and the brain checkout is on '" + lrcOr(branch, "a detached HEAD") + "', not main: left uncommitted")
 		return
 	}
 	oldOut, rc := l.git(false, top, "rev-parse", "-q", "--verify", "refs/heads/main")
@@ -691,7 +694,7 @@ func (l *lch) ledgerCommitBrief() {
 	blob, rc := l.sh(cmdSpec{name: "git", args: []string{"-C", top, "hash-object", "-w", "--", rel}, mut: true, quiet: true, synth: "hw-readonly-blob\n"})
 	if rc != 0 {
 		rmIdx()
-		l.warn("brief commit: could not hash " + rel)
+		l.Warn("brief commit: could not hash " + rel)
 		return
 	}
 	blob = bashSub(blob)
@@ -716,7 +719,7 @@ func (l *lch) ledgerCommitBrief() {
 	}
 	if !built {
 		rmIdx()
-		l.warn("brief commit: could not build the private index for " + rel + "; left uncommitted")
+		l.Warn("brief commit: could not build the private index for " + rel + "; left uncommitted")
 		return
 	}
 	rmIdx()
@@ -727,30 +730,30 @@ func (l *lch) ledgerCommitBrief() {
 		changed = rel
 	}
 	if changed != rel { // # MUTATION-ANCHOR: 847-A2-26
-		l.warn("brief commit REFUSED: the tree it built differs from HEAD in more than " + rel + "; left uncommitted")
+		l.Warn("brief commit REFUSED: the tree it built differs from HEAD in more than " + rel + "; left uncommitted")
 		return
 	}
 	cOut, rc := l.sh(cmdSpec{name: "git", args: []string{"-C", top, "commit-tree", newtree, "-p", old, "-m",
 		"docs(briefs): " + lrcOr(l.proj, "lane") + "/" + lrcOr(l.task, "task") + " brief, committed at dispatch"}, mut: true, quiet: true, synth: "hw-readonly-commit\n"})
 	if rc != 0 {
-		l.warn("brief commit: commit-tree failed (is user.name/user.email set?); " + rel + " left uncommitted")
+		l.Warn("brief commit: commit-tree failed (is user.name/user.email set?); " + rel + " left uncommitted")
 		return
 	}
 	c := bashSub(cOut)
 	if _, rc := l.sh(cmdSpec{name: "git", args: []string{"-C", top, "update-ref", "refs/heads/main", c, old}, mut: true, quiet: true}); rc != 0 {
-		l.warn("brief commit: main moved while the commit was being written; " + rel + " left uncommitted (nothing was undone)")
+		l.Warn("brief commit: main moved while the commit was being written; " + rel + " left uncommitted (nothing was undone)")
 		return
 	}
 	// The real index must not keep a stale idea of this path (it would show as staged-deleted).
 	if _, rc := l.sh(cmdSpec{name: "git", args: []string{"-C", top, "reset", "-q", "--", rel}, mut: true, quiet: true}); rc != 0 {
-		l.warn("brief commit: committed, but 'git reset -- " + rel + "' failed on the real index; run it by hand")
+		l.Warn("brief commit: committed, but 'git reset -- " + rel + "' failed on the real index; run it by hand")
 	}
 	l.ledgerBriefCommit = c
 	short := c
 	if len(short) > 8 {
 		short = short[:8]
 	}
-	l.ok("brief committed at dispatch: " + short + " (" + rel + ")")
+	l.Ok("brief committed at dispatch: " + short + " (" + rel + ")")
 }
 
 // ── stale hooks ─────────────────────────────────────────────────────────────
@@ -767,29 +770,29 @@ func worktreeHookFiles(wt string) []string {
 }
 
 // lrcFindCommands is the python find_commands: every {"type":"command","command":"…"} node, in document order.
-func lrcFindCommands(v *jval) []string {
+func lrcFindCommands(v *jsonval.Jval) []string {
 	var out []string
-	switch v.kind {
-	case vObj:
+	switch v.Kind {
+	case jsonval.VObj:
 		// Python's dict: a repeated key keeps its first position and its last value.
 		var keys []string
-		vals := map[string]*jval{}
-		for _, m := range v.obj {
-			if _, seen := vals[m.k]; !seen {
-				keys = append(keys, m.k)
+		vals := map[string]*jsonval.Jval{}
+		for _, m := range v.Obj {
+			if _, seen := vals[m.K]; !seen {
+				keys = append(keys, m.K)
 			}
-			vals[m.k] = m.v
+			vals[m.K] = m.V
 		}
-		if t, ok := vals["type"]; ok && t.kind == vStr && t.s == "command" {
-			if c, ok := vals["command"]; ok && c.kind == vStr {
-				out = append(out, c.s)
+		if t, ok := vals["type"]; ok && t.Kind == jsonval.VStr && t.S == "command" {
+			if c, ok := vals["command"]; ok && c.Kind == jsonval.VStr {
+				out = append(out, c.S)
 			}
 		}
 		for _, k := range keys {
 			out = append(out, lrcFindCommands(vals[k])...)
 		}
-	case vArr:
-		for _, e := range v.arr {
+	case jsonval.VArr:
+		for _, e := range v.Arr {
 			out = append(out, lrcFindCommands(e)...)
 		}
 	}
@@ -959,7 +962,7 @@ func (l *lch) staleHookReport(wt string) string {
 		if err != nil || !utf8.Valid(data) {
 			continue
 		}
-		vals, perr := parseStream(data)
+		vals, perr := jsonval.ParseStream(data)
 		if perr != nil || len(vals) != 1 { // json.load: one document, nothing after it
 			continue
 		}
@@ -1024,14 +1027,14 @@ func (l *lch) refuseIfStaleHooks(wt, main, base string) {
 	}
 	sort.Strings(files)
 	fl := strings.Join(files, " ")
-	l.warn("this worktree's VERSIONED hook settings invoke a binary hw cannot find on this machine:")
+	l.Warn("this worktree's VERSIONED hook settings invoke a binary hw cannot find on this machine:")
 	for _, r := range rows {
-		l.warn("  " + r[0] + ": '" + r[1] + "' -> '" + r[2] + "' not found")
+		l.Warn("  " + r[0] + ": '" + r[1] + "' -> '" + r[2] + "' not found")
 	}
 	head := "refusing to hand a brief to " + wt + ": its versioned hook settings (" + fl + ") invoke a binary that is not on PATH — see above."
 	// NOT A GIT WORKTREE AT ALL — the setup lane's plain directories: the git remedies below do not hold there.
 	if _, err := os.Stat(wt + "/.git"); err != nil { // # MUTATION-ANCHOR: 847-A2-29
-		l.die(head + " " + wt + " is not a git worktree (no .git), so there is no branch to merge and nothing to remove with `git worktree remove`. Fix the file(s) directly, or dispatch under a task name with no existing directory so hw builds a real worktree.")
+		l.Die(head + " " + wt + " is not a git worktree (no .git), so there is no branch to merge and nothing to remove with `git worktree remove`. Fix the file(s) directly, or dispatch under a task name with no existing directory so hw builds a real worktree.")
 	}
 	bo, _ := l.git(false, wt, "symbolic-ref", "--short", "HEAD")
 	branch := bashSub(bo)
@@ -1041,11 +1044,11 @@ func (l *lch) refuseIfStaleHooks(wt, main, base string) {
 		l.launchRollback(main)
 		switch {
 		case l.launchBranchCreated:
-			l.die(head + " This worktree and its branch were both created by THIS launch and have just been rolled back — there is nothing left to clean up. Dispatch again: hw builds a fresh worktree off the base, since none exists at that path any more.")
+			l.Die(head + " This worktree and its branch were both created by THIS launch and have just been rolled back — there is nothing left to clean up. Dispatch again: hw builds a fresh worktree off the base, since none exists at that path any more.")
 		case branch != "":
-			l.die(head + " This launch's worktree has just been rolled back, but its branch (" + branch + ") existed BEFORE this launch and was left alone — the next dispatch will re-add a worktree on that same stale branch and hit this same refusal again. Delete it first: git -C '" + main + "' branch -D '" + branch + "' — then dispatch again for a fresh worktree off the base. Or keep that branch's work: check it out somewhere else and merge the base into it before you delete anything here.")
+			l.Die(head + " This launch's worktree has just been rolled back, but its branch (" + branch + ") existed BEFORE this launch and was left alone — the next dispatch will re-add a worktree on that same stale branch and hit this same refusal again. Delete it first: git -C '" + main + "' branch -D '" + branch + "' — then dispatch again for a fresh worktree off the base. Or keep that branch's work: check it out somewhere else and merge the base into it before you delete anything here.")
 		default:
-			l.die(head + " This launch's worktree has just been rolled back; its branch name could not be read. Dispatch again, or inspect " + main + "'s branches by hand if one was left behind.")
+			l.Die(head + " This launch's worktree has just been rolled back; its branch name could not be read. Dispatch again, or inspect " + main + "'s branches by hand if one was left behind.")
 		}
 	}
 	// THE ORDINARY CASE: $wt is an OLD worktree that THIS launch only found and reused.
@@ -1064,5 +1067,5 @@ func (l *lch) refuseIfStaleHooks(wt, main, base string) {
 	default:
 		fixFresh = "remove the worktree AND its branch — both, or the next dispatch reuses the branch and hits this same refusal again — then dispatch again so hw builds a fresh worktree off the base"
 	}
-	l.die(head + " This branch predates the cleanup that dropped it. Fix: " + fixMerge + " — brings the base's current settings into this branch. Or start over: " + fixFresh + ".")
+	l.Die(head + " This branch predates the cleanup that dropped it. Fix: " + fixMerge + " — brings the base's current settings into this branch. Or start over: " + fixFresh + ".")
 }

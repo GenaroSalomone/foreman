@@ -11,18 +11,18 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
+
+	"hwcore/internal/jsonval"
+	"hwcore/internal/machine"
 )
 
 const swPiJobsEnv = "HW_STALL_PI_JOBS" // adapter PID followed by the job IDs named at this turn end
 
 const swChildWaitEnv = "HW_STALL_CHILD_WAIT" // "1" when the turn ended on a background child
-
-var swSlotRe = regexp.MustCompile(`^heavy\.lock(\.[0-9]+)?$`)
 
 var swLiveRe = regexp.MustCompile(`"state": *"live"`)
 
@@ -250,52 +250,30 @@ func swLivePiJobs(state, jobs string) bool {
 	return false
 }
 
+// swHeavy is the heavy queue as an onlooker reads it.
+func swHeavy(w *wenv) machine.State { return machine.OpenQueue(machine.New(w.getenv)).Peek() }
+
+func swSameRun(run, state string) bool {
+	return filepath.Clean(strings.TrimSpace(run)) == filepath.Clean(state)
+}
+
 // swLiveHeavy: does this executor hold a setup/heavy slot whose run is still working? A slot's `run` file names the hw run that took it
 // (`<workdir>/.hw/<run>`, the dir stall-watch was started with), its `owner` file `tag pid start`, and the run's raw output is
 // <heavy dir>/heavy-out/.raw.<pid> while the command runs, written as the command prints. Working = the holder is alive and that file
 // grew within `limit` seconds: a holder that died, a command quiet for HW_STALL_MIN and a slot of another run (or none) are no
-// live child, and the alert stands. Cheapest signal there is: three small files, no process table, no match on the pane's tree.
+// live child, and the alert stands. No match on the pane's tree.
 // A WAITER counts too: its ticket in heavy.queue/<ns>.<pid> (setup/heavy:242) names the run on its 2nd line, and a live pid is a
 // job that will start when its turn comes — a run queued behind another's slot is waiting, not stalled (t2y7, 12-06, 15 false alerts).
-func swHeavyDir(w *wenv) string {
-	if dir := w.getenv("HW_HEAVY_DIR"); dir != "" {
-		return dir
-	}
-	return w.getenv("HOME") + "/.cache/hw"
-}
-
 func swLiveHeavy(w *wenv, state string, now time.Time, limit int64) bool {
-	dir := swHeavyDir(w)
-	locks, _ := filepath.Glob(dir + "/heavy.lock*")
-	for _, lock := range locks {
-		if !swSlotRe.MatchString(filepath.Base(lock)) { // heavy.lock.stale.<pid> is not a slot
-			continue
-		}
-		if filepath.Clean(strings.TrimSpace(string(swRead(lock+"/run")))) != filepath.Clean(state) {
-			continue
-		}
-		owner := strings.Fields(string(swRead(lock + "/owner"))) // tag pid start-epoch
-		if len(owner) < 2 {
-			continue
-		}
-		if pid, err := strconv.Atoi(owner[1]); err == nil && swAlive(pid) {
-			if st, err := os.Stat(dir + "/heavy-out/.raw." + owner[1]); err == nil && now.Sub(st.ModTime()) < time.Duration(limit)*time.Second {
+	s := swHeavy(w)
+	for _, h := range s.Slots {
+		if h.Alive && swSameRun(h.Run, state) {
+			if st, err := os.Stat(s.Q.Dir + "/heavy-out/.raw." + h.Owner); err == nil && now.Sub(st.ModTime()) < time.Duration(limit)*time.Second {
 				return true
 			}
 		}
 	}
-	tickets, _ := filepath.Glob(dir + "/heavy.queue/*")
-	for _, t := range tickets { // `<epoch ns>.<pid>`: tag, run dir, slots, class
-		lines := strings.Split(string(swRead(t)), "\n")
-		if len(lines) < 2 || filepath.Clean(strings.TrimSpace(lines[1])) != filepath.Clean(state) {
-			continue
-		}
-		n := filepath.Base(t)
-		if pid, err := strconv.Atoi(n[strings.LastIndex(n, ".")+1:]); err == nil && swAlive(pid) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(s.Queue, func(t machine.Ticket) bool { return !t.Dead && swSameRun(t.Run, state) })
 }
 
 // swSample is every process under the background shells of claude: its CPU seconds so far, and the table they were found in.
@@ -388,14 +366,14 @@ func swShowsLife(w *wenv, state string, now time.Time, limit int64) bool {
 	if path, ok := claudeTranscript(claudeAccountDirs(w.getenv("HOME"), w.getenv("CLAUDE_CONFIG_DIR")), sid); ok && reUUID.MatchString(sid) {
 		subs, _ := filepath.Glob(brEscapeGlob(strings.TrimSuffix(path, ".jsonl")) + "/subagents/*.jsonl")
 		for _, f := range append(subs, path) {
-			if st, err := os.Stat(f); err == nil && at-mtimeOf(st) < window {
+			if st, err := os.Stat(f); err == nil && at-jsonval.MtimeOf(st) < window {
 				return true
 			}
 		}
 	}
 	run := &runRec{dir: state}
 	if st, err := os.Stat(state + "/turns"); err == nil {
-		run.turnsAt, run.hasTurnsAt = mtimeOf(st), true
+		run.turnsAt, run.hasTurnsAt = jsonval.MtimeOf(st), true
 	}
 	workdir := ""
 	if hw := filepath.Dir(state); filepath.Base(hw) == ".hw" {
@@ -452,54 +430,49 @@ func swShells(claude string) string {
 }
 
 func swHeavyState(w *wenv, state string) string {
-	dir := swHeavyDir(w)
-	mine := func(run string) bool { return filepath.Clean(strings.TrimSpace(run)) == filepath.Clean(state) }
+	s := swHeavy(w)
 	var own string
 	var holders []string
-	locks, _ := filepath.Glob(dir + "/heavy.lock*")
-	for _, lock := range locks {
-		owner := strings.Fields(string(swRead(lock + "/owner"))) // tag pid start-epoch
-		if !swSlotRe.MatchString(filepath.Base(lock)) || len(owner) < 2 {
+	for _, h := range s.Slots {
+		if h.Owner == "" {
 			continue
 		}
-		pid, _ := strconv.Atoi(owner[1])
-		h := owner[0] + " pid " + owner[1]
-		if !swAlive(pid) {
-			h += " DEAD"
+		who := h.Tag + " pid " + h.Owner
+		if !h.Alive {
+			who += " DEAD"
 		}
-		for _, mark := range []string{"paused", "frozen"} {
-			if len(swRead(lock+"/"+mark)) > 0 {
-				h += " " + strings.ToUpper(mark)
-			}
+		if h.Paused != 0 {
+			who += " PAUSED"
 		}
-		if mine(string(swRead(lock + "/run"))) {
-			own = "this run holds a heavy slot (" + h
-			if st, err := os.Stat(dir + "/heavy-out/.raw." + owner[1]); err == nil {
+		if h.Frozen != 0 {
+			who += " FROZEN"
+		}
+		if swSameRun(h.Run, state) {
+			own = "this run holds a heavy slot (" + who
+			if st, err := os.Stat(s.Q.Dir + "/heavy-out/.raw." + h.Owner); err == nil {
 				own += ", last output " + st.ModTime().Format("15:04")
 			}
 			own += ")"
 			continue
 		}
-		holders = append(holders, h)
+		holders = append(holders, who)
 	}
 	if own != "" {
 		return own
 	}
-	tickets, _ := filepath.Glob(dir + "/heavy.queue/*") // <epoch ns>.<pid>, sorted: oldest first
-	sort.Strings(tickets)
 	held := "no slot held"
 	if len(holders) > 0 {
 		held = "slots held by " + strings.Join(holders, ", ")
 	}
-	for i, t := range tickets {
-		if lines := strings.Split(string(swRead(t)), "\n"); len(lines) < 2 || !mine(lines[1]) {
+	for i, t := range s.Queue {
+		if !swSameRun(t.Run, state) {
 			continue
 		}
-		pid := filepath.Base(t)[strings.LastIndex(filepath.Base(t), ".")+1:]
-		if n, _ := strconv.Atoi(pid); !swAlive(n) {
+		pid := strconv.Itoa(t.PID)
+		if t.Dead {
 			pid += " DEAD"
 		}
-		return "queued for heavy " + strconv.Itoa(i+1) + " of " + strconv.Itoa(len(tickets)) + " (pid " + pid + "), " + held
+		return "queued for heavy " + strconv.Itoa(i+1) + " of " + strconv.Itoa(len(s.Queue)) + " (pid " + pid + "), " + held
 	}
 	return "not in the heavy queue and holds no slot (" + held + ")"
 }
@@ -518,8 +491,6 @@ func swAsks(state string) string {
 	}
 	return "ask pending: " + strings.Join(s, ", ")
 }
-
-func swAlive(pid int) bool { return pid > 1 && syscall.Kill(pid, 0) != syscall.ESRCH }
 
 func swRead(path string) []byte { b, _ := os.ReadFile(path); return b }
 

@@ -6,16 +6,20 @@ package main
 // later, and only if it still holds the value. UNESTABLISHED: whether Universal Clipboard or a clipboard manager keeps a copy.
 
 import (
+	"bufio"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"time"
 
 	"hwcore/internal/chanidx"
+
+	"hwcore/internal/proc"
 )
 
 var hsClipClearSecs = 30 // a var only for the tests
@@ -25,10 +29,6 @@ const (
 	hsLookUsage  = "usage: hw secret look <project>/<task> <name>   (a person, in a terminal)"
 	hsSmcup      = "\x1b[?1049h\x1b[2J\x1b[H" // enter the alternate screen, cleared
 	hsRmcup      = "\x1b[?1049l"              // leave it: the terminal restores the screen it saved
-	// hsClipClear reads the SHA-256 of the copied value from its stdin (never argv), sleeps $1 seconds and empties the clipboard
-	// ($2 is pbcopy, $3 pbpaste: the paths hw resolved, so a child that outlives its PATH never falls back to another) only if it
-	// still hashes to that.
-	hsClipClear = `read h; sleep "$1"; [ "$("$3" | shasum -a 256 | cut -d' ' -f1)" = "$h" ] && : | "$2"` // # MUTATION-ANCHOR: 1510-L11
 )
 
 func (w *hsWorld) cmdLeave(args []string) int {
@@ -83,7 +83,7 @@ func (w *hsWorld) lookTerminal() (io.ReadWriter, bool) {
 		return w.lookIO()
 	}
 	tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
-	if err != nil || !isTerminal(tty) {
+	if err != nil || !proc.IsTerminal(tty) {
 		return nil, false
 	}
 	return tty, true
@@ -186,7 +186,8 @@ func (w *hsWorld) copyAndClear(value string) bool {
 	}
 	pp := hsLookPath("pbpaste", w.env)
 	r, wr, err := os.Pipe() // the child owns the read end: the hash is in it before the child runs, whenever hw exits
-	if pp == "" || err != nil {
+	exe, xerr := selfExe()
+	if pp == "" || err != nil || xerr != nil {
 		w.note("the clipboard will NOT clear by itself: clear it yourself")
 		return true
 	}
@@ -194,12 +195,30 @@ func (w *hsWorld) copyAndClear(value string) bool {
 	sum := sha256.Sum256([]byte(value))
 	wr.WriteString(hex.EncodeToString(sum[:]) + "\n")
 	wr.Close()
-	clr := exec.Command("/bin/sh", "-c", hsClipClear, "sh", fmt.Sprint(hsClipClearSecs), pb, pp)
+	clr := exec.Command(exe, "--hw-clip-clear", fmt.Sprint(hsClipClearSecs), pb, pp)
 	clr.Env = w.env
 	clr.Stdin = r
-	hsDetach(clr)
-	if clr.Start() != nil {
+	if csSpawn(clr) != nil {
 		w.note("the clipboard will NOT clear by itself: clear it yourself")
 	}
 	return true
+}
+
+// clipClear is `--hw-clip-clear <seconds> <pbcopy> <pbpaste>`: it reads the SHA-256 of the copied value from its stdin (never
+// argv), waits, and empties the clipboard only if it still holds that value.
+func clipClear(args []string, stdin io.Reader) int {
+	if len(args) != 3 {
+		return 64
+	}
+	want, err := bufio.NewReader(stdin).ReadString('\n')
+	secs, serr := strconv.Atoi(args[0])
+	if err != nil || serr != nil {
+		return 1
+	}
+	time.Sleep(time.Duration(secs) * time.Second)
+	now, _ := exec.Command(args[2]).Output()
+	if sum := sha256.Sum256(now); hex.EncodeToString(sum[:]) == strings.TrimSpace(want) { // # MUTATION-ANCHOR: 1510-L11
+		exec.Command(args[1]).Run() // no stdin: empty
+	}
+	return 0
 }

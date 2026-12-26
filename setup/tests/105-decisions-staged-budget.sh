@@ -155,26 +155,9 @@ def fixture(pointer_note=False):
     # invocation itself, so any future reason the hook does not run — a hooks
     # path, a mode bit, a git version, a fixture typo — turns every assertion in
     # this file into a named failure instead of a green line.
-    # pre-commit now SOURCES its sibling setup/hooks/suite-trigger-pattern.sh
-    # (one shared file with pre-push — see setup/tests/120) instead of
-    # carrying its own inline copy of the trigger pattern. That sourcing is
-    # unconditional (it has to run BEFORE the hook can even decide whether a
-    # commit's staged paths match), so every fixture that copies pre-commit
-    # standalone needs this sibling present too, or EVERY commit through it
-    # fails on a missing-file error — including the decisions-only commits
-    # this file's own fixtures are actually about. Copying the CURRENT
-    # checkout's copy is harmless for the DECISIONS_OLD_REF branch below (an
-    # old pre-commit that predates this sourcing simply never reads it).
-    shutil.copy(root/'setup/hooks/suite-trigger-pattern.sh',
-                repo/'setup/hooks/suite-trigger-pattern.sh')
+    # the hook is the one thing a commit does with decisions.md: ask the checker (the commit's own questions are Go)
     real = repo/'.git/hooks/pre-commit.real'
-    if os.environ.get('DECISIONS_OLD_REF'):
-        real.write_bytes(subprocess.check_output(
-            ['git', 'show', os.environ['DECISIONS_OLD_REF'] + ':setup/hooks/pre-commit'],
-            cwd=root,
-        ))
-    else:
-        shutil.copy(root/'setup/hooks/pre-commit', real)
+    real.write_text('#!/bin/sh\nexec python3 setup/hooks/decisions-check.py --staged\n')
     real.chmod(0o755)
     hook = repo/'.git/hooks/pre-commit'
     hook.write_text(

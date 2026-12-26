@@ -19,6 +19,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"hwcore/internal/jsonval"
 )
 
 // ledgerNow is time.time(); the tests move it.
@@ -31,7 +33,7 @@ func (a *app) cmdLedger() int {
 		switch args[0] {
 		case "--task", "--state":
 			if len(args) < 2 { // _need_val
-				a.die(args[0] + " needs a value")
+				a.Die(args[0] + " needs a value")
 			}
 			switch args[0] {
 			case "--task":
@@ -44,27 +46,27 @@ func (a *app) cmdLedger() int {
 			args = args[1:]
 		default:
 			if strings.HasPrefix(args[0], "-") {
-				a.die("unknown option: " + args[0] + " (usage: hw _ledger [<lane>] [--task <t>] [--state <s>] [--json])")
+				a.Die("unknown option: " + args[0] + " (usage: hw _ledger [<lane>] [--task <t>] [--state <s>] [--json])")
 			}
 			if lane != "" {
-				a.die("hw _ledger takes one lane (got: " + lane + ", " + args[0] + ")")
+				a.Die("hw _ledger takes one lane (got: " + lane + ", " + args[0] + ")")
 			}
-			lane = a.c.t.canonProject(args[0])
+			lane = a.c.T.CanonProject(args[0])
 			args = args[1:]
 		}
 	}
 	switch state {
 	case "", "never-dispatched", "in-progress", "done":
 	default:
-		a.die("--state must be never-dispatched, in-progress or done (got: " + state + ")")
+		a.Die("--state must be never-dispatched, in-progress or done (got: " + state + ")")
 	}
-	lanes := a.c.t.names
+	lanes := a.c.T.Names
 	if lane != "" {
 		lanes = []string{lane}
 	}
-	ldir := a.nextEnvOr("HW_LEDGER_DIR", nextOr(a.c.work, a.c.home+"/work")+"/.hw-ledger")
-	for _, r := range ledgerCollect(pyRealpath(a.c.brain), ldir, lanes, task, state) {
-		a.printf("%s\n", r.json())
+	ldir := a.nextEnvOr("HW_LEDGER_DIR", nextOr(a.c.Work, a.c.Home+"/work")+"/.hw-ledger")
+	for _, r := range ledgerCollect(jsonval.PyRealpath(a.c.Brain), ldir, lanes, task, state) {
+		a.Printf("%s\n", r.json())
 	}
 	return 0
 }
@@ -73,8 +75,8 @@ func (a *app) cmdLedger() int {
 
 // ledgerRecs is load(): the dispatch lines and the done events of one lane, in file order. ok is false where
 // the file cannot be opened (Python returns path None, so nothing is written back).
-func ledgerRecs(path string) (rows []*jval, seen map[string]*jval, ok bool) {
-	seen = map[string]*jval{}
+func ledgerRecs(path string) (rows []*jsonval.Jval, seen map[string]*jsonval.Jval, ok bool) {
+	seen = map[string]*jsonval.Jval{}
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return nil, seen, false
@@ -82,10 +84,10 @@ func ledgerRecs(path string) (rows []*jval, seen map[string]*jval, ok bool) {
 	text := strings.ReplaceAll(strings.ReplaceAll(string(b), "\r\n", "\n"), "\r", "\n") // universal newlines
 	for _, ln := range strings.Split(text, "\n") {
 		r, good := ledgerLoads(ln)
-		if !good || r.kind != vObj { // a line that is not an object crashes the Python; it is skipped here
+		if !good || r.Kind != jsonval.VObj { // a line that is not an object crashes the Python; it is skipped here
 			continue
 		}
-		if ev := ledgerGet(r, "event"); ev.kind == vStr && ev.s == "done" {
+		if ev := ledgerGet(r, "event"); ev.Kind == jsonval.VStr && ev.S == "done" {
 			da := ledgerGet(r, "done_at")
 			if !ledgerTruthy(da) {
 				da = ledgerGet(r, "ts")
@@ -98,9 +100,9 @@ func ledgerRecs(path string) (rows []*jval, seen map[string]*jval, ok bool) {
 	return rows, seen, true
 }
 
-func ledgerHas(o *jval, k string) bool {
-	for _, m := range o.obj {
-		if m.k == k {
+func ledgerHas(o *jsonval.Jval, k string) bool {
+	for _, m := range o.Obj {
+		if m.K == k {
 			return true
 		}
 	}
@@ -108,86 +110,86 @@ func ledgerHas(o *jval, k string) bool {
 }
 
 // ledgerGet is r.get(k): None where the key is missing.
-func ledgerGet(o *jval, k string) *jval {
-	for _, m := range o.obj {
-		if m.k == k {
-			return m.v
+func ledgerGet(o *jsonval.Jval, k string) *jsonval.Jval {
+	for _, m := range o.Obj {
+		if m.K == k {
+			return m.V
 		}
 	}
-	return jnull
+	return jsonval.Jnull
 }
 
-func ledgerSeq(o *jval) *jval { // r.get("seq", 1)
+func ledgerSeq(o *jsonval.Jval) *jsonval.Jval { // r.get("seq", 1)
 	if ledgerHas(o, "seq") {
 		return ledgerGet(o, "seq")
 	}
-	return &jval{kind: vNum, s: "1"}
+	return &jsonval.Jval{Kind: jsonval.VNum, S: "1"}
 }
 
-func ledgerRunSeqKey(o *jval) string {
+func ledgerRunSeqKey(o *jsonval.Jval) string {
 	return ledgerKey(ledgerGet(o, "run")) + "|" + ledgerKey(ledgerSeq(o))
 }
 
 // ledgerKey makes a value usable as a dict key: equal Python values give equal keys (1 == 1.0 == True).
-func ledgerKey(v *jval) string {
-	switch v.kind {
-	case vNull:
+func ledgerKey(v *jsonval.Jval) string {
+	switch v.Kind {
+	case jsonval.VNull:
 		return "z"
-	case vBool:
-		if v.b {
+	case jsonval.VBool:
+		if v.B {
 			return "n1"
 		}
 		return "n0"
-	case vNum:
-		if f, err := strconv.ParseFloat(v.s, 64); err == nil || math.IsInf(f, 0) {
+	case jsonval.VNum:
+		if f, err := strconv.ParseFloat(v.S, 64); err == nil || math.IsInf(f, 0) {
 			return "n" + strconv.FormatFloat(f, 'g', -1, 64)
 		}
-		return "n" + v.s // NaN, Infinity
-	case vStr:
-		return "s" + v.s
+		return "n" + v.S // NaN, Infinity
+	case jsonval.VStr:
+		return "s" + v.S
 	}
 	return "j" + ledgerDump(v)
 }
 
 // ledgerTruthy is Python's truthiness of a JSON value.
-func ledgerTruthy(v *jval) bool {
-	switch v.kind {
-	case vNull:
+func ledgerTruthy(v *jsonval.Jval) bool {
+	switch v.Kind {
+	case jsonval.VNull:
 		return false
-	case vBool:
-		return v.b
-	case vNum:
-		f, err := strconv.ParseFloat(v.s, 64)
+	case jsonval.VBool:
+		return v.B
+	case jsonval.VNum:
+		f, err := strconv.ParseFloat(v.S, 64)
 		return err != nil || f != 0
-	case vStr:
-		return v.s != ""
-	case vArr:
-		return len(v.arr) > 0
+	case jsonval.VStr:
+		return v.S != ""
+	case jsonval.VArr:
+		return len(v.Arr) > 0
 	}
-	return len(v.obj) > 0
+	return len(v.Obj) > 0
 }
 
 // ledgerPyStr is str(v) for what a "%s" prints.
-func ledgerPyStr(v *jval) string {
-	switch v.kind {
-	case vNull:
+func ledgerPyStr(v *jsonval.Jval) string {
+	switch v.Kind {
+	case jsonval.VNull:
 		return "None"
-	case vBool:
-		if v.b {
+	case jsonval.VBool:
+		if v.B {
 			return "True"
 		}
 		return "False"
-	case vNum:
-		if !strings.ContainsAny(v.s, ".eE") {
-			if strings.Trim(v.s, "-0") == "" {
+	case jsonval.VNum:
+		if !strings.ContainsAny(v.S, ".eE") {
+			if strings.Trim(v.S, "-0") == "" {
 				return "0"
 			}
-			return v.s
+			return v.S
 		}
-		f, _ := strconv.ParseFloat(v.s, 64)
-		return pyFloatRepr(f)
-	case vStr:
-		return v.s
+		f, _ := strconv.ParseFloat(v.S, 64)
+		return jsonval.PyFloatRepr(f)
+	case jsonval.VStr:
+		return v.S
 	}
 	var sb strings.Builder
 	spPyJSON(&sb, v)
@@ -195,42 +197,42 @@ func ledgerPyStr(v *jval) string {
 }
 
 // ledgerDump is json.dumps(v, separators=(",", ":")): ensure_ascii, compact.
-func ledgerDump(v *jval) string {
+func ledgerDump(v *jsonval.Jval) string {
 	var sb strings.Builder
 	ledgerDumpTo(&sb, v)
 	return sb.String()
 }
 
-func ledgerDumpTo(sb *strings.Builder, v *jval) {
-	switch v.kind {
-	case vArr:
+func ledgerDumpTo(sb *strings.Builder, v *jsonval.Jval) {
+	switch v.Kind {
+	case jsonval.VArr:
 		sb.WriteByte('[')
-		for i, e := range v.arr {
+		for i, e := range v.Arr {
 			if i > 0 {
 				sb.WriteByte(',')
 			}
 			ledgerDumpTo(sb, e)
 		}
 		sb.WriteByte(']')
-	case vObj:
+	case jsonval.VObj:
 		sb.WriteByte('{')
-		for i, m := range v.obj {
+		for i, m := range v.Obj {
 			if i > 0 {
 				sb.WriteByte(',')
 			}
-			spPyString(sb, m.k)
+			spPyString(sb, m.K)
 			sb.WriteByte(':')
-			ledgerDumpTo(sb, m.v)
+			ledgerDumpTo(sb, m.V)
 		}
 		sb.WriteByte('}')
-	case vNum:
-		switch v.s {
+	case jsonval.VNum:
+		switch v.S {
 		case "NaN":
 			sb.WriteString("NaN")
 		case "Infinity", "-Infinity":
-			sb.WriteString(v.s)
+			sb.WriteString(v.S)
 		default:
-			sb.WriteString(spPyNumber(v.s))
+			sb.WriteString(spPyNumber(v.S))
 		}
 	default:
 		spPyJSON(sb, v)
@@ -240,7 +242,7 @@ func ledgerDumpTo(sb *strings.Builder, v *jval) {
 // ledgerLoads is json.loads(s): false where Python raises ValueError. Like Python it takes NaN, Infinity and
 // -Infinity, refuses control characters inside a string and anything after the value, and the last of two
 // equal keys wins at the first one's place.
-func ledgerLoads(s string) (*jval, bool) {
+func ledgerLoads(s string) (*jsonval.Jval, bool) {
 	p := &ledgerParser{s: s}
 	p.ws()
 	v, ok := p.value()
@@ -273,7 +275,7 @@ func (p *ledgerParser) lit(w string) bool {
 	return false
 }
 
-func (p *ledgerParser) value() (*jval, bool) {
+func (p *ledgerParser) value() (*jsonval.Jval, bool) {
 	if p.i >= len(p.s) {
 		return nil, false
 	}
@@ -284,20 +286,20 @@ func (p *ledgerParser) value() (*jval, bool) {
 		return p.array()
 	case c == '"':
 		str, ok := p.str()
-		return jstr(str), ok
+		return jsonval.Jstr(str), ok
 	case c == 'n':
-		return jnull, p.lit("null")
+		return jsonval.Jnull, p.lit("null")
 	case c == 't':
-		return &jval{kind: vBool, b: true}, p.lit("true")
+		return &jsonval.Jval{Kind: jsonval.VBool, B: true}, p.lit("true")
 	case c == 'f':
-		return &jval{kind: vBool}, p.lit("false")
+		return &jsonval.Jval{Kind: jsonval.VBool}, p.lit("false")
 	case c == 'N':
-		return &jval{kind: vNum, s: "NaN"}, p.lit("NaN")
+		return &jsonval.Jval{Kind: jsonval.VNum, S: "NaN"}, p.lit("NaN")
 	case c == 'I':
-		return &jval{kind: vNum, s: "Infinity"}, p.lit("Infinity")
+		return &jsonval.Jval{Kind: jsonval.VNum, S: "Infinity"}, p.lit("Infinity")
 	case c == '-' && strings.HasPrefix(p.s[p.i:], "-Infinity"):
 		p.i += len("-Infinity")
-		return &jval{kind: vNum, s: "-Infinity"}, true
+		return &jsonval.Jval{Kind: jsonval.VNum, S: "-Infinity"}, true
 	case c == '-' || (c >= '0' && c <= '9'):
 		return p.number()
 	}
@@ -314,7 +316,7 @@ func (p *ledgerParser) digits() int {
 }
 
 // number is `(-?(?:0|[1-9]\d*))(\.\d+)?([eE][-+]?\d+)?`.
-func (p *ledgerParser) number() (*jval, bool) {
+func (p *ledgerParser) number() (*jsonval.Jval, bool) {
 	start := p.i
 	if p.s[p.i] == '-' {
 		p.i++
@@ -344,7 +346,7 @@ func (p *ledgerParser) number() (*jval, bool) {
 			p.i = save
 		}
 	}
-	return &jval{kind: vNum, s: p.s[start:p.i]}, true
+	return &jsonval.Jval{Kind: jsonval.VNum, S: p.s[start:p.i]}, true
 }
 
 func (p *ledgerParser) str() (string, bool) {
@@ -425,9 +427,9 @@ func ledgerHex4(s string, i int) (int, bool) {
 	return n, true
 }
 
-func (p *ledgerParser) array() (*jval, bool) {
+func (p *ledgerParser) array() (*jsonval.Jval, bool) {
 	p.i++
-	v := &jval{kind: vArr}
+	v := &jsonval.Jval{Kind: jsonval.VArr}
 	p.ws()
 	if p.i < len(p.s) && p.s[p.i] == ']' {
 		p.i++
@@ -439,7 +441,7 @@ func (p *ledgerParser) array() (*jval, bool) {
 		if !ok {
 			return nil, false
 		}
-		v.arr = append(v.arr, e)
+		v.Arr = append(v.Arr, e)
 		p.ws()
 		if p.i >= len(p.s) {
 			return nil, false
@@ -455,9 +457,9 @@ func (p *ledgerParser) array() (*jval, bool) {
 	}
 }
 
-func (p *ledgerParser) object() (*jval, bool) {
+func (p *ledgerParser) object() (*jsonval.Jval, bool) {
 	p.i++
-	v := &jval{kind: vObj}
+	v := &jsonval.Jval{Kind: jsonval.VObj}
 	p.ws()
 	if p.i < len(p.s) && p.s[p.i] == '}' {
 		p.i++
@@ -483,14 +485,14 @@ func (p *ledgerParser) object() (*jval, bool) {
 			return nil, false
 		}
 		dup := false
-		for i := range v.obj {
-			if v.obj[i].k == k {
-				v.obj[i].v, dup = e, true
+		for i := range v.Obj {
+			if v.Obj[i].K == k {
+				v.Obj[i].V, dup = e, true
 				break
 			}
 		}
 		if !dup {
-			v.obj = append(v.obj, member{k, e})
+			v.Obj = append(v.Obj, jsonval.Member{K: k, V: e})
 		}
 		p.ws()
 		if p.i >= len(p.s) {
@@ -511,19 +513,19 @@ func (p *ledgerParser) object() (*jval, bool) {
 
 type ledgerRow struct {
 	state, lane string
-	task        *jval
-	m           []member // the JSON object, in the order the Python builds it
+	task        *jsonval.Jval
+	m           []jsonval.Member // the JSON object, in the order the Python builds it
 	archived    bool
 }
 
-func (r *ledgerRow) json() string { return ledgerDump(&jval{kind: vObj, obj: r.m}) }
+func (r *ledgerRow) json() string { return ledgerDump(&jsonval.Jval{Kind: jsonval.VObj, Obj: r.m}) }
 
 func ledgerIso(sec int64) string { return time.Unix(sec, 0).UTC().Format("2006-01-02T15:04:05Z") }
 
 // ledgerJudge is judge(): the state of the lane's last dispatch of a task, from the run directory's markers and
 // from what the ledger recorded the first time it saw one. A done marker seen for the first time is queued for
 // write-back.
-func ledgerJudge(r *jval, seen map[string]*jval, lane string, pending *[]*jval) (state, evidence string, at *jval) {
+func ledgerJudge(r *jsonval.Jval, seen map[string]*jsonval.Jval, lane string, pending *[]*jsonval.Jval) (state, evidence string, at *jsonval.Jval) {
 	key := ledgerRunSeqKey(r)
 	seq := ledgerSeq(r)
 	rd := ""
@@ -532,40 +534,40 @@ func ledgerJudge(r *jval, seen map[string]*jval, lane string, pending *[]*jval) 
 	}
 	d := rd
 	sf := 1.0
-	switch seq.kind {
-	case vNum:
-		sf, _ = strconv.ParseFloat(seq.s, 64)
-	case vBool:
-		if !seq.b {
+	switch seq.Kind {
+	case jsonval.VNum:
+		sf, _ = strconv.ParseFloat(seq.S, 64)
+	case jsonval.VBool:
+		if !seq.B {
 			sf = 0
 		}
 	}
 	if sf > 1 {
-		d = joinPath(rd, "t"+strconv.FormatInt(int64(sf), 10))
+		d = jsonval.JoinPath(rd, "t"+strconv.FormatInt(int64(sf), 10))
 	}
-	if rd != "" && pyIsFile(joinPath(d, "reopened")) {
-		return "in-progress", "reopened", jnull
+	if rd != "" && jsonval.PyIsFile(jsonval.JoinPath(d, "reopened")) {
+		return "in-progress", "reopened", jsonval.Jnull
 	}
-	if rd != "" && pyIsFile(joinPath(d, "done")) {
-		mt, _ := pyMtime(joinPath(d, "done"))
+	if rd != "" && jsonval.PyIsFile(jsonval.JoinPath(d, "done")) {
+		mt, _ := jsonval.PyMtime(jsonval.JoinPath(d, "done"))
 		atS := ledgerIso(int64(math.Floor(mt)))
 		if _, ok := seen[key]; !ok {
-			*pending = append(*pending, &jval{kind: vObj, obj: []member{
-				{"v", &jval{kind: vNum, s: "1"}}, {"event", jstr("done")}, {"lane", jstr(lane)},
-				{"task", ledgerGet(r, "task")}, {"run", ledgerGet(r, "run")}, {"seq", seq},
-				{"ts", jstr(ledgerIso(ledgerNow().Unix()))}, {"done_at", jstr(atS)},
+			*pending = append(*pending, &jsonval.Jval{Kind: jsonval.VObj, Obj: []jsonval.Member{
+				{K: "v", V: &jsonval.Jval{Kind: jsonval.VNum, S: "1"}}, {K: "event", V: jsonval.Jstr("done")}, {K: "lane", V: jsonval.Jstr(lane)},
+				{K: "task", V: ledgerGet(r, "task")}, {K: "run", V: ledgerGet(r, "run")}, {K: "seq", V: seq},
+				{K: "ts", V: jsonval.Jstr(ledgerIso(ledgerNow().Unix()))}, {K: "done_at", V: jsonval.Jstr(atS)},
 			}})
-			seen[key] = jstr(atS)
+			seen[key] = jsonval.Jstr(atS)
 		}
-		return "done", "done marker", jstr(atS)
+		return "done", "done marker", jsonval.Jstr(atS)
 	}
 	if v, ok := seen[key]; ok {
 		return "done", "reported (recorded earlier)", v
 	}
-	if rd != "" && !pyIsDir(rd) {
-		return "done", "workdir removed", jnull
+	if rd != "" && !jsonval.PyIsDir(rd) {
+		return "done", "workdir removed", jsonval.Jnull
 	}
-	return "in-progress", "no done marker", jnull
+	return "in-progress", "no done marker", jsonval.Jnull
 }
 
 // ledgerGlobMD is sorted(glob.glob(dir + "/*.md")): no dotfiles, code point order.
@@ -580,22 +582,22 @@ func ledgerGlobMD(dir string) []string {
 		if strings.HasPrefix(n, ".") || !strings.HasSuffix(n, ".md") {
 			continue
 		}
-		out = append(out, joinPath(dir, n))
+		out = append(out, jsonval.JoinPath(dir, n))
 	}
 	sort.Strings(out)
 	return out
 }
 
-func ledgerDispatchedRow(lane string, task *jval, st, ev string, brief *jval, hist []*jval, at *jval) *ledgerRow {
+func ledgerDispatchedRow(lane string, task *jsonval.Jval, st, ev string, brief *jsonval.Jval, hist []*jsonval.Jval, at *jsonval.Jval) *ledgerRow {
 	last := hist[len(hist)-1]
-	return &ledgerRow{state: st, lane: lane, task: task, m: []member{
-		{"lane", jstr(lane)}, {"task", task}, {"state", jstr(st)}, {"evidence", jstr(ev)}, {"brief", brief},
-		{"dispatches", &jval{kind: vNum, s: strconv.Itoa(len(hist))}},
-		{"run", ledgerGet(last, "run")}, {"ts", ledgerGet(last, "ts")}, {"done_at", at},
-		{"model", ledgerGet(last, "model")}, {"vendor", ledgerGet(last, "vendor")},
-		{"account", ledgerGet(last, "account")}, {"effort", ledgerGet(last, "effort")},
-		{"brief_sha", ledgerGet(last, "brief_sha")}, {"brief_commit", ledgerGet(last, "brief_commit")},
-		{"subagent_model", ledgerGet(last, "subagent_model")}, {"pane", ledgerGet(last, "pane")},
+	return &ledgerRow{state: st, lane: lane, task: task, m: []jsonval.Member{
+		{K: "lane", V: jsonval.Jstr(lane)}, {K: "task", V: task}, {K: "state", V: jsonval.Jstr(st)}, {K: "evidence", V: jsonval.Jstr(ev)}, {K: "brief", V: brief},
+		{K: "dispatches", V: &jsonval.Jval{Kind: jsonval.VNum, S: strconv.Itoa(len(hist))}},
+		{K: "run", V: ledgerGet(last, "run")}, {K: "ts", V: ledgerGet(last, "ts")}, {K: "done_at", V: at},
+		{K: "model", V: ledgerGet(last, "model")}, {K: "vendor", V: ledgerGet(last, "vendor")},
+		{K: "account", V: ledgerGet(last, "account")}, {K: "effort", V: ledgerGet(last, "effort")},
+		{K: "brief_sha", V: ledgerGet(last, "brief_sha")}, {K: "brief_commit", V: ledgerGet(last, "brief_commit")},
+		{K: "subagent_model", V: ledgerGet(last, "subagent_model")}, {K: "pane", V: ledgerGet(last, "pane")},
 	}}
 }
 
@@ -604,10 +606,10 @@ func ledgerDispatchedRow(lane string, task *jval, st, ev string, brief *jval, hi
 func ledgerCollect(brain, ldir string, lanes []string, onlyTask, onlyState string) []*ledgerRow {
 	var out []*ledgerRow
 	for _, lane := range lanes {
-		path := joinPath(ldir, lane+".jsonl")
+		path := jsonval.JoinPath(ldir, lane+".jsonl")
 		recs, seen, ok := ledgerRecs(path)
-		var pending []*jval
-		byTask := map[string][]*jval{}
+		var pending []*jsonval.Jval
+		byTask := map[string][]*jsonval.Jval{}
 		var order []string
 		for _, r := range recs {
 			k := ledgerKey(ledgerGet(r, "task"))
@@ -617,13 +619,13 @@ func ledgerCollect(brain, ldir string, lanes []string, onlyTask, onlyState strin
 			byTask[k] = append(byTask[k], r)
 		}
 		listed := map[string]bool{}
-		bdir := joinPath(brain, lane, "briefs")
+		bdir := jsonval.JoinPath(brain, lane, "briefs")
 		files := ledgerGlobMD(bdir)
 		var afiles []string
-		if ents, err := os.ReadDir(joinPath(bdir, "archive")); err == nil {
+		if ents, err := os.ReadDir(jsonval.JoinPath(bdir, "archive")); err == nil {
 			for _, e := range ents {
 				if !strings.HasPrefix(e.Name(), ".") {
-					afiles = append(afiles, ledgerGlobMD(joinPath(bdir, "archive", e.Name()))...)
+					afiles = append(afiles, ledgerGlobMD(jsonval.JoinPath(bdir, "archive", e.Name()))...)
 				}
 			}
 		}
@@ -645,23 +647,23 @@ func ledgerCollect(brain, ldir string, lanes []string, onlyTask, onlyState strin
 			if onlyTask != "" && name != onlyTask {
 				continue
 			}
-			hist := byTask[ledgerKey(jstr(name))]
+			hist := byTask[ledgerKey(jsonval.Jstr(name))]
 			listed[name] = true
 			if len(hist) == 0 {
-				row := &ledgerRow{state: "never-dispatched", lane: lane, task: jstr(name), archived: archived, m: []member{
-					{"lane", jstr(lane)}, {"task", jstr(name)}, {"state", jstr("never-dispatched")}, {"brief", jstr(f)},
+				row := &ledgerRow{state: "never-dispatched", lane: lane, task: jsonval.Jstr(name), archived: archived, m: []jsonval.Member{
+					{K: "lane", V: jsonval.Jstr(lane)}, {K: "task", V: jsonval.Jstr(name)}, {K: "state", V: jsonval.Jstr("never-dispatched")}, {K: "brief", V: jsonval.Jstr(f)},
 				}}
 				if archived {
-					row.m = append(row.m, member{"archived", &jval{kind: vBool, b: true}})
+					row.m = append(row.m, jsonval.Member{K: "archived", V: &jsonval.Jval{Kind: jsonval.VBool, B: true}})
 				}
 				out = append(out, row)
 				continue
 			}
 			st, ev, at := ledgerJudge(hist[len(hist)-1], seen, lane, &pending)
-			row := ledgerDispatchedRow(lane, jstr(name), st, ev, jstr(f), hist, at)
+			row := ledgerDispatchedRow(lane, jsonval.Jstr(name), st, ev, jsonval.Jstr(f), hist, at)
 			if archived {
 				row.archived = true
-				row.m = append(row.m, member{"archived", &jval{kind: vBool, b: true}})
+				row.m = append(row.m, jsonval.Member{K: "archived", V: &jsonval.Jval{Kind: jsonval.VBool, B: true}})
 			}
 			out = append(out, row)
 		}
@@ -669,10 +671,10 @@ func ledgerCollect(brain, ldir string, lanes []string, onlyTask, onlyState strin
 		for _, k := range order {
 			hist := byTask[k]
 			task := ledgerGet(hist[0], "task")
-			if (task.kind == vStr && listed[task.s]) {
+			if task.Kind == jsonval.VStr && listed[task.S] {
 				continue
 			}
-			if onlyTask != "" && !(task.kind == vStr && task.s == onlyTask) {
+			if onlyTask != "" && !(task.Kind == jsonval.VStr && task.S == onlyTask) {
 				continue
 			}
 			last := hist[len(hist)-1]
@@ -709,7 +711,7 @@ func ledgerCollect(brain, ldir string, lanes []string, onlyTask, onlyState strin
 func ledgerPickerRows(brain string, lanes []string) string {
 	var sb strings.Builder
 	for _, lane := range lanes {
-		for _, f := range ledgerGlobMD(joinPath(brain, lane, "briefs")) {
+		for _, f := range ledgerGlobMD(jsonval.JoinPath(brain, lane, "briefs")) {
 			name := strings.TrimSuffix(nextBasename(f), ".md")
 			if strings.HasPrefix(name, "_") {
 				continue
@@ -732,14 +734,14 @@ func ledgerPickerTitle(path string) string {
 	if err != nil {
 		return "(unreadable)"
 	}
-	lines := pySplitlines(string([]rune(string(b)))) // errors="replace", universal newlines, splitlines
+	lines := jsonval.PySplitlines(string([]rune(string(b)))) // errors="replace", universal newlines, splitlines
 	i := 0
-	for i < len(lines) && pyStrip(lines[i]) == "" {
+	for i < len(lines) && jsonval.PyStrip(lines[i]) == "" {
 		i++
 	}
-	if i < len(lines) && pyStrip(lines[i]) == "---" { // bash anchor 811-M03 (registered on the bash source)
+	if i < len(lines) && jsonval.PyStrip(lines[i]) == "---" { // bash anchor 811-M03 (registered on the bash source)
 		j := i + 1
-		for j < len(lines) && pyStrip(lines[j]) != "---" {
+		for j < len(lines) && jsonval.PyStrip(lines[j]) != "---" {
 			j++
 		}
 		if j < len(lines) {
@@ -750,7 +752,7 @@ func ledgerPickerTitle(path string) string {
 	}
 	prose, fence := "", false
 	for _, ln := range lines[i:] {
-		s := pyStrip(ln)
+		s := jsonval.PyStrip(ln)
 		if strings.HasPrefix(s, "```") {
 			fence = !fence
 			continue
@@ -759,7 +761,7 @@ func ledgerPickerTitle(path string) string {
 			continue
 		}
 		if strings.HasPrefix(s, "#") {
-			if t := pyStrip(strings.TrimLeft(s, "#")); t != "" {
+			if t := jsonval.PyStrip(strings.TrimLeft(s, "#")); t != "" {
 				return ledgerClip(t, 60)
 			}
 			continue

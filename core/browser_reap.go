@@ -30,6 +30,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"hwcore/internal/proc"
 )
 
 // brProc is one process: what `ps` lists without its environment.
@@ -169,7 +171,7 @@ func realBrHost() *brHost {
 		for _, p := range pids {
 			csv = append(csv, strconv.Itoa(p))
 		}
-		out, _ := runBounded(10*time.Second, "ps", "-o", "pid=,rss=", "-p", strings.Join(csv, ","))
+		out, _ := proc.RunBounded(10*time.Second, "ps", "-o", "pid=,rss=", "-p", strings.Join(csv, ","))
 		for _, l := range strings.Split(string(out), "\n") {
 			if f := strings.Fields(l); len(f) == 2 {
 				p, e1 := strconv.Atoi(f[0])
@@ -182,7 +184,7 @@ func realBrHost() *brHost {
 		// MEASURED 2026-12-04 15:5x at swap 98%: a stand-in holding 80 MB read 1 MB of `ps` rss, because macOS had compressed its pages.
 		// A cap on rss alone would stay quiet exactly when the machine is full. top's MEM is the footprint (resident plus compressed,
 		// the Activity Monitor figure); a pid it names takes the larger of the two. Failing to run top leaves the rss as it was.
-		out, _ = runBounded(10*time.Second, "top", "-l", "1", "-o", "mem", "-n", "300", "-stats", "pid,mem") // a stalled top on a full machine must not hang the sampler
+		out, _ = proc.RunBounded(10*time.Second, "top", "-l", "1", "-o", "mem", "-n", "300", "-stats", "pid,mem") // a stalled top on a full machine must not hang the sampler
 		for _, l := range strings.Split(string(out), "\n") {
 			if f := strings.Fields(l); len(f) == 2 {
 				p, e1 := strconv.Atoi(f[0])
@@ -621,14 +623,14 @@ func (a *app) reapBrowsersOfDir(wt string) {
 	for _, run := range RunIDs(wt + "/.hw") {
 		rep, err := h.closeRun(run, settle)
 		if err != nil {
-			a.warn("could not read the process table to close the browsers of run " + run + ": " + err.Error())
+			a.Warn("could not read the process table to close the browsers of run " + run + ": " + err.Error())
 			continue
 		}
 		for _, b := range rep.closed {
-			a.info("closed browser of run " + run + ": " + brLine(b))
+			a.Info("closed browser of run " + run + ": " + brLine(b))
 		}
 		for _, b := range rep.survived {
-			a.warn("browser of run " + run + " outlived SIGTERM and SIGKILL: " + brLine(b) + " — browser-close --run " + run)
+			a.Warn("browser of run " + run + " outlived SIGTERM and SIGKILL: " + brLine(b) + " — browser-close --run " + run)
 		}
 	}
 }

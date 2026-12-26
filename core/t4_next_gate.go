@@ -13,6 +13,10 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"hwcore/internal/jsonval"
+
+	"hwcore/internal/proc"
 )
 
 type nextWitness struct{ verdict, detail string }
@@ -22,7 +26,7 @@ func (a *app) nextRPC(args ...string) (string, int) {
 	cmd := exec.Command(a.nextBinDir()+"/herdr-rpc", args...)
 	var out bytes.Buffer
 	cmd.Stdout = &out
-	rc := exitStatus(cmd.Run())
+	rc := proc.ExitStatus(cmd.Run())
 	return out.String(), rc
 }
 
@@ -81,11 +85,11 @@ func nextSleep(s string) {
 
 // ── the route ───────────────────────────────────────────────────────────────
 
-func nextPath(v *jval, path ...string) (*jval, bool) {
+func nextPath(v *jsonval.Jval, path ...string) (*jsonval.Jval, bool) {
 	cur := v
 	for _, p := range path {
 		var ok bool
-		if cur, ok = cur.get(p); !ok {
+		if cur, ok = cur.Get(p); !ok {
 			return nil, false
 		}
 	}
@@ -134,7 +138,7 @@ func nextBusyMessage(pane string, waitMS int64, info string) string {
 
 // nextAskText is `jq -r '[.result.agent.tokens | .ask, .ask2, … .ask8] | map(select(. != null)) | join("")'`.
 func nextAskText(info string) string {
-	vals, _ := parseStream([]byte(info))
+	vals, _ := jsonval.ParseStream([]byte(info))
 	var outs []string
 	for _, v := range vals {
 		tk, ok := nextPath(v, "result", "agent", "tokens")
@@ -144,18 +148,18 @@ func nextAskText(info string) string {
 		var sb strings.Builder
 		bad := false
 		for _, k := range []string{"ask", "ask2", "ask3", "ask4", "ask5", "ask6", "ask7", "ask8"} {
-			if tk.kind == vNull {
+			if tk.Kind == jsonval.VNull {
 				continue
 			}
-			c, ok := tk.get(k)
+			c, ok := tk.Get(k)
 			if !ok {
 				bad = true
 				break
 			}
-			switch c.kind {
-			case vNull:
-			case vStr, vNum, vBool:
-				sb.WriteString(c.tostring())
+			switch c.Kind {
+			case jsonval.VNull:
+			case jsonval.VStr, jsonval.VNum, jsonval.VBool:
+				sb.WriteString(c.Tostring())
 			default:
 				bad = true
 			}
@@ -176,27 +180,27 @@ func (a *app) nextScreenHash(pane string) (string, bool) {
 	if rc != 0 || out == "" {
 		return "", false
 	}
-	vals, perrE := parseStream([]byte(out))
+	vals, perrE := jsonval.ParseStream([]byte(out))
 	perr := perrE != nil
 	if perr || len(vals) == 0 {
 		return "", false
 	}
 	v := vals[len(vals)-1]
-	if v.kind != vObj {
+	if v.Kind != jsonval.VObj {
 		return "", false
 	}
-	rd, ok := v.get("read")
-	if !ok || rd.kind != vObj {
+	rd, ok := v.Get("read")
+	if !ok || rd.Kind != jsonval.VObj {
 		return "", false
 	}
-	t, ok := rd.get("text")
-	if !ok || t.kind != vStr {
+	t, ok := rd.Get("text")
+	if !ok || t.Kind != jsonval.VStr {
 		return "", false
 	}
 	var sb strings.Builder
 	for _, x := range vals { // jq -j '.read.text' over every value
 		if r, ok := nextPath(x, "read", "text"); ok {
-			sb.WriteString(r.raw())
+			sb.WriteString(r.Raw())
 		}
 	}
 	return nextSha16(sb.String()), true
@@ -248,21 +252,21 @@ func (a *app) nextWitnessState(pane string, w *nextWitness) {
 
 // nextFinishedStaleStuck is _next_finished_stale_stuck: blocked/stuck WITH delivered completion tokens.
 func nextFinishedStaleStuck(info string) bool {
-	vals, perrE := parseStream([]byte(info))
+	vals, perrE := jsonval.ParseStream([]byte(info))
 	perr := perrE != nil
 	if len(vals) == 0 {
 		return false
 	}
 	st := false
 	for _, v := range vals {
-		get := func(p ...string) *jval {
+		get := func(p ...string) *jsonval.Jval {
 			c, ok := nextPath(v, p...)
 			if !ok {
 				return nil
 			}
 			return c
 		}
-		is := func(c *jval, s string) bool { return c != nil && c.kind == vStr && c.s == s }
+		is := func(c *jsonval.Jval, s string) bool { return c != nil && c.Kind == jsonval.VStr && c.S == s }
 		ds := get("result", "agent", "tokens", "done_status")
 		st = is(get("result", "agent", "agent_status"), "blocked") &&
 			is(get("result", "agent", "tokens", "blocked_reason"), "stuck") &&

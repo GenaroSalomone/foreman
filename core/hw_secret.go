@@ -35,6 +35,11 @@ import (
 	"hwcore/internal/chanidx"
 	"hwcore/internal/mux"
 	"hwcore/invokers"
+
+	"hwcore/internal/jsonval"
+
+	"hwcore/internal/lanes"
+	"hwcore/internal/proc"
 )
 
 const (
@@ -1200,7 +1205,7 @@ func (w *hsWorld) cmdPut(args []string) int {
 		w.die("not an item name: " + spec)
 	}
 	var value string
-	if f, ok := w.in.(*os.File); ok && isTerminal(f) {
+	if f, ok := w.in.(*os.File); ok && proc.IsTerminal(f) {
 		// a person in their own terminal: a hidden prompt, so no command carrying the key has to be copied
 		fmt.Fprint(w.err, "paste the value for "+spec+" (hidden), then Enter: ")
 		value = w.readLine(true)
@@ -1362,7 +1367,7 @@ func (w *hsWorld) cmdSave(args []string) int {
 		w.die(hsSaveUsage)
 	}
 	lane, spec, _ := strings.Cut(args[0], "/")
-	if !reWord.MatchString(lane) || !hsChanName.MatchString(spec) {
+	if !lanes.ReWord.MatchString(lane) || !hsChanName.MatchString(spec) {
 		w.die(hsSaveUsage)
 	}
 	entry, ok := chanidx.Find(w.chanLoad(lane, chanidx.BrainerTask), spec)
@@ -1475,7 +1480,7 @@ func (w *hsWorld) pause() { w.ask("Enter to close: ", false, true) }
 // createLaneFolder makes the folder `agents/<lane>` the caller found missing (`bw create folder`, the name base64-encoded on bw's
 // stdin) and returns its id. Only a lane name is ever made into a folder name; why finishes the refusal when bw will not.
 func (w *hsWorld) createLaneFolder(bw, lane, why string) string {
-	if !reWord.MatchString(lane) {
+	if !lanes.ReWord.MatchString(lane) {
 		w.die("not a lane name: " + lane)
 	}
 	name := hsAgentsFolder + "/" + lane
@@ -1519,11 +1524,11 @@ func (w *hsWorld) cmdMove(args []string) int {
 	if !hsValidSpec(spec) {
 		w.die("not an item name: " + spec)
 	}
-	t, errs := loadTable(brainRoot(w.getenv)+"/projects.json", w.getenv("HOME"))
+	t, errs := lanes.LoadTable(brainRoot(w.getenv)+"/projects.json", w.getenv("HOME"))
 	if t == nil {
 		w.die("the lane table did not load, so no lane is known: " + strings.Join(errs, "; "))
 	}
-	if !t.known(lane) {
+	if !t.Known(lane) {
 		w.die(lane + " is not a lane in projects.json: nothing was moved")
 	}
 	bw := w.needBw()
@@ -1678,7 +1683,7 @@ func hwSecretMain(args []string, stdout, stderr *os.File) int {
 	hsUmask077()
 	return runHwSecret(args, &hsWorld{
 		out: stdout, err: stderr, in: os.Stdin, env: os.Environ(), now: time.Now,
-		execChild: hsExecProcess, tty: isTerminal(os.Stdin),
+		execChild: hsExecProcess, tty: proc.IsTerminal(os.Stdin),
 	})
 }
 
@@ -1743,8 +1748,8 @@ func (w *hsWorld) vaultAlert(rc int) {
 	}
 	lane := w.getenv("HW_VAULT_ALERT_TO")
 	if lane == "" { // the lane that works on foreman; "setup" when no table or no lane says so
-		t, _ := loadTable(w.getenv("HW_BRAIN_ROOT")+"/projects.json", w.getenv("HOME"))
-		lane = t.selfLane()
+		t, _ := lanes.LoadTable(w.getenv("HW_BRAIN_ROOT")+"/projects.json", w.getenv("HOME"))
+		lane = t.SelfLane()
 	}
 	pane := w.brainerPane(lane)
 	if pane == "" {
@@ -1780,7 +1785,7 @@ func (w *hsWorld) sendReport(args []string, stdin string, out io.Writer) (found 
 	if cs == "" {
 		return false, nil
 	}
-	_, c, cancel := boundedCmd(150*time.Second, 0, cs, append([]string{"--report"}, args...)...) // channel-send's own wait for a busy pane is 90 s
+	_, c, cancel := proc.BoundedCmd(150*time.Second, 0, cs, append([]string{"--report"}, args...)...) // channel-send's own wait for a busy pane is 90 s
 	defer cancel()
 	c.Env = w.alertEnv()
 	if stdin != "" {
@@ -1817,14 +1822,14 @@ func (w *hsWorld) brainerPane(lane string) string {
 	if err != nil {
 		return ""
 	}
-	v, ok := bjParse(string(out))
+	v, ok := proc.BjParse(string(out))
 	if !ok {
 		return ""
 	}
-	list, _ := bjGet(v, "result", "panes").([]any)
+	list, _ := proc.BjGet(v, "result", "panes").([]any)
 	var hits []string
 	for _, e := range list {
-		if p, isMap := e.(jmap); isMap {
+		if p, isMap := e.(jsonval.Jmap); isMap {
 			if id, isStr := p["pane_id"].(string); isStr && brainerVerdict(string(out), id, root+"/"+lane) == "ok" {
 				hits = append(hits, id)
 			}

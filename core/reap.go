@@ -8,6 +8,8 @@ import (
 	"os"
 	"regexp"
 	"strings"
+
+	"hwcore/internal/proc"
 )
 
 // A TRACKED AGENTS.md THAT `next dev` REWROTE (bin/hw _wt_agents_block_only): excused only while the diff of the file is
@@ -84,7 +86,7 @@ func statusWithoutAgentsBlock(status string, diffOf func() string) (string, bool
 
 // gitRC is `git -C dir <args> 2>/dev/null`: stdout, and the exit status.
 func gitRC(dir string, args ...string) (string, int) {
-	r := extRun(extCall{Name: "git", Args: append([]string{"-C", dir}, args...)})
+	r := proc.ExtRun(proc.ExtCall{Name: "git", Args: append([]string{"-C", dir}, args...)})
 	return r.Out, r.RC
 }
 

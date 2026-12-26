@@ -12,15 +12,13 @@ import (
 	"os"
 	"sort"
 	"strings"
+
+	"hwcore/internal/lanes"
+	"hwcore/internal/setup"
 )
 
 // pluginsDir is _plugins_dir.
 func (d *dsp) pluginsDir() string { return d.vdRoot() + "/plugins" }
-
-// pluginAt is whether the plugin n is installed under a brain root: its directory holds a .claude-plugin/plugin.json.
-func pluginAt(root, n string) bool {
-	return isFile(root + "/plugins/" + n + "/.claude-plugin/plugin.json")
-}
 
 // pluginsInstalled is _plugins_installed: the directories that hold a .claude-plugin/plugin.json, sorted as
 // `LC_ALL=C sort` does. The `*/` glob it walks skips what starts with a dot.
@@ -35,7 +33,7 @@ func (d *dsp) pluginsInstalled() []string {
 		if strings.HasPrefix(n, ".") {
 			continue
 		}
-		if pluginAt(d.vdRoot(), n) {
+		if setup.PluginAt(d.vdRoot(), n) {
 			out = append(out, n)
 		}
 	}
@@ -44,7 +42,7 @@ func (d *dsp) pluginsInstalled() []string {
 }
 
 // pluginIsInstalled is _plugin_is_installed.
-func (d *dsp) pluginIsInstalled(n string) bool { return has(d.pluginsInstalled(), n) }
+func (d *dsp) pluginIsInstalled(n string) bool { return lanes.Has(d.pluginsInstalled(), n) }
 
 // pluginsDeclared is _plugins_declared: the names the brief's `review:` list names, in its order, once each.
 // Brackets and quotes are dropped, then the value splits on spaces, tabs and commas.
@@ -98,10 +96,10 @@ func (d *dsp) checkPlugins() {
 			have = "none"
 		}
 		root := d.vdRoot()
-		d.die("the brief's review: names " + strings.Join(bad, ", ") + ", not installed here (installed: " + have + "). The pinned review plugins (thermo, ponytail, pstack) are an optional install step, off by default: run 'bash " + root + "/setup/vendor/plugins/install' in a checkout, or 'install.sh --brain " + root + " --with-review-plugins' for an installed brain. NOTHING was built — no worktree, no database, no pane.")
+		d.Die("the brief's review: names " + strings.Join(bad, ", ") + ", not installed here (installed: " + have + "). The pinned review plugins (thermo, ponytail, pstack) are an optional install step, off by default: run 'bash " + root + "/setup/vendor/plugins/install' in a checkout, or 'install.sh --brain " + root + " --with-review-plugins' for an installed brain. NOTHING was built — no worktree, no database, no pane.")
 	}
 	if len(d.pluginsDeclared()) > 0 && vdSpace(d.pluginsDir()) {
-		d.die("the brief's review: names plugins, and they cannot be passed as one word: the checkout path has whitespace (" + d.vdRoot() + "). NOTHING was built.")
+		d.Die("the brief's review: names plugins, and they cannot be passed as one word: the checkout path has whitespace (" + d.vdRoot() + "). NOTHING was built.")
 	}
 }
 

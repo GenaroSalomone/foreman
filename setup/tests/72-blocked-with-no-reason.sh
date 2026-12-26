@@ -18,7 +18,7 @@
 . "$(dirname "${BASH_SOURCE[0]}")/_common.sh"
 
 BIN="$TMP/bin2"
-cp -R "$ROOT/bin" "$BIN"
+cp -RL "$ROOT/bin" "$BIN"
 [ -x "$BIN/hw" ] || fail "blocked-with-no-reason: the copied bin/ has no executable hw"
 
 STUB_LOG="$TMP/log"; : > "$STUB_LOG"

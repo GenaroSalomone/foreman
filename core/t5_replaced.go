@@ -10,6 +10,9 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"hwcore/internal/lanes"
+	"hwcore/internal/proc"
 )
 
 func (l *lch) closeReplaced() {
@@ -18,7 +21,7 @@ func (l *lch) closeReplaced() {
 		return
 	}
 	quiet := *l.app // the close's own lines say "expired chaining"; one line below names what closed, warnings still print
-	quiet.out = io.Discard
+	quiet.Out = io.Discard
 	t := &t3{app: &quiet, fs: newFsx(l.getenv)}
 	defer t.fs.flush()
 	family := func(task string) string { chain := t.reviewChainOf(l.proj, task); return chain[len(chain)-1] }
@@ -50,7 +53,7 @@ func (l *lch) closeReplaced() {
 		}
 	}
 	if len(closed) > 0 {
-		l.ok("closed the reported pane(s) " + l.task + " replaces (" + parent + "'s family): " + strings.Join(closed, ", "))
+		l.Ok("closed the reported pane(s) " + l.task + " replaces (" + parent + "'s family): " + strings.Join(closed, ", "))
 	}
 }
 
@@ -58,7 +61,7 @@ func (l *lch) closeReplaced() {
 // work/<lane>/.
 func (t *t3) laneWorktrees(lane string) map[string]string {
 	found := map[string]string{}
-	for _, tmpl := range []string{filepath.Join(t.c.work, lane, "{task}"), t.c.lanePath(lane, "worktree", "{task}")} {
+	for _, tmpl := range []string{filepath.Join(t.c.Work, lane, "{task}"), t.c.LanePath(lane, "worktree", "{task}")} {
 		prefix, suffix, ok := strings.Cut(tmpl, "{task}")
 		if !ok {
 			continue
@@ -80,7 +83,7 @@ func (t *t3) closeReported(run string) bool {
 	}
 	lock, ok := t.nextLockTake(run) // against a concurrent `hw next`, which re-tasks under the same lock
 	if !ok {
-		t.warn("CLOSE FAILED: could not take the run lock of " + run + "; its pane is left open")
+		t.Warn("CLOSE FAILED: could not take the run lock of " + run + "; its pane is left open")
 		return false
 	}
 	defer nextLockRelease(lock)
@@ -88,7 +91,7 @@ func (t *t3) closeReported(run string) bool {
 		return false
 	}
 	if t.closeRunPane(run) != paneClosed { // the lease and its expiry timer stay: they are what still closes this pane
-		t.warn("CLOSE FAILED: the replaced pane of " + run + " is left open")
+		t.Warn("CLOSE FAILED: the replaced pane of " + run + " is left open")
 		return false
 	}
 	if nextLeaseEligibility(run, mkTaskSeq(run)) == "live" { // `hw next` refuses an expired lease instead of typing into a closed pane
@@ -110,7 +113,7 @@ func paneReported(run string) bool {
 func (t *t3) paneOpenAndIdle(run string) bool {
 	if proj, task, own, isHC := hcRunRecord(run); isHC {
 		addrs, ok := hcOwned(proj, task)
-		if !ok || !has(addrs, own) {
+		if !ok || !lanes.Has(addrs, own) {
 			return false
 		}
 		for _, a := range addrs {
@@ -125,7 +128,7 @@ func (t *t3) paneOpenAndIdle(run string) bool {
 	if pane == "" {
 		return false
 	}
-	out, rc := herdrClient{getenv: t.getenv}.capture("agent", "get", pane)
+	out, rc := proc.HerdrClient{Getenv: t.getenv}.Capture("agent", "get", pane)
 	if rc != 0 {
 		return false
 	}

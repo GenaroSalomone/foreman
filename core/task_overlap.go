@@ -12,6 +12,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"hwcore/internal/proc"
 )
 
 // brNamedPaths is the repo paths a brief body names, deduplicated and in order: a top-level directory of the lane's own
@@ -133,7 +135,7 @@ func parseWorktreeList(out string) []worktreeRef {
 // warnTaskOverlap is the dispatch-time warning: this brief's named paths, plus what this task's own branch already
 // changed, against every other live task's branch. It never refuses and never fails a dispatch.
 func (d *dsp) warnTaskOverlap() {
-	work := d.c.work
+	work := d.c.Work
 	if work == "" || d.proj == "" || d.task == "" {
 		return
 	}
@@ -178,7 +180,7 @@ func (d *dsp) warnTaskOverlap() {
 	if len(mineList) == 0 {
 		return
 	}
-	root := d.c.lanePath(d.proj, "worktree_root", "")
+	root := d.c.LanePath(d.proj, "worktree_root", "")
 	if root == "" {
 		root = filepath.Join(work, d.proj)
 	}
@@ -186,16 +188,16 @@ func (d *dsp) warnTaskOverlap() {
 		shown := o.paths
 		more := ""
 		if len(shown) > 8 {
-			more = " (+" + itoa(len(shown)-8) + " more)"
+			more = " (+" + proc.Itoa(len(shown)-8) + " more)"
 			shown = shown[:8]
 		}
-		d.warn("OVERLAP with live task " + o.task + ": " + strings.Join(shown, " ") + more + " — its unmerged branch changes " + plural(len(o.paths), "path") + " this brief or this task's branch touches too. Two live tasks in one file cost rulings, a rebase and retired code on 2026-11-04: launch it anyway if that is intended, or sequence them.")
+		d.Warn("OVERLAP with live task " + o.task + ": " + strings.Join(shown, " ") + more + " — its unmerged branch changes " + plural(len(o.paths), "path") + " this brief or this task's branch touches too. Two live tasks in one file cost rulings, a rebase and retired code on 2026-11-04: launch it anyway if that is intended, or sequence them.")
 	}
 }
 
 // overlapRepo is a directory of the lane's repository (any worktree lists them all; ours may not exist yet), or "".
 func (d *dsp) overlapRepo() string {
-	for _, c := range append([]string{d.intendedWorkdir(), d.c.checkout(d.proj)}, siblingWorktrees(d.c.work, d.proj)...) {
+	for _, c := range append([]string{d.intendedWorkdir(), d.c.Checkout(d.proj)}, siblingWorktrees(d.c.Work, d.proj)...) {
 		if isRegularDir(c) && hasGitEntry(c) {
 			return c
 		}
@@ -228,5 +230,5 @@ func plural(n int, one string) string {
 	if n == 1 {
 		return "1 " + one
 	}
-	return itoa(n) + " " + one + "s"
+	return proc.Itoa(n) + " " + one + "s"
 }

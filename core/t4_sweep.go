@@ -15,6 +15,11 @@ import (
 	"os/exec"
 	"regexp"
 	"strings"
+
+	"hwcore/internal/jsonval"
+
+	lanetab "hwcore/internal/lanes"
+	"hwcore/internal/proc"
 )
 
 type sweepApplyRun struct {
@@ -26,28 +31,28 @@ type sweepApplyRun struct {
 func (a *app) cmdSweepApply() int {
 	for _, tool := range []string{"herdr", "git"} {
 		if _, err := exec.LookPath(tool); err != nil {
-			a.die("missing required command: " + tool)
+			a.Die("missing required command: " + tool)
 		}
 	}
-	s := &sweepApplyRun{a: a, noSweep: sweepApplyNoSweepLanes(a.c.t.file)}
+	s := &sweepApplyRun{a: a, noSweep: sweepApplyNoSweepLanes(a.c.T.File)}
 	return s.run()
 }
 
-// sweepApplyNoSweepLanes reads `sweep: false` per lane, as project-spaces.sh's jq program does.
+// sweepApplyNoSweepLanes reads `sweep: false` per lane.
 func sweepApplyNoSweepLanes(file string) map[string]bool {
 	off := map[string]bool{}
 	data, err := os.ReadFile(file)
 	if err != nil {
 		return off
 	}
-	vals, _ := parseStream(data)
+	vals, _ := jsonval.ParseStream(data)
 	if len(vals) == 0 {
 		return off
 	}
-	if lanes := field(vals[0], "lanes"); lanes != nil && lanes.kind == vObj {
-		for _, m := range lanes.obj {
-			if v, ok := m.v.get("sweep"); ok && v.kind == vBool && !v.b {
-				off[m.k] = true
+	if lanes := lanetab.Field(vals[0], "lanes"); lanes != nil && lanes.Kind == jsonval.VObj {
+		for _, m := range lanes.Obj {
+			if v, ok := m.V.Get("sweep"); ok && v.Kind == jsonval.VBool && !v.B {
+				off[m.K] = true
 			}
 		}
 	}
@@ -60,13 +65,13 @@ var sweepApplyRunName = regexp.MustCompile(`^2[0-9]{7}-[0-9]{6}-[0-9]+$`)
 // lane whose `sweep` is false.
 func (s *sweepApplyRun) runDirs() []string {
 	a := s.a
-	work := a.c.work
+	work := a.c.Work
 	var roots []string
-	for _, lane := range a.c.t.survey {
+	for _, lane := range a.c.T.Survey {
 		if s.noSweep[lane] { // # MUTATION-ANCHOR: 866-G01
 			continue
 		}
-		sr := a.c.lanePath(lane, "worktree_root", "")
+		sr := a.c.LanePath(lane, "worktree_root", "")
 		if sr == "" || sr == work || strings.HasPrefix(sr, work+"/") {
 			continue
 		}
@@ -156,20 +161,20 @@ func (s *sweepApplyRun) run() int {
 		found++
 		task := reapApplyBasename(reapApplyDirname(reapApplyDirname(rundir)))
 		if !isFile(doneMarker(rundir)) { // # MUTATION-ANCHOR: 866-G02
-			a.info("keeping " + kind + " " + id + " — " + task + " never reported")
+			a.Info("keeping " + kind + " " + id + " — " + task + " never reported")
 			continue
 		}
 		// Reported, then revived: the marker says a live pane is expected and the task is open again
 		if isFile(runstate.Current(rundir) + "/reopened") { // # MUTATION-ANCHOR: 866-G03
-			a.info("keeping " + kind + " " + id + " — " + task + " was reopened by hw revive and has not reported since")
+			a.Info("keeping " + kind + " " + id + " — " + task + " was reopened by hw revive and has not reported since")
 			continue
 		}
 		if mk := runstate.Current(rundir) + "/blocked-waiting"; isFile(mk) && r.blockedSecondsLeft(mk) > 0 { // # MUTATION-ANCHOR: 866-G04
-			a.info("keeping " + kind + " " + id + " — " + task + " reported BLOCKED and is waiting for a ruling (hw ruling resumes it; hw reap closes it after " + r.blockedWaitHours() + "h)")
+			a.Info("keeping " + kind + " " + id + " — " + task + " reported BLOCKED and is waiting for a ruling (hw ruling resumes it; hw reap closes it after " + r.blockedWaitHours() + "h)")
 			continue
 		}
 		if sweepApplyLeaseLive(rundir) { // # MUTATION-ANCHOR: 866-G05
-			a.info("keeping " + kind + " " + id + " — chaining lease until " + sweepApplyLeaseField(rundir, "until_h") + ", holder " + sweepApplyLeaseField(rundir, "holder") + ": " + sweepApplyLeaseField(rundir, "reason"))
+			a.Info("keeping " + kind + " " + id + " — chaining lease until " + sweepApplyLeaseField(rundir, "until_h") + ", holder " + sweepApplyLeaseField(rundir, "holder") + ": " + sweepApplyLeaseField(rundir, "reason"))
 			continue
 		}
 		if apply { // # MUTATION-ANCHOR: 866-G06
@@ -182,15 +187,15 @@ func (s *sweepApplyRun) run() int {
 				failed++
 			}
 		} else {
-			a.info("would close " + kind + " " + id + " (reported done)")
+			a.Info("would close " + kind + " " + id + " (reported done)")
 		}
 	}
 	if found == 0 { // # MUTATION-ANCHOR: 866-G12
-		a.info("no run recorded a workspace id — nothing hw can prove it owns")
+		a.Info("no run recorded a workspace id — nothing hw can prove it owns")
 	} else if !apply {
-		a.info("dry run. Add --apply to actually close them.")
+		a.Info("dry run. Add --apply to actually close them.")
 	} else {
-		a.ok("closed " + itoa(closed) + " of " + itoa(found))
+		a.Ok("closed " + proc.Itoa(closed) + " of " + proc.Itoa(found))
 	}
 	if failed != 0 { // # MUTATION-ANCHOR: 866-G07
 		return 1
@@ -221,14 +226,14 @@ func (s *sweepApplyRun) objectExists(kind, id string) int {
 		s.closeWhy = "unknown herdr object kind: " + kind
 		return 2
 	}
-	h := herdrClient{getenv: s.a.getenv}
-	out, rc := h.capture(kind, "list")
+	h := proc.HerdrClient{Getenv: s.a.getenv}
+	out, rc := h.Capture(kind, "list")
 	out = bashSub(out)
 	if rc != 0 {
-		s.closeWhy = "list exited " + itoa(rc) + ": " + sweepApplyHead3(out)
+		s.closeWhy = "list exited " + proc.Itoa(rc) + ": " + sweepApplyHead3(out)
 		return 2
 	}
-	vals, perr := parseStream([]byte(out))
+	vals, perr := jsonval.ParseStream([]byte(out))
 	notArray := func() int {
 		s.closeWhy = "list returned no parseable .result." + array + " array"
 		return 2
@@ -237,20 +242,20 @@ func (s *sweepApplyRun) objectExists(kind, id string) int {
 		return notArray()
 	}
 	last := vals[len(vals)-1]
-	res, ok := last.get("result")
+	res, ok := last.Get("result")
 	if !ok {
 		return notArray()
 	}
-	list, ok := res.get(array)
-	if !ok || list.kind != vArr {
+	list, ok := res.Get(array)
+	if !ok || list.Kind != jsonval.VArr {
 		return notArray()
 	}
-	for _, e := range list.arr { // any(.result[$a][]; .[$f] == $id)
-		v, ok := e.get(fld)
+	for _, e := range list.Arr { // any(.result[$a][]; .[$f] == $id)
+		v, ok := e.Get(fld)
 		if !ok {
 			return 5
 		}
-		if v.kind == vStr && v.s == id {
+		if v.Kind == jsonval.VStr && v.S == id {
 			return 0
 		}
 	}
@@ -260,10 +265,10 @@ func (s *sweepApplyRun) objectExists(kind, id string) int {
 // closeObject is _close_herdr_object: closed, absent (herdr's own list proves it gone) or failed (it may still be running).
 func (s *sweepApplyRun) closeObject(kind, id, success, absent string) bool {
 	a := s.a
-	h := herdrClient{getenv: a.getenv}
-	out, rc := h.capture(kind, "close", id)
+	h := proc.HerdrClient{Getenv: a.getenv}
+	out, rc := h.Capture(kind, "close", id)
 	if rc == 0 {
-		a.ok(success)
+		a.Ok(success)
 		return true
 	}
 	reason := sweepApplyHead3(bashSub(out))
@@ -273,14 +278,14 @@ func (s *sweepApplyRun) closeObject(kind, id, success, absent string) bool {
 	s.closeWhy = ""
 	switch probe := s.objectExists(kind, id); probe {
 	case 0: // # MUTATION-ANCHOR: 866-G08
-		a.warn("CLOSE FAILED: " + kind + " " + id + " still exists (close exit " + itoa(rc) + ": " + reason + ")")
+		a.Warn("CLOSE FAILED: " + kind + " " + id + " still exists (close exit " + proc.Itoa(rc) + ": " + reason + ")")
 		return false
 	case 1: // # MUTATION-ANCHOR: 866-G09
-		a.info(absent)
+		a.Info(absent)
 		return true
 	default:
-		a.warn("CLOSE FAILED: " + kind + " " + id + " could not be closed (exit " + itoa(rc) + ": " + reason + ")")
-		a.warn("absence could not be verified: " + s.closeWhy)
+		a.Warn("CLOSE FAILED: " + kind + " " + id + " could not be closed (exit " + proc.Itoa(rc) + ": " + reason + ")")
+		a.Warn("absence could not be verified: " + s.closeWhy)
 		return false
 	}
 }

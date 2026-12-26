@@ -4,10 +4,12 @@ package main
 // (bin/hw:586-636). It creates, writes and launches nothing — the verdict is a line of JSON on stdout.
 
 import (
-	"os"
+	"hwcore/internal/deps"
+	"hwcore/internal/machine"
 	"os/exec"
-	"strconv"
 	"strings"
+
+	"hwcore/internal/jsonval"
 )
 
 type preflightRule struct{ id, level, msg string }
@@ -27,24 +29,24 @@ loop:
 			av = args[1:]
 			break loop
 		default:
-			a.die(usage)
+			a.Die(usage)
 		}
 	}
 	if !json {
-		a.die(usage)
+		a.Die(usage)
 	}
 	var rules []preflightRule
 	first := ""
 	if len(av) > 0 {
 		first = av[0]
 	}
-	lane := a.c.t.canonProject(first)
-	if a.c.t.known(lane) && len(av) >= 2 && !strings.HasPrefix(av[1], "-") {
-		account := a.c.t.get(lane, "account")
+	lane := a.c.T.CanonProject(first)
+	if a.c.T.Known(lane) && len(av) >= 2 && !strings.HasPrefix(av[1], "-") {
+		account := a.c.T.Get(lane, "account")
 		if account == "" {
 			account = "default"
 		}
-		agent := a.c.t.get(lane, "vendor")
+		agent := a.c.T.Get(lane, "vendor")
 		if agent == "" {
 			agent = "claude"
 		}
@@ -78,21 +80,21 @@ loop:
 			}
 			rules = append(rules, preflightRule{"account-override", level, cutRunes(why, 240)}) // # MUTATION-ANCHOR: 871-G01
 		}
-		if a.cutHolder() {
+		if machine.NewGate(a.getenv, a.c.Work).CutHolder() {
 			rules = append(rules, preflightRule{"cut-running", "warn", "a suite cut is running; the dispatch will queue behind it"}) // # MUTATION-ANCHOR: 871-G02
 		}
 		// dep-floor: a tool this dispatch needs is older than lib/hw/deps.conf allows. Only the tools the dispatch
 		// uses (`needs`), and only one that IS installed: a missing binary is reported where it is needed, as
 		// before. An unreadable version is a warn, never a block.
-		rows := a.depsRows()
+		rows := deps.Rows(deps.ConfPath(a.getenv))
 		for _, n := range rows {
-			r, _ := depsRow(rows, n.name)
+			r, _ := deps.Find(rows, n.Name)
 			switch {
-			case r.needs == "always", r.needs == "vendor:"+agent:
+			case r.Needs == "always", r.Needs == "vendor:"+agent:
 			default:
 				continue
 			}
-			state, ver := a.depsStatus(r, "")
+			state, ver := deps.Status(a.getenv, r)
 			level := ""
 			switch state {
 			case "below":
@@ -102,7 +104,7 @@ loop:
 			default:
 				continue
 			}
-			rules = append(rules, preflightRule{"dep-floor", level, cutRunes(depsMessage(a.depsUpdateFor(r, ""), state, ver), 240)})
+			rules = append(rules, preflightRule{"dep-floor", level, cutRunes(deps.Message(deps.UpdateFor(a.getenv, r), state, ver), 240)})
 		}
 	}
 	// nothing is written, created or launched above or below, but the version cache
@@ -118,22 +120,22 @@ loop:
 	}
 	var sb strings.Builder
 	sb.WriteString(`{"schema":1,"level":`)
-	writeJSONString(&sb, lvl)
+	jsonval.WriteJSONString(&sb, lvl)
 	sb.WriteString(`,"rules":[`)
 	for i, r := range rules {
 		if i > 0 {
 			sb.WriteString(",")
 		}
 		sb.WriteString(`{"id":`)
-		writeJSONString(&sb, r.id)
+		jsonval.WriteJSONString(&sb, r.id)
 		sb.WriteString(`,"level":`)
-		writeJSONString(&sb, r.level)
+		jsonval.WriteJSONString(&sb, r.level)
 		sb.WriteString(`,"msg":`)
-		writeJSONString(&sb, r.msg)
+		jsonval.WriteJSONString(&sb, r.msg)
 		sb.WriteString("}")
 	}
 	sb.WriteString("]}\n")
-	a.printf("%s", sb.String())
+	a.Printf("%s", sb.String())
 	return 0
 }
 
@@ -172,86 +174,4 @@ func (a *app) resolveAccount(account, agent string) (verdict, refusal string) {
 		lines = lines[len(lines)-3:]
 	}
 	return "refused", strings.Join(lines, " ")
-}
-
-// cutHolder is sg_cut_holder (bin/suite-gate): a live slot of the machine-wide gate belongs to the release cut.
-func (a *app) cutHolder() bool {
-	// bin/hw hands the gate `SG_WORK="${WORK:-}"`: the lane table's work directory, whatever the environment says
-	w := a.c.work
-	if w == "" {
-		return false
-	}
-	d := w + "/.locks/suite-gate"
-	if !isDir(d) {
-		return false
-	}
-	ents, err := os.ReadDir(d)
-	if err != nil {
-		return false
-	}
-	for _, e := range ents {
-		if !strings.HasPrefix(e.Name(), "slot.") {
-			continue
-		}
-		k := d + "/" + e.Name()
-		if !sgAlive(k) {
-			continue
-		}
-		if strings.HasPrefix(firstLineOf(k+"/owner.cmd"), "release cut ") {
-			return true
-		}
-	}
-	return false
-}
-
-// firstLineOf is _sg_first_line: the first line of a file ("" when unreadable).
-func firstLineOf(path string) string {
-	body, ok := readText(path)
-	if !ok {
-		return ""
-	}
-	if i := strings.IndexByte(body, '\n'); i >= 0 {
-		return body[:i]
-	}
-	return body
-}
-
-// sgAlive is _sg_alive: the owner's pid is alive and started when the slot says it did; a slot with no owner
-// record yet is alive for 60 s after it was made.
-func sgAlive(d string) bool {
-	pid, start := firstLineOf(d+"/owner.pid"), firstLineOf(d+"/owner.start")
-	if pid == "" || start == "" {
-		var mt int64
-		if st, err := os.Stat(d); err == nil {
-			mt = st.ModTime().Unix()
-		}
-		return int64(wallNow())-mt < 60
-	}
-	n, err := strconv.Atoi(pid)
-	if err != nil || !pidAlive(n) {
-		return false
-	}
-	out, err := exec.Command("ps", "-o", "lstart=", "-p", pid).Output()
-	if err != nil {
-		out = nil
-	}
-	return squeezeSpaces(strings.TrimRight(string(out), "\n")) == start
-}
-
-// squeezeSpaces is `tr -s ' '`.
-func squeezeSpaces(s string) string {
-	var sb strings.Builder
-	prev := false
-	for _, r := range s {
-		if r == ' ' {
-			if prev {
-				continue
-			}
-			prev = true
-		} else {
-			prev = false
-		}
-		sb.WriteRune(r)
-	}
-	return sb.String()
 }

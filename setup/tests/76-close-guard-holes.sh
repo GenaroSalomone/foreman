@@ -339,65 +339,9 @@ set -e
 case "$abort_out" in *UNREACHABLE*) fail "lint-shell: real pipefail probe reached past the assignment" ;; esac
 pass "lint-shell: a real middle-stage no-match aborts an errexit assignment before its next statement"
 
-# Run the requested full-bin lint in this auto-discovered subject. Existing
-# consumer debt is locked to a line-number-independent semantic fingerprint:
-# unrelated insertions may move a finding, but any finding text/source change
-# fails this subject rather than hiding behind an accepted exit 1.
-set +e
-bin_files=(); for f in "$ROOT/bin"/*; do [ -f "$f" ] && bin_files+=("$f"); done  # a stray __pycache__ is not a subject
-# bin/hw's commands live in lib/hw/*.sh as they are split out; that code is still hw's, so its debt is
-# scanned and counted as hw's, not hidden by the move.
+# The full-bin lint, run here. It held a ratchet over the accepted findings; the last one (the `shift 2` of bin/hw's shim) left
+# with the shim, so bin/ is clean and stays so. A link of bin/ to the binary is no script.
+bin_files=(); for f in "$ROOT/bin"/*; do [ -f "$f" ] && [ ! -L "$f" ] && bin_files+=("$f"); done  # a stray __pycache__ is not a subject
 for f in "$ROOT/lib/hw"/*.sh; do [ -f "$f" ] && bin_files+=("$f"); done
-bin_lint_out="$("$ROOT/bin/lint-shell" "${bin_files[@]}" 2>&1)"
-bin_lint_rc=$?
-set -e
-[ "$bin_lint_rc" = 1 ] || fail "lint-shell: expected the explicit consumer-debt exit 1, got $bin_lint_rc: $bin_lint_out"
-brain_archive_count="$(printf '%s\n' "$bin_lint_out" | grep -c "^$ROOT/bin/brain-archive:" || true)"
-hw_count="$(printf '%s\n' "$bin_lint_out" | grep -cE "^$ROOT/(bin/hw|lib/hw/[a-z]+\.sh):" || true)"
-reconcile_count="$(printf '%s\n' "$bin_lint_out" | grep -c "^$ROOT/bin/hw-reconcile:" || true)"
-# THIS NUMBER IS A RATCHET AND IT ONLY GOES DOWN. go-060 S4 (hw is a shim to hw-core; bin/hw's bash and
-# lib/hw/{status,done,next,reap,briefs,ledger,explorer}.sh are gone): hw went 9 -> 1, the one left being the shim's own
-# `shift 2` in the `outbox flush` route (bin/hw:79). The other eight were the bash bodies' and left with them.
-# hw went 10 -> 9 on 2026-09-07:
-# `_wt_disposition`'s second `n="$(git -C "$wt" status --porcelain 2>/dev/null
-# | wc -l …)"` was one of the accepted debts, and the fix that made a FAILED
-# `git status` produce `undetermined` instead of `safe` removed the whole
-# re-read. Paying a debt down must not read as a regression; ADDING one must.
-[ "$brain_archive_count:$hw_count:$reconcile_count" = "0:1:0" ] \
-  || fail "lint-shell: full-bin finding distribution changed (brain-archive:hw:hw-reconcile=$brain_archive_count:$hw_count:$reconcile_count)"
-# THE SUMMARY LINE IS NOT A FINDING, and hashing it made this ratchet fire on
-# things that are not findings. `lint-shell` now ends with "N finding(s) in M
-# file(s) read" — and M varies with how many files are in bin/, so ADDING A
-# BINARY would change this hash with the finding set byte-identical. Measured
-# 2026-09-07 when it did exactly that: the whole diff of old against new was
-# that one line. The count is not lost — the per-file distribution assertion
-# directly above is what pins it, and it is the assertion that means something.
-normalized="$(printf '%s\n' "$bin_lint_out" \
-  | grep -v '^[0-9]* finding(s)' \
-  | sed -E "s#^$ROOT/lib/hw/[a-z]+\.sh:#$ROOT/bin/hw:#; s#^$ROOT/bin/([^:]+):[0-9]+:#bin/\\1:#" | LC_ALL=C sort)"
-actual_hash="$(printf '%s\n' "$normalized" | shasum -a 256 | cut -d ' ' -f1)"
-# 2026-10-07 (c): `hw done` moved to lib/hw/done.sh and took two of the nine hw findings with it. The
-#   scan now includes lib/hw/*.sh, counted as hw's; the hash is over the SORTED set (a moved finding changes
-#   order, not content). Triage: the sorted set of main's bin/* scan and this one hash identically (14cb75e5…).
-# TRIAGED TWICE, and this is what triage means here: the old set and the new one
-# are diffed IN FULL before the hash moves.
-#   2026-09-07 (a): one line left it —
-#     bin/hw: n="$(git -C "$wt" status --porcelain 2>/dev/null | wc -l …)"
-#   nothing was added. 22 -> 21.
-#   2026-09-07 (b): the FINDING SET DID NOT CHANGE AT ALL. The whole diff was
-#   lint-shell's summary line gaining "in M file(s) read"; with that line now
-#   excluded above, the old and new normalized texts hash identically. The hash
-#   below moved only because the exclusion changed what is hashed.
-#   go-060 S4: 21 -> 13 findings (hw 9 -> 1: only the shim's `shift 2` remains; brain-archive 1 and hw-reconcile 11
-#   unchanged). The old set minus the eight bash-body findings is the new set; the scan of the pre-change tree
-#   reproduces fd2bbf67… with this very pipeline, so the move of the hash is the removed bash and nothing else.
-#   0.7.0: brain-archive lost its bash body (91bc2e367) and its one finding (`HEAD_SHA="$(git -C "$BRAIN" rev-parse HEAD)"`) left with it:
-#   13 -> 12, distribution 1:1:11 -> 0:1:11. Triage: the old normalized set is the new one plus exactly that line, and hashes 09d84dd2…
-#   bash-port-rest: bin/hw-reconcile lost its bash body (the detector is core/wrappers_reconcile.go; the file is a shim that sets `-euo pipefail`
-#   over a launcher with no consumer of a failing command): 12 -> 1 findings, distribution 0:1:11 -> 0:1:0. Triage: the old normalized set minus
-#   its eleven bin/hw-reconcile lines is the new one, and nothing was added; the one left is the hw shim's `shift 2`.
-#   2026-10-18: `sort` became `LC_ALL=C sort` — Linux sorted the same 21 findings in another order and hashed
-#   d4273575…; the set did not change, only the collation that orders it. 14cb75e5… was macOS UTF-8 order.
-[ "$actual_hash" = 751c610f54f0273ee84684b5edcebe9d2676d91d0c4aec7291901c8186517a8b ] \
-  || fail "lint-shell: full-bin semantic finding set changed (sha256=$actual_hash) and needs fresh triage: $bin_lint_out"
-pass "lint-shell: full bin/* scan is automatic and its 1 active-errexit consumer finding is exact, not an untriaged dump"
+bin_lint_out="$("$ROOT/bin/lint-shell" "${bin_files[@]}" 2>&1)" || fail "lint-shell: bin/ has a finding: $bin_lint_out"
+pass "lint-shell: the full bin/* scan is automatic and clean"

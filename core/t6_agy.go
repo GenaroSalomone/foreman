@@ -26,6 +26,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"hwcore/internal/lanes"
+	"hwcore/internal/proc"
 )
 
 const (
@@ -40,7 +43,7 @@ var agyModelsFallback = []string{"gemini-4-hydrogen-low", "gemini-4-hydrogen-med
 
 // agyAsk runs `agy <args>` and returns its stdout and whether it ran clean; a variable so tests answer it without agy.
 var agyAsk = func(args ...string) (string, bool) {
-	r := extRun(extCall{Name: agyExe, Args: args, Timeout: 30 * time.Second})
+	r := proc.ExtRun(proc.ExtCall{Name: agyExe, Args: args, Timeout: 30 * time.Second})
 	return r.Out, r.RC == 0
 }
 
@@ -174,35 +177,35 @@ func (d *dsp) agyBuildArgs(perm string) {
 	// a review, or a brief's own plugins:, would close on gates that cannot read it. A build's review: list stays: the
 	// builder runs no review skill, and the independent review that list is for runs on claude (hw review).
 	if d.vdBriefKind() == "review" {
-		d.die("--agent antigravity cannot run a kind: review brief: no reader proves from an agy transcript that a review skill ran, so its gates could not close. Dispatch it with --agent claude. NOTHING was built.")
+		d.Die("--agent antigravity cannot run a kind: review brief: no reader proves from an agy transcript that a review skill ran, so its gates could not close. Dispatch it with --agent claude. NOTHING was built.")
 	}
 	if perm == "skip" {
 		d.agentArgs = "--dangerously-skip-permissions"
 	}
 	roster, rosterSrc, asked := agyRosterOf(d.env, d.dispatchDry)
 	if !asked {
-		d.warn("antigravity: " + rosterSrc + ": --model is checked against a list that may be stale")
+		d.Warn("antigravity: " + rosterSrc + ": --model is checked against a list that may be stale")
 	}
 	if d.model == "" {
 		if d.model = agyCheapest(roster); d.model == "" {
-			d.die("antigravity: " + rosterSrc + " lists no gemini-* slug (" + strings.Join(roster, " ") + "), so there is no default model. Nothing was built or sent.")
+			d.Die("antigravity: " + rosterSrc + " lists no gemini-* slug (" + strings.Join(roster, " ") + "), so there is no default model. Nothing was built or sent.")
 		}
 		d.modelSrc = "default; the cheapest gemini slug of " + rosterSrc + " (setup/decisions.md 2026-11-29)"
 	}
-	if !has(roster, d.model) {
-		d.die("antigravity --model must be one of " + rosterSrc + ": " + strings.Join(roster, " ") + " (got: " + d.model + "). A Claude alias (opus, sonnet) or a provider/id is another vendor's form, and a slug an older agy listed may be gone. Nothing was built or sent.")
+	if !lanes.Has(roster, d.model) {
+		d.Die("antigravity --model must be one of " + rosterSrc + ": " + strings.Join(roster, " ") + " (got: " + d.model + "). A Claude alias (opus, sonnet) or a provider/id is another vendor's form, and a slug an older agy listed may be gone. Nothing was built or sent.")
 	}
 	if !strings.HasPrefix(d.model, "gemini-") {
-		d.die("antigravity --model " + d.model + " is a model agy bills that is not Gemini: foreman runs it only when the operator asks for it (setup/decisions.md 2026-11-28). Dispatch a gemini-* slug of `agy models`, or --agent claude. Nothing was built or sent.")
+		d.Die("antigravity --model " + d.model + " is a model agy bills that is not Gemini: foreman runs it only when the operator asks for it (setup/decisions.md 2026-11-28). Dispatch a gemini-* slug of `agy models`, or --agent claude. Nothing was built or sent.")
 	}
 	d.agentArgs += " --model " + d.model
 	if msg := effortRefusal(d.agent, d.effort); msg != "" {
-		d.die(msg)
+		d.Die(msg)
 	}
 	// a slug that names its level already carries it: a different --effort is refused, and no --effort is added
 	lvl := agySlugLevel(d.model)
 	if lvl != "" && d.effort != "" && d.effort != lvl {
-		d.die("antigravity --model " + d.model + " carries the level " + lvl + " in its name, and --effort asks " + d.effort + ": which one agy applies was not measured. Pick the slug of the level you want (`agy models`), or drop --effort. Nothing was built or sent.")
+		d.Die("antigravity --model " + d.model + " carries the level " + lvl + " in its name, and --effort asks " + d.effort + ": which one agy applies was not measured. Pick the slug of the level you want (`agy models`), or drop --effort. Nothing was built or sent.")
 	}
 	if d.effort == "" {
 		d.effort, d.effortSrc, _ = d.effortDeclaredDefault()
@@ -249,7 +252,7 @@ func (l *lch) agyHookCommand(mode string) string {
 // CLAUDE.md, then CLAUDE.md and .claude/CLAUDE.md of every directory from / down to cwd, then the lane's executor rules
 // when cwd has no .claude/CLAUDE.md of its own (laneRules links it there for claude).
 func (l *lch) agyRuleSources(cwd string) []string {
-	return agyRuleSourcesOf(l.env, l.c.brain, l.proj, cwd)
+	return agyRuleSourcesOf(l.env, l.c.Brain, l.proj, cwd)
 }
 
 // agyRuleSourcesOf is agyRuleSources for any launcher: an executor's (lch) or a brainer's (brainRun).
@@ -257,7 +260,7 @@ func agyRuleSourcesOf(env func(string) string, brain, proj, cwd string) []string
 	cfg := orDefaultStr(env("CLAUDE_CONFIG_DIR"), env("HOME")+"/.claude")
 	out := []string{}
 	add := func(p string) {
-		if isFile(p) && !has(out, p) {
+		if isFile(p) && !lanes.Has(out, p) {
 			out = append(out, p)
 		}
 	}
@@ -337,7 +340,7 @@ func (l *lch) agyPrepare(cwd string) bool {
 	plug := l.agyRunDir() + "/foreman"
 	put := func(p string, data []byte) bool {
 		if l.fs.mkdirAll(filepath.Dir(p)) != nil || l.fs.write(p, data, 0o644) != nil {
-			l.warn("could not write " + p + ": the antigravity executor would start without foreman's hooks or rules")
+			l.Warn("could not write " + p + ": the antigravity executor would start without foreman's hooks or rules")
 			return false
 		}
 		return true
@@ -509,7 +512,7 @@ const agyHookMatcher = "*"
 // unless git tracks it — then git status shows hw's copy, and the warning says so.
 func (l *lch) agyExclude(cwd string) {
 	if o, rc := l.git(false, cwd, "ls-files", "--", ".agents/plugins.json"); rc == 0 && strings.TrimSpace(o) != "" {
-		l.warn(cwd + " tracks its own .agents/plugins.json: hw's copy replaced it for this run and git status will show it")
+		l.Warn(cwd + " tracks its own .agents/plugins.json: hw's copy replaced it for this run and git status will show it")
 		return
 	}
 	out, rc := l.git(false, cwd, "rev-parse", "--path-format=absolute", "--git-path", "info/exclude")
@@ -541,9 +544,9 @@ func (d *dsp) agyEngramCheck(proxy, label string) {
 	}
 	msg := file + " has no engram server through foreman's label proxy, so an antigravity executor would have no engram. Run install.sh (it registers " + proxy + " there)"
 	if !d.dispatchDry {
-		d.die(msg + ". NOTHING was built.")
+		d.Die(msg + ". NOTHING was built.")
 	}
-	d.warn(msg + ": a launch would refuse")
+	d.Warn(msg + ": a launch would refuse")
 }
 
 // agySession reads the executor's conversation from the run's agy-session.json (agy_hook.py invocation writes it at the
@@ -585,7 +588,7 @@ func (l *lch) agyBriefReceipt(addr string) {
 		return
 	}
 	l.receipt("brief_processed", "unproved — the brief's sha256 is not in agy-inputs.jsonl", src)
-	l.warn("the brief's bytes were not found in the antigravity conversation's recorded inputs: a turn opened, but whether it is the brief is unproved. Read it with `hc read " + addr + "`.")
+	l.Warn("the brief's bytes were not found in the antigravity conversation's recorded inputs: a turn opened, but whether it is the brief is unproved. Read it with `hc read " + addr + "`.")
 }
 
 // agyHcSession is hcSession for antigravity: the conversation agy_hook.py recorded, with its resume and transcript.
@@ -601,7 +604,7 @@ func (l *lch) agyHcSession(addr string) {
 	}
 	if sid == "" {
 		l.receipt("session_id", "none — agy's first PreInvocation wrote no agy-session.json within "+strconv.FormatInt(budget/1000, 10)+"s", run+"/agy-session.json")
-		l.warn("NO SESSION ID: this conversation is not addressable after the fact, and `hw revive` cannot resume it.")
+		l.Warn("NO SESSION ID: this conversation is not addressable after the fact, and `hw revive` cannot resume it.")
 		return
 	}
 	l.receipt("session_id", sid, run+"/agy-session.json (agy_hook.py, the executor's first PreInvocation)")

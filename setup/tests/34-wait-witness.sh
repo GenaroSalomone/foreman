@@ -26,7 +26,7 @@
 # real hw, the real wait and the real witness against stubbed readers — rather
 # than a re-implementation that can drift from both.
 BIN="$TMP/bin2"
-cp -R "$ROOT/bin" "$BIN"
+cp -RL "$ROOT/bin" "$BIN"
 [ -x "$BIN/hw" ] || fail "hw wait: the copied bin/ has no executable hw"
 
 STUB_LOG="$TMP/log"; : > "$STUB_LOG"

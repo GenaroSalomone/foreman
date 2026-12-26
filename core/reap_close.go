@@ -14,6 +14,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"hwcore/internal/proc"
 )
 
 const (
@@ -117,7 +119,7 @@ type expiredArchive struct {
 }
 
 func (e expiredArchive) why() string {
-	return "archive: " + itoa(int(e.age)) + "d > " + itoa(archiveKeepDays) + "d"
+	return "archive: " + proc.Itoa(int(e.age)) + "d > " + proc.Itoa(archiveKeepDays) + "d"
 }
 
 // archiveExpired lists what lies directly under a lane's archive directory (<archive>/<lane>: a dated directory of closed trees, a task's

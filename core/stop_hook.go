@@ -33,6 +33,11 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"hwcore/internal/jsonval"
+
+	"hwcore/internal/lanes"
+	"hwcore/internal/proc"
 )
 
 func runStopHook(args []string, stdout io.Writer, getenv func(string) string, stdin io.Reader) (rc int) {
@@ -140,7 +145,7 @@ func (h *stopHook) renewBrainerLease() {
 // executor reads it now and not at a turn end that a long turn may never reach. Same claim as the turn end and
 // done-invoker: each ruling is taken by one rename, so exactly one route delivers it. The same text carries the clock line.
 //
-// PI (HW_EXECUTOR_VENDOR=pi) gets steerPi's order, send THEN claim: pi's adapter appends this text to the tool result and
+// PI (HW_EXECUTOR_VENDOR=pi) delivers THEN claims: pi's adapter appends this text to the tool result and
 // kills the hook after its budget, so a claim made here could be recorded as delivered with the text never read. The first
 // call only READS the rulings and names them (`hwSent`); once the text is in the result the adapter calls again with
 // `hw_delivered` (those names) and the claim is made, only of what it was sent.
@@ -208,27 +213,27 @@ func (h *stopHook) turnEnd(flag string) {
 		}
 		return inner(k)
 	}
-	t := newTerm(h.out, io.Discard, false)
+	t := proc.NewTerm(h.out, io.Discard, false)
 	brain := brainRoot(getenv)
 	home := getenv("HOME")
 	file := getenv("HW_PROJECTS_JSON")
 	if file == "" {
 		file = filepath.Join(brain, "projects.json")
 	}
-	tab, _ := loadTable(file, home) // a table that does not load: `hw` dies before the verb, and the hook is silent
+	tab, _ := lanes.LoadTable(file, home) // a table that does not load: `hw` dies before the verb, and the hook is silent
 	if tab == nil {
 		return
 	}
 	work := getenv("WORK")
 	if work == "" {
-		work = tab.work
+		work = tab.Work
 	}
-	a := &app{term: t, args: []string{flag}, getenv: getenv, stdin: strings.NewReader("")}
-	a.c = &ctx{t: tab, brain: brain, work: work, home: home, getenv: getenv}
+	a := &app{Term: t, args: []string{flag}, getenv: getenv, stdin: strings.NewReader("")}
+	a.c = &lanes.Ctx{T: tab, Brain: brain, Work: work, Home: home, Getenv: getenv}
 	func() {
 		defer func() {
 			if r := recover(); r != nil {
-				if _, ok := r.(exitNow); !ok {
+				if _, ok := r.(proc.ExitNow); !ok {
 					panic(r)
 				}
 			}
@@ -242,9 +247,9 @@ func (h *stopHook) turnEnd(flag string) {
 // pySpaceClass is the characters Python's `\s` (and str.split, str.strip) take for white space.
 const pySpaceClass = `\t-\r\x1c-\x20\x85\xa0\x{1680}\x{2000}-\x{200a}\x{2028}\x{2029}\x{202f}\x{205f}\x{3000}`
 
-func pyFields(s string) []string { return strings.FieldsFunc(s, pyIsSpace) }
+func pyFields(s string) []string { return strings.FieldsFunc(s, jsonval.PyIsSpace) }
 
-func pyNorm(s string) string { return strings.Join(pyFields(pyCasefold(s)), " ") }
+func pyNorm(s string) string { return strings.Join(pyFields(jsonval.PyCasefold(s)), " ") }
 
 func isWordRune(r rune) bool { return r == '_' || unicode.IsLetter(r) || unicode.IsNumber(r) }
 
@@ -355,13 +360,13 @@ func (h *stopHook) brainerHandback(completed bool) {
 	if file == "" {
 		file = filepath.Join(brain, "projects.json")
 	}
-	tab, _ := loadTable(file, g("HOME"))
-	if tab == nil || len(tab.names) == 0 { // a table that does not load disables this refusal
+	tab, _ := lanes.LoadTable(file, g("HOME"))
+	if tab == nil || len(tab.Names) == 0 { // a table that does not load disables this refusal
 		return
 	}
 	operator := g("HW_OPERATOR")
 	if operator == "" {
-		operator = tab.operator
+		operator = tab.Operator
 	}
 	if operator == "" {
 		operator = "the operator"
@@ -382,8 +387,8 @@ func (h *stopHook) brainerHandback(completed bool) {
 	if !ok { // re.fullmatch of a non-string raises: no output
 		return
 	}
-	quoted := make([]string, len(tab.names))
-	for i, n := range tab.names {
+	quoted := make([]string, len(tab.Names))
+	for i, n := range tab.Names {
 		quoted[i] = regexp.QuoteMeta(n)
 	}
 	inLane := regexp.MustCompile(`^` + regexp.QuoteMeta(brain) + `/(?:` + strings.Join(quoted, "|") + `)(?:/.*)?$`)
@@ -446,12 +451,12 @@ func (h *stopHook) brainerHandback(completed bool) {
 	}
 
 	message, ok := event["last_assistant_message"].(string)
-	if !ok || pyStrip(message) == "" {
+	if !ok || jsonval.PyStrip(message) == "" {
 		return
 	}
 	var paragraphs []string
 	for _, part := range reParagraph.Split(message, -1) {
-		if p := pyStrip(part); p != "" {
+		if p := jsonval.PyStrip(part); p != "" {
 			paragraphs = append(paragraphs, p)
 		}
 	}
@@ -500,7 +505,7 @@ func (h *stopHook) brainerHandback(completed bool) {
 func stopPyJSON(s string) string { return t3PyJSONStr(s) }
 
 func namesTwoReadings(rest string) bool {
-	rest = pyStrip(rest)
+	rest = jsonval.PyStrip(rest)
 	loc := reReadings.FindStringIndex(rest)
 	if loc == nil {
 		return false
@@ -625,7 +630,7 @@ func operatorTexts(path string) (texts []string, ok bool) {
 			}
 			content = strings.Join(joined, " ")
 		}
-		if s, isStr := content.(string); isStr && pyStrip(s) != "" && !strings.HasPrefix(s, "Stop hook feedback") {
+		if s, isStr := content.(string); isStr && jsonval.PyStrip(s) != "" && !strings.HasPrefix(s, "Stop hook feedback") {
 			texts = append(texts, s)
 			if len(texts) > keep {
 				texts = texts[len(texts)-keep:]

@@ -56,7 +56,7 @@ How the guards are meant to hold, and where they stop, is in [`THREAT-MODEL.md`]
 ### L6. A worktree carries no ignored files
 - **Limit:** a task's worktree is a plain `git worktree add`. Ignored files such as `.env`, `.venv` or `node_modules` are not carried over.
 - **Why:** git does not track them, so a new worktree has none.
-- **Workaround:** a repository that needs them gets its own `lanes/<lane>.sh` that calls its own setup script.
+- **Workaround:** a repository that needs them runs its own setup script in the new worktree.
 
 ### L7. First-run screens are matched by their text
 - **Limit:** `brain` and `hw` recognise Claude Code's first-run screens by what they say. The handling was tested against Claude Code 2.1.281's screens: live for the welcome and for a brainer whose agent exited, and with a stub for the Bypass Permissions warning and the fullscreen-renderer offer.

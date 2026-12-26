@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"hwcore/internal/chanidx"
+	"hwcore/internal/lanes"
 	"hwcore/internal/warmexec"
 )
 
@@ -309,7 +310,7 @@ func TestChanReapWorktreeDeletesTheTasksChannel(t *testing.T) {
 	t.Setenv("HOME", c.home)
 	t.Setenv("HW_BW_KEYCHAIN", c.kc)
 	t.Setenv("PATH", c.stubBin+":"+os.Getenv("PATH"))
-	a.c = &ctx{t: &table{}, work: t.TempDir(), getenv: a.getenv}
+	a.c = &lanes.Ctx{T: &lanes.Table{}, Work: t.TempDir(), Getenv: a.getenv}
 	r := &reapApplyRun{wtEngine: wtEngine{a: a}}
 	if r.disposition(main, wt, "task/x", "main"); r.verdict != "safe" {
 		t.Fatalf("fixture: verdict %q, %s", r.verdict, r.why)

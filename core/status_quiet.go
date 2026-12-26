@@ -7,6 +7,7 @@ package main
 // agent-tools-check — are programs of bin/, found where the shim says (HW_CORE_BIN_DIR), run through extRun.
 
 import (
+	"hwcore/internal/machine"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +17,11 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"hwcore/internal/jsonval"
+
+	"hwcore/internal/lanes"
+	"hwcore/internal/proc"
 )
 
 // subst is `$(cmd)`: the output without its trailing newlines.
@@ -26,13 +32,13 @@ func subst(s string) string { return strings.TrimRight(s, "\n") }
 // releaseQuiet: A NEWER RELEASE IS ONE LINE, AND ASKED ABOUT ONCE A DAY (bin/release-check): silent offline, silent in
 // a brain with no install record, never a failed status.
 func (a *app) releaseQuiet() int {
-	r := extRun(extCall{Name: "python3", Args: []string{filepath.Join(a.binDir(), "release-check"), a.c.brain}})
+	r := proc.ExtRun(proc.ExtCall{Name: "python3", Args: []string{filepath.Join(a.binDir(), "release-check"), a.c.Brain}})
 	if r.RC != 0 {
 		return 0
 	}
 	if l := subst(r.Out); l != "" {
-		a.printf("\n")
-		a.warn(l)
+		a.Printf("\n")
+		a.Warn(l)
 	}
 	return 0
 }
@@ -40,14 +46,15 @@ func (a *app) releaseQuiet() int {
 // ── _gate_quiet ─────────────────────────────────────────────────────────────
 
 // gateQuiet: ONE LINE, the heavy-run slots in use and who waits (bin/suite-gate's sg_status_line). A brain without the
-// library prints nothing, as the bash did when `declare -F sg_status_line` found nothing. The line is read in Go (gate_status.go).
+// library prints nothing, as the bash did when `declare -F sg_status_line` found nothing. The line is read in Go (internal/machine).
 func (a *app) gateQuiet() int {
 	lib := filepath.Join(a.binDir(), "suite-gate")
-	if !readable(lib) {
+	if !lanes.Readable(lib) {
 		return 0
 	}
-	g := &doneGate{d: &doneRun{app: a}}
-	a.info(g.statusLine(a.c.work)) // what sg_slots says of a bad HW_SUITE_SLOTS comes first, on stderr, as it did in the held job
+	g := machine.NewGate(a.getenv, a.c.Work)
+	g.Err = a.Err
+	a.Info(g.StatusLine()) // what sg_slots says of a bad HW_SUITE_SLOTS comes first, on stderr, as it did in the held job
 	return 0
 }
 
@@ -62,12 +69,12 @@ func (a *app) loadWaitQuiet() int {
 		if err != nil || rerr != nil {
 			continue
 		}
-		if !pidAlive(pid) {
+		if !proc.PidAlive(pid) {
 			os.Remove(filepath.Join(dir, e.Name()))
 			continue
 		}
 		if f := strings.SplitN(strings.TrimSpace(string(b)), "\t", 3); len(f) == 3 {
-			a.info("waiting for the load cap since " + f[1] + ": " + f[0] + " (hw --wait launches it when the machine clears) — " + f[2])
+			a.Info("waiting for the load cap since " + f[1] + ": " + f[0] + " (hw --wait launches it when the machine clears) — " + f[2])
 		}
 	}
 	return 0
@@ -76,7 +83,7 @@ func (a *app) loadWaitQuiet() int {
 // reviewOwedQuiet lists the builds whose review done-invoker started (invokers.reviewOwedDir) and that have none yet. A marker whose
 // build is gone, was reviewed or was accepted by a brainer, or owes no review after all, is removed and prints nothing.
 func (a *app) reviewOwedQuiet(project string) int {
-	dir := nextOr(a.c.work, a.c.home+"/work") + "/.hw-review-owed"
+	dir := nextOr(a.c.Work, a.c.Home+"/work") + "/.hw-review-owed"
 	ents, _ := os.ReadDir(dir)
 	for _, e := range ents {
 		lane, task, ok := strings.Cut(e.Name(), ".")
@@ -95,7 +102,7 @@ func (a *app) reviewOwedQuiet(project string) int {
 		if kind == "failed" {
 			why = "the dispatch failed (" + strings.Replace(rest, "\t", ": ", 1) + ")"
 		}
-		a.warn("review owed, not running: " + lane + ":" + task + " — " + why + ". `" + review + "`")
+		a.Warn("review owed, not running: " + lane + ":" + task + " — " + why + ". `" + review + "`")
 	}
 	return 0
 }
@@ -123,16 +130,16 @@ func (a *app) outboxQuiet(proj string) int {
 	if p <= 0 && u <= 0 {
 		return 0
 	}
-	a.printf("\n")
+	a.Printf("\n")
 	sfx := ""
 	if proj != "" {
 		sfx = " " + proj
 	}
 	if p > 0 {
-		a.warn(itoa(p) + " report(s) never reached a brainer and are waiting in an outbox — hw outbox" + sfx + "   (`brain <lane>` redelivers them on open)")
+		a.Warn(proc.Itoa(p) + " report(s) never reached a brainer and are waiting in an outbox — hw outbox" + sfx + "   (`brain <lane>` redelivers them on open)")
 	}
 	if u > 0 {
-		a.warn(itoa(u) + " report(s) not landed yet; the delivery settler clears each when it lands or after 30 min — hw outbox" + sfx)
+		a.Warn(proc.Itoa(u) + " report(s) not landed yet; the delivery settler clears each when it lands or after 30 min — hw outbox" + sfx)
 	}
 	return 0
 }
@@ -148,8 +155,8 @@ func (a *app) vaultQuiet() int {
 	if err != nil || strings.TrimSpace(string(b)) == "" {
 		return 0
 	}
-	a.printf("\n")
-	a.warn("vault: " + strings.TrimSpace(string(b)) + " — " + dir + "/vault-alerts.log")
+	a.Printf("\n")
+	a.Warn("vault: " + strings.TrimSpace(string(b)) + " — " + dir + "/vault-alerts.log")
 	return 0
 }
 
@@ -157,22 +164,22 @@ func (a *app) vaultQuiet() int {
 
 // jqLines is a jq program that prints one string per element of `.result.<key>[]`: the lines it printed before an
 // element it could not read, as jq prints them before its error (stderr and the status are dropped by the caller).
-func jqLines(text, key string, line func(el *jval) (string, bool)) []string {
-	vals, err := parseStream([]byte(text))
+func jqLines(text, key string, line func(el *jsonval.Jval) (string, bool)) []string {
+	vals, err := jsonval.ParseStream([]byte(text))
 	if err != nil && len(vals) == 0 {
 		return nil
 	}
 	var out []string
 	for _, v := range vals {
-		res, ok := v.get("result")
+		res, ok := v.Get("result")
 		if !ok {
 			return out
 		}
-		list, ok := res.get(key)
-		if !ok || list.kind != vArr {
+		list, ok := res.Get(key)
+		if !ok || list.Kind != jsonval.VArr {
 			return out
 		}
-		for _, el := range list.arr {
+		for _, el := range list.Arr {
 			s, ok := line(el)
 			if !ok {
 				return out
@@ -184,13 +191,13 @@ func jqLines(text, key string, line func(el *jval) (string, bool)) []string {
 }
 
 // jqField is `.f` of an object (or null) element; anything else is a jq error.
-func jqField(el *jval, f string) (*jval, bool) { return el.get(f) }
+func jqField(el *jsonval.Jval, f string) (*jsonval.Jval, bool) { return el.Get(f) }
 
-func jqDefault(v *jval, def string) string {
-	if !v.truthy() {
+func jqDefault(v *jsonval.Jval, def string) string {
+	if !v.Truthy() {
 		return def
 	}
-	return v.tostring()
+	return v.Tostring()
 }
 
 // splitTabs is `IFS=<tab> read -r f1 … fn`: a tab is IFS whitespace, so runs of tabs are one separator, leading ones
@@ -226,15 +233,15 @@ func padRight(s string, n int) string {
 // knownSpaceLabels is _known_space_labels_json: every lane's space label, in table order.
 func (a *app) knownSpaceLabels() []string {
 	var out []string
-	for _, p := range a.c.t.names {
-		out = append(out, a.c.t.get(p, "space"))
+	for _, p := range a.c.T.Names {
+		out = append(out, a.c.T.Get(p, "space"))
 	}
 	return out
 }
 
 // tabsQuiet lists, under each project workspace herdr knows, the tabs it holds.
 func (a *app) tabsQuiet() int {
-	rows := jqLines(extRun(extCall{Name: "herdr", Args: []string{"tab", "list"}}).Out, "tabs", func(el *jval) (string, bool) {
+	rows := jqLines(proc.ExtRun(proc.ExtCall{Name: "herdr", Args: []string{"tab", "list"}}).Out, "tabs", func(el *jsonval.Jval) (string, bool) {
 		ws, ok1 := jqField(el, "workspace_id")
 		id, ok2 := jqField(el, "tab_id")
 		lb, ok3 := jqField(el, "label")
@@ -243,23 +250,23 @@ func (a *app) tabsQuiet() int {
 		if !(ok1 && ok2 && ok3 && ok4 && ok5) {
 			return "", false
 		}
-		return ws.tostring() + "\t" + id.tostring() + "\t" + jqDefault(lb, "-") + "\t" + jqDefault(st, "-") + "\t" + pc.tostring(), true
+		return ws.Tostring() + "\t" + id.Tostring() + "\t" + jqDefault(lb, "-") + "\t" + jqDefault(st, "-") + "\t" + pc.Tostring(), true
 	})
 	known := a.knownSpaceLabels()
-	wss := jqLines(extRun(extCall{Name: "herdr", Args: []string{"workspace", "list"}}).Out, "workspaces", func(el *jval) (string, bool) {
+	wss := jqLines(proc.ExtRun(proc.ExtCall{Name: "herdr", Args: []string{"workspace", "list"}}).Out, "workspaces", func(el *jsonval.Jval) (string, bool) {
 		lb, ok := jqField(el, "label")
 		if !ok {
 			return "", false
 		}
-		if lb.kind == vNull {
+		if lb.Kind == jsonval.VNull {
 			return "", true // select(.label != null …) drops it; the marker below says "no line"
 		}
-		if lb.kind != vStr { // `[.label] | inside($known)` of a number or a boolean: not contained, and jq goes on
+		if lb.Kind != jsonval.VStr { // `[.label] | inside($known)` of a number or a boolean: not contained, and jq goes on
 			return "", true
 		}
 		inside := false
 		for _, k := range known { // inside() is contains(): a string contains another as a substring
-			if strings.Contains(k, lb.s) {
+			if strings.Contains(k, lb.S) {
 				inside = true
 			}
 		}
@@ -270,7 +277,7 @@ func (a *app) tabsQuiet() int {
 		if !ok {
 			return "", false
 		}
-		return ws.tostring() + "\t" + lb.s, true
+		return ws.Tostring() + "\t" + lb.S, true
 	})
 	var lines []string
 	for _, l := range wss {
@@ -281,20 +288,20 @@ func (a *app) tabsQuiet() int {
 	if len(lines) == 0 {
 		return 0
 	}
-	a.printf("\n  %sproject workspaces%s\n", a.cB, a.c0)
+	a.Printf("\n  %sproject workspaces%s\n", a.CB, a.C0)
 	for _, l := range lines {
 		f := splitTabs(l, 2)
 		wid, wlabel := f[0], f[1]
 		if wid == "" {
 			continue
 		}
-		a.printf("  %s  %s\n", wlabel, wid)
+		a.Printf("  %s  %s\n", wlabel, wid)
 		for _, r := range rows {
 			g := splitTabs(r, 5)
 			if g[0] != wid {
 				continue
 			}
-			a.printf("      %s%s %s %s pane(s)  %s%s\n", a.cDim, padRight(g[2], 28), padRight(g[3], 8), g[4], g[1], a.c0)
+			a.Printf("      %s%s %s %s pane(s)  %s%s\n", a.CDim, padRight(g[2], 28), padRight(g[3], 8), g[4], g[1], a.C0)
 		}
 	}
 	return 0
@@ -308,7 +315,7 @@ var reBrainerGone = regexp.MustCompile(`brainer.s pane .* is gone`)
 // It reads the queue the table just worked out; when the case names its own orphans file (HW_STATUS_ORPHANS_JSON) the
 // bash read that file back, so a file that is not there to read says nothing.
 func (a *app) orphansQuiet(orphans []orphanLine) {
-	if f := a.getenv("HW_STATUS_ORPHANS_JSON"); f != "" && !readable(f) {
+	if f := a.getenv("HW_STATUS_ORPHANS_JSON"); f != "" && !lanes.Readable(f) {
 		return
 	}
 	var keys []string
@@ -320,7 +327,7 @@ func (a *app) orphansQuiet(orphans []orphanLine) {
 	if len(keys) == 0 {
 		return
 	}
-	a.warn(itoa(len(keys)) + " task(s) finished and never reported, their brainer's pane gone: " + strings.Join(keys, " ") + " — hw reports <lane> reads each, hw done <lane> <task> closes it")
+	a.Warn(proc.Itoa(len(keys)) + " task(s) finished and never reported, their brainer's pane gone: " + strings.Join(keys, " ") + " — hw reports <lane> reads each, hw done <lane> <task> closes it")
 }
 
 // ── _hygiene_quiet ──────────────────────────────────────────────────────────
@@ -340,14 +347,14 @@ func bashLE(a, b string) (le, valid bool) {
 func agoOf(epoch, now int64) string {
 	m := (now - epoch) / 60
 	if m < 60 {
-		return itoa(int(m)) + "m ago"
+		return proc.Itoa(int(m)) + "m ago"
 	}
-	return itoa(int(m/60)) + "h ago"
+	return proc.Itoa(int(m/60)) + "h ago"
 }
 
 // dfPercent is `df -kP <dir> | awk 'NR == 2 { sub("%", "", $5); print $5 }'`.
 func dfPercent(dir string) string {
-	r := extRun(extCall{Name: "df", Args: []string{"-kP", dir}})
+	r := proc.ExtRun(proc.ExtCall{Name: "df", Args: []string{"-kP", dir}})
 	lines := strings.Split(r.Out, "\n")
 	if len(lines) < 2 {
 		return ""
@@ -361,21 +368,21 @@ func dfPercent(dir string) string {
 
 // hygieneQuiet: A LANE PAST ITS SIZE, ONE LINE, LIVE. A clean lane prints nothing.
 func (a *app) hygieneQuiet() int {
-	for _, proj := range a.c.t.survey {
-		main := a.c.checkout(proj)
+	for _, proj := range a.c.T.Survey {
+		main := a.c.Checkout(proj)
 		if main == "" || !isDir(main) { // _repo_lanes, then `[ -d "$main" ]`
 			continue
 		}
 		maxn := a.getenv("HW_HYGIENE_MAX_WORKTREES")
 		if maxn == "" {
-			maxn = a.c.t.get(proj, "reap_max_worktrees")
+			maxn = a.c.T.Get(proj, "reap_max_worktrees")
 		}
 		if maxn == "" {
 			maxn = "40"
 		}
 		maxd := a.getenv("HW_HYGIENE_MAX_DISK_PCT")
 		if maxd == "" {
-			maxd = a.c.t.get(proj, "reap_max_disk_pct")
+			maxd = a.c.T.Get(proj, "reap_max_disk_pct")
 		}
 		if maxd == "" {
 			maxd = "85"
@@ -390,8 +397,8 @@ func (a *app) hygieneQuiet() int {
 		n := count - 1
 		pct := dfPercent(main)
 		why, reaped := "", ""
-		if le, _ := bashLE(itoa(n), maxn); !le {
-			why = itoa(n) + " worktrees (threshold " + maxn + ")"
+		if le, _ := bashLE(proc.Itoa(n), maxn); !le {
+			why = proc.Itoa(n) + " worktrees (threshold " + maxn + ")"
 			reaped = a.autoReap(proj)
 		}
 		if pct != "" {
@@ -404,13 +411,13 @@ func (a *app) hygieneQuiet() int {
 		}
 		maxg := a.getenv("HW_HYGIENE_MAX_BUILD_GB")
 		if maxg == "" {
-			maxg = a.c.t.get(proj, "reap_max_build_gb")
+			maxg = a.c.T.Get(proj, "reap_max_build_gb")
 		}
 		if maxg == "" {
 			maxg = "30"
 		}
 		gb, at, safe := "", "", ""
-		if body, ok := readText(filepath.Join(a.c.brain, ".hw-reap-"+proj)); ok {
+		if body, ok := readText(filepath.Join(a.c.Brain, ".hw-reap-"+proj)); ok {
 			f := strings.SplitN(body, "\n", 2)[0]
 			w := splitSpace(f, 3) // `read -r gb at safe`: the default IFS
 			gb, at, safe = w[0], w[1], w[2]
@@ -436,7 +443,7 @@ func (a *app) hygieneQuiet() int {
 			why += safe + " disposable at the last reap (" + agoOf(t, time.Now().Unix()) + ")"
 		}
 		if why != "" {
-			a.warn(proj + ": " + why + " — hw reap " + proj + " --apply" + reaped)
+			a.Warn(proj + ": " + why + " — hw reap " + proj + " --apply" + reaped)
 		}
 	}
 	return 0
@@ -465,7 +472,7 @@ func (a *app) autoReap(lane string) string {
 	if a.getenv("HW_CORE_READONLY") != "" || a.getenv("HW_HOUSEKEEPING") == "0" { // the switch every test exports: no background housekeeping
 		return ""
 	}
-	stamp := filepath.Join(a.c.brain, ".hw-reap-auto-"+lane)
+	stamp := filepath.Join(a.c.Brain, ".hw-reap-auto-"+lane)
 	f, held, err := tryLockFile(stamp)
 	if err != nil {
 		return ""
@@ -555,8 +562,8 @@ func ruleBlocks(text string) []string {
 // wrong in the rest. Three or more means it belongs in CLAUDE.shared.md; two is left alone.
 func (a *app) rulesQuiet() int {
 	seen := map[string]int{}
-	for _, p := range a.c.t.names {
-		body, ok := readText(filepath.Join(a.c.brain, p, "CLAUDE.md"))
+	for _, p := range a.c.T.Names {
+		body, ok := readText(filepath.Join(a.c.Brain, p, "CLAUDE.md"))
 		if !ok {
 			continue
 		}
@@ -579,9 +586,9 @@ func (a *app) rulesQuiet() int {
 	if n <= 0 {
 		return 0
 	}
-	a.printf("\n")
-	a.warn(itoa(n) + " paragraph(s) are copied into 3+ project CLAUDE.md files — they belong in CLAUDE.shared.md")
-	a.info("a rule in four files gets corrected in two of them; that is how a stale rule survives")
+	a.Printf("\n")
+	a.Warn(proc.Itoa(n) + " paragraph(s) are copied into 3+ project CLAUDE.md files — they belong in CLAUDE.shared.md")
+	a.Info("a rule in four files gets corrected in two of them; that is how a stale rule survives")
 	return 0
 }
 
@@ -589,24 +596,24 @@ func (a *app) rulesQuiet() int {
 
 // decisionsQuiet: THE EXIT CODE SAYS WHICH PROBLEM IT IS, so this says which problem it is.
 func (a *app) decisionsQuiet() int {
-	r := extRun(extCall{Name: filepath.Join(a.binDir(), "decisions"), Args: []string{"check"}})
+	r := proc.ExtRun(proc.ExtCall{Name: filepath.Join(a.binDir(), "decisions"), Args: []string{"check"}})
 	out := subst(r.Out)
 	if r.RC == 0 || out == "" {
 		return 0
 	}
-	a.printf("\n")
+	a.Printf("\n")
 	switch r.RC {
 	case 1:
-		a.warn("a decisions.md is past the seek budget — an agent told to read it will not:")
+		a.Warn("a decisions.md is past the seek budget — an agent told to read it will not:")
 	case 3:
-		a.warn("a decisions.md directory holds staged temp files from a killed rotation — nothing reads them, and nothing else reports them:")
+		a.Warn("a decisions.md directory holds staged temp files from a killed rotation — nothing reads them, and nothing else reports them:")
 	case 2:
-		a.warn("a decisions.md has headings the tool cannot read — `index` cannot list them, so an agent seeking them will not find them:")
+		a.Warn("a decisions.md has headings the tool cannot read — `index` cannot list them, so an agent seeking them will not find them:")
 	default:
-		a.warn("`decisions check` exited " + itoa(r.RC) + ", which this function does not have words for — read its output rather than trusting a label:")
+		a.Warn("`decisions check` exited " + proc.Itoa(r.RC) + ", which this function does not have words for — read its output rather than trusting a label:")
 	}
 	for _, l := range strings.Split(out, "\n") {
-		a.printf("    %s\n", l)
+		a.Printf("    %s\n", l)
 	}
 	return 0
 }
@@ -623,26 +630,26 @@ func (a *app) agentToolsQuiet(lane string) int {
 	if fi, err := os.Stat(tool); err != nil || fi.IsDir() || fi.Mode()&0o111 == 0 {
 		return 0
 	}
-	args := []string{"--root", a.c.brain, "--cached", "--oneline"}
+	args := []string{"--root", a.c.Brain, "--cached", "--oneline"}
 	if lane != "" {
 		args = append(args, "--lane", lane)
 	}
-	r := extRun(extCall{Name: tool, Args: args})
+	r := proc.ExtRun(proc.ExtCall{Name: tool, Args: args})
 	if r.RC != 0 && r.RC != 3 {
 		who := lane
 		if who == "" {
 			who = "ninguna lane en particular"
 		}
-		a.warn("agent-tools-check no pudo verificar los agentes de " + who + " (¿claude?) — corré `agent-tools-check`")
+		a.Warn("agent-tools-check no pudo verificar los agentes de " + who + " (¿claude?) — corré `agent-tools-check`")
 		return 0
 	}
 	l := subst(r.Out)
 	if l == "" {
 		return 0
 	}
-	a.printf("\n")
+	a.Printf("\n")
 	for _, l2 := range strings.Split(l, "\n") {
-		a.warn(l2)
+		a.Warn(l2)
 	}
 	return 0
 }
@@ -653,11 +660,11 @@ func (a *app) agentToolsQuiet(lane string) int {
 // and its date, and an ALERT line for every number over its threshold. The helper re-measures in the background when its
 // report is over a day old, so this never waits for a scan; a brain without it prints nothing.
 func (a *app) throughputQuiet() int {
-	tool := filepath.Join(a.c.brain, "setup", "measure", "throughput.py")
-	if !readable(tool) {
+	tool := filepath.Join(a.c.Brain, "setup", "measure", "throughput.py")
+	if !lanes.Readable(tool) {
 		return 0
 	}
-	r := extRun(extCall{Name: "python3", Args: []string{tool, "--status"}})
+	r := proc.ExtRun(proc.ExtCall{Name: "python3", Args: []string{tool, "--status"}})
 	if r.RC != 0 {
 		return 0
 	}
@@ -665,9 +672,9 @@ func (a *app) throughputQuiet() int {
 		switch {
 		case l == "":
 		case strings.HasPrefix(l, "ALERT"):
-			a.warn(l)
+			a.Warn(l)
 		default:
-			a.info(l)
+			a.Info(l)
 		}
 	}
 	return 0

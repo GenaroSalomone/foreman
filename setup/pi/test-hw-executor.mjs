@@ -451,7 +451,7 @@ if (mode === "guard") {
 } else if (mode === "post-tool-ruling") {
   // The real bin/hw-stop-hook.sh and hw-core; the test's HW_CORE wrapper holds the hook's output past pi's 5 s budget ONCE, after hw-core has
   // finished (the claim point of the old hook). RUN holds `pending-ruling.1`.
-  const { existsSync, readFileSync } = await import("node:fs");
+  const { existsSync, readFileSync, writeFileSync } = await import("node:fs");
   const run = `${process.env.HW_WORKDIR}/.hw/${process.env.HW_RUN}`;
   const res = { type: "tool_result", toolName: "bash", toolCallId: "c1", input: {}, content: [{ type: "text", text: "OUT" }], isError: false };
   const sawRuling = (r) => JSON.stringify(r ?? {}).includes("RULING FROM YOUR BRAINER");
@@ -464,6 +464,55 @@ if (mode === "guard") {
      "...and only then is it recorded delivered, and no longer queued");
   r = await callOn(pi, "tool_result", res, fakeCtx());
   ok(!sawRuling(r), "a delivered ruling is not delivered again");
+
+  // Hold the first acknowledgment before the real hook can claim. Start the second completion while it is held.
+  // If the second handler starts a peek on this event-loop turn, let it finish before releasing the first ack.
+  const { default: cp } = await import("node:child_process");
+  const { syncBuiltinESMExports } = await import("node:module");
+  const { execFile } = cp;
+  const ack = Promise.withResolvers();
+  let release, secondPeek = false;
+  const watchdog = setTimeout(() => { console.error("first acknowledgment or overlapping result never arrived"); process.exit(1); }, 12_000);
+  const complete = (id, content = res.content) => callOn(pi, "tool_result", { ...res, toolName: "read", toolCallId: id, content }, fakeCtx());
+  writeFileSync(`${run}/pending-ruling.2`, "parallel correction\n");
+  cp.execFile = (file, args, ...rest) => {
+    const child = execFile(file, args, ...rest);
+    if (!file.endsWith("/hw-stop-hook.sh") || args[0] !== "post-tool") return child;
+    const end = child.stdin.end.bind(child.stdin);
+    child.stdin.end = (payload) => {
+      if (JSON.parse(payload).hw_delivered && !release) {
+        release = () => end(payload);
+        ack.resolve();
+        return child.stdin;
+      }
+      if (release && !JSON.parse(payload).hw_delivered) secondPeek = true;
+      return end(payload);
+    };
+    return child;
+  };
+  syncBuiltinESMExports();
+  try {
+    const first = complete("parallel-1");
+    await ack.promise;
+    const second = complete("parallel-2");
+    await new Promise(resolve => setImmediate(resolve));
+    if (secondPeek) await second;
+    release();
+    const copies = JSON.stringify(await Promise.all([first, second])).split("parallel correction").length - 1;
+    const claims = readFileSync(`${run}/transcript.log`, "utf8").match(/RULING-DELIVERED.*ruling:2\b/g)?.length ?? 0;
+    ok(copies === 1 && claims === 1 && !existsSync(`${run}/pending-ruling.2`), `overlapping results: copies=${copies}, claims=${claims}; expected 1 of each`);
+  } finally {
+    clearTimeout(watchdog);
+    cp.execFile = execFile;
+    syncBuiltinESMExports();
+  }
+
+  writeFileSync(`${run}/pending-ruling.3`, "correction after handler error\n");
+  const broken = new Proxy([], { get() { throw new Error("injected result failure"); } });
+  const [bad, next] = await Promise.allSettled([complete("broken", broken), complete("next")]);
+  ok(bad.status === "rejected" && bad.reason.message === "injected result failure", "the first handler throws before acknowledging");
+  ok(next.status === "fulfilled" && JSON.stringify(next.value).includes("correction after handler error") &&
+     existsSync(`${run}/ruling-delivered.3`) && !existsSync(`${run}/pending-ruling.3`), "the next handler delivers and claims despite the rejection");
 }  else if (mode === "background") {
   // THE BACKGROUND SHELL, its wake, job_stop, and the sleep-poll rule asked through pi's tool_call.
   const { readFileSync, existsSync } = await import("node:fs");

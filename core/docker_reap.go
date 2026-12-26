@@ -34,6 +34,9 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"hwcore/internal/lanes"
+	"hwcore/internal/proc"
 )
 
 const (
@@ -52,7 +55,7 @@ type dockerCtr struct{ id, name, project, workDir, run, state string }
 
 // dockerCall runs the docker CLI; rc 127 is "could not run it".
 func dockerCall(timeout time.Duration, args ...string) (string, int) {
-	r := extRun(extCall{Name: "docker", Args: args, Timeout: timeout})
+	r := proc.ExtRun(proc.ExtCall{Name: "docker", Args: args, Timeout: timeout})
 	return r.Out, r.RC
 }
 
@@ -136,7 +139,7 @@ func dockerNames(cs []dockerCtr) string {
 	}
 	more := ""
 	if len(n) > dockerNamesShown {
-		more, n = " (+"+itoa(len(n)-dockerNamesShown)+" more)", n[:dockerNamesShown]
+		more, n = " (+"+proc.Itoa(len(n)-dockerNamesShown)+" more)", n[:dockerNamesShown]
 	}
 	return strings.Join(n, ", ") + more
 }
@@ -150,7 +153,7 @@ func (a *app) dockerReapTask(wt string, apply bool) {
 	owned, ok, why := a.dockerOwned(wt)
 	if !ok {
 		a.dockerDown = true
-		a.info(why + " — no Docker containers were looked for")
+		a.Info(why + " — no Docker containers were looked for")
 		return
 	}
 	if len(owned) > 0 {
@@ -180,7 +183,7 @@ func dockerCreated(kind string, names, projects, runs []string) (mine, kept []st
 			continue
 		}
 		seen++
-		if (f[1] != "" && has(projects, f[1])) || (f[2] != "" && has(runs, f[2])) {
+		if (f[1] != "" && lanes.Has(projects, f[1])) || (f[2] != "" && lanes.Has(runs, f[2])) {
 			mine = append(mine, f[0])
 		} else {
 			kept = append(kept, kind+" "+f[0])
@@ -201,22 +204,22 @@ func (a *app) dockerPlanFor(cs []dockerCtr, runs []string) (p dockerPlan, ok boo
 	out, rc := dockerCall(dockerRmTimeout, append([]string{"inspect", "-f",
 		`{{range .Mounts}}{{if eq .Type "volume"}}v:{{.Name}} {{end}}{{end}}{{range $k, $_ := .NetworkSettings.Networks}}n:{{$k}} {{end}}`}, ids...)...)
 	if rc != 0 {
-		a.warn("docker could not read what the containers of this task use (" + t4FirstLine(out) + "), so none was removed — docker rm -f -v " + strings.Join(ids, " "))
+		a.Warn("docker could not read what the containers of this task use (" + t4FirstLine(out) + "), so none was removed — docker rm -f -v " + strings.Join(ids, " "))
 		return p, false
 	}
 	var volumes, networks []string // each once: a network is listed for every container attached to it
 	for _, f := range strings.Fields(out) {
 		switch {
-		case strings.HasPrefix(f, "v:") && !dockerAnonymous.MatchString(f[2:]) && !has(volumes, f[2:]):
+		case strings.HasPrefix(f, "v:") && !dockerAnonymous.MatchString(f[2:]) && !lanes.Has(volumes, f[2:]):
 			volumes = append(volumes, f[2:])
-		case strings.HasPrefix(f, "n:") && f != "n:bridge" && f != "n:host" && f != "n:none" && !has(networks, f[2:]):
+		case strings.HasPrefix(f, "n:") && f != "n:bridge" && f != "n:host" && f != "n:none" && !lanes.Has(networks, f[2:]):
 			networks = append(networks, f[2:])
 		}
 	}
 	vmine, vkept, vok := dockerCreated("volume", volumes, projects, runs)
 	nmine, nkept, nok := dockerCreated("network", networks, projects, runs)
 	if !vok || !nok {
-		a.warn("docker could not read the labels of what the containers of this task use, so none was removed — docker rm -f -v " + strings.Join(ids, " "))
+		a.Warn("docker could not read the labels of what the containers of this task use, so none was removed — docker rm -f -v " + strings.Join(ids, " "))
 		return p, false
 	}
 	return dockerPlan{vmine, nmine, append(vkept, nkept...)}, true
@@ -233,14 +236,14 @@ func (a *app) dockerRemove(cs []dockerCtr, runs []string, apply bool) {
 	verb, nv, nn := "would remove", len(p.volumes), len(p.networks)
 	if apply {
 		if out, rc := dockerCall(dockerRmTimeout, append([]string{"rm", "-f", "-v"}, ids...)...); rc != 0 {
-			a.warn("docker could not remove every container of this task (" + t4FirstLine(out) + ") — docker rm -f -v " + strings.Join(ids, " "))
+			a.Warn("docker could not remove every container of this task (" + t4FirstLine(out) + ") — docker rm -f -v " + strings.Join(ids, " "))
 			return
 		}
 		verb, nv, nn = "removed", dockerRmEach("volume", p.volumes), dockerRmEach("network", p.networks)
 	}
-	a.info(verb + " " + itoa(len(cs)) + " Docker container(s), " + itoa(nv) + " volume(s), " + itoa(nn) + " network(s): " + dockerNames(cs))
+	a.Info(verb + " " + proc.Itoa(len(cs)) + " Docker container(s), " + proc.Itoa(nv) + " volume(s), " + proc.Itoa(nn) + " network(s): " + dockerNames(cs))
 	if len(p.kept) > 0 {
-		a.info("kept: not created by this task: " + strings.Join(p.kept, ", "))
+		a.Info("kept: not created by this task: " + strings.Join(p.kept, ", "))
 	}
 }
 
@@ -259,8 +262,8 @@ func dockerRmEach(kind string, names []string) (n int) {
 // dockerRoots are the directories hw owns, whose containers it may judge: the work root, every lane's worktree root, the per-run TMPDIR root.
 func (a *app) dockerRoots() []string {
 	roots := append([]string{runTmpRoot(a.getenv)}, a.nextLaneRoots()...)
-	if a.c.work != "" {
-		roots = append(roots, a.c.work)
+	if a.c.Work != "" {
+		roots = append(roots, a.c.Work)
 	}
 	return roots
 }
@@ -325,14 +328,14 @@ func (a *app) dockerOrphansQuiet() int {
 	}
 	orphans, why := a.dockerOrphans(list)
 	if len(orphans) > 0 {
-		a.printf("\n")
-		a.warn(itoa(len(orphans)) + " Docker container(s) outlived their task: " + dockerNames(orphans) + " (e.g. " + orphans[0].name + ": " + why + ")")
-		a.info("`hw reap --apply` removes those of a closed run, with the volumes and networks the task created, and only stops those known by a gone directory")
+		a.Printf("\n")
+		a.Warn(proc.Itoa(len(orphans)) + " Docker container(s) outlived their task: " + dockerNames(orphans) + " (e.g. " + orphans[0].name + ": " + why + ")")
+		a.Info("`hw reap --apply` removes those of a closed run, with the volumes and networks the task created, and only stops those known by a gone directory")
 	}
 	if kept, why := a.dockerKeptUp(list); len(kept) > 0 {
-		a.printf("\n")
-		a.warn(itoa(len(kept)) + " Docker container(s) still RUNNING for a task that is done with them: " + dockerNames(kept) + " (e.g. " + why + ")")
-		a.info("`docker stop " + strings.Join(dockerIDs(kept), " ") + "` stops them; `hw next` starts them again")
+		a.Printf("\n")
+		a.Warn(proc.Itoa(len(kept)) + " Docker container(s) still RUNNING for a task that is done with them: " + dockerNames(kept) + " (e.g. " + why + ")")
+		a.Info("`docker stop " + strings.Join(dockerIDs(kept), " ") + "` stops them; `hw next` starts them again")
 	}
 	return 0
 }
@@ -351,7 +354,7 @@ func (a *app) dockerReapOrphans(apply bool) {
 	gone := dockerWhere(orphans, func(c dockerCtr) bool { return !a.dockerRunClosed(c) })
 	theirs := dockerWhere(list, func(c dockerCtr) bool { return dockerUp(c) && c.run == "" && !dockerHwDir(c.workDir, roots, scratch) })
 	if len(closed)+len(gone)+len(theirs) > 0 {
-		a.printf("\n  %sdocker%s\n", a.cB, a.c0)
+		a.Printf("\n  %sdocker%s\n", a.CB, a.C0)
 	}
 	if len(closed) > 0 {
 		a.dockerRemove(closed, nil, apply)
@@ -362,12 +365,12 @@ func (a *app) dockerReapOrphans(apply bool) {
 			verb = "stopped"
 			if out, rc := dockerCall(dockerHoldTimeout, append([]string{"stop"}, ids...)...); rc != 0 {
 				verb = "could not stop every one of"
-				a.warn("docker: " + t4FirstLine(out) + " — docker stop " + strings.Join(ids, " "))
+				a.Warn("docker: " + t4FirstLine(out) + " — docker stop " + strings.Join(ids, " "))
 			}
 		}
-		a.info(verb + " " + itoa(len(gone)) + " Docker container(s) whose compose working_dir is gone, never removed: " + dockerNames(gone))
+		a.Info(verb + " " + proc.Itoa(len(gone)) + " Docker container(s) whose compose working_dir is gone, never removed: " + dockerNames(gone))
 	}
 	if len(theirs) > 0 {
-		a.info("not foreman's: left running: " + dockerNames(theirs))
+		a.Info("not foreman's: left running: " + dockerNames(theirs))
 	}
 }

@@ -60,7 +60,7 @@ func underDir(dir, p string) bool {
 // directory, and returns the names whose link is hw's (made now or earlier). A symlink is replaced only when it points under
 // brain/<lane>/.claude, i.e. hw made it; any other entry (file, directory, a symlink elsewhere) is the repo's and is kept.
 func (l *lch) linkLaneClaude(wt string, sc laneScope) (owned []string) {
-	src := filepath.Join(l.c.brain, l.proj, ".claude")
+	src := filepath.Join(l.c.Brain, l.proj, ".claude")
 	for _, name := range sc.names() {
 		target := filepath.Join(src, name)
 		st, err := os.Stat(target)
@@ -75,22 +75,22 @@ func (l *lch) linkLaneClaude(wt string, sc laneScope) (owned []string) {
 				continue
 			}
 			if !underDir(src, cur) {
-				l.warn(".claude/" + name + " in " + wt + " is a link to " + cur + " — kept, NOT linked to the lane's")
+				l.Warn(".claude/" + name + " in " + wt + " is a link to " + cur + " — kept, NOT linked to the lane's")
 				l.noteKept(name)
 				continue
 			}
 			l.fs.remove(link) // a link hw made earlier, now pointing elsewhere in the lane
 		} else if _, err := os.Lstat(link); err == nil {
-			l.warn(".claude/" + name + " already exists in " + wt + " — kept, NOT linked to the lane's (a repo that tracks its own wins)")
+			l.Warn(".claude/" + name + " already exists in " + wt + " — kept, NOT linked to the lane's (a repo that tracks its own wins)")
 			l.noteKept(name)
 			continue
 		}
 		l.fs.mkdirAll(filepath.Dir(link))
 		if err := l.fs.symlink(target, link); err != nil {
-			l.warn("could not link " + link + " → " + target + ": " + err.Error())
+			l.Warn("could not link " + link + " → " + target + ": " + err.Error())
 			continue
 		}
-		l.ok(".claude/" + name + " → " + target + " (the lane's own, linked, never copied)")
+		l.Ok(".claude/" + name + " → " + target + " (the lane's own, linked, never copied)")
 		owned = append(owned, name)
 		if name == "CLAUDE.md" {
 			l.laneRulesOutcome = "linked"
@@ -114,7 +114,7 @@ func (l *lch) excludeLaneClaude(main, wt string, sc laneScope, owned []string) {
 	}
 	out, rc := l.git(false, main, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	if rc != 0 {
-		l.warn("could not find " + main + "'s git directory — the lane's .claude links are not excluded from git")
+		l.Warn("could not find " + main + "'s git directory — the lane's .claude links are not excluded from git")
 		return
 	}
 	file := filepath.Join(strings.TrimSpace(out), "info", "exclude")
@@ -150,10 +150,10 @@ func (l *lch) excludeLaneClaude(main, wt string, sc laneScope, owned []string) {
 	}
 	l.fs.mkdirAll(filepath.Dir(file))
 	if err := l.fs.appendTo(file, []byte(prefix+add.String()), 0o644); err != nil {
-		l.warn("could not write " + file + ": " + err.Error())
+		l.Warn("could not write " + file + ": " + err.Error())
 		return
 	}
-	l.ok("the lane's .claude links excluded from git in " + file)
+	l.Ok("the lane's .claude links excluded from git in " + file)
 }
 
 // laneRulesFile is brain/<lane>/.claude/CLAUDE.md when it is a regular file, "" otherwise. A lane with no such file has
@@ -171,7 +171,7 @@ func laneRulesFile(brain, proj string) string {
 
 // laneRulesLine is the manifest's and the receipt's `lane_rules`: how THIS vendor gets the lane's executor rules.
 func (d *dsp) laneRulesLine() string {
-	f := laneRulesFile(d.c.brain, d.proj)
+	f := laneRulesFile(d.c.Brain, d.proj)
 	if f == "" {
 		return "none — this lane has no brain/" + d.proj + "/.claude/CLAUDE.md"
 	}

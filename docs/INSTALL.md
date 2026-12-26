@@ -219,10 +219,10 @@ one word. In a terminal the installer asks once when nothing is set; with no
 terminal, a pipe, or `--check`, it asks nothing and writes nothing. The order
 is the flag, then `HW_PERMISSIONS`, then that file, then `skip`, and the
 manifest's `permissions` line shows which one won. Anything other than `ask`
-or `skip` is refused. With `ask`, an unattended executor waits on its prompts until a person answers them in its pane; `hw` has no detector for that dialog.
+or `skip` is refused. With `ask`, a Claude executor's prompts are refused at once and the agent goes on another way; an Antigravity executor's and a brainer's wait for you.
 
-The cost of `ask`: Claude Code then stops on every prompt, and
-`hw` cannot answer it or detect it. A running pane keeps
+The cost of `ask`: an executor cannot do anything that needs a prompt. A
+running pane keeps
 what it launched with. The Bypass Permissions warning in "first run" above
 matters only for `skip`.
 
@@ -363,7 +363,7 @@ The session token and the master password are readable by your own processes ([L
 
 | Where | What |
 |---|---|
-| `~/brain/bin`, `lib/hw`, `layouts`, `lanes/git-worktree.sh`, `setup/guards`, `cockpit`, `herdr-app/mods` | the installed tools, shared scripts, guards and cockpit (including the Herdr app mods when supplied). `lib/hw` holds the version floors the installer checks |
+| `~/brain/bin`, `lib/hw`, `layouts`, `setup/guards`, `cockpit`, `herdr-app/mods` | the installed tools, shared scripts, guards and cockpit (including the Herdr app mods when supplied). `lib/hw` holds the version floors the installer checks |
 | `~/brain/core/dist/<os>-<arch>/hw-core` | the Go binary that runs `hw`, `brain`, `channel-send` and the invokers, the release's prebuilt, or built from this checkout with Go 1.22 or newer (required: with neither the installer refuses) |
 | `~/.config/hw/impl` | never written: Go needs no file (`$XDG_CONFIG_HOME` and `HW_IMPL_FILE` are honoured). An install that builds a core removes the byte-identical `default=bash` file an older `--no-core` install wrote; any other file is left as it is (a `bash` line in it is not read) |
 | `~/brain/projects.json`, `guards.json` | your lanes and what the guards protect; created, then only added to |

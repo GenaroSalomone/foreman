@@ -18,6 +18,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"hwcore/internal/jsonval"
+	"hwcore/internal/lanes"
 )
 
 // ── the screens pi can hold before the brief ─────────────────────────────────
@@ -48,14 +51,14 @@ func (l *lch) piStartupReady(target string) bool {
 	case "":
 		return true
 	case "press-any-key":
-		l.info("pi opened on a deprecation notice (\"Press any key to continue\") — answering enter, which changes nothing")
+		l.Info("pi opened on a deprecation notice (\"Press any key to continue\") — answering enter, which changes nothing")
 		if _, rc := l.herdr(true, true, "", "agent", "send-keys", target, "enter"); rc != 0 {
 			return false
 		}
 		lSleep(2 * time.Second)
 		return true
 	}
-	l.errf("pi is waiting on a startup screen (%s) that only a person may answer: clear it on %s, then re-deliver\n", dialog, target)
+	l.Errf("pi is waiting on a startup screen (%s) that only a person may answer: clear it on %s, then re-deliver\n", dialog, target)
 	return false
 }
 
@@ -71,7 +74,7 @@ func (l *lch) piProjectSkillsPrepare() bool {
 		return true
 	}
 	if err := l.fs.mkdirAll(dir); err != nil {
-		l.warn("pi project skills: cannot create " + dir)
+		l.Warn("pi project skills: cannot create " + dir)
 		return false
 	}
 	for _, s := range l.piProjectSkills(true) {
@@ -80,7 +83,7 @@ func (l *lch) piProjectSkillsPrepare() bool {
 			continue
 		}
 		if _, rc := l.sh(cmdSpec{name: "ln", args: []string{"-sfn", s.dir, link}, mut: true}); rc != 0 {
-			l.warn("pi project skills: cannot link " + s.dir + " into " + dir)
+			l.Warn("pi project skills: cannot link " + s.dir + " into " + dir)
 			return false
 		}
 	}
@@ -96,7 +99,7 @@ func (l *lch) piPluginMirrorsPrepare() bool {
 			continue
 		}
 		if err := piPluginMirrorMake(pl, l.fs.mkdirAll, l.fs.symlink); err != nil {
-			l.warn("pi plugin mirror: " + err.Error())
+			l.Warn("pi plugin mirror: " + err.Error())
 			return false
 		}
 	}
@@ -123,7 +126,7 @@ func piPluginMirrorMake(pl piPluginLoad, mkdir func(string) error, link func(src
 		}
 	}
 	for _, s := range piPluginSkills(pl.src) {
-		if !has(pl.shadow, s) {
+		if !lanes.Has(pl.shadow, s) {
 			want = append(want, pair{pl.src + "/skills/" + s, pl.dir + "/skills/" + s})
 		}
 	}
@@ -192,7 +195,7 @@ func (l *lch) piExportEnv(cwd string) {
 	// THE TOAST NO SETTING REACHES: ponytail's Pi extension prints `Ponytail loaded: <mode>` unless this is set
 	// (hooks/ponytail-config.js getQuietStartup), and it is the only plugin that prints one. Its statusline keeps
 	// naming the mode, so nothing is hidden — the first screen just stops opening on a plugin's announcement.
-	if has(l.pluginsDeclaredInstalled(), "ponytail") {
+	if lanes.Has(l.pluginsDeclaredInstalled(), "ponytail") {
 		l.setEnv("PONYTAIL_QUIET_STARTUP", "1")
 	} else {
 		l.unsetEnv("PONYTAIL_QUIET_STARTUP")
@@ -201,7 +204,7 @@ func (l *lch) piExportEnv(cwd string) {
 	// registers each specialist with the model and thinking this resolves, so Claude's alias split holds on pi.
 	l.setEnv("HW_PI_SUBAGENT_MODELS", l.piSubagentModelsEnv())
 	if l.piPersonal() {
-		l.setEnv("HW_PI_PROFILE", piPersonalProfile)
+		l.setEnv("HW_PI_PROFILE", lanes.PiPersonalProfile)
 		l.setEnv("HW_PI_PRODUCT_CONTEXT", l.piProductContext())
 	} else {
 		l.unsetEnv("HW_PI_PROFILE", "HW_PI_PRODUCT_CONTEXT")
@@ -260,12 +263,12 @@ func (l *lch) piHwEnvFlags(cwd string) string {
 		s += " --env HW_PI_ASKED_MODEL=" + l.model
 	}
 	s += " --env HW_PI_SUBAGENTS_DIR=" + l.piSubagentsDir()
-	if has(l.pluginsDeclaredInstalled(), "ponytail") {
+	if lanes.Has(l.pluginsDeclaredInstalled(), "ponytail") {
 		s += " --env PONYTAIL_QUIET_STARTUP=1"
 	}
 	s += " --env HW_PI_SUBAGENT_MODELS=" + l.piSubagentModelsEnv()
 	if l.piPersonal() {
-		s += " --env HW_PI_PROFILE=" + piPersonalProfile + " --env HW_PI_PRODUCT_CONTEXT=" + l.piProductContext()
+		s += " --env HW_PI_PROFILE=" + lanes.PiPersonalProfile + " --env HW_PI_PRODUCT_CONTEXT=" + l.piProductContext()
 	}
 	if exp := l.piExploreAgentName(); exp != "" {
 		s += " --env HW_PI_EXPLORE_AGENT=" + exp
@@ -328,24 +331,24 @@ func piMatchInputs(data string, base int, exact, norm string) string {
 	if base > len(lines) {
 		base = len(lines)
 	}
-	vals, perr := parseStream([]byte(strings.Join(lines[base:], "")))
+	vals, perr := jsonval.ParseStream([]byte(strings.Join(lines[base:], "")))
 	if perr != nil {
 		return "none 0"
 	}
 	n, isExact, isNorm := 0, false, false
 	for _, v := range vals {
-		if v.kind != vObj && v.kind != vNull {
+		if v.Kind != jsonval.VObj && v.Kind != jsonval.VNull {
 			return "none 0" // .source on a number, a string or an array is an error: jq prints nothing
 		}
-		src, ok := v.get("source")
-		if !ok || src.kind != vStr || src.s != "interactive" {
+		src, ok := v.Get("source")
+		if !ok || src.Kind != jsonval.VStr || src.S != "interactive" {
 			continue
 		}
 		n++
-		if h, ok := v.get("sha256"); ok && h.kind == vStr && h.s == exact {
+		if h, ok := v.Get("sha256"); ok && h.Kind == jsonval.VStr && h.S == exact {
 			isExact = true
 		}
-		if h, ok := v.get("normalized_sha256"); norm != "" && ok && h.kind == vStr && h.s == norm {
+		if h, ok := v.Get("normalized_sha256"); norm != "" && ok && h.Kind == jsonval.VStr && h.S == norm {
 			isNorm = true
 		}
 	}
@@ -393,18 +396,18 @@ func (l *lch) piAdmit(pane, how, nbytes string, base int) bool {
 		l.receipt("brief_admitted", "yes — pi processed it: the adapter saw a message with the brief's sha256 ("+got+" match; "+how+")",
 			"setup/pi/hw-executor.ts input event -> "+file+" vs brief_sha256")
 		l.receipt("brief_delivery_id", orDefaultStr(l.runID(), "norun")+":brief", "the id hw gives the brief's delivery on every vendor; for pi it is matched by hash, pi has no endpoint to key it on")
-		l.ok("brief IN THE CONVERSATION on " + pane + " (" + nbytes + " bytes, from " + l.brief + ") — pi receipt: processed (" + got + " sha256 match)")
+		l.Ok("brief IN THE CONVERSATION on " + pane + " (" + nbytes + " bytes, from " + l.brief + ") — pi receipt: processed (" + got + " sha256 match)")
 		return true
 	}
 	if got == "none 0" {
 		l.receipt("brief_admitted", "no — a turn opened but pi's adapter recorded no message within "+strconv.FormatInt(lrcMillis(l.env("HW_PI_PROCESSED_WAIT_MS"), 20000)/1000, 10)+"s",
 			file+" is empty or absent after delivery")
-		l.warn("a turn opened on " + pane + ", but pi's adapter (setup/pi/hw-executor.ts) recorded no message: it may not be loaded, and then the write guard is not running either")
+		l.Warn("a turn opened on " + pane + ", but pi's adapter (setup/pi/hw-executor.ts) recorded no message: it may not be loaded, and then the write guard is not running either")
 	} else {
 		l.receipt("brief_admitted", "no — pi's adapter saw "+strings.TrimPrefix(got, "none ")+" message(s), none with the brief's sha256", file+" vs brief_sha256")
-		l.warn("pi received something on " + pane + " that is NOT the brief the way hw sent it (the terminal may have cut or altered the paste)")
+		l.Warn("pi received something on " + pane + " that is NOT the brief the way hw sent it (the terminal may have cut or altered the paste)")
 	}
-	l.warn("THE BRIEF IS NOT PROVEN IN " + pane + "'s CONTEXT. Read what it holds: herdr agent read " + pane + " --source recent-unwrapped")
+	l.Warn("THE BRIEF IS NOT PROVEN IN " + pane + "'s CONTEXT. Read what it holds: herdr agent read " + pane + " --source recent-unwrapped")
 	l.briefUndelivered(pane)
 	return false
 }
@@ -418,9 +421,9 @@ func (l *lch) piDialogBeforeDelivery(pane string) bool {
 	case "", "press-any-key":
 		return false
 	}
-	l.warn("pi is holding a startup screen on " + pane + " (" + dialog + "): NOTHING was typed — the brief would have landed in it and been lost")
+	l.Warn("pi is holding a startup screen on " + pane + " (" + dialog + "): NOTHING was typed — the brief would have landed in it and been lost")
 	l.receipt("brief_admitted", "no — pi was holding "+dialog+" at delivery time, nothing typed", "herdr agent read "+pane+" --source detection, read immediately before delivery")
-	l.warn("THE BRIEF IS NOT IN " + pane + "'s CONTEXT, and re-sending it is NOT the fix: these screens wait for a PERSON. Clear it on that pane first, then re-deliver:")
+	l.Warn("THE BRIEF IS NOT IN " + pane + "'s CONTEXT, and re-sending it is NOT the fix: these screens wait for a PERSON. Clear it on that pane first, then re-deliver:")
 	l.redeliverHerdrLine(pane)
 	return true
 }
@@ -448,7 +451,7 @@ func (l *lch) piReceiptThinking(got string) {
 	if got == "" {
 		l.receipt("thinking_running", "none — pi-runtime.json carried no thinking level", src)
 		l.receipt("thinking_verdict", "UNESTABLISHED — the thinking level that runs could not be read; asked: "+lrcOr(asked, "<pi default>"), src)
-		l.warn("UNESTABLISHED  thinking: could not read the level this pi executor runs — asked " + lrcOr(asked, "<pi default>"))
+		l.Warn("UNESTABLISHED  thinking: could not read the level this pi executor runs — asked " + lrcOr(asked, "<pi default>"))
 		return
 	}
 	l.receipt("thinking_running", got, src)
@@ -463,7 +466,7 @@ func (l *lch) piReceiptThinking(got string) {
 	}
 	l.receipt("thinking_verdict", verdict, "compared EFFORT with thinking_running")
 	if strings.HasPrefix(verdict, "DIVERGENCE") {
-		l.warn("DIVERGENCE  thinking: " + strings.TrimPrefix(verdict, "DIVERGENCE — "))
+		l.Warn("DIVERGENCE  thinking: " + strings.TrimPrefix(verdict, "DIVERGENCE — "))
 	}
 }
 
@@ -490,7 +493,7 @@ func (l *lch) piSpecialistNote(list string) string {
 		b.WriteString("This executor is pi. The lane's specialists (" + list + ") are registered with pi-subagents; call `subagent` with agent \"<name>\".\n" +
 			"Each runs on the lane profile's model, not yours; the Task/WebFetch/WebSearch/MCP\n" +
 			"tools its file needs are dropped. Your guards travel with each child.")
-		if deleg != "" && l.env("HW_PI_PROFILE") == piPersonalProfile {
+		if deleg != "" && l.env("HW_PI_PROFILE") == lanes.PiPersonalProfile {
 			b.WriteString("\n" + deleg + " also has a native Pi definition. The personal profile supplies its model and effort; do not pass the executor's model by default.")
 		} else if deleg != "" {
 			b.WriteString("\n" + deleg + " also has a pi copy in `.pi/agents`, which pi-subagents loads by itself: its file pins an openai-codex model this\n" +
@@ -516,7 +519,7 @@ func (l *lch) piSpecialistNote(list string) string {
 		b.WriteString(piStripFrontmatter(string(data)))
 	}
 	b.WriteString("--- end of the ops-investigator procedure ---\n\n" + piOpsOverride + "\n")
-	if extra, err := os.ReadFile(l.c.brain + "/" + l.proj + "/pi-ops-overrides.md"); err == nil && isFile(l.c.brain+"/"+l.proj+"/pi-ops-overrides.md") {
+	if extra, err := os.ReadFile(l.c.Brain + "/" + l.proj + "/pi-ops-overrides.md"); err == nil && isFile(l.c.Brain+"/"+l.proj+"/pi-ops-overrides.md") {
 		b.WriteString("\n" + string(extra))
 	}
 	return bashSub(b.String())

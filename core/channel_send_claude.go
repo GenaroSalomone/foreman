@@ -15,6 +15,10 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+
+	"hwcore/internal/jsonval"
+
+	"hwcore/internal/proc"
 )
 
 // ── --report-state: the blocked-pane bypass's proof ─────────────────────────
@@ -164,35 +168,35 @@ func (c *chanSend) claudePane() string {
 }
 
 func (c *chanSend) claudePaneLookup() string {
-	out, _ := c.herdr().stdout("agent", "list")
-	vals, _ := parseStream([]byte(out))
+	out, _ := c.herdr().Stdout("agent", "list")
+	vals, _ := jsonval.ParseStream([]byte(out))
 	for _, v := range vals {
-		res, ok := v.get("result")
+		res, ok := v.Get("result")
 		if !ok {
 			continue
 		}
-		ags, ok := res.get("agents")
-		if !ok || ags.kind != vArr {
+		ags, ok := res.Get("agents")
+		if !ok || ags.Kind != jsonval.VArr {
 			continue
 		}
-		for _, a := range ags.arr {
-			ag, ok := a.get("agent")
-			if !ok || ag.kind != vStr || ag.s != "claude" {
+		for _, a := range ags.Arr {
+			ag, ok := a.Get("agent")
+			if !ok || ag.Kind != jsonval.VStr || ag.S != "claude" {
 				continue
 			}
-			sess, ok := a.get("agent_session")
+			sess, ok := a.Get("agent_session")
 			if !ok {
 				continue
 			}
-			val, ok := sess.get("value")
-			if !ok || val.kind != vStr || val.s != c.tgt {
+			val, ok := sess.Get("value")
+			if !ok || val.Kind != jsonval.VStr || val.S != c.tgt {
 				continue
 			}
-			pid, _ := a.get("pane_id")
-			if pid == nil || pid.kind == vNull {
+			pid, _ := a.Get("pane_id")
+			if pid == nil || pid.Kind == jsonval.VNull {
 				return "null"
 			}
-			return pid.raw()
+			return pid.Raw()
 		}
 	}
 	return ""
@@ -226,7 +230,7 @@ func (c *chanSend) claudeTargetName() (string, bool) {
 		return "", false
 	}
 	pid, err := strconv.Atoi(strings.Trim(string(hits[0].PID), `" `))
-	if err != nil || !t3PidAlive(pid) {
+	if err != nil || !proc.T3PidAlive(pid) {
 		c.printf("claude receiver process is not live\n")
 		return "", false
 	}
@@ -241,9 +245,9 @@ func (c *chanSend) claudeHCTerminal() (addr, name string, ok bool) {
 		return "", "", false
 	}
 	terms, _ := hcLsTerminals(raw)
-	var claudes []jmap
+	var claudes []jsonval.Jmap
 	for _, e := range terms {
-		if t, isMap := e.(jmap); isMap && hcStr(t, "agent") == "claude-code" && hcStr(t, "address") != "" {
+		if t, isMap := e.(jsonval.Jmap); isMap && hcStr(t, "agent") == "claude-code" && hcStr(t, "address") != "" {
 			if hcStr(t, "address") == c.tgt || hcStr(t, "name") == c.tgt {
 				return hcStr(t, "address"), hcStr(t, "name"), true
 			}

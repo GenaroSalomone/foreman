@@ -1,8 +1,8 @@
 # gh-image — the ONE build bin/gh-attach will run. Parsed as data (never sourced).
 #   version <tag>        the upstream tag, drogers0/gh-image (MIT); also the -X main.version the build stamps
-#   commit  <sha>        the commit that was audited (2026-11-05) and that setup/install/install-gh-image.sh BUILDS:
+#   commit  <sha>        the commit that was audited (2026-11-05) and that `gh-attach --install` BUILDS:
 #                        fetched by this full sha, never by a tag name or a release asset
-#   source  <https>      where install-gh-image.sh fetches it from; it refuses any other
+#   source  <https>      where `gh-attach --install` fetches it from; it refuses any other
 #   go      <toolchain>  the Go toolchain the hash below was measured with (go env GOVERSION); another one is refused
 #   sha256 <os-arch> <hex>  checksum of the binary THAT BUILD produces on <os-arch> (kooky, the default tags; not hbd)
 # The build: CGO_ENABLED=0 GOFLAGS=-mod=readonly (go.sum of the commit decides every module) GOTOOLCHAIN=local, `go build

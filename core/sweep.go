@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"hwcore/internal/jsonval"
 )
 
 // hwRunDirs is _hw_run_dirs: every run directory sweep can see. $WORK is asked of `fd -H -t d <run id> $WORK`, which
@@ -16,13 +18,13 @@ import (
 // worktree root outside $WORK is globbed `<root>/*/.hw/2*`, because a worktree's `.hw/` sits in the repo's exclude
 // file and fd honours that. Roots in survey order, except a lane whose `sweep` is false (every=true lists those too).
 func (a *app) hwRunDirs(every bool) []string {
-	work := a.c.work
+	work := a.c.Work
 	var roots []string
-	for _, l := range a.c.t.survey {
-		if !every && a.c.t.get(l, "sweep") == "0" {
+	for _, l := range a.c.T.Survey {
+		if !every && a.c.T.Get(l, "sweep") == "0" {
 			continue
 		}
-		r := a.c.lanePath(l, "worktree_root", "")
+		r := a.c.LanePath(l, "worktree_root", "")
 		if r == "" || r == work || strings.HasPrefix(r, work+"/") {
 			continue
 		}
@@ -40,7 +42,7 @@ func (a *app) hwRunDirs(every bool) []string {
 	out := fdSortedOrder(found)
 	for _, r := range roots {
 		paths, _ := filepath.Glob(escapeGlob(r) + "/*/.hw/2*")
-		paths = sortLocale(paths, false) // a shell glob is in the locale's order, a Go one in bytes
+		paths = jsonval.SortLocale(paths, false) // a shell glob is in the locale's order, a Go one in bytes
 		for _, rd := range paths {
 			if isDir(rd) && RunIDPattern.MatchString(filepath.Base(rd)) {
 				out = append(out, rd)
@@ -96,28 +98,28 @@ func (a *app) cmdSweep() int {
 		found++
 		task := shBasename(shDirname(shDirname(rundir)))
 		if !isFile(doneMarker(rundir)) {
-			a.info("keeping " + kind + " " + id + " — " + task + " never reported")
+			a.Info("keeping " + kind + " " + id + " — " + task + " never reported")
 			continue
 		}
 		// Reported, then revived: the marker says a live pane is expected and the task is open again.
 		if isFile(runstate.Current(rundir) + "/reopened") {
-			a.info("keeping " + kind + " " + id + " — " + task + " was reopened by hw revive and has not reported since")
+			a.Info("keeping " + kind + " " + id + " — " + task + " was reopened by hw revive and has not reported since")
 			continue
 		}
 		if bm := runstate.Current(rundir) + "/blocked-waiting"; isFile(bm) && a.blockedSecondsLeft(bm) > 0 {
-			a.info("keeping " + kind + " " + id + " — " + task + " reported BLOCKED and is waiting for a ruling (hw ruling resumes it; hw reap closes it after " + blockedWaitHoursBash(a.getenv) + "h)")
+			a.Info("keeping " + kind + " " + id + " — " + task + " reported BLOCKED and is waiting for a ruling (hw ruling resumes it; hw reap closes it after " + blockedWaitHoursBash(a.getenv) + "h)")
 			continue
 		}
 		if leaseLive(rundir) { // # MUTATION-ANCHOR: 871-G10
-			a.info("keeping " + kind + " " + id + " — chaining lease until " + leaseField(rundir, "until_h") + ", holder " + leaseField(rundir, "holder") + ": " + leaseField(rundir, "reason"))
+			a.Info("keeping " + kind + " " + id + " — chaining lease until " + leaseField(rundir, "until_h") + ", holder " + leaseField(rundir, "holder") + ": " + leaseField(rundir, "reason"))
 			continue
 		}
-		a.info("would close " + kind + " " + id + " (reported done)")
+		a.Info("would close " + kind + " " + id + " (reported done)")
 	}
 	if found == 0 {
-		a.info("no run recorded a workspace id — nothing hw can prove it owns")
+		a.Info("no run recorded a workspace id — nothing hw can prove it owns")
 	} else {
-		a.info("dry run. Add --apply to actually close them.")
+		a.Info("dry run. Add --apply to actually close them.")
 	}
 	return 0
 }

@@ -9,19 +9,23 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+
+	"hwcore/internal/jsonval"
+
+	"hwcore/internal/proc"
 )
 
-func (a *app) reviveHerdr() herdrClient { return herdrClient{getenv: a.getenv} }
+func (a *app) reviveHerdr() proc.HerdrClient { return proc.HerdrClient{Getenv: a.getenv} }
 
 // reviveAgentIs is `.result.agent | .pane_id == $pane and .name == $name and .agent == $kind`.
 func reviveAgentIs(text, pane, name, kind string) bool {
-	return reviveJqTrue(bashSub(text), func(v *jval) (bool, bool) {
+	return reviveJqTrue(bashSub(text), func(v *jsonval.Jval) (bool, bool) {
 		ag, ok := reviveJqPath(v, "result", "agent")
 		if !ok {
 			return false, false
 		}
 		for _, kv := range [][2]string{{"pane_id", pane}, {"name", name}, {"agent", kind}} {
-			m, ok := ag.get(kv[0])
+			m, ok := ag.Get(kv[0])
 			if !ok {
 				return false, false
 			}
@@ -35,19 +39,19 @@ func reviveAgentIs(text, pane, name, kind string) bool {
 
 // reviveAgentReady is `.result.agent as $a | $a.interactive_ready == true and (["idle","done"] | index($a.agent_status) != null)`.
 func reviveAgentReady(text string) bool {
-	return reviveJqTrue(bashSub(text), func(v *jval) (bool, bool) {
+	return reviveJqTrue(bashSub(text), func(v *jsonval.Jval) (bool, bool) {
 		ag, ok := reviveJqPath(v, "result", "agent")
 		if !ok {
 			return false, false
 		}
-		r, ok := ag.get("interactive_ready")
+		r, ok := ag.Get("interactive_ready")
 		if !ok {
 			return false, false
 		}
-		if !(r.kind == vBool && r.b) {
+		if !(r.Kind == jsonval.VBool && r.B) {
 			return false, true
 		}
-		s, ok := ag.get("agent_status")
+		s, ok := ag.Get("agent_status")
 		if !ok {
 			return false, false
 		}
@@ -57,13 +61,13 @@ func reviveAgentReady(text string) bool {
 
 // reviveDetection is `herdr agent read <target> --source detection --lines 80 2>/dev/null || true`.
 func (a *app) reviveDetection(target string) string {
-	out, _ := a.reviveHerdr().stdout("agent", "read", target, "--source", "detection", "--lines", "80")
+	out, _ := a.reviveHerdr().Stdout("agent", "read", target, "--source", "detection", "--lines", "80")
 	return bashSub(out)
 }
 
 // reviveHerdrQuiet runs `herdr <args> >/dev/null 2>&1`: whether it succeeded.
 func (a *app) reviveHerdrQuiet(args ...string) bool {
-	_, rc := a.reviveHerdr().capture(args...)
+	_, rc := a.reviveHerdr().Capture(args...)
 	return rc == 0
 }
 
@@ -73,14 +77,14 @@ func (a *app) reviveClaudeSessionPrep(pane, fn string) {
 	if pane == "" {
 		return
 	}
-	if out, ok := a.reviveHerdr().stdout("agent", "get", pane); ok && reviveJqTrue(bashSub(out), func(v *jval) (bool, bool) {
+	if out, ok := a.reviveHerdr().Stdout("agent", "get", pane); ok && reviveJqTrue(bashSub(out), func(v *jsonval.Jval) (bool, bool) {
 		ag, k := reviveJqPath(v, "result", "agent")
-		return k && ag.kind != vNull, k
+		return k && ag.Kind != jsonval.VNull, k
 	}) {
 		return
 	}
 	if !a.reviveHerdrQuiet("pane", "run", pane, claudeSessionEnvPrepText(fn)) {
-		a.err.Write([]byte("claude: could not clear CLAUDE_CODE_CHILD_SESSION in " + pane + "; Claude may report 'Transcript saving is off'.\n"))
+		a.Err.Write([]byte("claude: could not clear CLAUDE_CODE_CHILD_SESSION in " + pane + "; Claude may report 'Transcript saving is off'.\n"))
 	}
 }
 
@@ -91,14 +95,14 @@ func (a *app) reviveClaudeReady(target string) bool {
 	case "":
 		return true
 	case "fullscreen-offer":
-		a.info("claude opened on its fullscreen-renderer offer — answering \"Not now\" (Esc), which keeps the renderer as it is")
+		a.Info("claude opened on its fullscreen-renderer offer — answering \"Not now\" (Esc), which keeps the renderer as it is")
 		if !a.reviveHerdrQuiet("agent", "send-keys", target, "esc") {
 			return false
 		}
 		time.Sleep(2 * time.Second)
 		return true
 	}
-	a.err.Write([]byte("claude is waiting on a first-run screen (" + dialog + "): " + claudeDialogAdvice(dialog, "", a.getenv("HOME")) + "\n"))
+	a.Err.Write([]byte("claude is waiting on a first-run screen (" + dialog + "): " + claudeDialogAdvice(dialog, "", a.getenv("HOME")) + "\n"))
 	return false
 }
 
@@ -113,7 +117,7 @@ func (a *app) revivePiSkillsPrepare(proj string) bool {
 		return true
 	}
 	if err := os.MkdirAll(dir, 0o777); err != nil {
-		a.warn("pi project skills: cannot create " + dir)
+		a.Warn("pi project skills: cannot create " + dir)
 		return false
 	}
 	for _, s := range d.piProjectSkills(true) {
@@ -122,7 +126,7 @@ func (a *app) revivePiSkillsPrepare(proj string) bool {
 			continue
 		}
 		if exec.Command("ln", "-sfn", s.dir, link).Run() != nil {
-			a.warn("pi project skills: cannot link " + s.dir + " into " + dir)
+			a.Warn("pi project skills: cannot link " + s.dir + " into " + dir)
 			return false
 		}
 	}
@@ -137,14 +141,14 @@ func (a *app) revivePiReady(target string) bool {
 	case "":
 		return true
 	case "press-any-key": // # MUTATION-ANCHOR: 863-G30
-		a.info("pi opened on a deprecation notice (\"Press any key to continue\") — answering enter, which changes nothing")
+		a.Info("pi opened on a deprecation notice (\"Press any key to continue\") — answering enter, which changes nothing")
 		if !a.reviveHerdrQuiet("agent", "send-keys", target, "enter") { // # MUTATION-ANCHOR: 863-G33
 			return false
 		}
 		time.Sleep(2 * time.Second)
 		return true
 	}
-	a.err.Write([]byte("pi is waiting on a startup screen (" + dialog + ") that only a person may answer: clear it on " + target + ", then re-deliver\n"))
+	a.Err.Write([]byte("pi is waiting on a startup screen (" + dialog + ") that only a person may answer: clear it on " + target + ", then re-deliver\n"))
 	return false
 }
 
@@ -168,7 +172,7 @@ func (a *app) reviveStartFailureScreen(target string) {
 	for _, l := range keep {
 		w.WriteString("    " + l + "\n")
 	}
-	a.err.Write([]byte(w.String()))
+	a.Err.Write([]byte(w.String()))
 }
 
 // reviveExplorerArm is _explorer_claude_arm for a revived run: the file goes to the run's own directory, and "" (with a
@@ -180,7 +184,7 @@ func (a *app) reviveExplorerArm(st *reviveRunState, pane string) string {
 	file := explorerClaudeFile(st.rundir)
 	json := a.explorerFor(st.proj).claudeJSON()
 	if !explorerRundirOK(st.rundir) || json == "" || os.MkdirAll(st.rundir, 0o777) != nil || os.WriteFile(file, []byte(json+"\n"), 0o600) != nil {
-		a.warn("the cheap explorer could not be armed for " + pane + " (no run directory, or the role is unreadable): this executor starts without it")
+		a.Warn("the cheap explorer could not be armed for " + pane + " (no run directory, or the role is unreadable): this executor starts without it")
 		return ""
 	}
 	return explorerClaudeFunction(file)
@@ -199,10 +203,10 @@ func (a *app) reviveAgentStart(st *reviveRunState, pane, name, kind string) bool
 	for tries < 15 {
 		if registered {
 			// agent_not_ready keeps the registration: poll that exact agent, a second creation would collide
-			probe, _ := h.stdout("agent", "get", pane)
+			probe, _ := h.Stdout("agent", "get", pane)
 			probe = bashSub(probe)
 			if !reviveAgentIs(probe, pane, name, kind) {
-				a.err.Write([]byte(probe + "\n"))
+				a.Err.Write([]byte(probe + "\n"))
 				return false
 			}
 			if kind == "claude" && !a.reviveClaudeReady(pane) {
@@ -223,11 +227,11 @@ func (a *app) reviveAgentStart(st *reviveRunState, pane, name, kind string) bool
 			argv = append(argv, "--")
 			argv = append(argv, reviveSplitWords(st.agentArgs)...)
 		}
-		out, rc := h.capture(argv...)
+		out, rc := h.Capture(argv...)
 		out = bashSub(out)
-		if rc == 0 && reviveJqTrue(out, func(v *jval) (bool, bool) {
+		if rc == 0 && reviveJqTrue(out, func(v *jsonval.Jval) (bool, bool) {
 			r, ok := reviveJqPath(v, "result", "agent", "interactive_ready")
-			return ok && r.kind == vBool && r.b, ok
+			return ok && r.Kind == jsonval.VBool && r.B, ok
 		}) {
 			// ready can be reported with a dialog still on screen, and the brief would land in it
 			if kind == "claude" && !a.reviveClaudeReady(pane) {
@@ -247,7 +251,7 @@ func (a *app) reviveAgentStart(st *reviveRunState, pane, name, kind string) bool
 		case strings.Contains(out, "timed out waiting for agent startup"): // # MUTATION-ANCHOR: 863-G16
 			registered = true
 		default:
-			a.err.Write([]byte(out + "\n"))
+			a.Err.Write([]byte(out + "\n"))
 			return false
 		}
 		time.Sleep(2 * time.Second)

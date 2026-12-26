@@ -1,7 +1,7 @@
 package main
 
 // Track D2 — what the maintainer's own product lanes share and D1 may not provide
-// (lanes/*.sh, bin/hw `_pick_port`, `_port_free`, `_link_or_copy`). The `d2` prefix marks a helper the integrator
+// (the lane builders, bin/hw `_pick_port`, `_port_free`, `_link_or_copy`). The `d2` prefix marks a helper the integrator
 // can unify with D1's.
 
 import (
@@ -11,13 +11,15 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"hwcore/internal/proc"
 )
 
 // d2Must is `set -e` on one simple command: a failing status ends the launch with that status.
 func (l *lch) d2Must(c cmdSpec) string {
 	out, rc := l.sh(c)
 	if rc != 0 { // # MUTATION-ANCHOR: 847-D2-01
-		panic(exitNow{rc})
+		panic(proc.ExitNow{Code: rc})
 	}
 	return out
 }
@@ -87,7 +89,7 @@ func (l *lch) d2PickPort(first int) string { return strconv.Itoa(l.pickPort(firs
 
 // d2PortOf is `$(( $(lane_get "$PROJ" port_X) + OFF ))`.
 func (l *lch) d2PortOf(field string) int {
-	base, _ := strconv.Atoi(strings.TrimSpace(l.c.t.get(l.proj, field)))
+	base, _ := strconv.Atoi(strings.TrimSpace(l.c.T.Get(l.proj, field)))
 	off, _ := strconv.Atoi(strings.TrimSpace(l.off))
 	return base + off
 }
@@ -98,19 +100,19 @@ func (l *lch) d2PortOf(field string) int {
 func (l *lch) d2LinkOrCopy(main, wt, rel, mode string) {
 	src, dst := main+"/"+rel, wt+"/"+rel
 	if !d2Exists(src) {
-		l.warn(rel + " — NOT PRESENT in " + main + "; the dev server may boot against code defaults")
+		l.Warn(rel + " — NOT PRESENT in " + main + "; the dev server may boot against code defaults")
 		return
 	}
 	lst, lerr := os.Lstat(dst)
 	isLink := lerr == nil && lst.Mode()&os.ModeSymlink != 0
 	if isLink {
 		if tgt, err := os.Readlink(dst); err == nil && tgt == src {
-			l.info(rel + " — already linked")
+			l.Info(rel + " — already linked")
 			return
 		}
 	}
 	if d2Exists(dst) && !isLink && mode == "copy" { // # MUTATION-ANCHOR: 847-D2-03
-		l.info(rel + " — already present, kept")
+		l.Info(rel + " — already present, kept")
 		return
 	}
 	if d2Exists(dst) || isLink {
@@ -119,10 +121,10 @@ func (l *lch) d2LinkOrCopy(main, wt, rel, mode string) {
 	switch mode {
 	case "link":
 		l.d2Must(cmdSpec{name: "ln", args: []string{"-s", src, dst}, mut: true})
-		l.ok(rel + " — symlink (shared)")
+		l.Ok(rel + " — symlink (shared)")
 	case "copy":
 		l.d2Must(cmdSpec{name: "cp", args: []string{"-p", src, dst}, mut: true})
-		l.ok(rel + " — copy (task-private)")
+		l.Ok(rel + " — copy (task-private)")
 	}
 }
 
@@ -176,13 +178,13 @@ func (l *lch) d2ReplicateLocalSkills(main, wt string, withheld []string) {
 				continue
 			}
 			if p := d2SkillWithheld(name, withheld); p != "" {
-				l.info(rel + " — NOT replicated: " + p + "* skills drive production, so they stay out of a task's worktree")
+				l.Info(rel + " — NOT replicated: " + p + "* skills drive production, so they stay out of a task's worktree")
 				continue
 			}
 			src, dst := main+"/"+rel, wt+"/"+rel
 			if lst, err := os.Lstat(dst); err == nil {
 				if tgt, _ := os.Readlink(dst); lst.Mode()&os.ModeSymlink == 0 || tgt != src {
-					l.info(rel + " — already present, kept")
+					l.Info(rel + " — already present, kept")
 					continue
 				}
 			}
@@ -244,20 +246,20 @@ func (l *lch) reclaimHalfMade(main, wt string, hwMade func(name string, mode fs.
 		}
 	}
 	if len(foreign) > 0 {
-		l.die(wt + " exists, is not a git worktree (no .git) and holds entries hw does not make: " + strings.Join(foreign, ", ") +
+		l.Die(wt + " exists, is not a git worktree (no .git) and holds entries hw does not make: " + strings.Join(foreign, ", ") +
 			" — nothing was removed. Move them aside and dispatch again, or dispatch under another task name.")
 	}
 	real, _ := filepath.EvalSymlinks(wt)
 	if l.readonly {
 		l.fs.rec(fsOp{Op: "remove", Path: wt})
 	} else if err := os.RemoveAll(wt); err != nil {
-		l.die("could not remove the half-made worktree directory " + wt + ": " + err.Error())
+		l.Die("could not remove the half-made worktree directory " + wt + ": " + err.Error())
 	}
 	what := "empty"
 	if len(made) > 0 {
 		what = "only hw's own: " + strings.Join(made, ", ")
 	}
-	l.info("worktree directory " + wt + " was a half-made leftover (no .git; " + what + ") — removed, building it fresh")
+	l.Info("worktree directory " + wt + " was a half-made leftover (no .git; " + what + ") — removed, building it fresh")
 	listing, _ := l.sh(cmdSpec{name: "git", args: []string{"-C", main, "worktree", "list", "--porcelain"}, quiet: true})
 	for _, ref := range parseWorktreeList(listing) {
 		if ref.path == real || ref.path == wt {
@@ -279,10 +281,10 @@ func (l *lch) reuseWorktree(main, wt string, hwMade func(name string, mode fs.Fi
 // reviewSeedCmd is the lane's `review_seed`: the command that seeds a REVIEWER's database, or "" when this dispatch is not a reviewer's
 // or will not own a provisioned one. Builders are never seeded (they seed per task), and a lane without the key behaves as before.
 func (d *dsp) reviewSeedCmd() string {
-	if d.briefKindForClose() != "review" || !d.wantWT || !d.wantDB || d.c.t.get(d.proj, "db_provisioned") != "1" {
+	if d.briefKindForClose() != "review" || !d.wantWT || !d.wantDB || d.c.T.Get(d.proj, "db_provisioned") != "1" {
 		return ""
 	}
-	return d.c.t.get(d.proj, "review_seed")
+	return d.c.T.Get(d.proj, "review_seed")
 }
 
 // reviewSeed runs review_seed in the reviewer's worktree after its database is provisioned. A failure is printed and the review goes on:
@@ -294,10 +296,10 @@ func (l *lch) reviewSeed(wt string) {
 	}
 	out, rc := l.sh(cmdSpec{name: "bash", args: []string{"-c", cmd}, dir: wt, merge: true, mut: true})
 	if rc != 0 {
-		l.warn("review_seed `" + cmd + "` failed (exit " + itoa(rc) + "): the reviewer's database is migrated but NOT seeded; the review goes on")
-		l.errf("%s", d2TailLines(trimNL(out), 5))
+		l.Warn("review_seed `" + cmd + "` failed (exit " + proc.Itoa(rc) + "): the reviewer's database is migrated but NOT seeded; the review goes on")
+		l.Errf("%s", d2TailLines(trimNL(out), 5))
 		return
 	}
-	l.ok("reviewer database seeded: " + cmd)
+	l.Ok("reviewer database seeded: " + cmd)
 	l.receipt("review_seed", cmd, "projects.json review_seed, run in "+wt+" after the database was provisioned")
 }

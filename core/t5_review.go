@@ -20,6 +20,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"hwcore/internal/lanes"
 )
 
 var reviewCommentRe = regexp.MustCompile(`[[:space:]]*#.*$`)
@@ -64,11 +66,6 @@ func reviewListMode(items []string) (string, bool) {
 	return "plugins", true
 }
 
-// reviewerOnlyItem is the list item that names one piece of a plugin, not a plugin: pstack's comment-sicko agent. A reviewer
-// runs it (reviewerPieces) and it loads pstack (reviewPluginsOfList); it is in no plugin's review skills (reviewSkillsOfPlugin),
-// so a build's own close never runs it.
-const reviewerOnlyItem = "comment-sicko"
-
 // reviewQAItem is the list item that has the reviewer look at the screen: it runs the lane's own qa-tester agent (reviewQAPiece, the
 // subagent_type done-invoker proves) against the head it judges. It loads no plugin and is in no plugin's review skills.
 const (
@@ -78,13 +75,9 @@ const (
 
 // reviewerOnlyItems is each list item a reviewer runs that is not a plugin: the plugin it loads ("" for none) and the piece it proves.
 var reviewerOnlyItems = map[string]struct{ plugin, piece string }{
-	reviewerOnlyItem: {"pstack", "pstack:" + reviewerOnlyItem},
-	reviewQAItem:     {"", reviewQAPiece},
+	lanes.ReviewerOnlyItem: {"pstack", "pstack:" + lanes.ReviewerOnlyItem},
+	reviewQAItem:           {"", reviewQAPiece},
 }
-
-// reviewDefaultItems is what a lane's `review_default` may name: a plugin with a review skill, or comment-sicko. Judgment Day is
-// a risk call the brainer makes per brief, so a lane cannot default to it.
-var reviewDefaultItems = []string{"thermo", "tests", "ponytail", "pstack", reviewerOnlyItem}
 
 // reviewItemsOfList is the items of a `review:` list but judgment-day, as written.
 func reviewItemsOfList(raw string) []string {
@@ -106,7 +99,7 @@ func reviewPluginsOfList(raw string) []string {
 		if only, ok := reviewerOnlyItems[it]; ok {
 			it = only.plugin
 		}
-		if it != "" && !has(out, it) {
+		if it != "" && !lanes.Has(out, it) {
 			out = append(out, it)
 		}
 	}
@@ -152,7 +145,7 @@ func reviewSkillsOfPlugin(n string) []string {
 
 // reviewPieceIsAgent is true for a review piece that is launched with the Agent tool, not the Skill tool.
 func reviewPieceIsAgent(piece string) bool {
-	return piece == reviewerOnlyItem || piece == reviewQAPiece
+	return piece == lanes.ReviewerOnlyItem || piece == reviewQAPiece
 }
 
 // reviewSkillsOf is _review_skills_declared: the review pieces of the declared plugins, in the order they are declared,
@@ -217,7 +210,7 @@ func reviewGateOf(raw string, die func(string)) string {
 	mode, ok := reviewModeOf(raw)
 	if !ok {
 		items, isList := reviewListOf(raw)
-		if raw == "rdd" || has(items, "rdd") {
+		if raw == "rdd" || lanes.Has(items, "rdd") {
 			die("the brief declares review: rdd, which was removed — use judgment-day. NOTHING was built.")
 		} else if isList {
 			die("the brief declares review: " + mode + " — a list takes judgment-day and plugins with a review skill (thermo, ponytail, pstack, tests). NOTHING was built.")
@@ -304,18 +297,18 @@ func (d *dsp) reviewMode() string {
 
 // reviewGate is _review_gate: raised where the contract is checked, before anything is built.
 func (d *dsp) reviewGate() {
-	mode := reviewGateOf(d.reviewRaw(), d.die)
+	mode := reviewGateOf(d.reviewRaw(), d.Die)
 	k := d.briefKindForClose()
 	if reviewBareNone(k == "" || k == "build", d.reviewDeclared(), mode, nextFmValue("review-skip", d.brief)) {
-		d.warn(reviewBareNoneWarning)
+		d.Warn(reviewBareNoneWarning)
 	}
-	if raw := d.reviewRaw(); has(reviewItemsOfList(raw), reviewQAItem) {
-		if miss := d.c.reviewQAMissing(d.proj); miss != "" {
-			d.die("the brief declares review: " + raw + ", but lane " + d.proj + " has " + miss + ": qa runs the lane's qa-tester against its dev server and is never skipped. Drop qa from the list, or give the lane what it lacks. NOTHING was built.")
+	if raw := d.reviewRaw(); lanes.Has(reviewItemsOfList(raw), reviewQAItem) {
+		if miss := reviewQAMissing(d.c, d.proj); miss != "" {
+			d.Die("the brief declares review: " + raw + ", but lane " + d.proj + " has " + miss + ": qa runs the lane's qa-tester against its dev server and is never skipped. Drop qa from the list, or give the lane what it lacks. NOTHING was built.")
 		}
 	}
 	if parent := d.roundOf(); parent != "" && reviewRawOf(nextFmValue("review", d.brief)) == "none" {
-		d.warn(roundNoneWarning("round_of: " + parent))
+		d.Warn(roundNoneWarning("round_of: " + parent))
 	}
 }
 
@@ -380,14 +373,13 @@ func (d *dsp) reviewLines() string {
 		if d.reviewDeclared() {
 			src = "brief review:"
 		}
-		return "\n  review      independent  (" + src + ") — " + reviewIndependentEffect(d.reviewRaw(), mode, d.c.t.reviewLaneDefault(d.proj))
+		return "\n  review      independent  (" + src + ") — " + reviewIndependentEffect(d.reviewRaw(), mode, reviewLaneDefault(d.c.T, d.proj))
 	}
 	if !d.reviewDeclared() || !ok {
 		return ""
 	}
 	return "\n  review      " + mode + "  (brief review:) — " + reviewEffectOf(mode, d.pluginsDeclared())
 }
-
 
 // reviewReceipt is _review_receipt <run dir> [<key>].
 func (l *lch) reviewReceipt(dir, key string) {
@@ -403,7 +395,7 @@ func (l *lch) reviewReceipt(dir, key string) {
 	}
 	src := reviewReceiptSource(l.brief, mode, l.pluginsDeclared())
 	if l.independentReview() {
-		src = "brief frontmatter review: in " + orDefaultStr(l.brief, "<no brief>") + " — " + reviewIndependentEffect(l.reviewRaw(), mode, l.c.t.reviewLaneDefault(l.proj))
+		src = "brief frontmatter review: in " + orDefaultStr(l.brief, "<no brief>") + " — " + reviewIndependentEffect(l.reviewRaw(), mode, reviewLaneDefault(l.c.T, l.proj))
 	}
 	l.receiptInto(dir, key, mode, src)
 }
@@ -434,18 +426,20 @@ func reviewExtraPlugins(raw string) []string {
 }
 
 // reviewLaneDefault is the items of the lane's `review_default`, in the order projects.json lists them.
-func (t *table) reviewLaneDefault(lane string) []string { return t.getList(lane, "review_default") }
+func reviewLaneDefault(t *lanes.Table, lane string) []string {
+	return getList(t, lane, "review_default")
+}
 
 // getList is a lane's list field as the table keeps it (comma-joined), nil when unset.
-func (t *table) getList(lane, field string) []string {
-	if v := t.get(lane, field); v != "" {
+func getList(t *lanes.Table, lane, field string) []string {
+	if v := t.Get(lane, field); v != "" {
 		return strings.Split(v, ",")
 	}
 	return nil
 }
 
 // reviewUIPaths is the lane's `ui_paths` (projects.json): what its diffs call UI.
-func (t *table) reviewUIPaths(lane string) []string { return t.getList(lane, "ui_paths") }
+func reviewUIPaths(t *lanes.Table, lane string) []string { return getList(t, lane, "ui_paths") }
 
 // reviewUIFiles is the files the lane's ui_paths call UI, nil when none: an entry ending in / is a directory prefix (`public/`),
 // an entry with no / a glob on the base name (`*.tsx`), any other a glob on the whole path (`src/app/*/page.tsx`).
@@ -474,8 +468,8 @@ func uiMatch(f, u string) bool {
 
 // devServerMode is how hw starts a dev server for a lane's task: "always", "opt-in" (only when asked: `hw review` asks for its
 // reviewer), or "" when the lane has none. The one place that says which devserver.start values count as a dev server.
-func (c *ctx) devServerMode(lane string) string {
-	if dev := c.t.get(lane, "devserver"); dev == "always" || dev == "opt-in" {
+func devServerMode(c *lanes.Ctx, lane string) string {
+	if dev := c.T.Get(lane, "devserver"); dev == "always" || dev == "opt-in" {
 		return dev
 	}
 	return ""
@@ -485,18 +479,18 @@ func (c *ctx) devServerMode(lane string) string {
 // (<checkout>/.claude/agents/qa-tester.md) or where the lane keeps its own specialists and its build links them into the worktree
 // (<brain>/<lane>/.claude/agents/qa-tester.md), and a dev server hw starts for a task (projects.json
 // devserver.start always, or opt-in, which `hw review` opts its reviewer into). A lane with review_qa: staging has no local qa at all.
-func (c *ctx) reviewQAMissing(lane string) string {
-	if c.t.get(lane, "review_qa") == "staging" { // the lane's qa-tester refuses localhost: its QA is not a reviewer's piece
+func reviewQAMissing(c *lanes.Ctx, lane string) string {
+	if c.T.Get(lane, "review_qa") == "staging" { // the lane's qa-tester refuses localhost: its QA is not a reviewer's piece
 		return "its QA on staging (projects.json review_qa: staging), which the reviewer's localhost qa cannot run"
 	}
 	var miss []string
-	co := c.checkout(lane)
+	co := c.Checkout(lane)
 	inRepo := co != "" && isFile(co+"/.claude/agents/"+reviewQAPiece+".md")
-	if !inRepo && !isFile(c.brain+"/"+lane+"/.claude/agents/"+reviewQAPiece+".md") {
-		miss = append(miss, "no qa-tester agent (looked for "+orDefaultStr(co, "<no checkout>")+"/.claude/agents/"+reviewQAPiece+".md and "+c.brain+"/"+lane+"/.claude/agents/"+reviewQAPiece+".md)")
+	if !inRepo && !isFile(c.Brain+"/"+lane+"/.claude/agents/"+reviewQAPiece+".md") {
+		miss = append(miss, "no qa-tester agent (looked for "+orDefaultStr(co, "<no checkout>")+"/.claude/agents/"+reviewQAPiece+".md and "+c.Brain+"/"+lane+"/.claude/agents/"+reviewQAPiece+".md)")
 	}
-	if c.devServerMode(lane) == "" {
-		miss = append(miss, "no dev server (projects.json devserver.start is "+orDefaultStr(c.t.get(lane, "devserver"), "unset")+", not always or opt-in)")
+	if devServerMode(c, lane) == "" {
+		miss = append(miss, "no dev server (projects.json devserver.start is "+orDefaultStr(c.T.Get(lane, "devserver"), "unset")+", not always or opt-in)")
 	}
 	return strings.Join(miss, " and ")
 }
@@ -540,7 +534,7 @@ func (l *lch) priorReviewReceipt(dir string) {
 	}
 	prior, ok := l.reviewPriorOf(l.proj, l.workTree(l.proj, parent))
 	if !ok {
-		l.warn("the brief's round_of: " + parent + " has no readable review.md to measure this round from: prior_review is NOT recorded and `hw review` will re-check in full")
+		l.Warn("the brief's round_of: " + parent + " has no readable review.md to measure this round from: prior_review is NOT recorded and `hw review` will re-check in full")
 		return
 	}
 	l.receiptInto(dir, "prior_review", prior.verdict+"@"+prior.v+" "+prior.review, "brief round_of: "+parent+" in "+l.brief+" at dispatch — hw review re-checks only what changed since that head")

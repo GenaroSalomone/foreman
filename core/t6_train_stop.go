@@ -4,11 +4,12 @@ package main
 
 import (
 	"maps"
+	"os"
 	"os/exec"
-	"slices"
 	"sync"
-	"syscall"
 	"time"
+
+	"hwcore/internal/machine"
 )
 
 var trainStopGrace = 30 * time.Second // a test shortens it
@@ -53,44 +54,21 @@ func (r *trainRun) runStartedSuite(cmd *exec.Cmd) error {
 	return wait()
 }
 
-// endSuites is TERM, grace, KILL on every suite still running, with trainStopTree; from here on none starts.
+// endSuites is machine.EndTree on every suite still running, as setup/heavy ends a tree; from here on none starts.
 func (r *trainRun) endSuites() {
 	r.mu.Lock()
 	r.stopping = true
 	running := maps.Clone(r.suites)
 	r.mu.Unlock()
 	var all sync.WaitGroup
+	host := machine.New(os.Getenv)
 	for pid, gone := range running {
 		all.Add(1)
 		go func() {
 			defer all.Done()
-			trainStopTree(pid, gone)
+			host.EndTree(pid, trainStopGrace)
+			<-gone // the suite's own Wait
 		}()
 	}
 	all.Wait()
-}
-
-// trainStopTree TERMs root and everything under it (CONT: a TERM stays pending on a stopped process), as setup/heavy ends a
-// tree, waits for done and KILLs what outlived the grace.
-func trainStopTree(root int, done <-chan error) {
-	tree := doneTreePids(root)
-	for _, p := range tree {
-		syscall.Kill(p, syscall.SIGTERM)
-		syscall.Kill(p, syscall.SIGCONT)
-	}
-	end := time.Now().Add(trainStopGrace)
-	select {
-	case <-done:
-		done = nil
-	case <-time.After(trainStopGrace):
-	}
-	for time.Now().Before(end) && slices.ContainsFunc(tree, pidAlive) { // the root is gone, what it started may not be
-		time.Sleep(100 * time.Millisecond)
-	}
-	for _, p := range tree {
-		syscall.Kill(p, syscall.SIGKILL)
-	}
-	if done != nil {
-		<-done
-	}
 }

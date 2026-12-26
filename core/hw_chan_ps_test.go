@@ -11,6 +11,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"fmt"
+	"os"
 	"os/exec"
 	"strings"
 	"sync"
@@ -63,7 +64,7 @@ func TestChanGiveNeverShowsTheValueInPs(t *testing.T) {
 		t.Skip("200 gives under an argv sampler")
 	}
 	c := newChanT(t)
-	const marker = "PS-SAMPLER-MARK-5f1c"
+	marker := fmt.Sprintf("PS-SAMPLER-MARK-%d", os.Getpid()) // of this run: another run on the machine shows its own decoy
 	value := marker + "-value"
 	b64 := base64.StdEncoding.EncodeToString([]byte(value)) // `security -i` showed the value in this form
 	var mu sync.Mutex

@@ -1,87 +1,11 @@
 #!/usr/bin/env bash
-#
-# hw — one herdr space per task, each on its own git worktree. This file is the SHIM: it finds hw-core, the Go binary
-# (core/), and execs it. Every verb lives there; the contract is setup/contracts/hw.md. The name and this entry point
-# are the interface (setup/release-standard.md «Versioning»): hooks, invokers and people call `hw`.
-#
-# What the shim decides, and nothing else:
-#   · where the brain is (the link ~/bin/hw is followed to the real bin/), and that herdr and git exist;
-#   · which hw-core to run: HW_CORE (a seam of the suite, never rebuilt), else bin/hw-core or core/dist/<os>-<arch>/hw-core.
-#     Missing: it dies naming setup/build-core --native. Older than core/'s sources with a Go toolchain on PATH: rebuilt by
-#     bin/core-rebuild and the fresh one runs; with none, or a build that failed, the old one runs and ONE line says so;
-#   · the three variables hw-core reads (HW_BRAIN_ROOT, HW_CORE_BIN_DIR, HW_CORE_ROOT), and the verb the argv names:
-#     the routes below only spell the user's words the way hw-core names them (`status` is its `status-full`, `outbox flush`
-#     its `outbox-flush`, anything that is not a verb a dispatch, `hw` alone on a terminal the picker).
-# `hw shadow` is gone too. An executor (HW_TASK or HW_RUN set) meets hw-core's executor-gate first, with the argv as typed.
-set -euo pipefail
-
-# colour is for a person looking: off under NO_COLOR, TERM=dumb, and whenever stdout or stderr is not a terminal
-_c_err=""; _c_warn=""; _c_0=""
-if [ -z "${NO_COLOR:-}" ] && [ "${TERM:-}" != dumb ] && [ -t 1 ] && [ -t 2 ]; then _c_err=$'\033[31m'; _c_warn=$'\033[33m'; _c_0=$'\033[0m'; fi
-warn() { printf '  %s!%s %s\n' "$_c_warn" "$_c_0" "$*" >&2; }
-die()  { printf '  %s✗%s %s\n' "$_c_err" "$_c_0" "$*" >&2; exit 1; }
-for _t in herdr git; do command -v "$_t" >/dev/null 2>&1 || die "missing required command: $_t"; done
-
-# locate the real brain/bin through the ~/bin symlink: hop by hop (`readlink -f` reached macOS only in 12.3); a relative link is
-# relative to the directory of the link itself
-_src="${BASH_SOURCE[0]}"
-_dn() { case "$1" in */*) _d="${1%/*}"; [ -n "$_d" ] || _d=/ ;; *) _d=. ;; esac; }   # dirname without the fork
-while [ -L "$_src" ]; do
-  _dn "$_src"; _dir="$(cd -P "$_d" && pwd)"
-  _src="$(readlink "$_src")"
-  case "$_src" in /*) ;; *) _src="$_dir/$_src" ;; esac
-done
-_dn "$_src"; HW_BIN_DIR="$(cd -P "$_d" && pwd)"
-# THE SPELLING IS KEPT, not canonicalised: a root reached through a symlinked parent (or a $HOME with a `//` in it) must print
-# exactly as it was reached. $_src is the script after every link was followed; only a relative one needs a `cd`.
-case "$_src" in
-  /*) _brain_root="${_src%/*/*}" ;;
-  *)  _dn "$_src"; _brain_root="$(cd "$_d/.." && pwd)" ;;
-esac
-BRAIN="${HW_BRAIN_ROOT:-$_brain_root}"
-
-_core=""
-if [ -n "${HW_CORE:-}" ]; then
-  [ ! -x "$HW_CORE" ] || _core="$HW_CORE"
-else
-  # bash's own OSTYPE/HOSTTYPE, not `uname | tr` (three forks on every call): darwin25.5.0 -> darwin, linux-gnu -> linux
-  _os="${OSTYPE%%[-0-9]*}"; _arch="$HOSTTYPE"
-  case "$_arch" in x86_64) _arch=amd64 ;; aarch64) _arch=arm64 ;; esac
-  for _c in "$HW_BIN_DIR/hw-core" "$HW_BIN_DIR/../core/dist/$_os-$_arch/hw-core"; do
-    [ ! -x "$_c" ] || { _core="$_c"; break; }
-  done
-  # stale: a source in core/ is newer than the binary (the test contract_core_bin makes too). One `find`: measured 2026-12-04, a
-  # builtin `-nt` loop over the ~460 sources costs 3x the CPU of this fork, and a stamp that skips the walk would run a stale
-  # hw-core after an in-place edit.
-  if [ -n "$_core" ] && [ -d "$HW_BIN_DIR/../core" ] \
-     && [ -n "$(find "$HW_BIN_DIR/../core" -path '*/dist' -prune -o \( -name '*.go' -o -name '*.txt' -o -name go.mod \) -newer "$_core" -print -quit 2>/dev/null)" ]; then
-    _rc=0; _msg="$("$HW_BIN_DIR/core-rebuild" "$HW_BIN_DIR" "$_core" hw 2>&1)" || _rc=$?   # 0: fresh now and silent; else one line, once per state
-    [ "$_rc" != 0 ] || _core="$(for _c in "$HW_BIN_DIR/hw-core" "$HW_BIN_DIR/../core/dist/$_os-$_arch/hw-core"; do [ ! -x "$_c" ] || { printf '%s' "$_c"; break; }; done)"
-    [ -z "$_msg" ] || warn "$_msg"
-  fi
+# hw is a file, not a link like the other commands of bin/: the brain guards know it by its real path. What it does is core/launcher.go.
+dn() { case "$1" in */*) d="${1%/*}" ;; *) d=. ;; esac; }
+src="${BASH_SOURCE[0]}"; while [ -L "$src" ]; do dn "$src"; d="$(cd -P "$d" && pwd)"; src="$(readlink "$src")"; case "$src" in /*) ;; *) src="$d/$src" ;; esac; done
+dn "$src"; core="$d/../core/dist/native/hw-core"
+[ -x "$core" ] || core="${HW_CORE:-}"
+if [ ! -x "$core" ]; then
+  hint=""; [ -z "${HW_TASK:-}${HW_RUN:-}" ] || hint="; a worktree has no hw-core of its own (core/dist/ is gitignored): run the hw on PATH, not bin/hw"
+  printf '  ✗ hw-core is not built: run setup/build-core --native (it needs Go 1.22 or newer, https://go.dev/dl)%s\n' "$hint" >&2; exit 1
 fi
-[ -n "$_core" ] || die "hw-core is not built: run setup/build-core --native (it needs Go 1.22 or newer, https://go.dev/dl)$([ -z "${HW_TASK:-}${HW_RUN:-}" ] || printf '; a worktree has no hw-core of its own (core/dist/ is gitignored): run the hw on PATH, not bin/hw')"  # MUTATION-ANCHOR: 1323-M01
-export HW_BRAIN_ROOT="$BRAIN" HW_CORE_BIN_DIR="$HW_BIN_DIR" HW_CORE_ROOT="$_brain_root"
-
-# an executor does not have the brainer's verbs: hw-core says so, with the argv as typed
-if [ -n "${HW_TASK:-}${HW_RUN:-}" ]; then "$_core" executor-gate "$@" || exit $?; fi
-
-# the user's words, spelled the way hw-core names them
-if [ $# -eq 0 ]; then
-  if [ -t 0 ] && [ -t 1 ]; then exec "$_core" picker; fi
-  "$_core" help >&2; exit 2
-fi
-case "$1" in
-  -V|--version) ;;
-  status) shift; set -- status-full "$@" ;;
-  outbox) if [ "${2:-}" = flush ]; then shift 2; set -- outbox-flush "$@"; fi ;;
-  receipt|log|help|ruling|human-boundary|executor-turn-end|chaining-lease|docker-hold|output|stage) ;;
-  review-range|review-delta|review|preflight|reports|sweep|reap|wait|_wait-one|_wait-monitor|train|suite|_ledger|secret) ;;
-  done|next|revive) ;;
-  # removed in 2.0: hw-core names the replacement (core/removed.go)
-  handle|worktrees|wait-one|wait-monitor|ledger|briefs|cockpit-state|preview|chaining-lease-start|chaining-lease-expire|chaining-lease-verdict|retro-done) ;;
-  *)  # not a verb: `hw <project> <task> …` is a dispatch, and -h/--help anywhere in it asks for the help instead
-      for _a in "$@"; do case "$_a" in -h|--help) exec "$_core" help ;; esac; done
-      set -- dispatch "$@" ;;
-esac
-exec "$_core" "$@"
+exec -a "$d/hw" "$core" "$@"   # hw under any copy's name too

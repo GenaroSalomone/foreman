@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"hwcore/internal/jsonval"
 )
 
 // trainGone is the python script's GONE: the key is absent on that side.
@@ -23,15 +25,15 @@ func trainIsGone(v any) bool { _, ok := v.(*trainGoneT); return ok }
 // trainMergeBudgets is resolve_budgets' python: the merged file text, or false where python exits non-zero (a side
 // does not parse, or the merge is GONE).
 func trainMergeBudgets(base, ours, theirs string) (string, bool) {
-	b, ok := pyLoads(base)
+	b, ok := jsonval.PyLoads(base)
 	if !ok {
 		return "", false
 	}
-	o, ok := pyLoads(ours)
+	o, ok := jsonval.PyLoads(ours)
 	if !ok {
 		return "", false
 	}
-	t, ok := pyLoads(theirs)
+	t, ok := jsonval.PyLoads(theirs)
 	if !ok {
 		return "", false
 	}
@@ -55,12 +57,12 @@ func trainMerge(b, o, t any) any {
 	if trainEq(b, t) {
 		return o
 	}
-	bm, bok := b.(jmap)
-	om, ook := o.(jmap)
-	tm, tok := t.(jmap)
+	bm, bok := b.(jsonval.Jmap)
+	om, ook := o.(jsonval.Jmap)
+	tm, tok := t.(jsonval.Jmap)
 	if bok && ook && tok {
-		out := jmap{}
-		get := func(m jmap, k string) any {
+		out := jsonval.Jmap{}
+		get := func(m jsonval.Jmap, k string) any {
 			if v, ok := m[k]; ok {
 				return v
 			}
@@ -100,8 +102,8 @@ func trainEq(a, b any) bool {
 	case string:
 		y, ok := b.(string)
 		return ok && x == y
-	case jmap:
-		y, ok := b.(jmap)
+	case jsonval.Jmap:
+		y, ok := b.(jsonval.Jmap)
 		if !ok || len(x) != len(y) {
 			return false
 		}
@@ -161,10 +163,10 @@ func trainDump(sb *strings.Builder, v any, depth int) {
 			sb.WriteString("false")
 		}
 	case string:
-		sb.WriteString(pyJSONDump(x))
+		sb.WriteString(jsonval.PyJSONDump(x))
 	case json.Number:
 		sb.WriteString(trainNumber(string(x)))
-	case jmap:
+	case jsonval.Jmap:
 		if len(x) == 0 {
 			sb.WriteString("{}")
 			return
@@ -179,7 +181,7 @@ func trainDump(sb *strings.Builder, v any, depth int) {
 			if i > 0 {
 				sb.WriteString(",\n")
 			}
-			sb.WriteString(pad + pyJSONDump(k) + ": ")
+			sb.WriteString(pad + jsonval.PyJSONDump(k) + ": ")
 			trainDump(sb, x[k], depth+1)
 		}
 		sb.WriteString("\n" + end + "}")
@@ -218,5 +220,5 @@ func trainNumber(lit string) string {
 	case math.IsInf(f, -1):
 		return "-Infinity"
 	}
-	return pyFloatRepr(f)
+	return jsonval.PyFloatRepr(f)
 }

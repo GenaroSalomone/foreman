@@ -79,6 +79,9 @@ func TestMergeGateFollowsThePushedBranch(t *testing.T) {
 	g := &gateFix{rvFix: f, task: "x", rtask: "x-review-" + head[:7], head: head}
 	g.review(t, "verdict: approve  head: "+head)
 	fakeGH(t, g, `{"number":1,"isDraft":false,"headRefOid":"`+head+`"}`, "")
+	herdr := t.TempDir()
+	noHerdrObjects(herdr)
+	t.Setenv("PATH", herdr+"/bin:"+os.Getenv("PATH"))
 	f.a.args = []string{"alpha", "x"}
 	f.h.run(func() { f.a.cmdDone() })
 	if out := f.h.out.String(); !strings.Contains(out, "git merge --no-ff task/x2") || strings.Contains(out, "NOT MERGEABLE") {

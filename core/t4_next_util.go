@@ -23,6 +23,10 @@ import (
 	"unicode/utf8"
 
 	"hwcore/internal/runlock"
+
+	"hwcore/internal/jsonval"
+
+	"hwcore/internal/proc"
 )
 
 // nextBinDir is $HW_BIN_DIR: the shim hands it down as HW_CORE_BIN_DIR.
@@ -30,7 +34,7 @@ func (a *app) nextBinDir() string {
 	if d := a.getenv("HW_CORE_BIN_DIR"); d != "" {
 		return d
 	}
-	return a.c.brain + "/bin"
+	return a.c.Brain + "/bin"
 }
 
 // nextEnvOr is ${VAR:-def}.
@@ -42,19 +46,19 @@ func (a *app) nextEnvOr(k, def string) string {
 }
 
 // nextOperator is $HW_OPERATOR after lane_config_load: the caller's, else the table's `operator`, else
-// "the operator" (project-spaces.sh: `.operator // "the operator" | tostring`).
+// "the operator" if no operator is set.
 func (a *app) nextOperator() string {
 	if v := a.getenv("HW_OPERATOR"); v != "" {
 		return v
 	}
-	data, err := os.ReadFile(a.c.t.file)
+	data, err := os.ReadFile(a.c.T.File)
 	if err == nil {
-		if vals, _ := parseStream(data); len(vals) > 0 {
-			if op, ok := vals[0].get("operator"); ok && op.truthy() {
-				if op.kind == vStr {
-					return op.s
+		if vals, _ := jsonval.ParseStream(data); len(vals) > 0 {
+			if op, ok := vals[0].Get("operator"); ok && op.Truthy() {
+				if op.Kind == jsonval.VStr {
+					return op.S
 				}
-				return op.toJSON()
+				return op.ToJSON()
 			}
 		}
 	}
@@ -109,9 +113,9 @@ func (a *app) nextRunEnv(rundir, key string, loud bool) (string, int) {
 	cmd := exec.Command(a.nextBinDir()+"/runenv", "--bare", "get", rundir+"/env", key)
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
-	rc := exitStatus(cmd.Run())
+	rc := proc.ExitStatus(cmd.Run())
 	if loud {
-		a.err.Write(errb.Bytes())
+		a.Err.Write(errb.Bytes())
 	}
 	return out.String(), rc
 }
@@ -261,7 +265,7 @@ func (a *app) nextLockTake(rundir string) (string, bool) {
 	lock := runLockPath(rundir, a.getenv)
 	pid := strconv.Itoa(os.Getpid())
 	err := runlock.Env{Prog: "hw", Pid: pid, Now: time.Now, Sleep: time.Sleep, Wait: nextLockWait, ProcStart: runlock.PsStart,
-		Say: func(f string, v ...any) { fmt.Fprintf(a.err, f, v...) }}.Acquire(lock)
+		Say: func(f string, v ...any) { fmt.Fprintf(a.Err, f, v...) }}.Acquire(lock)
 	return lock, err == nil
 }
 
@@ -282,13 +286,13 @@ func nextArith(s string) (int64, bool) {
 // nextLaneRoots is all_lane_worktree_roots: every lane's lane_work_bases in survey order, minus what is
 // under $WORK.
 func (a *app) nextLaneRoots() []string {
-	work := a.c.work
+	work := a.c.Work
 	var out []string
-	for _, p := range a.c.t.survey {
-		if p == "" || !a.c.t.known(p) {
+	for _, p := range a.c.T.Survey {
+		if p == "" || !a.c.T.Known(p) {
 			continue
 		}
-		root := a.c.lanePath(p, "worktree_root", "")
+		root := a.c.LanePath(p, "worktree_root", "")
 		var bases string
 		if root == "" || root == work+"/"+p {
 			bases = work + "/" + p

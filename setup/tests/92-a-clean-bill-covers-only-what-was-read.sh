@@ -18,11 +18,10 @@
 # call site that bit, and not to its sibling.
 #
 # THREE VALUES:
-#     0   every argument was read, and none was flagged
-#     1   something was flagged
-#    65   at least one argument could NOT be read. Not 1, because nothing was
-#         flagged; emphatically not 0. "I checked these and they are clean" and
-#         "I could not open these" are different claims.
+#     0   at least one file was checked, with no findings or unchecked inputs
+#     1   something was flagged, and there were no unchecked inputs
+#    65   an argument could not be checked, or all were compiled binaries.
+#         Findings from a partial read still appear.
 #
 # Run alone while working on this subject:
 #     bash setup/tests/92-a-clean-bill-covers-only-what-was-read.sh
@@ -127,18 +126,11 @@ case "$r" in
   *) fail "clean-bill: a directory argument was skipped without being named: $r" ;;
 esac
 
-# ── 5. FLAGGED STILL OUTRANKS UNREAD ───────────────────────────────────────
-#
-# When both are true the exit code has to be 1: a finding is actionable now,
-# and collapsing it into 65 would bury it.
+# ── 5. A FINDING DOES NOT MAKE AN UNREAD ARGUMENT CHECKED ───────────────────
 r="$(lint "$DIRTY" "$TMP/missing-too.sh")"
 case "$r" in
-  exit=1*) : ;;
-  *) fail "clean-bill: a flagged file plus an unread argument must exit 1 — a real finding must not be downgraded to 'could not read': $r" ;;
-esac
-case "$r" in
-  *could\ NOT\ be\ read*missing-too.sh*) pass "with both a finding and an unread argument, the exit is 1 and the unread one is still named" ;;
-  *) fail "clean-bill: the unread argument stopped being reported once something was flagged: $r" ;;
+  exit=65*dirty.sh:3*could\ NOT\ be\ read*missing-too.sh*) pass "a partial read exits 65 and reports both the finding and the unread argument" ;;
+  *) fail "clean-bill: a finding and an unread argument must both be reported, with exit 65: $r" ;;
 esac
 
 # ── 6. THE ZERO-ARGUMENT CASE ITS HEADER ALREADY HARDENED ──────────────────
@@ -213,4 +205,43 @@ case "$r" in
   *0\ of\ 1\ argument*) fail "clean-bill: the refusal counts 0 of 1 while refusing one argument: $r" ;;
   *1\ of\ 1\ argument*) pass "an empty-string argument is counted as the one unread argument it is" ;;
   *) fail "clean-bill: an empty-string argument gave: $r" ;;
+esac
+
+# ── 10. CLASSIFICATION MUST NOT HIDE SOURCE OR A FAILED READ ───────────────
+regressions=0
+printf '#!/bin/ash\nset -e\nx="$(grep nope /dev/null)"\n' > "$TMP/noext"
+r="$(lint "$CLEAN" "$TMP/noext")"
+case "$r" in
+  exit=1*noext:3*) pass "L1: an extensionless ash script is checked in a mixed scan" ;;
+  *) printf 'not ok - L1: the hazard in an extensionless ash script was lost: %s\n' "$r"; regressions=1 ;;
+esac
+
+# Break the old classifier independently of the analyser. The readable hazard
+# must still be checked if grep is unavailable; it must never become a skip.
+mkdir -p "$TMP/brokengrep"
+printf '#!/usr/bin/env bash\nprintf "grep-reader-error\\n" >&2\nexit 2\n' > "$TMP/brokengrep/grep"
+chmod +x "$TMP/brokengrep/grep"
+: > "$TMP/empty"
+r="$(PATH="$TMP/brokengrep:$PATH" lint "$TMP/empty" "$DIRTY")"
+case "$r" in
+  exit=1*dirty.sh:3*) pass "L2: a broken grep cannot turn a readable hazard into a skip" ;;
+  *) printf 'not ok - L2: a broken grep hid the hazard in dirty.sh: %s\n' "$r"; regressions=1 ;;
+esac
+[ "$regressions" = 0 ] || fail "clean-bill: a classification regression hid a finding"
+
+# ── 11. ONLY COMPILED BINARIES ARE SKIPPED, COUNTED AND NAMED ──────────────
+printf '\177ELF\0\0x="$(grep nope /dev/null)"\n' > "$TMP/elf"
+printf '\317\372\355\376\0\0' > "$TMP/mach-thin"
+printf '\312\376\272\277\0\0' > "$TMP/mach-fat"
+printf '#!/usr/bin/env python3\nx = 1\n' > "$TMP/tool.py"
+printf '\0not a recognised binary header\n' > "$TMP/unknown"
+r="$(lint "$CLEAN" "$TMP/elf" "$TMP/mach-thin" "$TMP/mach-fat" "$TMP/tool.py" "$TMP/unknown")"
+case "$r" in
+  exit=0*in\ 3\ file\(s\)*3\ file\(s\)\ skipped*"$TMP/elf"*"$TMP/mach-thin"*"$TMP/mach-fat"*) pass "only ELF and Mach-O are skipped, counted and named" ;;
+  *) fail "clean-bill: compiled files were not the only skips: $r" ;;
+esac
+r="$(lint "$TMP/elf")"
+case "$r" in
+  exit=65*"$TMP/elf"*nothing\ was\ checked*) pass "skipping every argument is not a clean bill" ;;
+  *) fail "clean-bill: nothing but skipped files gave: $r" ;;
 esac

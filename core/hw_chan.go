@@ -24,6 +24,8 @@ import (
 	"time"
 
 	"hwcore/internal/chanidx"
+
+	"hwcore/internal/proc"
 )
 
 const hsChanService = "hw-chan"
@@ -186,14 +188,14 @@ func (a *app) reapChannel(proj, task string) {
 	}
 	w := &hsWorld{env: os.Environ(), err: io.Discard, out: io.Discard}
 	if unseen := w.chanUnseen(proj, task); len(unseen) > 0 {
-		a.info("unseen for you: " + strings.Join(unseen, ", "))
+		a.Info("unseen for you: " + strings.Join(unseen, ", "))
 	}
 	deleted, failed := w.chanDrop(proj, task)
 	if len(deleted) > 0 {
-		a.info(fmt.Sprintf("channel: deleted %d (%s)", len(deleted), strings.Join(deleted, ", ")))
+		a.Info(fmt.Sprintf("channel: deleted %d (%s)", len(deleted), strings.Join(deleted, ", ")))
 	}
 	if len(failed) > 0 {
-		a.warn(fmt.Sprintf("channel: FAILED to delete %d (%s): the Keychain item stays, and so does its index", len(failed), strings.Join(failed, ", ")))
+		a.Warn(fmt.Sprintf("channel: FAILED to delete %d (%s): the Keychain item stays, and so does its index", len(failed), strings.Join(failed, ", ")))
 	}
 }
 
@@ -260,7 +262,7 @@ func (w *hsWorld) ask(prompt string, multi, echo bool) (v string, ok, cancelled 
 		return v, ok, false
 	}
 	tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
-	if err != nil || !isTerminal(tty) {
+	if err != nil || !proc.IsTerminal(tty) {
 		return "", false, false
 	}
 	defer tty.Close()

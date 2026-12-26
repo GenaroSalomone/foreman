@@ -185,3 +185,15 @@ func field(path, key string) string {
 	v, _, _ = strings.Cut(v, "\n")
 	return v
 }
+
+// LastField is the value of the last `key=` line of a file, "" without one: a lease is appended to.
+func LastField(path, key string) string {
+	b, _ := os.ReadFile(path)
+	val := ""
+	for _, l := range strings.Split(string(b), "\n") {
+		if v, ok := strings.CutPrefix(l, key+"="); ok {
+			val = v
+		}
+	}
+	return val
+}

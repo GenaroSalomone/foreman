@@ -20,6 +20,10 @@ import (
 	"unicode/utf8"
 
 	"hwcore/internal/runstate"
+
+	"hwcore/internal/jsonval"
+
+	"hwcore/internal/proc"
 )
 
 const rtLeaseMaxH = 24 // _LEASE_MAX_H // # MUTATION-ANCHOR: 844-37-M04
@@ -41,23 +45,23 @@ func (d *dsp) leaseSeconds(arg string) string {
 		n, u = v, 3600
 	}
 	if n == "" || strings.Trim(n, "0123456789") != "" {
-		d.die("--keep-pane takes a duration like 90m, 4h or a bare number of hours (got: " + arg + ")") // # MUTATION-ANCHOR: 844-R05
+		d.Die("--keep-pane takes a duration like 90m, 4h or a bare number of hours (got: " + arg + ")") // # MUTATION-ANCHOR: 844-R05
 	}
 	nv, err := strconv.ParseInt(n, 10, 64)
 	if err != nil || nv <= 0 { // # MUTATION-ANCHOR: 844-R06
-		d.die("--keep-pane needs a duration greater than zero") // # MUTATION-ANCHOR: 844-R07
+		d.Die("--keep-pane needs a duration greater than zero") // # MUTATION-ANCHOR: 844-R07
 	}
 	// $(( n * u )): a leading zero reads as octal, and a digit that is not one ends hw
 	if len(n) > 1 && n[0] == '0' { // # MUTATION-ANCHOR: 844-R08
 		o, err := strconv.ParseInt(n, 8, 64)
 		if err != nil {
-			panic(exitNow{1})
+			panic(proc.ExitNow{Code: 1})
 		}
 		nv = o // # MUTATION-ANCHOR: 844-R09
 	}
 	secs := nv * u
 	if secs > int64(rtLeaseMaxH)*3600 { // # MUTATION-ANCHOR: 844-R10
-		d.die("a --keep-pane lease may not exceed " + strconv.Itoa(rtLeaseMaxH) + "h (asked for " + arg + "). A pane nobody has looked at in a day is not being kept, it is being forgotten.") // # MUTATION-ANCHOR: 844-R11
+		d.Die("a --keep-pane lease may not exceed " + strconv.Itoa(rtLeaseMaxH) + "h (asked for " + arg + "). A pane nobody has looked at in a day is not being kept, it is being forgotten.") // # MUTATION-ANCHOR: 844-R11
 	}
 	return strconv.FormatInt(secs, 10)
 }
@@ -168,7 +172,7 @@ func rtRunEnv(rundir, key string) (string, bool, string) {
 func (d *dsp) runEnvValue(rundir, key string) (string, bool) {
 	v, ok, msg := rtRunEnv(rundir, key)
 	if msg != "" {
-		fmt.Fprint(d.err, msg)
+		fmt.Fprint(d.Err, msg)
 	}
 	return v, ok
 }
@@ -228,7 +232,7 @@ func rtReadTab(line string) (string, string) {
 // `herdr agent list`, then the `read` loop: the agents whose hw_project token is proj. jqOK is false when jq
 // would have exited non-zero (a syntax error, or a value it cannot index/iterate/@tsv).
 func rtCandidates(agents, proj string) (cands []rtCand, jqOK bool) {
-	vals, perr := parseStream([]byte(agents))
+	vals, perr := jsonval.ParseStream([]byte(agents))
 	jqOK = perr == nil
 	var lines []string
 	for _, doc := range vals {
@@ -250,35 +254,35 @@ func rtCandidates(agents, proj string) (cands []rtCand, jqOK bool) {
 }
 
 // rtCandRows is one input of that program: its @tsv lines, up to the first error.
-func rtCandRows(doc *jval, proj string) ([]string, bool) {
-	res, ok := doc.get("result")
+func rtCandRows(doc *jsonval.Jval, proj string) ([]string, bool) {
+	res, ok := doc.Get("result")
 	if !ok {
 		return nil, false
 	}
-	ag, ok := res.get("agents")
+	ag, ok := res.Get("agents")
 	if !ok {
 		return nil, false
 	}
-	if !ag.truthy() {
+	if !ag.Truthy() {
 		return nil, true
 	}
-	if ag.kind != vArr && ag.kind != vObj {
+	if ag.Kind != jsonval.VArr && ag.Kind != jsonval.VObj {
 		return nil, false // Cannot iterate over a scalar
 	}
 	var rows []string
 	for _, a := range rtIter(ag) {
-		tok, ok := a.get("tokens")
+		tok, ok := a.Get("tokens")
 		if !ok {
 			return rows, false
 		}
-		hp, ok := tok.get("hw_project")
+		hp, ok := tok.Get("hw_project")
 		if !ok {
 			return rows, false
 		}
-		if !hp.truthy() {
-			hp = jstr("")
+		if !hp.Truthy() {
+			hp = jsonval.Jstr("")
 		}
-		if hp.kind != vStr || hp.s != proj { // # MUTATION-ANCHOR: 844-R20
+		if hp.Kind != jsonval.VStr || hp.S != proj { // # MUTATION-ANCHOR: 844-R20
 			continue
 		}
 		var fields []string
@@ -287,19 +291,19 @@ func rtCandRows(doc *jval, proj string) ([]string, bool) {
 			if k[1] != "" {
 				src = tok
 			}
-			v, ok := src.get(k[0])
+			v, ok := src.Get(k[0])
 			if !ok {
 				return rows, false
 			}
-			if !v.truthy() {
+			if !v.Truthy() {
 				continue
 			}
-			switch v.kind {
-			case vStr:
-				fields = append(fields, rtTsvEscape(v.s))
-			case vNum:
-				fields = append(fields, canonNumber(v.s))
-			case vBool:
+			switch v.Kind {
+			case jsonval.VStr:
+				fields = append(fields, rtTsvEscape(v.S))
+			case jsonval.VNum:
+				fields = append(fields, jsonval.CanonNumber(v.S))
+			case jsonval.VBool:
 				fields = append(fields, "true")
 			default:
 				return rows, false // @tsv of an array or object
@@ -320,11 +324,11 @@ func (d *dsp) checkReusableExecutor(proj string) {
 		d.reuseLine = "fresh session chosen by " + orDefaultStr(d.freshSource, "--fresh") + "; reuse deliberately skipped" // # MUTATION-ANCHOR: 844-R25
 		return
 	}
-	if d.c.t.get(proj, "turn_close") == "enforce" && d.independentReviewer() == "" {
+	if d.c.T.Get(proj, "turn_close") == "enforce" && d.independentReviewer() == "" {
 		next := d.briefDecl("next")
 		fresh := next != "" && next != "none"
 		if !fresh {
-			err := assignmentTxn(d.c.brain, proj, false, func(b assignmentBook) (bool, error) {
+			err := assignmentTxn(d.c.Brain, proj, false, func(b assignmentBook) (bool, error) {
 				for _, a := range b {
 					for _, i := range a.Items {
 						fresh = fresh || !a.Closed && i.Reservation != nil && i.Reference == d.task
@@ -556,7 +560,7 @@ func (d *dsp) reuseExplorerFieldLine() string {
 // ends with its success line.
 func (d *dsp) reuseRoute() {
 	refuse := func(flag, value, tail string) {
-		d.die(flag + " " + value + " REFUSED on the REUSE route: " + tail)
+		d.Die(flag + " " + value + " REFUSED on the REUSE route: " + tail)
 	}
 	if d.modelSrc == "chosen" { // # MUTATION-ANCHOR: 844-136-M01
 		d.reuseFlagDecision(d.model, d.reuseModel)
@@ -612,17 +616,17 @@ func (d *dsp) reuseRoute() {
 	if d.dispatchDry {
 		args = append(args, "--dry-run")
 	}
-	d.warn("REUSE WARNING: automatic launch-time reuse selected pane " + d.reusePane + "; its prior task is " + orDefaultStr(d.reuseTask, "unknown") + ".") // # MUTATION-ANCHOR: 844-71-M04
-	d.warn("That pane's prior context and worktree carry into this task. Use --fresh to launch without them.")
+	d.Warn("REUSE WARNING: automatic launch-time reuse selected pane " + d.reusePane + "; its prior task is " + orDefaultStr(d.reuseTask, "unknown") + ".") // # MUTATION-ANCHOR: 844-71-M04
+	d.Warn("That pane's prior context and worktree carry into this task. Use --fresh to launch without them.")
 	if d.reuseWhy == "reported, chaining lease live" { // # MUTATION-ANCHOR: 844-R66
-		d.warn("Its persisted chaining lease reason: " + orDefaultStr(d.reuseLeaseReason, "<not recorded>"))
+		d.Warn("Its persisted chaining lease reason: " + orDefaultStr(d.reuseLeaseReason, "<not recorded>"))
 	}
 	if d.dispatchDry {
 		if rf := d.routeForecastWrite(d.proj, d.task, "reuse", d.reuseLine); rf != "" { // # MUTATION-ANCHOR: 844-R68
 			if d.dispatchFull {
-				d.info("route FROZEN as REUSE of " + d.reusePane + " for the next " + d.routeForecastTTL + " s (" + rf + "). If that lease expires or the pane goes before you launch, the launch REFUSES and names the change instead of quietly building a fresh executor.") // # MUTATION-ANCHOR: 844-R69
+				d.Info("route FROZEN as REUSE of " + d.reusePane + " for the next " + d.routeForecastTTL + " s (" + rf + "). If that lease expires or the pane goes before you launch, the launch REFUSES and names the change instead of quietly building a fresh executor.") // # MUTATION-ANCHOR: 844-R69
 			} else {
-				d.info("route FROZEN as REUSE of " + d.reusePane + " for the next " + d.routeForecastTTL + " s: if that pane goes before you launch, the launch refuses (--fresh builds a new one)")
+				d.Info("route FROZEN as REUSE of " + d.reusePane + " for the next " + d.routeForecastTTL + " s: if that pane goes before you launch, the launch refuses (--fresh builds a new one)")
 			}
 		}
 	}
@@ -630,9 +634,9 @@ func (d *dsp) reuseRoute() {
 	n := runstate.Task(d.reuseRundir)
 	if d.dispatchDry {
 		n++ // # MUTATION-ANCHOR: 844-R71
-		d.ok("would reuse pane " + d.reusePane + " as task " + itoa(n) + "; no new executor would be built, and this session keeps its prior " + d.proj + " lane context (" + d.reuseWhy + ")")
+		d.Ok("would reuse pane " + d.reusePane + " as task " + proc.Itoa(n) + "; no new executor would be built, and this session keeps its prior " + d.proj + " lane context (" + d.reuseWhy + ")")
 	} else {
-		d.ok("reused pane " + d.reusePane + " as task " + itoa(n) + "; no new executor was built, and this session keeps its prior " + d.proj + " lane context (" + d.reuseWhy + ")")
+		d.Ok("reused pane " + d.reusePane + " as task " + proc.Itoa(n) + "; no new executor was built, and this session keeps its prior " + d.proj + " lane context (" + d.reuseWhy + ")")
 	}
 	(&lch{dsp: d}).closeReplaced() // `hw next` admitted it: rtCmdNext ends the run otherwise
 }
@@ -644,10 +648,10 @@ func (d *dsp) rtCmdNext(args []string) {
 		return
 	}
 	cmd := exec.Command(d.env("HW_CORE_BIN_DIR")+"/hw", append([]string{"next"}, args...)...)
-	cmd.Stdout, cmd.Stderr = d.out, d.err
+	cmd.Stdout, cmd.Stderr = d.Out, d.Err
 	cmd.Env = d.rtChildEnv()
 	if err := cmd.Run(); err != nil { // # MUTATION-ANCHOR: 844-R73
-		panic(exitNow{exitStatus(err)})
+		panic(proc.ExitNow{Code: proc.ExitStatus(err)})
 	}
 }
 
@@ -684,8 +688,8 @@ func (d *dsp) rtForecastRefusal(f string, err error) string {
 func (d *dsp) routeForecastWrite(proj, task, route, detail string) string {
 	f := d.routeForecastPath(proj, task)
 	refuse := func(err error) string {
-		fmt.Fprint(d.err, d.rtForecastRefusal(f, err))
-		d.warn("could not record the route forecast at " + f + "; this dry run does NOT bind the next launch") // # MUTATION-ANCHOR: 844-R78
+		fmt.Fprint(d.Err, d.rtForecastRefusal(f, err))
+		d.Warn("could not record the route forecast at " + f + "; this dry run does NOT bind the next launch") // # MUTATION-ANCHOR: 844-R78
 		return ""
 	}
 	if d.readonly {

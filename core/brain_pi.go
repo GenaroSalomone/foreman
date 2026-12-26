@@ -15,6 +15,8 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+
+	"hwcore/internal/lanes"
 )
 
 // piAgentDir is the pi agent directory the brainer's pi reads: the one whose sessions piSessionsRootOf names.
@@ -58,20 +60,20 @@ func newPiSessionID() string {
 
 // piBrainerMCP sends selectors, never server definitions or credentials, to the Pi brainer adapter.
 func (b *brainRun) piBrainerMCP(proj string) string {
-	if b.tab.get(proj, "account") != "personal" {
+	if b.tab.Get(proj, "account") != "personal" {
 		return ""
 	}
-	keep := b.tab.getList(proj, "mcp")
+	keep := getList(b.tab, proj, "mcp")
 	type selector struct {
 		Server string `json:"server,omitempty"`
 		Plugin string `json:"plugin,omitempty"`
 	}
 	var selected []selector
-	for _, source := range b.tab.sources {
-		if !slices.Contains(keep, source.name) {
+	for _, source := range b.tab.Sources {
+		if !slices.Contains(keep, source.Name) {
 			continue
 		}
-		selected = append(selected, selector{source.server, source.plugin})
+		selected = append(selected, selector{source.Server, source.Plugin})
 	}
 	if len(selected) == 0 {
 		return ""
@@ -98,7 +100,7 @@ func (b *brainRun) piBrainerArgs() ([]string, int) {
 		b.errf("brain: pi is neither on PATH nor at ~/.npm-global/bin/pi. Install it (npm -g). Nothing was started.\n")
 		return nil, 1
 	}
-	b.piProgram = append(piKeyWords(b.tab.piKeyItems("pi")), exe)
+	b.piProgram = append(piKeyWords(piKeyItems(b.tab, "pi")), exe)
 	args := []string{"--", "-ne", "-na", "-e", "builtin:mcp", "-e", "builtin:codemode", "-e", "builtin:tool-search"}
 	if ext := b.piAgentDir() + "/extensions/herdr-agent-state.ts"; brFileExists(ext) {
 		args = append(args, "-e", ext)
@@ -106,7 +108,7 @@ func (b *brainRun) piBrainerArgs() ([]string, int) {
 	if sub := b.piAgentDir() + "/npm/node_modules/pi-subagents"; brFileExists(sub + "/src/api/required-child-extensions.js") {
 		args = append(args, "-e", sub+"/index.js")
 	}
-	personal := b.tab.get(b.proj, "account") == "personal"
+	personal := b.tab.Get(b.proj, "account") == "personal"
 	if personal {
 		// Personal TUI extensions are explicit because -ne disables discovery.
 		// Brainer commands (including jobs when present) are registered by the adapter itself.
@@ -124,9 +126,9 @@ func (b *brainRun) piBrainerArgs() ([]string, int) {
 	}
 	// Personal brainers run Sol medium on fresh AND resume: the flag wins over the model a session stored.
 	if !personal {
-		args = append(args, "--model", b.tab.piRoster().design)
+		args = append(args, "--model", piRosterOf(b.tab).design)
 	} else {
-		args = append(args, "--model", piPersonalSol, "--thinking", "medium")
+		args = append(args, "--model", lanes.PiPersonalSol, "--thinking", "medium")
 	}
 	return append(args, "--session-id", id), 0
 }

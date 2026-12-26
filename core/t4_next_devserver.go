@@ -12,6 +12,8 @@ import (
 	"net"
 	"strings"
 	"time"
+
+	"hwcore/internal/jsonval"
 )
 
 var (
@@ -55,26 +57,26 @@ func nextWaitPorts(ports []string, want bool, max time.Duration) bool {
 }
 
 // nextDevGet is `hc get <addr> --json` as a map.
-func nextDevGet(addr string) (jmap, bool) {
+func nextDevGet(addr string) (jsonval.Jmap, bool) {
 	one, got := hcOut(hcReadTimeout, "get", addr, "--json")
 	return bjParseMap(one, got)
 }
 
 // nextDevTerminals is the live dev-server terminals of the run's task, as `hc get` reads them.
-func nextDevTerminals(proj, task string) []jmap {
+func nextDevTerminals(proj, task string) []jsonval.Jmap {
 	raw, ok := hcOut(hcReadTimeout, "ls", "--json", "--label", "hw_project="+proj, "--label", "hw_task="+task)
 	list, listed := hcLsTerminals(raw)
 	if !ok || !listed {
 		return nil
 	}
-	var devs []jmap
+	var devs []jsonval.Jmap
 	for _, e := range list {
-		m, isMap := e.(jmap)
+		m, isMap := e.(jsonval.Jmap)
 		if !isMap || hcStr(m, "address") == "" {
 			continue
 		}
 		g, isGet := nextDevGet(hcStr(m, "address"))
-		if labels, _ := g["labels"].(jmap); isGet && hcStr(g, "state") == "live" && hcStr(labels, "hw_role") != "" {
+		if labels, _ := g["labels"].(jsonval.Jmap); isGet && hcStr(g, "state") == "live" && hcStr(labels, "hw_role") != "" {
 			devs = append(devs, g)
 		}
 	}
@@ -94,17 +96,17 @@ func (a *app) nextRestartDevServers(s *nextState) {
 	out, err := nextGitOut(s.wtdir, "rev-parse", "HEAD")
 	head := strings.TrimSpace(out)
 	if err != nil || head == "" {
-		a.warn("dev server not checked: cannot read the HEAD of " + s.wtdir)
+		a.Warn("dev server not checked: cannot read the HEAD of " + s.wtdir)
 		return
 	}
-	var stale []jmap
+	var stale []jsonval.Jmap
 	for _, g := range devs {
-		if labels, _ := g["labels"].(jmap); hcStr(labels, "hw_head") != head {
+		if labels, _ := g["labels"].(jsonval.Jmap); hcStr(labels, "hw_head") != head {
 			stale = append(stale, g)
 		}
 	}
 	if len(stale) == 0 {
-		a.info("dev server not restarted: still on " + headBytes(head, 7) + ", the head this worktree is at")
+		a.Info("dev server not restarted: still on " + headBytes(head, 7) + ", the head this worktree is at")
 		return
 	}
 	var ports []string
@@ -115,23 +117,23 @@ func (a *app) nextRestartDevServers(s *nextState) {
 	}
 	was := "no recorded head"
 	for _, g := range stale {
-		labels, _ := g["labels"].(jmap)
+		labels, _ := g["labels"].(jsonval.Jmap)
 		addr := hcStr(g, "address")
 		if h := hcStr(labels, "hw_head"); h != "" {
 			was = headBytes(h, 7)
 		}
 		if _, ok := hcOut(hcReadTimeout, "kill", addr); !ok {
-			a.die("dev server " + addr + " is on " + was + " and the worktree is at " + headBytes(head, 7) + ", but `hc kill " + addr + "` failed. NOTHING was sent.")
+			a.Die("dev server " + addr + " is on " + was + " and the worktree is at " + headBytes(head, 7) + ", but `hc kill " + addr + "` failed. NOTHING was sent.")
 		}
 		if !nextWaitUntil(nextDevFreeWait, func() bool {
 			g, isGet := nextDevGet(addr)
 			return isGet && hcStr(g, "state") != "live"
 		}) {
-			a.die("dev server " + addr + " is still live after `hc kill`. NOTHING was sent.")
+			a.Die("dev server " + addr + " is still live after `hc kill`. NOTHING was sent.")
 		}
 	}
 	if !nextWaitPorts(ports, false, nextDevFreeWait) {
-		a.die("the old dev server still holds " + strings.Join(ports, ", ") + " after it was killed: a new one cannot take that port. NOTHING was sent.")
+		a.Die("the old dev server still holds " + strings.Join(ports, ", ") + " after it was killed: a new one cannot take that port. NOTHING was sent.")
 	}
 	var started []string
 	for _, g := range stale {
@@ -140,26 +142,26 @@ func (a *app) nextRestartDevServers(s *nextState) {
 			args = append(args, "--name", n)
 		}
 		args = append(args, "--cwd", hcStr(g, "cwd"))
-		labels, _ := g["labels"].(jmap)
+		labels, _ := g["labels"].(jsonval.Jmap)
 		for k, v := range labels {
 			if (strings.HasPrefix(k, "hw_") && k != "hw_head") || k == "herdr.space" {
-				args = append(args, "--label", k+"="+pyStr(v))
+				args = append(args, "--label", k+"="+jsonval.PyStr(v))
 			}
 		}
 		args = append(args, "--label", "hw_head="+head, "--")
 		argv, _ := g["argv"].([]any)
 		for _, w := range argv {
-			args = append(args, pyStr(w))
+			args = append(args, jsonval.PyStr(w))
 		}
 		out, ok := hcOut(30*time.Second, args...)
 		m, isMap := bjParseMap(out, ok)
 		if !isMap || hcStr(m, "address") == "" {
-			a.die("the old dev server of " + proj + ":" + task + " was killed but `hc run` did not start the new one: " + head3(out) + ". Its dev server is DOWN; `hw done " + proj + " " + task + "` ends what is left. NOTHING was sent.")
+			a.Die("the old dev server of " + proj + ":" + task + " was killed but `hc run` did not start the new one: " + head3(out) + ". Its dev server is DOWN; `hw done " + proj + " " + task + "` ends what is left. NOTHING was sent.")
 		}
 		started = append(started, hcStr(m, "address"))
 	}
 	if !nextWaitPorts(ports, true, nextDevReadyWait) {
-		a.die("the dev server " + strings.Join(started, " ") + " was restarted on " + headBytes(head, 7) + " but " + strings.Join(ports, ", ") + " did not answer within " + nextDevReadyWait.String() + " (read it: hc read " + started[0] + "). NOTHING was sent; the next hw next restarts it again.")
+		a.Die("the dev server " + strings.Join(started, " ") + " was restarted on " + headBytes(head, 7) + " but " + strings.Join(ports, ", ") + " did not answer within " + nextDevReadyWait.String() + " (read it: hc read " + started[0] + "). NOTHING was sent; the next hw next restarts it again.")
 	}
-	a.ok("dev server restarted on " + headBytes(head, 7) + " (was " + was + "), port " + strings.Join(ports, ", ") + " answers")
+	a.Ok("dev server restarted on " + headBytes(head, 7) + " (was " + was + "), port " + strings.Join(ports, ", ") + " answers")
 }

@@ -8,15 +8,19 @@ import (
 	"fmt"
 	"os"
 	"strings"
+
+	"hwcore/internal/jsonval"
+
+	"hwcore/internal/proc"
 )
 
 // workBases is lane_work_bases: the directories a lane's task work directories sit in.
 func (a *app) workBases(lane string) []string {
-	root := a.c.lanePath(lane, "worktree_root", "")
-	if root == "" || root == a.c.work+"/"+lane {
-		return []string{a.c.work + "/" + lane}
+	root := a.c.LanePath(lane, "worktree_root", "")
+	if root == "" || root == a.c.Work+"/"+lane {
+		return []string{a.c.Work + "/" + lane}
 	}
-	return []string{root, a.c.work + "/" + lane}
+	return []string{root, a.c.Work + "/" + lane}
 }
 
 // runInvokerPane: where a run's report was sent, from its env file,
@@ -33,7 +37,7 @@ func (a *app) runInvokerPane(rundir string) string {
 					}
 				}
 			} else {
-				a.errf("runenv: %s is not UTF-8: %s\nrun_invoker_pane: %s/env could not be read (runenv exit 2)\n", rundir+"/env", pyUTF8Reason(data), rundir)
+				a.Errf("runenv: %s is not UTF-8: %s\nrun_invoker_pane: %s/env could not be read (runenv exit 2)\n", rundir+"/env", pyUTF8Reason(data), rundir)
 			}
 		}
 	}
@@ -81,15 +85,15 @@ func isAlnum(c byte) bool {
 
 // brainerVerdict is lane_brainer_verdict: "ok", "mismatch\tlabel=… cwd=…", or "" when the pane is not in the list.
 func brainerVerdict(panesJSON, paneID, wantCwd string) string {
-	v, ok := pyLoads(panesJSON)
+	v, ok := jsonval.PyLoads(panesJSON)
 	if !ok {
 		return ""
 	}
-	res, isMap := v.(jmap)
+	res, isMap := v.(jsonval.Jmap)
 	if !isMap {
 		return ""
 	}
-	pm, isMap := res["result"].(jmap)
+	pm, isMap := res["result"].(jsonval.Jmap)
 	if !isMap {
 		return ""
 	}
@@ -97,19 +101,19 @@ func brainerVerdict(panesJSON, paneID, wantCwd string) string {
 	if !isList {
 		return ""
 	}
-	canon := func(p string) string { return pyCasefold(strings.TrimRight(pyRealpath(p), "/")) }
+	canon := func(p string) string { return jsonval.PyCasefold(strings.TrimRight(jsonval.PyRealpath(p), "/")) }
 	for _, e := range list {
-		p, isMap := e.(jmap)
-		if !isMap || pyStr(p["pane_id"]) != paneID || p["pane_id"] == nil {
+		p, isMap := e.(jsonval.Jmap)
+		if !isMap || jsonval.PyStr(p["pane_id"]) != paneID || p["pane_id"] == nil {
 			continue
 		}
 		label, cwd := "<none>", "<none>"
-		if pyTruthy(p["label"]) {
-			label = pyStr(p["label"])
+		if jsonval.PyTruthy(p["label"]) {
+			label = jsonval.PyStr(p["label"])
 		}
 		cwdText := ""
-		if pyTruthy(p["cwd"]) {
-			cwd = pyStr(p["cwd"])
+		if jsonval.PyTruthy(p["cwd"]) {
+			cwd = jsonval.PyStr(p["cwd"])
 			cwdText = cwd
 		}
 		if l, isStr := p["label"].(string); isStr && l == "brain" && canon(cwdText) == canon(wantCwd) {
@@ -129,9 +133,9 @@ func (a *app) cmdReports() int {
 		case arg == "--full":
 			full = true
 		case strings.HasPrefix(arg, "-"):
-			a.die("unknown option: " + arg + " (usage: hw reports [<lane>] [<task>] [--full] [--no-repair])")
+			a.Die("unknown option: " + arg + " (usage: hw reports [<lane>] [<task>] [--full] [--no-repair])")
 		case proj == "":
-			proj = a.c.t.canonProject(arg)
+			proj = a.c.T.CanonProject(arg)
 		default:
 			task = arg
 		}
@@ -141,22 +145,22 @@ func (a *app) cmdReports() int {
 	}
 	var lanes []string
 	if proj != "" {
-		if !a.c.t.known(proj) {
-			a.die("unknown lane: " + proj + " — try: " + a.laneNamesHint())
+		if !a.c.T.Known(proj) {
+			a.Die("unknown lane: " + proj + " — try: " + a.laneNamesHint())
 		}
 		lanes = []string{proj}
 	} else {
-		lanes = a.c.t.names
+		lanes = a.c.T.Names
 	}
-	h := herdrClient{getenv: a.getenv}
-	panes, ok := h.stdout("pane", "list")
+	h := proc.HerdrClient{Getenv: a.getenv}
+	panes, ok := h.Stdout("pane", "list")
 	if !ok {
 		panes = ""
 	}
 	n, stranger, recovered, missing, unreported := 0, 0, 0, 0, 0
 	for _, lane := range lanes {
-		expected := a.c.brain + "/" + lane
-		a.printf("\n%sreports%s  %s — read from disk, never from a brainer's context\n", a.cB, a.c0, lane)
+		expected := a.c.Brain + "/" + lane
+		a.Printf("\n%sreports%s  %s — read from disk, never from a brainer's context\n", a.CB, a.C0, lane)
 		laneRows := 0
 		for _, base := range a.workBases(lane) {
 			if !isDir(base) {
@@ -212,94 +216,94 @@ func (a *app) cmdReports() int {
 					if !full {
 						continue
 					}
-					a.printf("\n  %s%s:%s%s  %s%s%s\n", a.cB, lane, tname, a.c0, a.cDim, run, a.c0)
+					a.Printf("\n  %s%s:%s%s  %s%s%s\n", a.CB, lane, tname, a.C0, a.CDim, run, a.C0)
 					if summary != "" {
-						a.printf("      report     %s\n", summary)
-						a.printf("      status     %s · artifacts %s · engram %s\n", orStr(status, "unknown"), orStr(artifacts, "unknown"), orStr(engram, "unknown"))
+						a.Printf("      report     %s\n", summary)
+						a.Printf("      status     %s · artifacts %s · engram %s\n", orStr(status, "unknown"), orStr(artifacts, "unknown"), orStr(engram, "unknown"))
 					} else if isFile(rundir + "/done") {
 						// THE SENTENCE THAT REPLACES AN EMPTY FIELD. Never print nothing here: nothing is what got read as failure.
-						a.printf("      report     NOT ON DISK. This run has a `done` marker, and that marker is a\n")
-						a.printf("                 ZERO-BYTE FLAG BY DESIGN (`: > .hw/%s/done`). It records THAT\n", run)
-						a.printf("                 delivery was proved, never WHAT was said. Empty is not evidence\n")
-						a.printf("                 of failure, of an empty report, or of a task that did nothing.\n")
-						a.printf("      recover    the text is in the receiving session and in engram:\n")
-						a.printf("                 engram search \"%s\" --project brain --all-projects\n", tname)
+						a.Printf("      report     NOT ON DISK. This run has a `done` marker, and that marker is a\n")
+						a.Printf("                 ZERO-BYTE FLAG BY DESIGN (`: > .hw/%s/done`). It records THAT\n", run)
+						a.Printf("                 delivery was proved, never WHAT was said. Empty is not evidence\n")
+						a.Printf("                 of failure, of an empty report, or of a task that did nothing.\n")
+						a.Printf("      recover    the text is in the receiving session and in engram:\n")
+						a.Printf("                 engram search \"%s\" --project brain --all-projects\n", tname)
 					} else {
-						a.printf("      report     none — this run has no `done` marker either, so nothing here\n")
-						a.printf("                 says it ever reported. That is an open task, not a failed one.\n")
+						a.Printf("      report     none — this run has no `done` marker either, so nothing here\n")
+						a.Printf("                 says it ever reported. That is an open task, not a failed one.\n")
 					}
 					switch {
 					case invoker == "": // # MUTATION-ANCHOR: 871-G61
-						a.printf("      routed to  no report channel was set for this run (--no-report, or unresolved)\n")
+						a.Printf("      routed to  no report channel was set for this run (--no-report, or unresolved)\n")
 					case verdict == "ok":
-						a.printf("      routed to  %s — the %s brainer\n", invoker, lane)
+						a.Printf("      routed to  %s — the %s brainer\n", invoker, lane)
 					case strings.HasPrefix(verdict, "mismatch"):
-						a.printf("      routed to  %s — %sNOT the %s brainer%s (%s); expected label=brain cwd=%s\n",
-							invoker, a.cWarn, lane, a.c0, verdict[strings.Index(verdict, "\t")+1:], expected)
-						a.printf("                 the brainer that owns this lane never received this report\n")
+						a.Printf("      routed to  %s — %sNOT the %s brainer%s (%s); expected label=brain cwd=%s\n",
+							invoker, a.CWarn, lane, a.C0, verdict[strings.Index(verdict, "\t")+1:], expected)
+						a.Printf("                 the brainer that owns this lane never received this report\n")
 					default:
-						a.printf("      routed to  %s — that pane is gone, so hw cannot prove now whether it was\n", invoker)
-						a.printf("                 the %s brainer. If the report is not above, it left no copy here.\n", lane)
+						a.Printf("      routed to  %s — that pane is gone, so hw cannot prove now whether it was\n", invoker)
+						a.Printf("                 the %s brainer. If the report is not above, it left no copy here.\n", lane)
 					}
 				}
 				// ONE LINE PER TASK, and it says which of the three things each run is.
 				if !full && tRuns != 0 {
 					detail := ""
 					if tText != 0 {
-						detail += " · " + itoa(tText) + " with text"
+						detail += " · " + proc.Itoa(tText) + " with text"
 					}
 					if tFlag != 0 {
-						detail += " · " + itoa(tFlag) + " flag only"
+						detail += " · " + proc.Itoa(tFlag) + " flag only"
 					}
 					if tOpen != 0 {
-						detail += " · " + itoa(tOpen) + " never reported"
+						detail += " · " + proc.Itoa(tOpen) + " never reported"
 					}
 					if tStr != 0 {
-						detail += " · " + a.cWarn + itoa(tStr) + " outside lane" + a.c0
+						detail += " · " + a.CWarn + proc.Itoa(tStr) + " outside lane" + a.C0
 					}
 					var mark string
 					switch {
 					case tStr != 0:
-						mark = a.cWarn + "!" + a.c0
+						mark = a.CWarn + "!" + a.C0
 					case tText == tRuns:
-						mark = a.cOK + "✓" + a.c0
+						mark = a.COK + "✓" + a.C0
 					default:
-						mark = a.cDim + "·" + a.c0
+						mark = a.CDim + "·" + a.C0
 					}
 					plural := "s"
 					if tRuns == 1 {
 						plural = ""
 					}
-					a.printf("  %s %-46s %s%d run%s%s%s\n", mark, tname, a.cDim, tRuns, plural, detail, a.c0)
+					a.Printf("  %s %-46s %s%d run%s%s%s\n", mark, tname, a.CDim, tRuns, plural, detail, a.C0)
 				}
 			}
 		}
 		if laneRows == 0 {
-			a.info("no runs on disk for " + lane)
+			a.Info("no runs on disk for " + lane)
 		}
 	}
-	a.printf("\n")
-	a.info(itoa(n) + " run(s) read · " + itoa(recovered) + " with the report text on disk · " + itoa(missing) + " delivered but text not on disk · " + itoa(unreported) + " never reported · " + itoa(stranger) + " routed outside their lane")
+	a.Printf("\n")
+	a.Info(proc.Itoa(n) + " run(s) read · " + proc.Itoa(recovered) + " with the report text on disk · " + proc.Itoa(missing) + " delivered but text not on disk · " + proc.Itoa(unreported) + " never reported · " + proc.Itoa(stranger) + " routed outside their lane")
 	if !full {
 		if missing != 0 {
 			// THE LEGEND, ONCE. This used to be six lines per run, 76 times in one lane.
-			a.printf("  %sflag only%s = the run has a `done` marker, and that marker is a ZERO-BYTE FLAG BY\n", a.cDim, a.c0)
-			a.printf("              DESIGN (`: > .hw/<run>/done`). It records THAT delivery was proved,\n")
-			a.printf("              never WHAT was said. Empty is not evidence of failure, of an empty\n")
-			a.printf("              report, or of a task that did nothing. The text is in the receiving\n")
-			a.printf("              session and in engram:  engram search \"<task>\" --project brain --all-projects\n")
+			a.Printf("  %sflag only%s = the run has a `done` marker, and that marker is a ZERO-BYTE FLAG BY\n", a.CDim, a.C0)
+			a.Printf("              DESIGN (`: > .hw/<run>/done`). It records THAT delivery was proved,\n")
+			a.Printf("              never WHAT was said. Empty is not evidence of failure, of an empty\n")
+			a.Printf("              report, or of a task that did nothing. The text is in the receiving\n")
+			a.Printf("              session and in engram:  engram search \"<task>\" --project brain --all-projects\n")
 		}
 		p := proj
 		if p == "" {
 			p = "<lane>"
 		}
-		a.info("one line per task. For the report text: hw reports " + p + " <task>, or --full for the whole lane")
+		a.Info("one line per task. For the report text: hw reports " + p + " <task>, or --full for the whole lane")
 	}
 	if !repair {
-		a.info("--no-repair: nothing was re-read from live panes, so a still-live stranded report was not rescued")
+		a.Info("--no-repair: nothing was re-read from live panes, so a still-live stranded report was not rescued")
 	}
 	if stranger != 0 {
-		a.warn("a report routed outside its lane is only in the receiving session; `hw reports` cannot invent it, and this is what the launch guard now refuses")
+		a.Warn("a report routed outside its lane is only in the receiving session; `hw reports` cannot invent it, and this is what the launch guard now refuses")
 	}
 	return 0
 }
@@ -323,7 +327,7 @@ func globStar(base string) []string {
 			names = append(names, e.Name())
 		}
 	}
-	names = sortLocale(names, false)
+	names = jsonval.SortLocale(names, false)
 	out := make([]string, len(names))
 	for i, n := range names {
 		out[i] = base + "/" + n
@@ -338,21 +342,21 @@ func receiptLastJQ(receipt, key string) string {
 	vals, _ := readStream(receipt)
 	var outs []string
 	for _, v := range vals {
-		k, ok := v.get("key")
-		if !ok || k.kind != vStr || k.s != key {
+		k, ok := v.Get("key")
+		if !ok || k.Kind != jsonval.VStr || k.S != key {
 			continue
 		}
-		val, ok := v.get("value")
+		val, ok := v.Get("value")
 		if !ok {
 			continue
 		}
 		switch {
-		case val.kind == vArr && len(val.arr) > 0:
+		case val.Kind == jsonval.VArr && len(val.Arr) > 0:
 			outs = append(outs, "[\n]")
-		case val.kind == vObj && len(val.obj) > 0:
+		case val.Kind == jsonval.VObj && len(val.Obj) > 0:
 			outs = append(outs, "{\n}")
 		default:
-			outs = append(outs, val.raw())
+			outs = append(outs, val.Raw())
 		}
 	}
 	return bashSub(lastLine(outs))

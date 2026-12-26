@@ -18,6 +18,10 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"hwcore/internal/jsonval"
+
+	"hwcore/internal/proc"
 )
 
 // hcRoute is the one question this file asks (cached by dsp.onHC: the answer walks `ps`).
@@ -63,7 +67,7 @@ const piFreeTUIRefusal = "pi on the free roster (NVIDIA, with OpenRouter as back
 // worktree and the database exist.
 func (l *lch) hcLaneGate() {
 	if msg := l.hcRefusal(); msg != "" {
-		l.die(msg)
+		l.Die(msg)
 	}
 }
 
@@ -72,7 +76,7 @@ func (l *lch) hcLaneGate() {
 func (l *lch) hcSpace() {
 	l.writeRunEnv(l.workdir(), l.invokerPane())
 	l.layoutOut = hcLayoutDoc
-	l.ok("herdr-core: no herdr space, tab or layout is built — the executor is one `hc run` terminal")
+	l.Ok("herdr-core: no herdr space, tab or layout is built — the executor is one `hc run` terminal")
 }
 
 // hcLive is the address of the live terminal that already carries this task, "" when none. It keys on
@@ -81,22 +85,22 @@ func (l *lch) hcSpace() {
 // two labels (so `hw done` ends them) and are not its executor: hcNotDev leaves them out.
 func (l *lch) hcLive() (addr string, ok bool) {
 	raw, rc := l.sh(cmdSpec{name: "hc", limit: hcReadTimeout, args: []string{"ls", "--json", "--label", "hw_project=" + l.proj, "--label", "hw_task=" + l.task}, quiet: true, synth: `{"terminals":[]}`})
-	v, parsed := bjParse(raw)
-	list, isList := bjGet(v, "terminals").([]any)
+	v, parsed := proc.BjParse(raw)
+	list, isList := proc.BjGet(v, "terminals").([]any)
 	if rc != 0 || !parsed || !isList {
 		return "", false
 	}
 	var addrs []string
 	for _, e := range list {
-		if m, isMap := e.(jmap); isMap && hcStr(m, "address") != "" {
+		if m, isMap := e.(jsonval.Jmap); isMap && hcStr(m, "address") != "" {
 			addrs = append(addrs, hcStr(m, "address"))
 		}
 	}
 	runOf := map[string]string{}
 	agents, ok := hcNotDev(addrs, func(a string) (string, bool) {
 		out, rc := l.sh(cmdSpec{name: "hc", limit: hcReadTimeout, args: []string{"get", a, "--json"}, quiet: true, synth: `{"labels":{}}`})
-		if v, _ := bjParse(brTrimNL(out)); v != nil {
-			labels, _ := bjGet(v, "labels").(jmap) // absent labels read as no run, never a panic
+		if v, _ := proc.BjParse(proc.BrTrimNL(out)); v != nil {
+			labels, _ := proc.BjGet(v, "labels").(jsonval.Jmap) // absent labels read as no run, never a panic
 			runOf[a] = hcStr(labels, "hw_run")
 		}
 		return out, rc == 0
@@ -132,11 +136,11 @@ func (l *lch) hcSetAsideReuseRun() {
 		return
 	}
 	if l.fs.mkdirAll(wd+"/.hw/"+run+"/reuse") != nil || l.fs.rename(wd+"/.hw/"+l.hwRun, wd+"/.hw/"+run+"/reuse/"+l.hwRun) != nil {
-		l.warn("run " + l.hwRun + " reused a live terminal but could not be set aside: `hw next` may read it instead of run " + run)
+		l.Warn("run " + l.hwRun + " reused a live terminal but could not be set aside: `hw next` may read it instead of run " + run)
 		return
 	}
 	l.fs.remove(runTmpDir(l.getenv, l.hwRun)) // rmdir: only an empty directory goes
-	l.info("run " + l.hwRun + " is not a run of its own: the live terminal belongs to run " + run + ", which stays the one `hw next` and `hw done` read (this one is kept in .hw/" + run + "/reuse/)")
+	l.Info("run " + l.hwRun + " is not a run of its own: the live terminal belongs to run " + run + ", which stays the one `hw next` and `hw done` read (this one is kept in .hw/" + run + "/reuse/)")
 }
 
 // hcEnvWords is hwEnvArgs as the `K=V` words `env` takes in an hc argv (`--env K=V` is herdr's grammar).
@@ -158,8 +162,8 @@ func (l *lch) hcRunArgs(cwd string) []string {
 	args := []string{"run", "--bg", "--json", "--no-parent", "--no-notify",
 		"--name", l.task, "--cwd", cwd,
 		"--label", "hw_project=" + l.proj, "--label", "hw_task=" + l.task, "--label", "hw_run=" + l.hwRun,
-		"--label", "herdr.space=" + l.c.t.get(l.proj, "space")}
-	if obligationEnabled(l.c.brain, l.proj) {
+		"--label", "herdr.space=" + l.c.T.Get(l.proj, "space")}
+	if obligationEnabled(l.c.Brain, l.proj) {
 		// Publish ownership in the launch itself; a timeout can lose the address.
 		args = append(args, "--label", "hw_invoker="+l.invokerPane())
 	}
@@ -218,20 +222,20 @@ func hcBriefWords(vendor, brief string) []string {
 // prove admission from Pi's launch input receipt or the other vendor's receiver turn.
 func (l *lch) hcAgentStep() {
 	if addr, ok := l.hcLive(); !ok {
-		l.die("`hc ls` could not answer, so whether " + l.proj + ":" + l.task + " is already live is UNKNOWN — launching now could start a second executor. NO executor was launched" + hcDevLeft(l.hcDevAddrs, l.proj, l.task) + "; the worktree is intact. Dispatch again when `hc ls` answers.")
+		l.Die("`hc ls` could not answer, so whether " + l.proj + ":" + l.task + " is already live is UNKNOWN — launching now could start a second executor. NO executor was launched" + hcDevLeft(l.hcDevAddrs, l.proj, l.task) + "; the worktree is intact. Dispatch again when `hc ls` answers.")
 	} else if addr != "" {
 		l.hcRecord(addr)                                                      // this run is the newest, until hcSetAsideReuseRun moves a reuse dispatch's away
 		l.receipt("pane", addr, "hc ls --label hw_project= --label hw_task=") // the in-use guard reads the pane from it
 		l.hcSetAsideReuseRun()                                                // after the receipts: a later write would make the dir again
 		l.notLaunched = true
-		l.ok(l.proj + ":" + l.task + " is already live on herdr-core as " + addr + " — reused, nothing launched")
+		l.Ok(l.proj + ":" + l.task + " is already live on herdr-core as " + addr + " — reused, nothing launched")
 		return
 	}
 	if l.agent == agyVendor && !l.agyPrepare(l.workdir()) {
-		l.die("the antigravity executor's plugin (hooks, rules, engram) could not be written (see the warning above), so agy would start without foreman's guards. NOTHING was launched; the worktree is intact.")
+		l.Die("the antigravity executor's plugin (hooks, rules, engram) could not be written (see the warning above), so agy would start without foreman's guards. NOTHING was launched; the worktree is intact.")
 	}
 	if l.agent == "pi" && (!l.piProjectSkillsPrepare() || !l.piPluginMirrorsPrepare()) { // as agentStart: the skills' links and the plugins' -e mirrors exist before pi starts
-		l.die("pi's project skills or plugin mirrors could not be prepared (see the warning above), so pi would start without them. NOTHING was launched; the worktree is intact.")
+		l.Die("pi's project skills or plugin mirrors could not be prepared (see the warning above), so pi would start without them. NOTHING was launched; the worktree is intact.")
 	}
 	l.engramRegisterSession()
 	l.ledgerCommitBrief()
@@ -247,45 +251,45 @@ func (l *lch) hcAgentStep() {
 		}
 	}
 	if l.explorerArm && l.explorer().claudeJSON() == "" {
-		l.warn("the cheap explorer could not be armed for " + l.label + " (the role is unreadable): this executor starts without it")
+		l.Warn("the cheap explorer could not be armed for " + l.label + " (the role is unreadable): this executor starts without it")
 	}
-	space := l.c.t.get(l.proj, "space")
+	space := l.c.T.Get(l.proj, "space")
 	app := l.hcApp()
 	spaceNew := hcSpaceIsNew(app, space)
 	ticket, err := l.prepareWorkLaunch("")
 	if err != nil {
-		l.die("work reservation: " + err.Error() + "; NOTHING was sent")
+		l.Die("work reservation: " + err.Error() + "; NOTHING was sent")
 	}
 	rollback, err := l.assignmentBeforeBrief("")
 	if err != nil {
-		l.die("assignment gate: " + err.Error() + "; NOTHING was sent")
+		l.Die("assignment gate: " + err.Error() + "; NOTHING was sent")
 	}
-	raw, rc := l.sh(cmdSpec{name: "hc", limit: toolChangeLimit, args: l.hcRunArgs(l.workdir()), mut: true, merge: true, synth: `{"address":"shadow:t1"}`})
-	v, _ := bjParse(brTrimNL(raw))
+	raw, rc := l.sh(cmdSpec{name: "hc", limit: proc.ToolChangeLimit, args: l.hcRunArgs(l.workdir()), mut: true, merge: true, synth: `{"address":"shadow:t1"}`})
+	v, _ := proc.BjParse(proc.BrTrimNL(raw))
 	addr := ""
-	if m, isMap := v.(jmap); isMap {
+	if m, isMap := v.(jsonval.Jmap); isMap {
 		addr = hcStr(m, "address")
 	}
 	if rc != 0 || addr == "" {
 		if ticket != nil {
 			if err := ticket.save("uncertain", "hc run did not confirm whether it started a terminal"); err != nil {
-				l.warn("work receipt not committed: " + err.Error())
+				l.Warn("work receipt not committed: " + err.Error())
 			}
-			l.die("hc did not confirm the launch; reconcile the reserved attempt, do not start another")
+			l.Die("hc did not confirm the launch; reconcile the reserved attempt, do not start another")
 		}
 		// only the task's own list says that nothing runs, and a run ended at its limit may still start its terminal
-		if found, read := l.hcLive(); !read || found != "" || rc == toolTimedOut {
+		if found, read := l.hcLive(); !read || found != "" || rc == proc.ToolTimedOut {
 			seen := "whether it started one could not be read"
 			if found != "" {
 				seen = "the task has the live terminal " + found
 			}
 			l.receipt("agent_ready", "unknown — `hc run` did not confirm the launch", "hc run exit status, then hc ls")
 			l.receiptVerdict()
-			l.die("`hc run` did not confirm the launch of " + l.agent + " for " + l.label + " (" + whyUnread(rc) + "): " + head3(raw) + " — " + seen + hcDevLeft(l.hcDevAddrs, l.proj, l.task) + ". The worktree is intact; look at `hc ls` before you dispatch again.")
+			l.Die("`hc run` did not confirm the launch of " + l.agent + " for " + l.label + " (" + proc.WhyUnread(rc) + "): " + head3(raw) + " — " + seen + hcDevLeft(l.hcDevAddrs, l.proj, l.task) + ". The worktree is intact; look at `hc ls` before you dispatch again.")
 		}
 		if rollback != nil && rc != 0 && addr == "" {
 			if err := rollback(); err != nil {
-				l.warn("assignment gate: " + err.Error())
+				l.Warn("assignment gate: " + err.Error())
 			}
 		}
 		l.receipt("agent_ready", "no — `hc run` did not start the executor", "hc run exit status")
@@ -294,7 +298,7 @@ func (l *lch) hcAgentStep() {
 		if len(l.hcDevAddrs) > 0 {
 			running = "NO executor is running, but the dev-server terminal(s) " + strings.Join(l.hcDevAddrs, " ") + " are: `hw done " + l.proj + " " + l.task + "` ends them."
 		}
-		l.die("`hc run` did not start " + l.agent + " for " + l.label + " (exit " + strconv.Itoa(rc) + "): " + head3(raw) + " — " + running + " The worktree is intact; dispatch again.")
+		l.Die("`hc run` did not start " + l.agent + " for " + l.label + " (exit " + strconv.Itoa(rc) + "): " + head3(raw) + " — " + running + " The worktree is intact; dispatch again.")
 	}
 	l.receipt("pane", addr, "hc run --json address")
 	l.hcRecord(addr)
@@ -304,7 +308,7 @@ func (l *lch) hcAgentStep() {
 	if !l.readonly { // a dry run's address is `shadow:t1`: there is no tab to find, and the retries would only wait
 		hcNameTab(app, lSleep, addr, l.task) // the executor's tab, never a dev terminal's (hcDevStart names none)
 	}
-	l.info(l.agent + " started in " + addr + " (herdr-core); vendor runtime readiness is unestablished")
+	l.Info(l.agent + " started in " + addr + " (herdr-core); vendor runtime readiness is unestablished")
 	l.receipt("agent_ready", "unknown — hc run answered with "+addr+"; runtime readiness unestablished", "hc run --json")
 	l.dispatchPublishHC(addr)
 	if l.brief != "" {
@@ -322,7 +326,7 @@ func (l *lch) hcAgentStep() {
 		}
 		if proof == "" {
 			if err := ticket.saveAt("uncertain", "hc created "+addr+" but admission could not be proved", addr); err != nil {
-				l.warn("work receipt not committed: " + err.Error())
+				l.Warn("work receipt not committed: " + err.Error())
 			}
 			admission := "no — " + addr + " showed neither status=working nor a turn within the wait"
 			if ticket != nil || l.agent == "pi" {
@@ -331,17 +335,17 @@ func (l *lch) hcAgentStep() {
 			l.receipt("brief_admitted", admission, proofSource)
 			l.ledgerDispatch(addr, 1)
 			l.receiptVerdict()
-			l.die(l.hcUnproved(addr))
+			l.Die(l.hcUnproved(addr))
 		}
 		l.receipt("agent_ready", "yes", proofSource+": "+proof)
 		l.receipt("brief_admitted", "yes — "+addr+" showed "+proof, proofSource)
 		if err := ticket.saveAt("admitted", "hc launch task on "+addr+": "+proof+"; brief_sha256="+assignmentDigest(l.briefText), addr); err != nil {
-			l.die("work receipt not committed: " + err.Error() + "; reconcile the attempt; do not resend")
+			l.Die("work receipt not committed: " + err.Error() + "; reconcile the attempt; do not resend")
 		}
 		if l.agent == agyVendor {
 			l.agyBriefReceipt(addr)
 		}
-		l.ok("brief IN THE CONVERSATION on " + addr + " (" + strconv.Itoa(len(l.briefText)) + " bytes, from " + l.brief + ") — the launch task, proved by " + proofSource)
+		l.Ok("brief IN THE CONVERSATION on " + addr + " (" + strconv.Itoa(len(l.briefText)) + " bytes, from " + l.brief + ") — the launch task, proved by " + proofSource)
 	}
 	l.hcSession(addr)
 	l.receiptModel(addr, 0) // MUTATION-ANCHOR: hc-model-running — sendBrief writes model_running on the TUI route; this route skipped it
@@ -376,7 +380,7 @@ func (l *lch) hcSession(addr string) {
 	// only claude writes sessions/<pid>.json: another vendor's is not read on this route
 	if l.agent != "claude" {
 		l.receipt("session_id", "none — "+l.agent+" publishes no session id the herdr-core route reads (only claude's sessions/<pid>.json)", "hc get "+addr+" --json")
-		l.warn("NO SESSION ID: " + l.agent + " on herdr-core publishes none this route reads, so this conversation is not addressable after the fact and `hw revive` cannot resume it.")
+		l.Warn("NO SESSION ID: " + l.agent + " on herdr-core publishes none this route reads, so this conversation is not addressable after the fact and `hw revive` cannot resume it.")
 		return
 	}
 	budget := lrcMillis(l.env("HW_SESSION_WAIT_MS"), 15000)
@@ -385,8 +389,8 @@ func (l *lch) hcSession(addr string) {
 	var waited int64
 	for {
 		out, _ := l.sh(cmdSpec{name: "hc", limit: hcReadTimeout, args: []string{"get", addr, "--json"}, quiet: true, synth: `{"state":"live"}`})
-		if v, ok := bjParse(brTrimNL(out)); ok {
-			m, _ := v.(jmap)
+		if v, ok := proc.BjParse(proc.BrTrimNL(out)); ok {
+			m, _ := v.(jsonval.Jmap)
 			sid = claudeSessionOf(bjRaw(m["pid"]), hcStr(m, "cwd"), l.accountConfigDir, l.env("CLAUDE_CONFIG_DIR"), home+"/.claude")
 		}
 		if sid != "" || waited >= budget {
@@ -399,7 +403,7 @@ func (l *lch) hcSession(addr string) {
 	none := "claude wrote no sessions/<pid>.json for " + addr
 	if sid == "" {
 		l.receipt("session_id", "none — "+none+" within "+strconv.FormatInt(budget/1000, 10)+"s", src)
-		l.warn("NO SESSION ID: this conversation is not addressable after the fact, and `hw revive` cannot resume it.")
+		l.Warn("NO SESSION ID: this conversation is not addressable after the fact, and `hw revive` cannot resume it.")
 		return
 	}
 	l.receipt("session_id", sid, src+", "+strconv.FormatInt(waited, 10)+"ms after the brief")
@@ -425,7 +429,7 @@ func (l *lch) piHcSession(addr string) {
 	}
 	if !hsChanName.MatchString(sid) {
 		l.receipt("session_id", "none — pi wrote no usable session_id to its pi-runtime.json within "+strconv.FormatInt(budget/1000, 10)+"s", f)
-		l.warn("NO SESSION ID: this conversation is not addressable after the fact, and `hw revive` cannot resume it.")
+		l.Warn("NO SESSION ID: this conversation is not addressable after the fact, and `hw revive` cannot resume it.")
 		return
 	}
 	l.receipt("session_id", sid, f+", "+strconv.FormatInt(waited, 10)+"ms after the brief")
@@ -464,11 +468,11 @@ func (l *lch) hcBriefProved(addr string) string {
 	budget := lrcMillis(l.env("HW_HC_PROOF_MS"), 30000)
 	for waited := int64(0); ; waited += 1000 {
 		out, rc := l.sh(cmdSpec{name: "hc", limit: hcReadTimeout, args: []string{"get", addr, "--json"}, quiet: true, synth: `{"state":"live","turn":1}`})
-		v, ok := bjParse(brTrimNL(out))
-		if m, isMap := v.(jmap); rc == 0 && ok && isMap && hcStr(m, "state") == "live" {
-			turn := pyStr(m["turn"])
+		v, ok := proc.BjParse(proc.BrTrimNL(out))
+		if m, isMap := v.(jsonval.Jmap); rc == 0 && ok && isMap && hcStr(m, "state") == "live" {
+			turn := jsonval.PyStr(m["turn"])
 			switch {
-			case bjRaw(bjGet(m, "status", "state")) == "working":
+			case bjRaw(proc.BjGet(m, "status", "state")) == "working":
 				return "status=working"
 			case m["status"] == nil && hcWorkingTitle(hcStr(m, "title")):
 				return "the terminal title's working spinner, not status"
@@ -488,7 +492,7 @@ func (l *lch) hcUnproved(addr string) string {
 	witness := "`hc get " + addr + "` shows neither status=working nor a turn after the wait"
 	if l.agent == "pi" {
 		witness = "no Pi launch input receipt confirmed admission; reconcile the launch"
-	} else if obligationEnabled(l.c.brain, l.proj) {
+	} else if obligationEnabled(l.c.Brain, l.proj) {
 		witness += "; no receiver turn confirmed admission, reconcile the reserved attempt"
 	}
 	return "the brief was passed to " + addr + " as its launch task, but " + witness + ". " + l.hcScreen(addr) + " Do NOT re-send the brief."
@@ -514,13 +518,13 @@ func (l *lch) hcScreen(addr string) string {
 // run made — a name a person gave an existing space is theirs. app runs `herdr-app <args>`: (stdout, exit status).
 func hcSpaceIsNew(app func(args ...string) (string, int), space string) bool {
 	out, rc := app("ls")
-	v, ok := bjParse(brTrimNL(out))
-	spaces, isList := bjGet(v, "spaces").([]any)
+	v, ok := proc.BjParse(proc.BrTrimNL(out))
+	spaces, isList := proc.BjGet(v, "spaces").([]any)
 	if rc != 0 || !ok || !isList { // no answer is not "no such space": renaming on it would overwrite a person's name
 		return false
 	}
 	for _, s := range spaces {
-		if m, isMap := s.(jmap); isMap && hcStr(m, "id") == space {
+		if m, isMap := s.(jsonval.Jmap); isMap && hcStr(m, "id") == space {
 			return false
 		}
 	}
@@ -554,8 +558,8 @@ func hcNameTab(app func(args ...string) (string, int), sleep func(time.Duration)
 			sleep(time.Second)
 		}
 		out, rc := app("ls")
-		v, ok := bjParse(brTrimNL(out))
-		spaces, isList := bjGet(v, "spaces").([]any)
+		v, ok := proc.BjParse(proc.BrTrimNL(out))
+		spaces, isList := proc.BjGet(v, "spaces").([]any)
 		if rc != 0 || !ok || !isList {
 			return false // an app that cannot answer is not a tab that is late: waiting would only slow the dispatch
 		}
@@ -576,13 +580,13 @@ func hcNameTab(app func(args ...string) (string, int), sleep func(time.Duration)
 // hcTabOf is the id and name of the tab that holds terminal `term` in an `herdr-app ls` spaces list, "" when none does.
 func hcTabOf(spaces []any, term string) (id, name string) {
 	for _, s := range spaces {
-		sm, _ := s.(jmap)
+		sm, _ := s.(jsonval.Jmap)
 		tabs, _ := sm["tabs"].([]any)
 		for _, t := range tabs {
-			tm, _ := t.(jmap)
+			tm, _ := t.(jsonval.Jmap)
 			terms, _ := tm["terminals"].([]any)
 			for _, e := range terms {
-				if em, isMap := e.(jmap); isMap && hcStr(em, "terminal") == term {
+				if em, isMap := e.(jsonval.Jmap); isMap && hcStr(em, "terminal") == term {
 					return hcStr(tm, "id"), hcStr(tm, "name")
 				}
 			}
@@ -596,12 +600,12 @@ func hcTabOf(spaces []any, term string) (id, name string) {
 func hcNotDev(addrs []string, get func(addr string) (string, bool)) (agents []string, ok bool) {
 	for _, a := range addrs {
 		raw, got := get(a)
-		v, parsed := bjParse(brTrimNL(raw))
-		m, isMap := v.(jmap)
+		v, parsed := proc.BjParse(proc.BrTrimNL(raw))
+		m, isMap := v.(jsonval.Jmap)
 		if !got || !parsed || !isMap {
 			return nil, false
 		}
-		if labels, _ := m["labels"].(jmap); hcStr(labels, "hw_role") == "" {
+		if labels, _ := m["labels"].(jsonval.Jmap); hcStr(labels, "hw_role") == "" {
 			agents = append(agents, a)
 		}
 	}
@@ -627,47 +631,47 @@ func (l *lch) hcDevStart(tpl, role, cmd string) {
 	}
 	doc, rc := l.renderLayout(tpl)
 	if rc != 0 {
-		l.die("cannot render " + tpl + " to find the " + role + " terminal's directory and environment")
+		l.Die("cannot render " + tpl + " to find the " + role + " terminal's directory and environment")
 	}
 	var cwd string
 	var env []string
-	vals, _ := parseStream([]byte(doc))
+	vals, _ := jsonval.ParseStream([]byte(doc))
 	for _, v := range vals {
 		if p := spFirstPane(v, role); p != nil {
-			if c, _ := p.get("cwd"); c.kind == vStr {
-				cwd = c.s
+			if c, _ := p.Get("cwd"); c.Kind == jsonval.VStr {
+				cwd = c.S
 			}
-			if e, _ := p.get("env"); e.kind == vObj {
-				for _, m := range e.obj {
-					if m.v.kind == vStr {
-						env = append(env, m.k+"="+m.v.s)
+			if e, _ := p.Get("env"); e.Kind == jsonval.VObj {
+				for _, m := range e.Obj {
+					if m.V.Kind == jsonval.VStr {
+						env = append(env, m.K+"="+m.V.S)
 					}
 				}
 			}
 		}
 	}
 	if cwd == "" {
-		l.die("layout " + tpl + " names no " + role + " pane with a cwd: nothing to start the " + role + " terminal in")
+		l.Die("layout " + tpl + " names no " + role + " pane with a cwd: nothing to start the " + role + " terminal in")
 	}
 	labels := []string{"--label", "hw_project=" + l.proj, "--label", "hw_task=" + l.task, "--label", "hw_role=" + role}
 	raw, rc := l.sh(cmdSpec{name: "hc", limit: hcReadTimeout, args: append([]string{"ls", "--json"}, labels...), quiet: true, synth: `{"terminals":[]}`})
-	v, parsed := bjParse(raw)
-	list, isList := bjGet(v, "terminals").([]any)
+	v, parsed := proc.BjParse(raw)
+	list, isList := proc.BjGet(v, "terminals").([]any)
 	if rc != 0 || !parsed || !isList {
-		l.die("`hc ls` could not answer, so whether the " + role + " terminal of " + l.label + " is already live is UNKNOWN — starting it now could double it. Dispatch again when `hc ls` answers.")
+		l.Die("`hc ls` could not answer, so whether the " + role + " terminal of " + l.label + " is already live is UNKNOWN — starting it now could double it. Dispatch again when `hc ls` answers.")
 	}
 	for _, e := range list {
-		if m, isMap := e.(jmap); isMap && hcStr(m, "address") != "" {
+		if m, isMap := e.(jsonval.Jmap); isMap && hcStr(m, "address") != "" {
 			l.hcDevAddrs = append(l.hcDevAddrs, hcStr(m, "address"))
-			l.ok(role + " terminal already live as " + hcStr(m, "address") + " — kept, not started again")
-			l.warn("the " + role + " server keeps the port it was started with: the port this run picked above is NOT the one it listens on — read it from `hc read " + hcStr(m, "address") + "`")
+			l.Ok(role + " terminal already live as " + hcStr(m, "address") + " — kept, not started again")
+			l.Warn("the " + role + " server keeps the port it was started with: the port this run picked above is NOT the one it listens on — read it from `hc read " + hcStr(m, "address") + "`")
 			return
 		}
 	}
 	args := []string{"run", "--bg", "--json", "--no-parent", "--no-notify",
 		"--name", hcDevName(l.task, role), "--cwd", cwd,
 		"--label", "hw_project=" + l.proj, "--label", "hw_task=" + l.task, "--label", "hw_run=" + l.hwRun, "--label", "hw_role=" + role,
-		"--label", "herdr.space=" + l.c.t.get(l.proj, "space")}
+		"--label", "herdr.space=" + l.c.T.Get(l.proj, "space")}
 	if head, rc := l.sh(cmdSpec{name: "git", limit: hcReadTimeout, args: []string{"-C", cwd, "rev-parse", "HEAD"}, quiet: true}); rc == 0 && trimNL(head) != "" { // the head it serves: `hw next` restarts it when the worktree moves (nextRestartDevServers)
 		args = append(args, "--label", "hw_head="+trimNL(head))
 	}
@@ -676,24 +680,24 @@ func (l *lch) hcDevStart(tpl, role, cmd string) {
 		"-u", "HERDR_TAB_ID", "-u", "HERDR_WORKSPACE_ID", "-u", "HW_INVOKER_PANE", "-u", "CLAUDE_CODE_CHILD_SESSION")
 	args = append(args, env...)
 	args = append(args, hcPathWord(l.binDir(), l.env("PATH")), "sh", "-c", cmd)
-	space := l.c.t.get(l.proj, "space")
+	space := l.c.T.Get(l.proj, "space")
 	app := l.hcApp()
 	spaceNew := hcSpaceIsNew(app, space) // the dev terminal may be the first of the lane: it is then what makes the space, and what names it
-	out, rc := l.sh(cmdSpec{name: "hc", limit: toolChangeLimit, args: args, mut: true, merge: true, synth: `{"address":"shadow:d1"}`})
-	rv, _ := bjParse(brTrimNL(out))
+	out, rc := l.sh(cmdSpec{name: "hc", limit: proc.ToolChangeLimit, args: args, mut: true, merge: true, synth: `{"address":"shadow:d1"}`})
+	rv, _ := proc.BjParse(proc.BrTrimNL(out))
 	addr := ""
-	if m, isMap := rv.(jmap); isMap {
+	if m, isMap := rv.(jsonval.Jmap); isMap {
 		addr = hcStr(m, "address")
 	}
 	if rc != 0 || addr == "" {
-		l.die("`hc run` did not start the " + role + " terminal for " + l.label + " (exit " + strconv.Itoa(rc) + "): " + head3(out) + " — the worktree is intact" + hcDevLeft(l.hcDevAddrs, l.proj, l.task) + "; dispatch again.")
+		l.Die("`hc run` did not start the " + role + " terminal for " + l.label + " (exit " + strconv.Itoa(rc) + "): " + head3(out) + " — the worktree is intact" + hcDevLeft(l.hcDevAddrs, l.proj, l.task) + "; dispatch again.")
 	}
 	if spaceNew {
 		hcNameSpace(app, lSleep, space)
 	}
 	l.hcDevAddrs = append(l.hcDevAddrs, addr)
 	l.hcRecord(addr) // the run is an hc run from here: `hw done` finds the task's terminals by it even if the executor never starts
-	l.ok(role + " terminal " + addr + " (herdr-core): " + cmd)
+	l.Ok(role + " terminal " + addr + " (herdr-core): " + cmd)
 }
 
 // hcDevLeft names the dev terminals a failed launch leaves running, for the die's last words.

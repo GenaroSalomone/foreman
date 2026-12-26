@@ -23,6 +23,8 @@ import (
 
 	"hwcore/internal/mux"
 	"hwcore/invokers"
+
+	"hwcore/internal/proc"
 )
 
 const (
@@ -86,6 +88,11 @@ var csSpawn = func(cmd *exec.Cmd) error {
 	if testing.Testing() {
 		return errors.New("no detached copy inside a test binary")
 	}
+	return csStartDetached(cmd)
+}
+
+// csStartDetached is the start itself: a test that needs the real child puts it in csSpawn.
+func csStartDetached(cmd *exec.Cmd) error {
 	t3Detach(cmd)
 	if err := cmd.Start(); err != nil {
 		return err
@@ -120,7 +127,7 @@ func (c *chanSend) startSettler() {
 	if mux.Backend(c.getenv) == mux.HC {
 		job.SenderVendor, job.Sender = "hc", c.getenv("HC_TERMINAL_ID")
 	}
-	exe, err := os.Executable()
+	exe, err := selfExe()
 	if err != nil {
 		return
 	}
@@ -312,7 +319,7 @@ func (c *chanSend) settleTell(job csSettleJob, line string, landed bool) {
 		cmd.Stdout, cmd.Stderr = c.err, c.err
 		// the offer file belongs to the report: the notice about it never takes it
 		cmd.Env = envWithout(os.Environ(), func(n string) bool { return isSettleVar(n) || n == deliveryOfferEnv })
-		if rc := exitStatus(cmd.Run()); rc != 7 && rc != 1 {
+		if rc := proc.ExitStatus(cmd.Run()); rc != 7 && rc != 1 {
 			return
 		}
 		c.sleep(30)
@@ -347,7 +354,7 @@ func (c *chanSend) settleOutbox(job csSettleJob, envelope string, landed bool) {
 	}
 	// the caller marks its entry uncertain AFTER channel-send returns: wait for that, or for the caller to be gone
 	b, err := os.ReadFile(meta)
-	for i := 0; i < 300 && err == nil && !strings.Contains(string(b), "state=uncertain") && job.Parent > 1 && t3PidAlive(job.Parent); i++ {
+	for i := 0; i < 300 && err == nil && !strings.Contains(string(b), "state=uncertain") && job.Parent > 1 && proc.T3PidAlive(job.Parent); i++ {
 		c.sleep(0.1)
 		b, err = os.ReadFile(meta)
 	}
@@ -358,7 +365,7 @@ func (c *chanSend) settleOutbox(job csSettleJob, envelope string, landed bool) {
 	// The producer can still be writing its done/waiting markers after it
 	// publishes the uncertain entry. Flush would leave a live producer alone.
 	pid, _ := strconv.Atoi(t3OutboxField(meta, "pid"))
-	for pid > 1 && t3PidAlive(pid) {
+	for pid > 1 && proc.T3PidAlive(pid) {
 		if t3OutboxField(meta, "envelope") != envelope {
 			return
 		}

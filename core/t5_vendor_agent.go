@@ -4,49 +4,21 @@ package main
 // bin/project-spaces.sh: hw_permissions_file, hw_permissions_resolve; bin/hw: _build_agent_args.
 
 import (
-	"os"
 	"strings"
+
+	"hwcore/internal/claudecfg"
+	"hwcore/internal/lanes"
 )
 
-// vdSpaceCut is `tr -d '[:space:]'`.
-func vdSpaceCut(s string) string {
-	return strings.Map(func(r rune) rune {
-		switch r {
-		case ' ', '\t', '\n', '\v', '\f', '\r':
-			return -1
-		}
-		return r
-	}, s)
-}
-
-// permissionsResolve is hw_permissions_resolve: sets permissions/permissionsSrc, false (with permissionsErr) when
-// the value that won is neither ask nor skip.
+// permissionsResolve sets permissions/permissionsSrc, false (with permissionsErr) when the value that won is
+// neither ask nor skip.
 func (d *dsp) permissionsResolve(flag string) bool {
-	v, src := flag, ""
-	d.permissionsErr = ""
-	cfg := d.env("XDG_CONFIG_HOME")
-	if cfg == "" { // # MUTATION-ANCHOR: 844-B32
-		cfg = d.env("HOME") + "/.config"
+	v, src, err := claudecfg.Permissions(flag, d.env)
+	d.permissions, d.permissionsSrc, d.permissionsErr = v, src, ""
+	if err != nil {
+		d.permissionsErr = err.Error()
 	}
-	f := cfg + "/hw/permissions" // hw_permissions_file
-	switch {
-	case v != "":
-		src = "chosen (--permissions)"
-	case d.env("HW_PERMISSIONS") != "": // # MUTATION-ANCHOR: 844-B33
-		v, src = d.env("HW_PERMISSIONS"), "HW_PERMISSIONS"
-	case isFile(f):
-		data, _ := os.ReadFile(f)
-		v, src = vdSpaceCut(string(data)), "machine config "+f // # MUTATION-ANCHOR: 844-B34
-	default:
-		v, src = "skip", "default (recommended)"
-	}
-	if v == "ask" || v == "skip" { // # MUTATION-ANCHOR: 844-B35
-		d.permissions, d.permissionsSrc = v, src
-		return true
-	}
-	d.permissions, d.permissionsSrc = "skip", src
-	d.permissionsErr = "permissions must be ask or skip (got: '" + v + "', from " + src + ")"
-	return false
+	return err == nil
 }
 
 // vdValidEffort is the `low|medium|high|xhigh|max` pattern.
@@ -88,7 +60,7 @@ func (d *dsp) effortDeclaredDefault() (level, src string, ok bool) {
 	}
 	if d.piPersonal() {
 		level := "medium"
-		if d.model == piPersonalLuna || d.model == piPersonalAstra {
+		if d.model == lanes.PiPersonalLuna || d.model == lanes.PiPersonalAstra {
 			level = "low"
 		}
 		return level, "pi profile personal", true
@@ -160,22 +132,22 @@ func (d *dsp) buildAgentArgs() {
 		}
 		if d.model != "" {
 			if strings.HasPrefix(d.model, "-") || strings.ContainsAny(d.model, " \t\r\n*?[") { // # MUTATION-ANCHOR: 844-B38
-				d.die("hw cannot safely pass this Claude model as one literal argument (got: " + d.model + ")")
+				d.Die("hw cannot safely pass this Claude model as one literal argument (got: " + d.model + ")")
 			}
 			switch {
 			case d.model == "fable" || d.model == "opus" || d.model == "sonnet" || d.model == "haiku": // # MUTATION-ANCHOR: 844-B39
 			case strings.HasPrefix(d.model, "claude-"): // # MUTATION-ANCHOR: 844-B40
 			case strings.Contains(d.model, "/"): // # MUTATION-ANCHOR: 844-B41
-				d.die("that is a provider/model id, which is pi's form, not claude's (got: " + d.model + "). Use an alias (opus, sonnet, haiku, fable) or a full claude-* name — or launch it with --agent pi.")
+				d.Die("that is a provider/model id, which is pi's form, not claude's (got: " + d.model + "). Use an alias (opus, sonnet, haiku, fable) or a full claude-* name — or launch it with --agent pi.")
 			default:
-				d.warn("claude model '" + d.model + "' is not recognized by hw; availability is unverified, passing it to the vendor unchanged.") // # MUTATION-ANCHOR: 844-B42
+				d.Warn("claude model '" + d.model + "' is not recognized by hw; availability is unverified, passing it to the vendor unchanged.") // # MUTATION-ANCHOR: 844-B42
 			}
 			d.modelPinned = d.modelPinFor(d.model)
 			d.agentArgs += " --model " + orDefaultStr(d.modelPinned, d.model) // # MUTATION-ANCHOR: 844-B43
 		}
 		if d.effort != "" {
 			if msg := effortRefusal(d.agent, d.effort); msg != "" {
-				d.die(msg)
+				d.Die(msg)
 			}
 			d.agentArgs += " --effort " + d.effort // # MUTATION-ANCHOR: 844-B45
 		}
@@ -186,7 +158,7 @@ func (d *dsp) buildAgentArgs() {
 	}
 	d.agentArgs = strings.TrimPrefix(d.agentArgs, " ") // # MUTATION-ANCHOR: 844-B67
 	if d.agentArgs != "" {
-		d.info("agent args: " + d.agentArgs)
+		d.Info("agent args: " + d.agentArgs)
 	}
 	d.explorerResolve()
 }

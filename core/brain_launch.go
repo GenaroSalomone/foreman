@@ -10,12 +10,16 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"hwcore/internal/jsonval"
+
+	"hwcore/internal/proc"
 )
 
 // launch is everything after `proj=…` in bin/brain. args are the arguments after the lane.
 func (b *brainRun) launch(args []string) int {
 	proj := b.proj
-	b.kind = b.tab.get(proj, "vendor")
+	b.kind = b.tab.Get(proj, "vendor")
 	if b.kind == "" {
 		b.kind = "claude"
 	}
@@ -146,14 +150,14 @@ func (b *brainRun) launch(args []string) int {
 	}
 
 	// THE ENGRAM LABEL IS PINNED HERE: the lane's `engram` field, `brain` when it has none.
-	b.engramLabel = b.tab.get(proj, "engram")
+	b.engramLabel = b.tab.Get(proj, "engram")
 	if b.engramLabel == "" {
 		b.engramLabel = "brain"
 	}
 	// The session is registered where the launch is certain (withEngramSession), never here: a refusal that says "Nothing was
 	// sent and nothing was restarted" has posted nothing to engram either.
 
-	b.space = b.tab.get(proj, "space") // # MUTATION-ANCHOR: go-1340-M01
+	b.space = b.tab.Get(proj, "space") // # MUTATION-ANCHOR: go-1340-M01
 	b.tabLabel = "brainer"
 
 	// THE HERRD APP IS A SECOND BACKEND, chosen once (core/internal/mux) and shared
@@ -167,7 +171,7 @@ func (b *brainRun) launch(args []string) int {
 		return b.launchHC()
 	}
 	ws, listed := b.herdrListReply(wsList, "a workspace labelled "+b.space, []string{"result", "workspaces"},
-		func(m jmap) (string, bool) {
+		func(m jsonval.Jmap) (string, bool) {
 			if l, ok := m["label"].(string); ok && l == b.space {
 				return bjRaw(m["workspace_id"]), true
 			}
@@ -185,11 +189,11 @@ func (b *brainRun) launch(args []string) int {
 	inTab := ""
 	if b.inPane != "" {
 		inJSON := b.mustJSON("the panes of "+b.inPane, []string{"result", "panes"}, "pane", "list")
-		v, _ := bjParse(inJSON)
+		v, _ := proc.BjParse(inJSON)
 		ids := ""
-		list, _ := bjGet(v, "result", "panes").([]any)
+		list, _ := proc.BjGet(v, "result", "panes").([]any)
 		for _, e := range list {
-			p, isMap := e.(jmap)
+			p, isMap := e.(jsonval.Jmap)
 			if !isMap {
 				continue
 			}
@@ -217,7 +221,7 @@ func (b *brainRun) launch(args []string) int {
 			tab = inTab
 		} else {
 			tab = b.mustList("the "+b.tabLabel+" tab in "+ws, []string{"result", "tabs"},
-				func(m jmap) (string, bool) {
+				func(m jsonval.Jmap) (string, bool) {
 					w, _ := m["workspace_id"].(string)
 					l, _ := m["label"].(string)
 					if w == ws && l == b.tabLabel {
@@ -404,10 +408,10 @@ func (b *brainRun) launch(args []string) int {
 	case ws != "":
 		args := append([]string{"tab", "create", "--workspace", ws, "--cwd", b.dir}, workspaceEnv...)
 		args = append(args, "--no-focus")
-		raw := brTrimNL(b.herdr(brainCmd{Merge: true}, args...).Out)
-		v, _ := bjParse(raw)
-		tab = rawOrEmpty(v, bjAlt(bjGet(v, "result", "tab", "tab_id"), bjGet(v, "result", "tab_id")))
-		pane = rawOrEmpty(v, bjAlt(bjGet(v, "result", "pane", "pane_id"), bjGet(v, "result", "root_pane", "pane_id")))
+		raw := proc.BrTrimNL(b.herdr(brainCmd{Merge: true}, args...).Out)
+		v, _ := proc.BjParse(raw)
+		tab = rawOrEmpty(v, bjAlt(proc.BjGet(v, "result", "tab", "tab_id"), proc.BjGet(v, "result", "tab_id")))
+		pane = rawOrEmpty(v, bjAlt(proc.BjGet(v, "result", "pane", "pane_id"), proc.BjGet(v, "result", "root_pane", "pane_id")))
 		if tab == "" || tab == "null" {
 			b.errf("herdr tab create failed in %s: %s\n", ws, brainFirstLines(raw, 2))
 			return 1
@@ -415,21 +419,21 @@ func (b *brainRun) launch(args []string) int {
 	default:
 		args := append([]string{"workspace", "create", "--cwd", b.dir, "--label", b.space}, workspaceEnv...)
 		args = append(args, "--no-focus")
-		raw := brTrimNL(b.herdr(brainCmd{Merge: true}, args...).Out)
-		v, _ := bjParse(raw)
-		ws = rawOrEmpty(v, bjGet(v, "result", "workspace", "workspace_id"))
+		raw := proc.BrTrimNL(b.herdr(brainCmd{Merge: true}, args...).Out)
+		v, _ := proc.BjParse(raw)
+		ws = rawOrEmpty(v, proc.BjGet(v, "result", "workspace", "workspace_id"))
 		if ws == "" || ws == "null" {
 			b.errf("herdr workspace create failed: %s\n", brainFirstLines(raw, 2))
 			return 1
 		}
-		tab = rawOrEmpty(v, bjAlt(bjGet(v, "result", "tab", "tab_id"), bjGet(v, "result", "root_pane", "tab_id")))
-		pane = rawOrEmpty(v, bjAlt(bjGet(v, "result", "root_pane", "pane_id"), bjGet(v, "result", "pane", "pane_id")))
+		tab = rawOrEmpty(v, bjAlt(proc.BjGet(v, "result", "tab", "tab_id"), proc.BjGet(v, "result", "root_pane", "tab_id")))
+		pane = rawOrEmpty(v, bjAlt(proc.BjGet(v, "result", "root_pane", "pane_id"), proc.BjGet(v, "result", "pane", "pane_id")))
 		if pane == "" || pane == "null" {
 			pl := b.herdr(brainCmd{}, "pane", "list", "--workspace", ws)
-			pv, _ := bjParse(pl.Out)
+			pv, _ := proc.BjParse(pl.Out)
 			pane = ""
-			if l, isArr := bjGet(pv, "result", "panes").([]any); isArr && len(l) > 0 {
-				pane = bjRaw(bjGet(l[0], "pane_id"))
+			if l, isArr := proc.BjGet(pv, "result", "panes").([]any); isArr && len(l) > 0 {
+				pane = bjRaw(proc.BjGet(l[0], "pane_id"))
 			}
 		}
 	}
@@ -444,7 +448,7 @@ func (b *brainRun) launch(args []string) int {
 		if r.RC != 0 {
 			b.errf("brain: `herdr tab rename %s %s` failed, so this tab has no queryable label and the\n", tab, b.tabLabel)
 			b.errf("brain: next `brain %s` will not find it — it will build a second brainer beside it.\n", proj)
-			b.errf("brain: herdr said: %s\n", headLinesSpaced(brTrimNL(r.Out), 2))
+			b.errf("brain: herdr said: %s\n", headLinesSpaced(proc.BrTrimNL(r.Out), 2))
 			return 1
 		}
 	}
@@ -493,7 +497,7 @@ func (b *brainRun) launch(args []string) int {
 	for tries := 0; tries < 15; tries++ {
 		cmd := append([]string{"agent", "start", proj, "--kind", b.kind, "--pane", pane, "--timeout", "60000"}, agentArgs...)
 		r := b.herdr(brainCmd{Merge: true}, cmd...)
-		out = brTrimNL(r.Out)
+		out = proc.BrTrimNL(r.Out)
 		if r.RC == 0 && interactiveReady(out) {
 			break
 		}
@@ -508,7 +512,7 @@ func (b *brainRun) launch(args []string) int {
 		// A FIRST-RUN SCREEN IS NOT A BARE SHELL.
 		screen := ""
 		if b.kind == "claude" {
-			screen = brTrimNL(b.herdr(brainCmd{}, "agent", "read", pane, "--source", "detection", "--lines", "80").Out)
+			screen = proc.BrTrimNL(b.herdr(brainCmd{}, "agent", "read", pane, "--source", "detection", "--lines", "80").Out)
 		}
 		dialog := claudeStartupDialog(screen) // # MUTATION-ANCHOR: go-188-M03
 		if dialog != "" {
@@ -575,11 +579,11 @@ func (b *brainRun) launch(args []string) int {
 }
 
 func interactiveReady(text string) bool {
-	v, ok := bjParse(text)
+	v, ok := proc.BjParse(text)
 	if !ok {
 		return false
 	}
-	r, _ := bjGet(v, "result", "agent", "interactive_ready").(bool)
+	r, _ := proc.BjGet(v, "result", "agent", "interactive_ready").(bool)
 	return r
 }
 
@@ -637,7 +641,7 @@ func lastNonBlank(s string, n int) []string {
 
 func cleanJoin(dir, name string) string {
 	// `cd -P "$BRAIN_BIN/.." && pwd` is the physical path of the directory above bin/.
-	d := pyRealpath(dir)
+	d := jsonval.PyRealpath(dir)
 	return strings.TrimRight(d, "/") + "/" + name
 }
 
@@ -669,7 +673,7 @@ func writeFileAtomic(file string, data []byte) error {
 	if err := os.MkdirAll(file[:strings.LastIndex(file, "/")], 0o777); err != nil {
 		return err
 	}
-	tmp := file + "." + itoa(os.Getpid())
+	tmp := file + "." + proc.Itoa(os.Getpid())
 	if err := os.WriteFile(tmp, data, 0o666); err != nil {
 		return err
 	}
@@ -678,7 +682,7 @@ func writeFileAtomic(file string, data []byte) error {
 
 // selfPath is the program that runs brain: what the in-pane start spawns for its detached flush.
 func (b *brainRun) selfPath() string {
-	if p, err := os.Executable(); err == nil {
+	if p, err := selfExe(); err == nil {
 		return p
 	}
 	return "hw-core"
@@ -688,9 +692,9 @@ func (b *brainRun) selfPath() string {
 // hand the pane its undelivered reports.
 func (b *brainRun) waitThenFlush(proj, pane string) {
 	for i := 0; i < 60; i++ {
-		v, ok := bjParse(b.agentGet(pane))
+		v, ok := proc.BjParse(b.agentGet(pane))
 		if ok {
-			if r, _ := bjGet(v, "result", "agent", "interactive_ready").(bool); r || bjGet(v, "result", "agent", "agent_status") != nil {
+			if r, _ := proc.BjGet(v, "result", "agent", "interactive_ready").(bool); r || proc.BjGet(v, "result", "agent", "agent_status") != nil {
 				break
 			}
 		}

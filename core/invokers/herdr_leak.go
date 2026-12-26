@@ -1,6 +1,7 @@
 package invokers
 
 import (
+	"hwcore/internal/proc"
 	"os"
 	"path/filepath"
 	"sort"
@@ -23,61 +24,12 @@ type leakScope struct {
 	Registered []string // instance dirs `herdr-isolated start` recorded in $HW_ARTIFACTS/tmp/herdr-instances
 }
 
-// resolved is a path and, when it differs, its symlink-resolved form (/tmp is /private/tmp on macOS).
-func resolved(p string) []string {
-	p = filepath.Clean(p)
-	out := []string{p}
-	if r, err := filepath.EvalSymlinks(p); err == nil && r != p {
-		out = append(out, r)
-	}
-	return out
-}
-
-func under(p string, dirs []string) bool {
-	for _, d := range dirs {
-		if d != "" && d != "/" && (p == d || strings.HasPrefix(p, d+"/")) {
-			return true
-		}
-	}
-	return false
-}
-
 func herdrComm(comm string) bool {
 	switch comm {
 	case "herdr-core", "hc", "Herdr", "herdr-app", "herdr":
 		return true
 	}
 	return false
-}
-
-// parseLsofF reads `lsof -F pcn` output into pid → (command, names), in pid order.
-func parseLsofF(out string) (pids []int, comm map[int]string, names map[int][]string) {
-	comm, names = map[int]string{}, map[int][]string{}
-	cur := 0
-	for _, l := range strings.Split(out, "\n") {
-		if len(l) < 2 {
-			continue
-		}
-		switch l[0] {
-		case 'p':
-			n, err := strconv.Atoi(l[1:])
-			if err != nil {
-				cur = 0
-				continue
-			}
-			cur = n
-			pids = append(pids, n)
-		case 'c':
-			if cur != 0 {
-				comm[cur] = l[1:]
-			}
-		case 'n':
-			if cur != 0 && strings.HasPrefix(l[1:], "/") { // a path; "->0x…" is the far end of a socketpair
-				names[cur] = append(names[cur], l[1:])
-			}
-		}
-	}
-	return
 }
 
 // HerdrLeaks names the herdr processes of an isolated instance this run left alive. sockets is `lsof -nP -U -F pcn` and cwds is
@@ -88,8 +40,8 @@ func parseLsofF(out string) (pids []int, comm map[int]string, names map[int][]st
 func HerdrLeaks(sockets, cwds string, s leakScope) []HerdrLeak {
 	var own, mine []string
 	if s.Home != "" {
-		for _, d := range []string{".local/state/herdr-core", ".local/share/herdr-core", ".config/herdr-app", ".config/herdr"} {
-			own = append(own, resolved(filepath.Join(s.Home, d))...)
+		for _, d := range proc.HerdrOwnDirs {
+			own = append(own, proc.Resolved(filepath.Join(s.Home, d))...)
 		}
 	}
 	tmp := s.Tmpdir
@@ -98,45 +50,45 @@ func HerdrLeaks(sockets, cwds string, s leakScope) []HerdrLeak {
 		tmp = ""
 	}
 	if tmp != "" {
-		mine = append(mine, resolved(tmp)...)
+		mine = append(mine, proc.Resolved(tmp)...)
 	}
 	for _, d := range s.Registered {
-		mine = append(mine, resolved(d)...)
+		mine = append(mine, proc.Resolved(d)...)
 	}
 	var owned []string
 	if tmp != "" {
-		owned = resolved(tmp)
+		owned = proc.Resolved(tmp)
 	}
 	if s.Workdir != "" && s.Workdir != "<unknown>" {
-		owned = append(owned, resolved(s.Workdir)...)
+		owned = append(owned, proc.Resolved(s.Workdir)...)
 	}
 
 	found := map[int]HerdrLeak{}
-	pids, comm, names := parseLsofF(sockets)
+	pids, comm, names := proc.ParseLsof(sockets)
 	personal := map[int]bool{} // a process holding any socket in the person's own herdr dirs is theirs, whatever its cwd
 	for _, p := range pids {
 		for _, n := range names[p] {
-			if under(n, own) {
+			if proc.Under(n, own) {
 				personal[p] = true
 			}
 		}
 	}
 	for _, p := range pids {
 		for _, n := range names[p] {
-			if personal[p] || !herdrComm(comm[p]) || under(n, own) || !under(n, mine) {
+			if personal[p] || !herdrComm(comm[p]) || proc.Under(n, own) || !proc.Under(n, mine) {
 				continue
 			}
 			found[p] = HerdrLeak{Pid: p, Comm: comm[p], Socket: n}
 			break
 		}
 	}
-	cp, ccomm, cnames := parseLsofF(cwds)
+	cp, ccomm, cnames := proc.ParseLsof(cwds)
 	for _, p := range cp {
 		if _, ok := found[p]; ok || personal[p] || !herdrComm(ccomm[p]) {
 			continue
 		}
 		for _, n := range cnames[p] {
-			if under(n, own) || !under(n, owned) {
+			if proc.Under(n, own) || !proc.Under(n, owned) {
 				continue
 			}
 			found[p] = HerdrLeak{Pid: p, Comm: ccomm[p], Socket: "cwd " + n}
@@ -169,7 +121,7 @@ func HerdrLeakWarning(leaks []HerdrLeak) string {
 
 // registeredInstances reads $HW_ARTIFACTS/tmp/herdr-instances, one directory per line.
 func registeredInstances(artifacts string) []string {
-	b, err := os.ReadFile(filepath.Join(artifacts, RunTmpDir, "herdr-instances"))
+	b, err := os.ReadFile(proc.HerdrRegistry(artifacts))
 	if err != nil {
 		return nil
 	}

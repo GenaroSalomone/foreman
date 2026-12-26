@@ -64,11 +64,11 @@ func (a *app) cmdHelp() {
 		a.usageInternal()
 		a.text("epic-1")
 	default:
-		a.die("no help topic '" + topic + "' — hw help lists them: dispatch, flags, commands, exit-codes, recovery, advanced, lanes, internal, epic, all") // # MUTATION-ANCHOR: 816-G13
+		a.Die("no help topic '" + topic + "' — hw help lists them: dispatch, flags, commands, exit-codes, recovery, advanced, lanes, internal, epic, all") // # MUTATION-ANCHOR: 816-G13
 	}
 }
 
-func (a *app) text(name string) { a.printf("%s", helpText(name)) }
+func (a *app) text(name string) { a.Printf("%s", helpText(name)) }
 
 func (a *app) usageShort()       { a.text("short-1") }
 func (a *app) usageCommands()    { a.text("commands-1") }
@@ -80,20 +80,20 @@ func (a *app) usageInternal()    { a.text("internal-1") }
 
 func (a *app) usageLaunch() {
 	a.text("launch-1")
-	t := a.c.t
-	for _, l := range t.names {
-		a.printf("    hw %s <task> --brief brain/%s/briefs/<task>.md\n", l, l)
-		v, m := t.get(l, "vendor"), t.get(l, "model")
+	t := a.c.T
+	for _, l := range t.Names {
+		a.Printf("    hw %s <task> --brief brain/%s/briefs/<task>.md\n", l, l)
+		v, m := t.Get(l, "vendor"), t.Get(l, "model")
 		if v == "" {
 			v = "claude"
 		}
 		if note := launchVendorNote(v, m); note != "" {
-			a.printf("        %s\n", note)
+			a.Printf("        %s\n", note)
 		}
-		if a.c.checkout(l) != "" {
-			b := t.get(l, "branch")
+		if a.c.Checkout(l) != "" {
+			b := t.Get(l, "branch")
 			if b != "task/{task}" {
-				a.printf("        branch: %s\n", strings.ReplaceAll(b, "{task}", "<task>"))
+				a.Printf("        branch: %s\n", strings.ReplaceAll(b, "{task}", "<task>"))
 			}
 		}
 	}
@@ -103,16 +103,16 @@ func (a *app) usageLaunch() {
 func (a *app) usagePlacement() {
 	a.text("placement-1")
 	bases := ""
-	for _, l := range a.c.t.names {
-		if a.c.checkout(l) != "" {
+	for _, l := range a.c.T.Names {
+		if a.c.Checkout(l) != "" {
 			if bases != "" {
 				bases += ", "
 			}
-			bases += l + " " + a.c.t.get(l, "base")
+			bases += l + " " + a.c.T.Get(l, "base")
 		}
 	}
 	for _, ln := range foldS("lane bases: "+bases, 72) {
-		a.printf("        %s\n", strings.TrimRight(ln, " "))
+		a.Printf("        %s\n", strings.TrimRight(ln, " "))
 	}
 	a.text("placement-2")
 }
@@ -120,15 +120,15 @@ func (a *app) usagePlacement() {
 func (a *app) usageFlags() {
 	a.text("flags-1")
 	db, dev := "", ""
-	for _, l := range a.c.t.names {
-		if a.c.t.get(l, "db_provisioned") != "" {
+	for _, l := range a.c.T.Names {
+		if a.c.T.Get(l, "db_provisioned") != "" {
 			if db != "" {
 				db += ", "
 			}
 			db += l
 		}
-		if a.c.devServerMode(l) == "opt-in" {
-			dev += fmt.Sprintf("\n                         %-19s %s", l, a.c.t.get(l, "devserver_line"))
+		if devServerMode(a.c, l) == "opt-in" {
+			dev += fmt.Sprintf("\n                         %-19s %s", l, a.c.T.Get(l, "devserver_line"))
 		}
 	}
 	if db == "" {
@@ -137,18 +137,18 @@ func (a *app) usageFlags() {
 	if dev == "" {
 		dev = " none" // # MUTATION-ANCHOR: 816-G27
 	}
-	a.printf("    --no-db            do not provision a database. Lanes that provision one:\n")
-	a.printf("                       %s.\n", db)
-	a.printf("    --dev-server       also start the dev server of a lane where it is opt-in,\n")
-	a.printf("                       and allocate its HW_PORT_* ports:%s\n", dev)
+	a.Printf("    --no-db            do not provision a database. Lanes that provision one:\n")
+	a.Printf("                       %s.\n", db)
+	a.Printf("    --dev-server       also start the dev server of a lane where it is opt-in,\n")
+	a.Printf("                       and allocate its HW_PORT_* ports:%s\n", dev)
 	a.text("flags-2")
 }
 
 func (a *app) usageProjects() {
 	a.text("projects-1")
 	names, none := "", ""
-	for _, l := range a.c.t.names {
-		al := a.c.t.get(l, "hint_aliases")
+	for _, l := range a.c.T.Names {
+		al := a.c.T.Get(l, "hint_aliases")
 		if names != "" {
 			names += "    "
 		}
@@ -156,7 +156,7 @@ func (a *app) usageProjects() {
 		if al != "" {
 			names += " | " + strings.ReplaceAll(al, "|", " | ")
 		}
-		if a.c.checkout(l) == "" {
+		if a.c.Checkout(l) == "" {
 			if none != "" {
 				none += ", "
 			}
@@ -164,20 +164,20 @@ func (a *app) usageProjects() {
 		}
 	}
 	for _, ln := range foldS(names, 76) {
-		a.printf("    %s\n", strings.TrimLeft(strings.TrimRight(ln, " "), " "))
+		a.Printf("    %s\n", strings.TrimLeft(strings.TrimRight(ln, " "), " "))
 	}
 	if none != "" {
-		a.printf("    no repository, so no worktree, no branch, no ports, no DB: %s\n\n", none)
+		a.Printf("    no repository, so no worktree, no branch, no ports, no DB: %s\n\n", none)
 	} else {
-		a.printf("\n")
+		a.Printf("\n")
 	}
 }
 
 func (a *app) usageAdvanced() {
 	a.text("advanced-1")
 	lines := ""
-	for _, l := range a.c.t.names {
-		acc := a.c.t.get(l, "account")
+	for _, l := range a.c.T.Names {
+		acc := a.c.T.Get(l, "account")
 		if acc == "" {
 			acc = "default"
 		}
@@ -189,7 +189,7 @@ func (a *app) usageAdvanced() {
 		}
 	}
 	if lines != "" {
-		a.printf("    lanes whose own default account is not `default`: %s\n", lines)
+		a.Printf("    lanes whose own default account is not `default`: %s\n", lines)
 	}
 	a.text("advanced-2")
 }

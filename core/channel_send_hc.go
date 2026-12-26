@@ -14,13 +14,17 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"hwcore/internal/jsonval"
+
+	"hwcore/internal/proc"
 )
 
 func (c *chanSend) agentGet(t string) (string, bool) {
 	if c.vendor == "hc" {
 		return hcAgentGetJSON(t)
 	}
-	return c.herdr().stdout("agent", "get", t)
+	return c.herdr().Stdout("agent", "get", t)
 }
 
 type hcState struct{ status, turn, turns, endedAt string }
@@ -59,20 +63,20 @@ func hcSessionOf(getenv func(string) string, t string) string {
 }
 
 // hcDoc is what hc says of terminal t, nil when it cannot answer.
-func hcDoc(t string) jmap {
+func hcDoc(t string) jsonval.Jmap {
 	raw, ok := hcOut(hcReadTimeout, "get", t, "--json")
 	m, _ := bjParseMap(raw, ok)
 	return m
 }
 
 // hcSessionIn is hcSessionOf on a terminal already read.
-func hcSessionIn(getenv func(string) string, m jmap) string {
+func hcSessionIn(getenv func(string) string, m jsonval.Jmap) string {
 	if m == nil || hcRunsPi(m) { // a claude a pi started in its own terminal is not the receiver: its transcript proves nothing for the pi
 		return ""
 	}
 	home := getenv("HOME")
 	dirs := claudeAccountDirs(home, getenv("CLAUDE_CONFIG_DIR"))
-	fg, _ := m["foreground"].(jmap)
+	fg, _ := m["foreground"].(jsonval.Jmap)
 	for _, pid := range []string{bjRaw(fg["pid"]), bjRaw(m["pid"])} {
 		if sid := claudeSessionOf(pid, hcStr(m, "cwd"), dirs...); sid != "" {
 			return sid
@@ -238,7 +242,7 @@ func (c *chanSend) routeHC() {
 	}
 	// The counter snapshot alone cannot classify its receiver. A failed identity
 	// read must not turn a Pi report into a legacy counter-proved send.
-	app, _ := bjGet(term, "status", "app").(string)
+	app, _ := proc.BjGet(term, "status", "app").(string)
 	knownNonPi := hcStr(term, "state") == "live" && !hcRunsPi(term) &&
 		((app != "" && app != "unknown") || filepath.Base(hcFirstArg(term)) == "claude")
 	requiresReceipt := (c.isReport || c.atOnce) && !knownNonPi
@@ -268,7 +272,7 @@ func (c *chanSend) routeHC() {
 	c.settleSid, c.settleMark = sid, since
 	c.setSent(csInflight)
 	c.settleTyped = time.Now()
-	r := extRun(extCall{Name: "hc", Args: []string{"send", "--", c.tgt, c.message}, Env: childEnv(), Merge: true})
+	r := proc.ExtRun(proc.ExtCall{Name: "hc", Args: []string{"send", "--", c.tgt, c.message}, Env: childEnv(), Merge: true})
 	if r.RC != 0 {
 		c.setSent(csNotSent)
 		c.forgetOffer()

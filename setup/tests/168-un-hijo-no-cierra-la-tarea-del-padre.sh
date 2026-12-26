@@ -19,7 +19,7 @@ stop() {  # $1 = payload session_id
   printf '{"session_id":"%s","hook_event_name":"Stop","last_assistant_message":"x"}' "$1" \
     | HERDR_ENV=1 HERDR_SOCKET_PATH=/nonexistent HERDR_PANE_ID=wT:p1 \
       HW_TASK=probe HW_RUN=run HW_WORKDIR="$TMP/work" \
-      bash "$BIN/hw-stop-hook.sh" stop
+      "$BIN/hw-stop-hook.sh" stop
 }
 
 printf '{"key":"session_id","value":"executor-session"}\n' > "$RECEIPT"

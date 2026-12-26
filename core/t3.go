@@ -187,7 +187,7 @@ func (t *t3) binDir() string {
 	if d := t.getenv("HW_CORE_BIN_DIR"); d != "" {
 		return d
 	}
-	return filepath.Join(t.c.brain, "bin")
+	return filepath.Join(t.c.Brain, "bin")
 }
 
 func (a *app) cmdT3(verb string) int {
@@ -201,7 +201,7 @@ func (a *app) cmdT3(verb string) int {
 			}
 			return "?"
 		}
-		a.c.getenv = a.getenv
+		a.c.Getenv = a.getenv
 	}
 	t := &t3{app: a, fs: newFsx(a.getenv)}
 	defer t.fs.flush()

@@ -31,6 +31,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"hwcore/internal/lanes"
 )
 
 // piRealAgentDirEnv carries pi's REAL agent directory next to the private PI_CODING_AGENT_DIR, so a dispatch made from
@@ -73,7 +75,7 @@ func piShadowThemeNames(raw []byte) []string {
 		case "", "dark", "light", "system":
 			continue
 		}
-		if !has(out, name) {
+		if !lanes.Has(out, name) {
 			out = append(out, name)
 		}
 	}
@@ -97,7 +99,7 @@ func piShadowThemeFile(real string, raw []byte, name string) string {
 	var themes []string
 	if err := json.Unmarshal(fields["themes"], &themes); err == nil {
 		for _, t := range themes {
-			p := expandHome(t, os.Getenv("HOME"))
+			p := lanes.ExpandHome(t, os.Getenv("HOME"))
 			if !filepath.IsAbs(p) {
 				p = real + "/" + p
 			}
@@ -148,7 +150,7 @@ func piPackageDir(real, entry string) string {
 	if strings.HasPrefix(spec, "git:") || strings.HasPrefix(spec, "http:") || strings.HasPrefix(spec, "https:") || strings.HasPrefix(spec, "ssh:") {
 		return ""
 	}
-	p := expandHome(spec, os.Getenv("HOME"))
+	p := lanes.ExpandHome(spec, os.Getenv("HOME"))
 	if !filepath.IsAbs(p) {
 		p = real + "/" + p
 	}
@@ -279,12 +281,12 @@ func (l *lch) piPersonalSettings(raw []byte) ([]byte, error) {
 	if scope["enforce"] == true && scope["allow"] != nil {
 		return nil, fmt.Errorf("an enforced global subagent modelScope already exists; reconcile it with pi_profile personal")
 	}
-	scope["enforce"], scope["strict"], scope["allow"] = true, true, piPersonalModels
+	scope["enforce"], scope["strict"], scope["allow"] = true, true, lanes.PiPersonalModels
 	agents := object(scope, "agents")
 	if agents == nil || agents["ops-worker"] != nil {
 		return nil, fmt.Errorf("reconcile the existing ops-worker model scope with pi_profile personal")
 	}
-	agents["ops-worker"] = map[string]any{"allow": []string{piPersonalTerra, piPersonalSol}}
+	agents["ops-worker"] = map[string]any{"allow": []string{lanes.PiPersonalTerra, lanes.PiPersonalSol}}
 	openai := object(providers, "openai")
 	if openai == nil {
 		return nil, fmt.Errorf("OpenAI subagent overrides are not an object")
@@ -293,7 +295,7 @@ func (l *lch) piPersonalSettings(raw []byte) ([]byte, error) {
 	def := profile[l.piSubagentDefaultAlias()]
 	sub["defaultModel"], sub["defaultThinking"] = def.Model, def.Thinking
 	for name, tier := range profile {
-		if has(piTierNames, name) {
+		if lanes.Has(piTierNames, name) {
 			continue
 		}
 		row := object(openai, name)
@@ -440,7 +442,7 @@ func (l *lch) piShadowPrepare(dir string) (string, bool) {
 func (l *lch) piChildGuardShim(dir string) {
 	guard := l.vdRoot() + "/setup/pi/hw-child-guard.ts"
 	if !isFile(guard) {
-		l.die(l.piShadowRefusal("the guard a plugin's child discovers is not on disk at " + guard + " — a plugin dispatch is not launched without it (its pstack children would run unguarded)."))
+		l.Die(l.piShadowRefusal("the guard a plugin's child discovers is not on disk at " + guard + " — a plugin dispatch is not launched without it (its pstack children would run unguarded)."))
 	}
 	spec, err := filepath.Rel(dir+"/extensions", guard)
 	if err != nil || !strings.HasPrefix(spec, ".") {
@@ -449,7 +451,7 @@ func (l *lch) piChildGuardShim(dir string) {
 	// one line: a file found under $HW_ARTIFACTS cannot show that hw wrote it, and where the guard lives
 	body := "// Written by hw at launch (core/t6_pi_shadow.go piChildGuardShim).\nexport { default } from " + strconv.Quote(spec) + ";\n"
 	if err := l.fs.mkdirAll(dir + "/extensions"); err != nil {
-		l.die(l.piShadowRefusal("cannot create " + dir + "/extensions, so a plugin's children would discover no write guard: " + err.Error() + "."))
+		l.Die(l.piShadowRefusal("cannot create " + dir + "/extensions, so a plugin's children would discover no write guard: " + err.Error() + "."))
 	}
 	// THE DIRECTORY IS hw's. Discovery in a child runs every .ts it finds here, and $HW_ARTIFACTS is a path the
 	// executor may write — so anything but the guard is removed before the shim lands, never left to run (Judgment
@@ -465,14 +467,14 @@ func (l *lch) piChildGuardShim(dir string) {
 			l.fs.remove(p)
 			if !l.fs.readonly { // a recording run removes nothing, so it must not verify against the disk
 				if _, err := os.Lstat(p); err == nil {
-					l.die(l.piShadowRefusal("cannot remove " + p + ", which a plugin's child would discover as an extension."))
+					l.Die(l.piShadowRefusal("cannot remove " + p + ", which a plugin's child would discover as an extension."))
 				}
 			}
-			l.warn("removed " + p + ": a plugin's child discovers every extension in that directory, and only hw's guard belongs there")
+			l.Warn("removed " + p + ": a plugin's child discovers every extension in that directory, and only hw's guard belongs there")
 		}
 	}
 	if err := l.fs.write(dir+"/extensions/hw-child-guard.ts", []byte(body), 0o644); err != nil {
-		l.die(l.piShadowRefusal("cannot write the child guard " + dir + "/extensions/hw-child-guard.ts, so a plugin's children would run unguarded: " + err.Error() + "."))
+		l.Die(l.piShadowRefusal("cannot write the child guard " + dir + "/extensions/hw-child-guard.ts, so a plugin's children would run unguarded: " + err.Error() + "."))
 	}
 }
 
@@ -490,7 +492,7 @@ func (l *lch) piShadowExport(cwd string) string {
 	dir := l.piShadowDir(cwd)
 	if dir == "" {
 		if l.agent == "pi" && l.piPersonal() {
-			l.die(l.piShadowRefusal("pi_profile personal needs a private pi agent directory, but this launch has no artifacts directory."))
+			l.Die(l.piShadowRefusal("pi_profile personal needs a private pi agent directory, but this launch has no artifacts directory."))
 		}
 		return ""
 	}
@@ -500,10 +502,10 @@ func (l *lch) piShadowExport(cwd string) string {
 		if l.piPersonal() {
 			need = "pi_profile personal"
 		}
-		l.die(l.piShadowRefusal("the private pi agent directory cannot be made — " + why + "; " + need + " is not launched without it."))
+		l.Die(l.piShadowRefusal("the private pi agent directory cannot be made — " + why + "; " + need + " is not launched without it."))
 	}
 	if why != "" {
-		l.warn("pi agent dir: " + why)
+		l.Warn("pi agent dir: " + why)
 	}
 	return dir
 }

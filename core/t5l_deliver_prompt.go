@@ -6,6 +6,8 @@ package main
 import (
 	"os"
 	"strings"
+
+	"hwcore/internal/jsonval"
 )
 
 // briefFmValue is _brief_fm_value: the frontmatter value of one key, "" when there is none.
@@ -27,7 +29,7 @@ func (l *lch) specialistAgents(dir string) string {
 	if st, err := os.Stat(dir + "/.claude/agents"); err != nil || !st.IsDir() {
 		return ""
 	}
-	out, _ := fdFind("-t", "f", "-t", "l", "-e", "md", ".", dir + "/.claude/agents")
+	out, _ := fdFind("-t", "f", "-t", "l", "-e", "md", ".", dir+"/.claude/agents")
 	var names []string
 	for _, ln := range strings.Split(out, "\n") {
 		if ln == "" {
@@ -44,7 +46,7 @@ func (l *lch) specialistAgents(dir string) string {
 		names = append(names, ln)
 	}
 	if len(names) > 1 {
-		names = sortLocale(names, false)
+		names = jsonval.SortLocale(names, false)
 	} else if len(names) == 0 {
 		return ""
 	}
@@ -90,8 +92,8 @@ func (l *lch) promptFacts() *promptFacts {
 	}
 	f.model = orDefault2(l.env("HW_PI_ASKED_MODEL"), l.model)
 	if l.proj != "" {
-		f.laneNote = bashSub(l.c.t.get(l.proj, "brief_note"))
-		f.qaNote = bashSub(l.c.t.get(l.proj, "qa_note"))
+		f.laneNote = bashSub(l.c.T.Get(l.proj, "brief_note"))
+		f.qaNote = bashSub(l.c.T.Get(l.proj, "qa_note"))
 	}
 	if f.laneNote != "" {
 		f.laneQA = l.briefQaOverride()

@@ -22,6 +22,8 @@ import (
 	"strings"
 
 	"hwcore/invokers"
+
+	"hwcore/internal/proc"
 )
 
 // reviewVerdictRe is the first line of review.md. Strict on purpose: the template's own «approve | changes-needed» is no verdict.
@@ -86,7 +88,7 @@ func (d *doneRun) reviewPRof(main, branch, head, base string) ghPR {
 		argv = append([]string{ghPath}, argv...)
 		ghPath, argv = p, append([]string{"60"}, argv...)
 	}
-	r := extRun(extCall{Dir: main, Name: ghPath, Args: argv, Merge: true})
+	r := proc.ExtRun(proc.ExtCall{Dir: main, Name: ghPath, Args: argv, Merge: true})
 	if r.RC != 0 {
 		if strings.Contains(strings.ToLower(r.Out), "no pull requests found") {
 			return ghPR{state: "none"}
@@ -153,7 +155,7 @@ func (d *doneRun) reviewGate(proj, task, main, wt, branch, rundir, accept string
 
 	// C4: on a product lane the PR is what GitHub shows, so its head must be the bytes that were judged
 	pr := ghPR{state: "none"}
-	if a.c.t.get(proj, "base_ref_prefix") != "" && (g.allow || accept != "") {
+	if a.c.T.Get(proj, "base_ref_prefix") != "" && (g.allow || accept != "") {
 		pr = d.reviewPRof(main, branch, head, nextFmValue("base", brief))
 		switch {
 		case !approved:

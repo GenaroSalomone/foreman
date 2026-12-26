@@ -24,6 +24,11 @@ import (
 	"unicode/utf8"
 
 	"hwcore/invokers"
+
+	"hwcore/internal/jsonval"
+
+	"hwcore/internal/lanes"
+	"hwcore/internal/proc"
 )
 
 // piState is what the pi arms keep of the dispatch (bash: PI_EFFORT_SRC).
@@ -105,8 +110,8 @@ var piFreeKeys = [][2]string{{"nvidia-api-key", "NVIDIA_API_KEY"}, {"openrouter-
 
 // piKeyItems are the items an executor's pi must be started with: piFreeKeys' under the free roster, nil for any other
 // vendor or roster (go reads its key from pi's auth.json).
-func (t *table) piKeyItems(vendor string) [][2]string {
-	if vendor == "pi" && t.piRoster().name == "free" {
+func piKeyItems(t *lanes.Table, vendor string) [][2]string {
+	if vendor == "pi" && piRosterOf(t).name == "free" {
 		return piFreeKeys
 	}
 	return nil
@@ -159,54 +164,41 @@ var piRosters = map[string]piRoster{
 		piFreePrimary, piFreeBackup, piFreePrimary, map[string]piTier{explorerName: {piFreePrimary, "off"}}, piFreePrimary, false},
 }
 
-// A lane opts in via pi_profile (PersonalPiExecutors says when that is its default), not via the global roster.
-const (
-	piRosterDefault   = "go"
-	piPersonalProfile = "personal"
-	piPersonalLuna    = "openai/gpt-6-luna"
-	piPersonalTerra   = "openai/gpt-6.1-terra"
-	piPersonalSol     = "openai/gpt-6.2-sol"
-	piPersonalAstra   = "openai/gpt-6.3-astra" // design/audit executors only; never a lane row (lanes.go)
-)
-
-// The native subagent scope stays OpenAI-only; Flash is an executor opt-in.
-var piPersonalModels = []string{piPersonalLuna, piPersonalTerra, piPersonalSol, piPersonalAstra}
-
 const piPersonalFlash = piModelBuild
 
 var piPersonalRoster = piRoster{
-	name: piPersonalProfile, design: piPersonalAstra, build: piPersonalTerra, review: piPersonalSol, cheap: piPersonalLuna,
-	explorer: piPersonalLuna, haiku: piPersonalLuna, sonnet: piPersonalTerra, opus: piPersonalSol, laneRows: true,
+	name: lanes.PiPersonalProfile, design: lanes.PiPersonalAstra, build: lanes.PiPersonalTerra, review: lanes.PiPersonalSol, cheap: lanes.PiPersonalLuna,
+	explorer: lanes.PiPersonalLuna, haiku: lanes.PiPersonalLuna, sonnet: lanes.PiPersonalTerra, opus: lanes.PiPersonalSol, laneRows: true,
 	agents: map[string]piTier{
-		explorerName: {piPersonalLuna, "low"}, "luna": {piPersonalLuna, "low"}, "brain-explorer": {piPersonalLuna, "low"},
-		"general-purpose": {piPersonalTerra, "medium"}, "terra": {piPersonalTerra, "medium"}, "qa-tester": {piPersonalTerra, "medium"},
-		"ops-worker": {piPersonalSol, "medium"},
-		"reviewer":   {piPersonalSol, "medium"}, "code-reviewer": {piPersonalSol, "medium"}, "test-auditor": {piPersonalSol, "medium"},
-		"evidence-auditor": {piPersonalSol, "medium"}, "product-judge": {piPersonalSol, "medium"},
-		"jd-judge-a": {piPersonalSol, "medium"}, "jd-judge-b": {piPersonalSol, "medium"}, "jd-fix-agent": {piPersonalSol, "medium"},
+		explorerName: {lanes.PiPersonalLuna, "low"}, "luna": {lanes.PiPersonalLuna, "low"}, "brain-explorer": {lanes.PiPersonalLuna, "low"},
+		"general-purpose": {lanes.PiPersonalTerra, "medium"}, "terra": {lanes.PiPersonalTerra, "medium"}, "qa-tester": {lanes.PiPersonalTerra, "medium"},
+		"ops-worker": {lanes.PiPersonalSol, "medium"},
+		"reviewer":   {lanes.PiPersonalSol, "medium"}, "code-reviewer": {lanes.PiPersonalSol, "medium"}, "test-auditor": {lanes.PiPersonalSol, "medium"},
+		"evidence-auditor": {lanes.PiPersonalSol, "medium"}, "product-judge": {lanes.PiPersonalSol, "medium"},
+		"jd-judge-a": {lanes.PiPersonalSol, "medium"}, "jd-judge-b": {lanes.PiPersonalSol, "medium"}, "jd-fix-agent": {lanes.PiPersonalSol, "medium"},
 	},
 }
 
 func (d *dsp) piPersonal() bool {
-	return d.app != nil && d.c != nil && d.c.t != nil && d.c.t.get(d.proj, "pi_profile") == piPersonalProfile
+	return d.app != nil && d.c != nil && d.c.T != nil && d.c.T.Get(d.proj, "pi_profile") == lanes.PiPersonalProfile
 }
 
-func piPersonalLane(t *table, lane string) bool {
-	return invokers.PersonalPiExecutors(t.get(lane, "pi_profile"), t.get(lane, "vendor"), t.get(lane, "account"))
+func piPersonalLane(t *lanes.Table, lane string) bool {
+	return invokers.PersonalPiExecutors(t.Get(lane, "pi_profile"), t.Get(lane, "vendor"), t.Get(lane, "account"))
 }
 
 func (d *dsp) piExecutorRoster() piRoster {
 	if d.piPersonal() {
 		return piPersonalRoster
 	}
-	return d.c.t.piRoster()
+	return piRosterOf(d.c.T)
 }
 
 func (d *dsp) piExecutorKeys() [][2]string {
 	if d.piPersonal() {
 		return nil
 	}
-	return d.c.t.piKeyItems(d.agent)
+	return piKeyItems(d.c.T, d.agent)
 }
 
 // piTier is what one alias resolves to: the pi model and the thinking level its child is started with ("inherit" =
@@ -238,7 +230,7 @@ func (d *dsp) piSubagentProfile() map[string]piTier {
 	}
 	laneRows := ""
 	if r.laneRows {
-		laneRows = d.c.t.get(d.proj, "pi_subagent_models")
+		laneRows = d.c.T.Get(d.proj, "pi_subagent_models")
 	}
 	for _, pair := range vdIFSFields(laneRows) {
 		k, v, _ := strings.Cut(pair, "=")
@@ -248,7 +240,7 @@ func (d *dsp) piSubagentProfile() map[string]piTier {
 		model, thinking, _ := strings.Cut(v, "|")
 		if d.piPersonal() && thinking == "inherit" {
 			thinking = "medium"
-			if model == piPersonalLuna {
+			if model == lanes.PiPersonalLuna {
 				thinking = "low"
 			}
 		}
@@ -279,8 +271,8 @@ func (d *dsp) piSubagentModelsEnv() string {
 }
 
 func (d *dsp) piSubagentDefaultAlias() string {
-	sm := orDefaultStr(d.subagentModel, d.c.t.get(d.proj, "subagent_model"))
-	if has(piTierNames, sm) {
+	sm := orDefaultStr(d.subagentModel, d.c.T.Get(d.proj, "subagent_model"))
+	if lanes.Has(piTierNames, sm) {
 		return sm
 	}
 	if d.piPersonal() {
@@ -302,7 +294,7 @@ func (d *dsp) piSubagentTiersLine() string {
 	}
 	var agents []string
 	for k := range prof {
-		if !has(piTierNames, k) && k != "default" {
+		if !lanes.Has(piTierNames, k) && k != "default" {
 			agents = append(agents, k)
 		}
 	}
@@ -411,10 +403,10 @@ func (d *dsp) piFallbackModel() string {
 
 // piExtraAgentDir is _pi_extra_agent_dir: "<dir>/.pi/agents" when the lane's checkout tracks one (a product lane only).
 func (d *dsp) piExtraAgentDir(work string) string {
-	if d.c.t.get(d.proj, "product_repo") != "1" {
+	if d.c.T.Get(d.proj, "product_repo") != "1" {
 		return ""
 	}
-	if !isDir(d.c.checkout(d.proj) + "/.pi/agents") {
+	if !isDir(d.c.Checkout(d.proj) + "/.pi/agents") {
 		return ""
 	}
 	if work == "" || strings.ContainsAny(work, " \t\n\v\f\r:") {
@@ -449,8 +441,8 @@ func (d *dsp) piLaneClaudeAgentDir(work string) string {
 	dir := ""
 	if work != "" && isDir(work+"/.claude/agents") {
 		dir = work + "/.claude/agents"
-	} else if d.c.t.get(d.proj, "product_repo") != "1" && d.proj != "" && isDir(d.c.brain+"/"+d.proj+"/.claude/agents") {
-		dir = d.c.brain + "/" + d.proj + "/.claude/agents"
+	} else if d.c.T.Get(d.proj, "product_repo") != "1" && d.proj != "" && isDir(d.c.Brain+"/"+d.proj+"/.claude/agents") {
+		dir = d.c.Brain + "/" + d.proj + "/.claude/agents"
 	}
 	if dir == "" || strings.ContainsAny(dir, " \t\n\v\f\r:") {
 		return ""
@@ -564,28 +556,28 @@ func (d *dsp) piExtensionArgs() string {
 	piExt := d.vdRoot() + "/setup/pi/hw-executor.ts"
 	piSub := d.piSubagentsDir() + "/index.js"
 	if vdSpace(piExt + piHerdr + piSub) {
-		d.die("pi's extension paths cannot travel as one word each: " + piExt + ", " + piHerdr + ", " + piSub)
+		d.Die("pi's extension paths cannot travel as one word each: " + piExt + ", " + piHerdr + ", " + piSub)
 	}
 	if !isReadable(piExt) {
-		d.die("hw's pi adapter is not on disk at " + piExt + " — a pi executor is not launched without its write guard and turn-end hook. NOTHING was built.")
+		d.Die("hw's pi adapter is not on disk at " + piExt + " — a pi executor is not launched without its write guard and turn-end hook. NOTHING was built.")
 	}
 	subArgs := ""
 	if d.piSubagentsReady() {
 		subArgs = " -e " + piSub
 	} else if isReadable(piSub) {
 		// bash's `_PI_SUBAGENTS_WARNED` is set inside a `$(…)`, so it never survives: the warning is said every call.
-		d.warn("pi-subagents (" + piSub + ") has no src/api/required-child-extensions.js: its children could not carry the write guard, so it is NOT loaded and this pi executor has no subagent tool. Update it with: pi install npm:pi-subagents")
+		d.Warn("pi-subagents (" + piSub + ") has no src/api/required-child-extensions.js: its children could not carry the write guard, so it is NOT loaded and this pi executor has no subagent tool. Update it with: pi install npm:pi-subagents")
 	} else {
-		d.warn("pi-subagents is not installed (" + piSub + "): this pi executor has no subagent tool. Install it with: pi install npm:pi-subagents")
+		d.Warn("pi-subagents is not installed (" + piSub + "): this pi executor has no subagent tool. Install it with: pi install npm:pi-subagents")
 	}
 	switch {
 	case isReadable(piHerdr):
 		return "-ne -na -e builtin:mcp -e builtin:codemode -e builtin:tool-search -e " + piHerdr + subArgs + " -e " + piExt + " --exclude-tools mcp__engram__*"
 	case d.dispatchDry:
-		d.warn("herdr's pi integration is not installed (" + piHerdr + "): a launch would refuse. Install it with: herdr integration install pi")
+		d.Warn("herdr's pi integration is not installed (" + piHerdr + "): a launch would refuse. Install it with: herdr integration install pi")
 		return "-ne -na -e builtin:mcp -e builtin:codemode -e builtin:tool-search" + subArgs + " -e " + piExt + " --exclude-tools mcp__engram__*"
 	}
-	d.die("herdr's pi integration is not installed (" + piHerdr + "), so the pane would never report working/idle and no delivery could be proved. Install it with: herdr integration install pi. NOTHING was built.")
+	d.Die("herdr's pi integration is not installed (" + piHerdr + "), so the pane would never report working/idle and no delivery could be proved. Install it with: herdr integration install pi. NOTHING was built.")
 	return ""
 }
 
@@ -618,10 +610,10 @@ func (d *dsp) piSkillDirFor(n string) (string, bool) {
 // selected checkout at startup, after provisioning. loud is whether the warning reaches the terminal:
 // every caller but the launch's prepare step discards it (`2>/dev/null`).
 func (d *dsp) piProjectSkills(loud bool) []piSkill {
-	if d.c.t.get(d.proj, "product_repo") != "1" {
+	if d.c.T.Get(d.proj, "product_repo") != "1" {
 		return nil
 	}
-	dir := d.c.checkout(d.proj) + "/.claude/skills"
+	dir := d.c.Checkout(d.proj) + "/.claude/skills"
 	if !isDir(dir) {
 		return nil
 	}
@@ -637,7 +629,7 @@ func (d *dsp) piProjectSkills(loud bool) []piSkill {
 		names = append(names, e.Name())
 	}
 	var out []piSkill
-	for _, n := range sortLocale(names, false) {
+	for _, n := range jsonval.SortLocale(names, false) {
 		if strings.HasPrefix(n, "speckit-") || n == "agent-browser" {
 			continue
 		}
@@ -647,7 +639,7 @@ func (d *dsp) piProjectSkills(loud bool) []piSkill {
 		}
 		if vdSpace(s) {
 			if loud {
-				d.warn("pi project skill '" + n + "' lives at a path with whitespace (" + s + "): it cannot travel as one word, skipped")
+				d.Warn("pi project skill '" + n + "' lives at a path with whitespace (" + s + "): it cannot travel as one word, skipped")
 			}
 			continue
 		}
@@ -683,13 +675,13 @@ func (d *dsp) piDecidedSkills(loud bool) []piSkill {
 		dir, ok := d.piSkillDirFor(n)
 		if !ok {
 			if loud {
-				d.warn("pi skill '" + n + "' is not on disk (looked in ~/.claude/skills, ~/.agents/skills, " + d.vdRoot() + "/setup/.claude/skills): this executor goes without it")
+				d.Warn("pi skill '" + n + "' is not on disk (looked in ~/.claude/skills, ~/.agents/skills, " + d.vdRoot() + "/setup/.claude/skills): this executor goes without it")
 			}
 			continue
 		}
 		if vdSpace(dir) {
 			if loud {
-				d.warn("pi skill '" + n + "' lives at a path with whitespace (" + dir + "): it cannot travel as one word, skipped")
+				d.Warn("pi skill '" + n + "' lives at a path with whitespace (" + dir + "): it cannot travel as one word, skipped")
 			}
 			continue
 		}
@@ -827,11 +819,11 @@ func (d *dsp) piLaneRulesArg() string {
 	if d.piPersonal() {
 		return "" // the adapter scopes and deduplicates these rules with the native context
 	}
-	return piLaneRulesArgFor(d.c.brain, d.proj)
+	return piLaneRulesArgFor(d.c.Brain, d.proj)
 }
 
 func (d *dsp) piProductContext() string {
-	if d.c.t.get(d.proj, "product_repo") == "1" {
+	if d.c.T.Get(d.proj, "product_repo") == "1" {
 		return "1"
 	}
 	return "0"
@@ -841,17 +833,17 @@ func (d *dsp) piProductContext() string {
 // line is a pi that never starts. Refused with the number, before anything is built.
 func (d *dsp) piPluginsLineCheck() {
 	if len(d.pluginsDeclaredInstalled()) > 0 && utf8.RuneCountInString(d.agentArgs) > 1000 {
-		d.die("pi's launch line would be " + itoa(utf8.RuneCountInString(d.agentArgs)) + " bytes with the brief's plugins, and the tty herdr types it into holds 1024: the end would be dropped and pi would not start. Declare fewer plugins. NOTHING was built.")
+		d.Die("pi's launch line would be " + proc.Itoa(utf8.RuneCountInString(d.agentArgs)) + " bytes with the brief's plugins, and the tty herdr types it into holds 1024: the end would be dropped and pi would not start. Declare fewer plugins. NOTHING was built.")
 	}
 }
 
 // piTestingOnlyWarn: under the `free` roster pi is for testing pi itself (operator, 2026-11-09). A lane dispatch is
 // warned, never refused; a task with a test or probe word in its name (hyphen-delimited) is that testing, so it stays quiet.
 func (d *dsp) piTestingOnlyWarn() {
-	if d.piExecutorRoster().name != "free" || has(strings.Split(d.task, "-"), "test") || has(strings.Split(d.task, "-"), "probe") {
+	if d.piExecutorRoster().name != "free" || lanes.Has(strings.Split(d.task, "-"), "test") || lanes.Has(strings.Split(d.task, "-"), "probe") {
 		return
 	}
-	d.warn("pi runs on free models for testing only (roster free; the paid quota is spent): use it to test pi itself, not for real lane work")
+	d.Warn("pi runs on free models for testing only (roster free; the paid quota is spent): use it to test pi itself, not for real lane work")
 }
 
 // piBuildArgs is the `pi)` arm of _build_agent_args: the vendor's command line, as one string of words (with the leading
@@ -859,12 +851,12 @@ func (d *dsp) piTestingOnlyWarn() {
 func (d *dsp) piBuildArgs(perm string) {
 	// pi has NO permission prompts to skip or keep: its tools run unasked, and the only gate is an extension's tool_call veto.
 	if perm != "skip" {
-		d.die("--permissions ask cannot be honoured on pi: pi has no permission prompts, only the tool_call veto hw's guard already uses. Drop --permissions ask, or use --agent claude.")
+		d.Die("--permissions ask cannot be honoured on pi: pi has no permission prompts, only the tool_call veto hw's guard already uses. Drop --permissions ask, or use --agent claude.")
 	}
 	d.piTestingOnlyWarn()
-	if d.piPersonal() && d.reusePane == "" && !has(piPersonalModels, d.model) &&
+	if d.piPersonal() && d.reusePane == "" && !lanes.Has(lanes.PiPersonalModels, d.model) &&
 		!(d.model == piPersonalFlash && briefFmValue("model", d.brief) == piPersonalFlash) {
-		d.die("pi_profile personal cannot run " + d.model + "; use one of " + strings.Join(piPersonalModels, ", ") + " or name " + piPersonalFlash + " in the brief. Nothing was built.")
+		d.Die("pi_profile personal cannot run " + d.model + "; use one of " + strings.Join(lanes.PiPersonalModels, ", ") + " or name " + piPersonalFlash + " in the brief. Nothing was built.")
 	}
 	if d.piPersonal() && d.briefKindForClose() == "review" {
 		d.piReviewCapabilities()
@@ -872,11 +864,11 @@ func (d *dsp) piBuildArgs(perm string) {
 	if d.model != "" {
 		switch {
 		case strings.HasPrefix(d.model, "-") || strings.ContainsAny(d.model, " \t\n*?["):
-			d.die("hw cannot safely pass this pi model as one literal argument (got: " + d.model + ")")
+			d.Die("hw cannot safely pass this pi model as one literal argument (got: " + d.model + ")")
 		case strings.Contains(d.model, "/"):
 			d.agentArgs += " --model " + d.model
 		default:
-			d.die("pi needs provider/model, e.g. opencode-go/deepseek-v4-pro (got: " + d.model + "). List them with: pi --list-models opencode-go")
+			d.Die("pi needs provider/model, e.g. opencode-go/deepseek-v4-pro (got: " + d.model + "). List them with: pi --list-models opencode-go")
 		}
 	}
 	// THINKING BY KIND when --effort is not given: explore off, everything else low; never high by default. A fresh launch
@@ -889,7 +881,7 @@ func (d *dsp) piBuildArgs(perm string) {
 		}
 	}
 	if msg := effortRefusal(d.agent, d.effort); msg != "" {
-		d.die(msg)
+		d.Die(msg)
 	}
 	if d.effort != "" {
 		d.agentArgs += " --thinking " + d.effort
@@ -905,11 +897,11 @@ func (d *dsp) piBuildArgs(perm string) {
 // piReviewCapabilities checks the evidence sources declared by the review before launch.
 func (d *dsp) piReviewCapabilities() {
 	if piExe(d.env("PATH"), d.env("HOME")) == "" {
-		d.die(piExeMissing)
+		d.Die(piExeMissing)
 	}
 	list, _ := reviewListOf(d.reviewRaw())
 	missing := func(what string) {
-		d.die("personal Pi reviewer cannot prove " + what + ": required capability missing. Nothing was built.")
+		d.Die("personal Pi reviewer cannot prove " + what + ": required capability missing. Nothing was built.")
 	}
 	if !isReadable(d.piAgentDir() + "/extensions/herdr-agent-state.ts") {
 		missing("brief delivery (herdr's Pi integration)")
@@ -921,16 +913,16 @@ func (d *dsp) piReviewCapabilities() {
 			if !d.piSubagentsReady() {
 				missing(full + " (pi-subagents)")
 			}
-		case name == reviewerOnlyItem:
+		case name == lanes.ReviewerOnlyItem:
 			dir := d.pluginsDir() + "/" + plugin + "/agents"
-			if !has(d.piPluginAgentDirs(), plugin+"="+dir) || !isReadable(dir+"/"+name+".md") {
+			if !lanes.Has(d.piPluginAgentDirs(), plugin+"="+dir) || !isReadable(dir+"/"+name+".md") {
 				missing(full + " (registered plugin agent)")
 			}
 		case !isReadable(d.pluginsDir() + "/" + plugin + "/skills/" + name + "/SKILL.md"):
 			missing(full + " (SKILL.md)")
 		}
 	}
-	if has(list, "judgment-day") {
+	if lanes.Has(list, "judgment-day") {
 		dir, ok := d.piSkillDirFor("judgment-day")
 		if !ok || vdSpace(dir) || !d.piSubagentsReady() {
 			missing("judgment-day (skill and pi-subagents)")
@@ -985,7 +977,7 @@ func piAgentNames(out string, keepJD bool) string {
 		return ""
 	}
 	if len(names) > 1 {
-		names = sortLocale(names, false)
+		names = jsonval.SortLocale(names, false)
 	}
 	return strings.Join(names, " ")
 }
@@ -1023,7 +1015,7 @@ func (d *dsp) piRegisteredAgents(work, list string) string {
 	have := strings.Fields(d.piDelegableAgents(work, list))
 	var out []string
 	for _, n := range strings.Fields(list) {
-		if !has(have, n) {
+		if !lanes.Has(have, n) {
 			out = append(out, n)
 		}
 	}
@@ -1052,7 +1044,7 @@ func (d *dsp) piRegisteredByDir(work, list string) (lane, account string) {
 	// the lane's own jd- judges are registered too, though the specialist list drops them
 	var judges []string
 	for _, n := range laneAll {
-		if strings.HasPrefix(n, "jd-") && !has(strings.Fields(lane), n) && !has(strings.Fields(d.piDelegableAgents(work, n)), n) {
+		if strings.HasPrefix(n, "jd-") && !lanes.Has(strings.Fields(lane), n) && !lanes.Has(strings.Fields(d.piDelegableAgents(work, n)), n) {
 			judges = append(judges, n)
 		}
 	}
@@ -1062,7 +1054,7 @@ func (d *dsp) piRegisteredByDir(work, list string) (lane, account string) {
 	taken = append(taken, strings.Fields(d.piDelegableAgents(work, d.piAgentsIn(d.piUserClaudeAgentDir())))...)
 	var out []string
 	for _, n := range strings.Fields(d.piAgentsIn(d.piUserClaudeAgentDir())) {
-		if !has(taken, n) {
+		if !lanes.Has(taken, n) {
 			out = append(out, n)
 		}
 	}
@@ -1071,7 +1063,7 @@ func (d *dsp) piRegisteredByDir(work, list string) (lane, account string) {
 
 // piOpsProcedureFile is _pi_ops_procedure_file: the brainer's copy of ops-investigator's definition, "" when absent.
 func (d *dsp) piOpsProcedureFile() string {
-	f := d.c.brain + "/" + d.proj + "/.claude/agents/ops-investigator.md"
+	f := d.c.Brain + "/" + d.proj + "/.claude/agents/ops-investigator.md"
 	if d.proj != "" && isFile(f) {
 		return f
 	}
@@ -1096,7 +1088,7 @@ func (d *dsp) piManifestLines(dir string) string {
 	sub += "; subagent tiers " + d.piSubagentTiersLine()
 	proc := d.piOpsProcedureFile()
 	// A dry run has no worktree yet: the lane's checkout is the stand-in for what the worktree will carry.
-	co := orDefaultStr(d.c.checkout(d.proj), dir)
+	co := orDefaultStr(d.c.Checkout(d.proj), dir)
 	specs := d.piSpecialistAgents(co)
 	deleg := d.piDelegableAgents(co, specs)
 	reg, acct := d.piRegisteredByDir(co, specs)
@@ -1180,8 +1172,8 @@ func (d *dsp) piManifestLines(dir string) string {
 		usage = "\n  pi usage     opencode-go " + u
 	}
 	roster := ""
-	if d.c.t.piRosterName != "" { // named only where projects.json sets it: a table without the key reads as before
-		roster = "\n  pi roster    " + d.c.t.piRosterName + "  (projects.json pi_roster: go = the paid opencode-go roster, free = NVIDIA's free nemotron, OpenRouter's :free as backup; --model still overrides the primary)"
+	if d.c.T.PiRosterName != "" { // named only where projects.json sets it: a table without the key reads as before
+		roster = "\n  pi roster    " + d.c.T.PiRosterName + "  (projects.json pi_roster: go = the paid opencode-go roster, free = NVIDIA's free nemotron, OpenRouter's :free as backup; --model still overrides the primary)"
 	}
 	if d.piPersonal() {
 		roster = "\n  pi profile   personal (projects.json lane pi_profile; OpenAI defaults, DeepSeek Flash by brief opt-in)"
@@ -1196,4 +1188,9 @@ func (d *dsp) piManifestLines(dir string) string {
 		skillSource = "  (+ eligible project skills from the selected checkout at Pi startup; ambient discovery off)"
 	}
 	return roster + "\n  pi fallback  " + fbLine + usage + "\n  pi skills    " + skills + skillSource + "\n  pi agent dir " + agentDir + "\n  pi subagents " + sub + "\n  pi specialists " + spec
+}
+
+// piRosterOf is the pi roster projects.json's `pi_roster` selects: go (the paid one) when the key is absent.
+func piRosterOf(t *lanes.Table) piRoster {
+	return piRosters[orDefaultStr(t.PiRosterName, lanes.PiRosterDefault)]
 }

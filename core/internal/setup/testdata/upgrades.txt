@@ -1,0 +1,406 @@
+=== a 1.x record stops
+install: upgrade: $H/b was installed by foreman v1.9.2, and this release upgrades from 2.0.0 or newer — nothing was changed. Go through 2.4.0 first, then upgrade again:
+  ./install.sh upgrade --brain $H/b --to 2.4.0
+[exit 1]
+curl -fsSL --max-time 15 https://api.github.com/repos/GenaroSalomone/foreman/releases/latest
+=== a 1.x record stops a dry run
+install: upgrade: $H/b was installed by foreman v1.9.2, and this release upgrades from 2.0.0 or newer — nothing was changed. Go through 2.4.0 first, then upgrade again:
+  ./install.sh upgrade --brain $H/b --to 2.4.0
+[exit 1]
+curl -fsSL --max-time 15 https://api.github.com/repos/GenaroSalomone/foreman/releases/latest
+=== a 1.x record stops this copy too
+install: upgrade: $H/b was installed by foreman v1.9.2, and this release upgrades from 2.0.0 or newer — nothing was changed. Go through 2.4.0 first, then upgrade again:
+  ./install.sh upgrade --brain $H/b --to 2.4.0
+[exit 1]
+=== a 1.x record goes through 2.4.0
+upgrade
+  brain      $H/b
+  recorded   v1.9.2
+  target     v2.4.0
+  get it     download https://github.com/GenaroSalomone/foreman/archive/refs/tags/v2.4.0.tar.gz
+  reinstall  with the recorded flags, once per recorded install:
+               install.sh --brain $H/b --permissions ask --lane demo --repo '/r p' --base main
+  then       install.sh --brain $H/b --check, and the "Highlights" of v2.4.0
+[exit 0]
+curl -fsSL --max-time 120 https://github.com/GenaroSalomone/foreman/archive/refs/tags/v2.4.0.tar.gz -o $H/foreman.N/release.tar.gz
+bash $H/foreman.N/src/install.sh upgrade --brain $H/b from=https://github.com/GenaroSalomone/foreman version=v2.4.0 target=1
+=== a recorded short sha
+upgrade (dry run: nothing is fetched, written or run)
+  brain      $H/b
+  recorded   abc1234
+  target     v2.5.0
+  get it     download https://github.com/GenaroSalomone/foreman/archive/refs/tags/v2.5.0.tar.gz
+  note       the recorded version abc1234 cannot be compared with 2.0.0: if this brain is older, go through 2.4.0 first:
+             ./install.sh upgrade --brain $H/b --to 2.4.0
+  reinstall  with the recorded flags, once per recorded install:
+               install.sh --brain $H/b --permissions ask --lane demo --repo '/r p' --base main
+  then       install.sh --brain $H/b --check, and the "Highlights" of v2.5.0
+[exit 0]
+curl -fsSL --max-time 15 https://api.github.com/repos/GenaroSalomone/foreman/releases/latest
+=== a recorded empty version
+upgrade
+  brain      $H/b
+  recorded   unknown
+  target     v2.5.0
+  get it     this copy is the target
+  note       the recorded version unknown cannot be compared with 2.0.0: if this brain is older, go through 2.4.0 first:
+             ./install.sh upgrade --brain $H/b --to 2.4.0
+  reinstall  with the recorded flags, once per recorded install:
+               install.sh --brain $H/b --permissions ask --lane demo --repo '/r p' --base main
+  then       install.sh --brain $H/b --check, and the "Highlights" of v2.5.0
+
+check
+
+upgraded unknown -> v2.5.0
+
+Highlights (v2.5.0)
+- new
+[exit 0]
+bash $H/src/install.sh --brain $H/b --permissions ask --lane demo --repo /r p --base main from= version= target=
+bash $H/src/install.sh --brain $H/b --check from= version= target=
+=== a recorded short sha going to 2.4.0
+upgrade (dry run: nothing is fetched, written or run)
+  brain      $H/b
+  recorded   abc1234
+  target     v2.4.0
+  get it     download https://github.com/GenaroSalomone/foreman/archive/refs/tags/v2.4.0.tar.gz
+  reinstall  with the recorded flags, once per recorded install:
+               install.sh --brain $H/b --permissions ask --lane demo --repo '/r p' --base main
+  then       install.sh --brain $H/b --check, and the "Highlights" of v2.4.0
+[exit 0]
+=== the newest release
+upgrade
+  brain      $H/b
+  recorded   v2.4.0
+  target     v2.5.0
+  get it     download https://github.com/GenaroSalomone/foreman/archive/refs/tags/v2.5.0.tar.gz
+  reinstall  with the recorded flags, once per recorded install:
+               install.sh --brain $H/b --permissions ask --lane demo --repo '/r p' --base main
+  then       install.sh --brain $H/b --check, and the "Highlights" of v2.5.0
+[exit 0]
+curl -fsSL --max-time 15 https://api.github.com/repos/GenaroSalomone/foreman/releases/latest
+curl -fsSL --max-time 120 https://github.com/GenaroSalomone/foreman/archive/refs/tags/v2.5.0.tar.gz -o $H/foreman.N/release.tar.gz
+bash $H/foreman.N/src/install.sh upgrade --brain $H/b from=https://github.com/GenaroSalomone/foreman version=v2.5.0 target=1
+=== --to
+upgrade
+  brain      $H/b
+  recorded   v2.4.0
+  target     v2.6.0-rc.1
+  get it     download https://github.com/GenaroSalomone/foreman/archive/refs/tags/v2.6.0-rc.1.tar.gz
+  reinstall  with the recorded flags, once per recorded install:
+               install.sh --brain $H/b --permissions ask --lane demo --repo '/r p' --base main
+  then       install.sh --brain $H/b --check, and the "Highlights" of v2.6.0-rc.1
+[exit 0]
+curl -fsSL --max-time 120 https://github.com/GenaroSalomone/foreman/archive/refs/tags/v2.6.0-rc.1.tar.gz -o $H/foreman.N/release.tar.gz
+bash $H/foreman.N/src/install.sh upgrade --brain $H/b from=https://github.com/GenaroSalomone/foreman version=v2.6.0-rc.1 target=1
+=== --to is not a version
+install: --to wants a version like 0.3.0 (got: newest)
+[exit 1]
+=== offline
+install: upgrade: cannot find the newest release (offline?) — nothing was changed; --to VERSION names one
+[exit 1]
+curl -fsSL --max-time 15 https://api.github.com/repos/GenaroSalomone/foreman/releases/latest
+=== offline, a dry run
+upgrade (dry run: nothing is fetched, written or run)
+  brain      $H/b
+  recorded   v2.4.0
+  target     (newest release: not reachable now)
+  get it     download https://github.com/GenaroSalomone/foreman/archive/refs/tags/(newest release: not reachable now).tar.gz
+  reinstall  with the recorded flags, once per recorded install:
+               install.sh --brain $H/b --permissions ask --lane demo --repo '/r p' --base main
+  then       install.sh --brain $H/b --check, and the "Highlights" of (newest release: not reachable now)
+[exit 0]
+curl -fsSL --max-time 15 https://api.github.com/repos/GenaroSalomone/foreman/releases/latest
+=== the newest release is not a tag
+install: upgrade: cannot find the newest release (offline?) — nothing was changed; --to VERSION names one
+[exit 1]
+curl -fsSL --max-time 15 https://api.github.com/repos/GenaroSalomone/foreman/releases/latest
+=== other places to look
+upgrade
+  brain      $H/b
+  recorded   v2.4.0
+  target     v2.5.0
+  get it     download file:///tarballs/v2.5.0.tar.gz
+  reinstall  with the recorded flags, once per recorded install:
+               install.sh --brain $H/b --permissions ask --lane demo --repo '/r p' --base main
+  then       install.sh --brain $H/b --check, and the "Highlights" of v2.5.0
+[exit 0]
+curl -fsSL --max-time 15 file:///latest
+curl -fsSL --max-time 120 file:///tarballs/v2.5.0.tar.gz -o $H/foreman.N/release.tar.gz
+bash $H/foreman.N/src/install.sh upgrade --brain $H/b from=file:///tarballs version=v2.5.0 target=1
+=== a failed download
+upgrade
+  brain      $H/b
+  recorded   v2.4.0
+  target     v2.5.0
+  get it     download https://github.com/GenaroSalomone/foreman/archive/refs/tags/v2.5.0.tar.gz
+  reinstall  with the recorded flags, once per recorded install:
+               install.sh --brain $H/b --permissions ask --lane demo --repo '/r p' --base main
+  then       install.sh --brain $H/b --check, and the "Highlights" of v2.5.0
+install: upgrade: cannot download https://github.com/GenaroSalomone/foreman/archive/refs/tags/v2.5.0.tar.gz — nothing was changed
+[exit 1]
+curl -fsSL --max-time 15 https://api.github.com/repos/GenaroSalomone/foreman/releases/latest
+curl -fsSL --max-time 120 https://github.com/GenaroSalomone/foreman/archive/refs/tags/v2.5.0.tar.gz -o $H/foreman.N/release.tar.gz
+=== an archive that is not a release
+upgrade
+  brain      $H/b
+  recorded   v2.4.0
+  target     v2.5.0
+  get it     download https://github.com/GenaroSalomone/foreman/archive/refs/tags/v2.5.0.tar.gz
+  reinstall  with the recorded flags, once per recorded install:
+               install.sh --brain $H/b --permissions ask --lane demo --repo '/r p' --base main
+  then       install.sh --brain $H/b --check, and the "Highlights" of v2.5.0
+install: upgrade: https://github.com/GenaroSalomone/foreman/archive/refs/tags/v2.5.0.tar.gz is not a foreman release — nothing was changed
+[exit 1]
+curl -fsSL --max-time 15 https://api.github.com/repos/GenaroSalomone/foreman/releases/latest
+curl -fsSL --max-time 120 https://github.com/GenaroSalomone/foreman/archive/refs/tags/v2.5.0.tar.gz -o $H/foreman.N/release.tar.gz
+=== no tar
+upgrade
+  brain      $H/b
+  recorded   v2.4.0
+  target     v2.5.0
+  get it     download https://github.com/GenaroSalomone/foreman/archive/refs/tags/v2.5.0.tar.gz
+  reinstall  with the recorded flags, once per recorded install:
+               install.sh --brain $H/b --permissions ask --lane demo --repo '/r p' --base main
+  then       install.sh --brain $H/b --check, and the "Highlights" of v2.5.0
+install: upgrade: tar is required and was not found on PATH
+[exit 1]
+curl -fsSL --max-time 15 https://api.github.com/repos/GenaroSalomone/foreman/releases/latest
+=== Homebrew
+upgrade
+  brain      $H/b
+  recorded   v2.4.0
+  target     v2.5.0
+  get it     brew upgrade foreman, then the new keg reinstalls
+  reinstall  with the recorded flags, once per recorded install:
+               install.sh --brain $H/b --permissions ask --lane demo --repo '/r p' --base main
+  then       install.sh --brain $H/b --check, and the "Highlights" of v2.5.0
+[exit 0]
+curl -fsSL --max-time 15 https://api.github.com/repos/GenaroSalomone/foreman/releases/latest
+brew upgrade foreman
+foreman-setup upgrade --brain $H/b target=1
+=== Homebrew, a failed upgrade
+upgrade
+  brain      $H/b
+  recorded   v2.4.0
+  target     v2.5.0
+  get it     brew upgrade foreman, then the new keg reinstalls
+  reinstall  with the recorded flags, once per recorded install:
+               install.sh --brain $H/b --permissions ask --lane demo --repo '/r p' --base main
+  then       install.sh --brain $H/b --check, and the "Highlights" of v2.5.0
+install: upgrade: brew upgrade foreman failed — nothing of the brain was changed
+[exit 1]
+curl -fsSL --max-time 15 https://api.github.com/repos/GenaroSalomone/foreman/releases/latest
+brew upgrade foreman
+=== Homebrew, no foreman-setup after
+upgrade
+  brain      $H/b
+  recorded   v2.4.0
+  target     v2.5.0
+  get it     brew upgrade foreman, then the new keg reinstalls
+  reinstall  with the recorded flags, once per recorded install:
+               install.sh --brain $H/b --permissions ask --lane demo --repo '/r p' --base main
+  then       install.sh --brain $H/b --check, and the "Highlights" of v2.5.0
+install: upgrade: foreman-setup is not on PATH after the brew upgrade
+[exit 1]
+curl -fsSL --max-time 15 https://api.github.com/repos/GenaroSalomone/foreman/releases/latest
+brew upgrade foreman
+=== Homebrew, the new keg fails
+upgrade
+  brain      $H/b
+  recorded   v2.4.0
+  target     v2.5.0
+  get it     brew upgrade foreman, then the new keg reinstalls
+  reinstall  with the recorded flags, once per recorded install:
+               install.sh --brain $H/b --permissions ask --lane demo --repo '/r p' --base main
+  then       install.sh --brain $H/b --check, and the "Highlights" of v2.5.0
+[exit 3]
+curl -fsSL --max-time 15 https://api.github.com/repos/GenaroSalomone/foreman/releases/latest
+brew upgrade foreman
+foreman-setup upgrade --brain $H/b target=1
+=== Homebrew's copy with --to takes the tarball
+upgrade (dry run: nothing is fetched, written or run)
+  brain      $H/b
+  recorded   v2.4.0
+  target     v2.5.0
+  get it     download https://github.com/GenaroSalomone/foreman/archive/refs/tags/v2.5.0.tar.gz
+  reinstall  with the recorded flags, once per recorded install:
+               install.sh --brain $H/b --permissions ask --lane demo --repo '/r p' --base main
+  then       install.sh --brain $H/b --check, and the "Highlights" of v2.5.0
+[exit 0]
+=== Homebrew's copy without brew
+upgrade (dry run: nothing is fetched, written or run)
+  brain      $H/b
+  recorded   v2.4.0
+  target     v2.5.0
+  get it     download https://github.com/GenaroSalomone/foreman/archive/refs/tags/v2.5.0.tar.gz
+  reinstall  with the recorded flags, once per recorded install:
+               install.sh --brain $H/b --permissions ask --lane demo --repo '/r p' --base main
+  then       install.sh --brain $H/b --check, and the "Highlights" of v2.5.0
+[exit 0]
+curl -fsSL --max-time 15 https://api.github.com/repos/GenaroSalomone/foreman/releases/latest
+=== this copy applies
+upgrade
+  brain      $H/b
+  recorded   v2.4.0
+  target     v2.5.0
+  get it     this copy is the target
+  reinstall  with the recorded flags, once per recorded install:
+               install.sh --brain $H/b --permissions ask --lane demo --repo '/r p' --base main
+  then       install.sh --brain $H/b --check, and the "Highlights" of v2.5.0
+
+check
+
+upgraded v2.4.0 -> v2.5.0
+
+Highlights (v2.5.0)
+- new
+[exit 0]
+bash $H/src/install.sh --brain $H/b --permissions ask --lane demo --repo /r p --base main from= version= target=
+bash $H/src/install.sh --brain $H/b --check from= version= target=
+=== a piped copy applies
+upgrade
+  brain      $H/b
+  recorded   v2.4.0
+  target     v2.5.0
+  get it     this copy is the target
+  reinstall  with the recorded flags, once per recorded install:
+               install.sh --brain $H/b --permissions ask --lane demo --repo '/r p' --base main
+  then       install.sh --brain $H/b --check, and the "Highlights" of v2.5.0
+
+check
+
+upgraded v2.4.0 -> v2.5.0
+
+Highlights (v2.5.0)
+- new
+[exit 0]
+bash $H/src/install.sh --brain $H/b --permissions ask --lane demo --repo /r p --base main from=x version= target=
+bash $H/src/install.sh --brain $H/b --check from=x version= target=
+=== a failed reinstall
+upgrade
+  brain      $H/b
+  recorded   v2.4.0
+  target     v2.5.0
+  get it     this copy is the target
+  reinstall  with the recorded flags, once per recorded install:
+               install.sh --brain $H/b --permissions ask --lane demo --repo '/r p' --base main
+  then       install.sh --brain $H/b --check, and the "Highlights" of v2.5.0
+install: upgrade: the reinstall failed (above). $H/b may be half updated: run upgrade again, or go back with --to v2.4.0
+[exit 1]
+bash $H/src/install.sh --brain $H/b --permissions ask --lane demo --repo /r p --base main from= version= target=
+=== the check finds something
+upgrade
+  brain      $H/b
+  recorded   v2.4.0
+  target     v2.5.0
+  get it     this copy is the target
+  reinstall  with the recorded flags, once per recorded install:
+               install.sh --brain $H/b --permissions ask --lane demo --repo '/r p' --base main
+  then       install.sh --brain $H/b --check, and the "Highlights" of v2.5.0
+
+check
+
+upgraded v2.4.0 -> v2.5.0
+
+Highlights (v2.5.0)
+- new
+
+upgrade: installed, but --check found something to fix (above)
+[exit 1]
+bash $H/src/install.sh --brain $H/b --permissions ask --lane demo --repo /r p --base main from= version= target=
+bash $H/src/install.sh --brain $H/b --check from= version= target=
+=== no highlights
+upgrade
+  brain      $H/b
+  recorded   v2.4.0
+  target     v2.5.0
+  get it     this copy is the target
+  reinstall  with the recorded flags, once per recorded install:
+               install.sh --brain $H/b --permissions ask --lane demo --repo '/r p' --base main
+  then       install.sh --brain $H/b --check, and the "Highlights" of v2.5.0
+
+check
+
+upgraded v2.4.0 -> v2.5.0
+
+v2.5.0 has no "Highlights" section in its RELEASE-NOTES.md; the full notes are in docs/RELEASE-NOTES.md and CHANGELOG.md
+[exit 0]
+bash $H/src/install.sh --brain $H/b --permissions ask --lane demo --repo /r p --base main from= version= target=
+bash $H/src/install.sh --brain $H/b --check from= version= target=
+=== highlights at the end
+upgrade
+  brain      $H/b
+  recorded   v2.4.0
+  target     v2.5.0
+  get it     this copy is the target
+  reinstall  with the recorded flags, once per recorded install:
+               install.sh --brain $H/b --permissions ask --lane demo --repo '/r p' --base main
+  then       install.sh --brain $H/b --check, and the "Highlights" of v2.5.0
+
+check
+
+upgraded v2.4.0 -> v2.5.0
+
+Highlights (v2.5.0)
+- last
+[exit 0]
+bash $H/src/install.sh --brain $H/b --permissions ask --lane demo --repo /r p --base main from= version= target=
+bash $H/src/install.sh --brain $H/b --check from= version= target=
+=== every recorded flag is replayed
+upgrade
+  brain      $H/b
+  recorded   v2.4.0
+  target     v2.5.0
+  get it     this copy is the target
+  reinstall  with the recorded flags, once per recorded install:
+               install.sh --brain $H/b --bin-dir '/my bin' --with-judgment-day --with-review-plugins --permissions ask --lane a --repo /a
+               install.sh --brain $H/b --bin-dir '/my bin' --with-judgment-day --with-review-plugins --permissions ask --lane b --repo /b --base dev
+  then       install.sh --brain $H/b --check, and the "Highlights" of v2.5.0
+
+check
+
+upgraded v2.4.0 -> v2.5.0
+
+Highlights (v2.5.0)
+- new
+[exit 0]
+bash $H/src/install.sh --brain $H/b --bin-dir /my bin --with-judgment-day --with-review-plugins --permissions ask --lane a --repo /a from= version= target=
+bash $H/src/install.sh --brain $H/b --bin-dir /my bin --with-judgment-day --with-review-plugins --permissions ask --lane b --repo /b --base dev from= version= target=
+bash $H/src/install.sh --brain $H/b --check from= version= target=
+=== a record without lanes, and the machine's own permissions
+upgrade
+  brain      $H/b
+  recorded   v2.4.0
+  target     v2.5.0
+  get it     this copy is the target
+  reinstall  with the recorded flags, once per recorded install:
+               install.sh --brain $H/b
+  then       install.sh --brain $H/b --check, and the "Highlights" of v2.5.0
+
+check
+
+upgraded v2.4.0 -> v2.5.0
+
+Highlights (v2.5.0)
+- new
+[exit 0]
+bash $H/src/install.sh --brain $H/b from= version= target=
+bash $H/src/install.sh --brain $H/b --check from= version= target=
+=== no record, a lane
+upgrade: $H/b has no install record (.foreman/install.json): it was installed before `upgrade` existed, or by hand.
+Install once more with the flags you used. That run writes the record, and upgrades are one command from then on:
+  ./install.sh --brain $H/b --lane demo --repo /r
+(a lane that exists keeps its rules; add --with-judgment-day or --bin-dir DIR if you used them)
+[exit 1]
+=== no record, no lane
+upgrade: $H/b has no install record (.foreman/install.json): it was installed before `upgrade` existed, or by hand.
+Install once more with the flags you used. That run writes the record, and upgrades are one command from then on:
+  ./install.sh --brain $H/b --lane <name> --repo <path>   (plus --with-judgment-day or --bin-dir DIR if you used them)
+[exit 1]
+=== a record that is not an object
+install: upgrade: $H/b/.foreman/install.json is not a readable install record — nothing was changed
+[exit 1]
+=== a record that cannot be read
+install: upgrade: $H/b/.foreman/install.json is not a readable install record — nothing was changed
+[exit 1]

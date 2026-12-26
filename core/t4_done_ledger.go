@@ -55,7 +55,7 @@ func (d *doneRun) ledgerOwed(proj, task, rundir string) {
 		return
 	}
 	os.WriteFile(marker, nil, 0o666)
-	a.info("ledger: owed — " + item)
+	a.Info("ledger: owed — " + item)
 }
 
 // reviewNamePrefixes are the names, minus the SHA, that the reviews of a build and of its fix rounds (-fix1 … -fix9) get: reviewTaskName cuts
@@ -82,7 +82,7 @@ func reviewNamePrefixes(task string) []string {
 // report the receipt holds (` — done <date>`, ` — blocked`), or ` — closed <date>` when the run never reported (a killed or crashed
 // executor), so the hook stops telling the brainer about a pane that is gone. bin/ledger marks nothing for a task it has no line for.
 func (d *doneRun) ledgerReported(proj, task, rundir string) {
-	if rundir == "" || !isDir(d.app.c.brain+"/"+proj) {
+	if rundir == "" || !isDir(d.app.c.Brain+"/"+proj) {
 		return
 	}
 	st, _ := doneReceiptLast(rundir+"/receipt.jsonl", "report_status")
@@ -97,14 +97,14 @@ func owedInAWeek() string { return time.Now().AddDate(0, 0, 7).Format(time.DateO
 
 // ledgerCall runs `bin/ledger --lane <proj> <args…>` against this brain; a refusal is a warning naming the command, never a failure.
 func (d *doneRun) ledgerCall(proj string, args ...string) bool {
-	out, code := doneTool("", append(os.Environ(), "HW_BRAIN_ROOT="+d.app.c.brain), d.binDir+"/ledger", append([]string{"--lane", proj}, args...)...)
+	out, code := doneTool("", append(os.Environ(), "HW_BRAIN_ROOT="+d.app.c.Brain), d.binDir+"/ledger", append([]string{"--lane", proj}, args...)...)
 	if code != 0 {
-		d.app.warn("could not write the " + proj + " ledger (" + strings.TrimSpace(out) + "): `bin/ledger --lane " + proj + " " + strings.Join(args, " ") + "`")
+		d.app.Warn("could not write the " + proj + " ledger (" + strings.TrimSpace(out) + "): `bin/ledger --lane " + proj + " " + strings.Join(args, " ") + "`")
 		return false
 	}
 	for _, l := range strings.Split(out, "\n") { // a write retires old facts for good (or `acted`/`landed` drop lines): the one who triggered it is told, not only the brainer's own add
 		if strings.HasPrefix(l, "ledger: retired ") || strings.HasPrefix(l, "ledger: acted: ") || strings.HasPrefix(l, "ledger: landed: ") {
-			d.app.info(l)
+			d.app.Info(l)
 		}
 	}
 	return true

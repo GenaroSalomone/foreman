@@ -244,9 +244,27 @@ func TestHwSecretLookCopiesOnlyOnC(t *testing.T) {
 	}
 }
 
+// startChildren lets this test start the detached children: under go test csSpawn refuses them.
+func startChildren(t *testing.T) {
+	old := csSpawn
+	csSpawn = csStartDetached
+	t.Cleanup(func() { csSpawn = old })
+}
+
+// Rule: under go test a look starts no child unless the test asks for it.
+func TestHwSecretLookStartsNoChildInATestBinary(t *testing.T) {
+	l := newLeaveT(t)
+	l.leave(leaveSentinel, "db-pass", "w")
+	l.look("c", "db-pass", true)
+	if !strings.Contains(l.err.String(), "will NOT clear") {
+		t.Errorf("the child was started: %q", l.err.String())
+	}
+}
+
 // Rule: the clipboard is cleared after the delay only if it still holds the value.
 func TestHwSecretLookClipboardClearsOnlyWhatItCopied(t *testing.T) {
 	l := newLeaveT(t)
+	startChildren(t)
 	hsClipClearSecs = 1
 	t.Cleanup(func() { hsClipClearSecs = 30 })
 	clipA, clipB := filepath.Join(t.TempDir(), "a"), filepath.Join(t.TempDir(), "b")
@@ -274,6 +292,29 @@ func TestHwSecretLookClipboardClearsOnlyWhatItCopied(t *testing.T) {
 	}
 }
 
+// Rule: a look leaves no process behind: its one child is this binary clearing the clipboard, gone once the delay is over.
+func TestHwSecretLookLeavesNoProcessBehind(t *testing.T) {
+	l := newLeaveT(t)
+	startChildren(t)
+	hsClipClearSecs = 2
+	t.Cleanup(func() { hsClipClearSecs = 30 })
+	l.leave(leaveSentinel, "db-pass", "w")
+	l.look("c", "db-pass", true)
+	pattern := "hw-clip-clear 2 " + hsLookPath("pbcopy", l.w.env)
+	children := func() int {
+		out, _ := exec.Command("pgrep", "-f", pattern).Output()
+		return len(strings.Fields(string(out)))
+	}
+	if n := children(); n != 1 {
+		t.Fatalf("%d clear children while the delay runs, want 1", n)
+	}
+	for end := time.Now().Add(8 * time.Second); children() != 0; time.Sleep(200 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("the look left %d processes behind", children())
+		}
+	}
+}
+
 // Rule: the close deletes what was left, seen or not.
 func TestHwSecretCloseDeletesWhatWasLeft(t *testing.T) {
 	l := newLeaveT(t)
@@ -296,6 +337,7 @@ func TestHwSecretClipHelperProcess(t *testing.T) {
 		t.Skip("started by TestHwSecretClipClearSurvivesTheParentExiting")
 	}
 	hsClipClearSecs = 1
+	csSpawn = csStartDetached // this process is the parent the test is about, and exits below
 	w := &hsWorld{env: os.Environ(), err: io.Discard, out: io.Discard}
 	if !w.copyAndClear(leaveSentinel) {
 		os.Exit(3)

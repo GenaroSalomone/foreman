@@ -11,39 +11,21 @@ import (
 	"path/filepath"
 	"strings"
 	"unicode"
+
+	"hwcore/internal/claudecfg"
+	"hwcore/internal/jsonval"
+
+	"hwcore/internal/lanes"
+	"hwcore/internal/proc"
 )
 
-// reviveResolvePermissions is hw_permissions_resolve "" (bin/project-spaces.sh) followed by its caller's
-// `|| _revive_die "$PERMISSIONS_ERR"`: ask|skip, from HW_PERMISSIONS, the machine file, or the default.
+// reviveResolvePermissions is the machine's permissions policy, dying on a value that is neither ask nor skip.
 func (a *app) reviveResolvePermissions(st *reviveRunState) {
-	cfg := a.getenv("XDG_CONFIG_HOME")
-	if cfg == "" {
-		cfg = a.getenv("HOME") + "/.config"
+	v, src, err := claudecfg.Permissions("", a.getenv)
+	st.permissions, st.permSrc = v, src
+	if err != nil {
+		a.reviveDie(err.Error())
 	}
-	f := cfg + "/hw/permissions"
-	v, src := "", ""
-	if p := a.getenv("HW_PERMISSIONS"); p != "" {
-		v, src = p, "HW_PERMISSIONS"
-	} else if isFile(f) {
-		if b, err := os.ReadFile(f); err == nil {
-			v = strings.Map(func(r rune) rune {
-				if unicode.IsSpace(r) {
-					return -1
-				}
-				return r
-			}, string(b))
-		}
-		src = "machine config " + f
-	} else {
-		v, src = "skip", "default (recommended)"
-	}
-	switch v {
-	case "ask", "skip":
-		st.permissions, st.permSrc = v, src
-		return
-	}
-	st.permissions, st.permSrc = "skip", src
-	a.reviveDie("permissions must be ask or skip (got: '" + v + "', from " + src + ")")
 }
 
 // reviveEnvAllowed reports whether `hw revive` may replay a name from the run env. The file sits in the
@@ -92,8 +74,8 @@ func (a *app) reviveEnvRecords(file string) ([]KV, string) {
 
 // reviveWorkspaceByLabel is _ws_id_by_label: herdr workspace list | jq … | head -1.
 func (a *app) reviveWorkspaceByLabel(label string) string {
-	out, _ := herdrClient{getenv: a.getenv}.stdout("workspace", "list")
-	vals, _ := parseStream([]byte(out))
+	out, _ := proc.HerdrClient{Getenv: a.getenv}.Stdout("workspace", "list")
+	vals, _ := jsonval.ParseStream([]byte(out))
 	var outs []string
 docs:
 	for _, v := range vals {
@@ -101,13 +83,13 @@ docs:
 		if !ok {
 			continue
 		}
-		var items []*jval
-		switch res.kind {
-		case vArr:
-			items = res.arr
-		case vObj:
-			for _, m := range res.obj {
-				items = append(items, m.v)
+		var items []*jsonval.Jval
+		switch res.Kind {
+		case jsonval.VArr:
+			items = res.Arr
+		case jsonval.VObj:
+			for _, m := range res.Obj {
+				items = append(items, m.V)
 			}
 		default:
 			continue docs // Cannot iterate
@@ -117,7 +99,7 @@ docs:
 			if !ok {
 				continue docs
 			}
-			if l.kind == vStr && l.s == label {
+			if l.Kind == jsonval.VStr && l.S == label {
 				id, ok := reviveJqPath(w, "workspace_id")
 				if !ok {
 					continue docs
@@ -138,22 +120,22 @@ docs:
 
 // reviveProjectWorkspace is _project_workspace: the project's workspace, created on demand and never closed.
 func (a *app) reviveProjectWorkspace(proj, workdir string) (string, bool) {
-	if !a.c.t.known(proj) {
-		a.warn("no workspace label for lane '" + proj + "'")
+	if !a.c.T.Known(proj) {
+		a.Warn("no workspace label for lane '" + proj + "'")
 		return "", false
 	}
 	label, _, _ := a.reviveLaneFields(proj)
 	if ws := a.reviveWorkspaceByLabel(label); ws != "" {
 		return ws, true
 	}
-	raw, rc := herdrClient{getenv: a.getenv}.capture("workspace", "create", "--cwd", workdir, "--label", label, "--no-focus")
+	raw, rc := proc.HerdrClient{Getenv: a.getenv}.Capture("workspace", "create", "--cwd", workdir, "--label", label, "--no-focus")
 	raw = bashSub(raw)
 	if rc != 0 {
-		a.warn("herdr workspace create failed for " + label + ": " + reviveHead(raw, 1))
+		a.Warn("herdr workspace create failed for " + label + ": " + reviveHead(raw, 1))
 		return "", false
 	}
 	// jq -r '.result.workspace.workspace_id // .result.workspace_id': the last alternative prints even a null
-	vals, _ := parseStream([]byte(raw))
+	vals, _ := jsonval.ParseStream([]byte(raw))
 	var outs []string
 docs:
 	for _, v := range vals {
@@ -162,7 +144,7 @@ docs:
 			if !ok {
 				continue docs
 			}
-			if cur.truthy() || i == 1 {
+			if cur.Truthy() || i == 1 {
 				outs = append(outs, reviveRaw(cur))
 				continue docs
 			}
@@ -170,7 +152,7 @@ docs:
 	}
 	ws := bashSub(strings.Join(outs, "\n"))
 	if ws == "" || ws == "null" {
-		a.warn("herdr workspace create returned no id for " + label)
+		a.Warn("herdr workspace create returned no id for " + label)
 		return "", false
 	}
 	return ws, true
@@ -179,7 +161,7 @@ docs:
 // reviveEngramProxy is _engram_proxy_args (bin/hw:4641) for a revive (never a dry run): the args that put the
 // engram label proxy in front of `engram mcp`, as claude's --mcp-config. It starts from an empty AGENT_ARGS.
 func (a *app) reviveEngramProxy(proj string) string {
-	label := a.c.t.get(proj, "engram")
+	label := a.c.T.Get(proj, "engram")
 	if label == "" {
 		label = "brain"
 	}
@@ -194,25 +176,25 @@ func (a *app) reviveEngramProxy(proj string) string {
 	}
 	file := cache + "/hw/engram-mcp-" + label + ".json"
 	if label == "" || strings.Trim(label, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-") != "" {
-		a.die("engram label '" + label + "' cannot travel as one word to the engram proxy")
+		a.Die("engram label '" + label + "' cannot travel as one word to the engram proxy")
 	}
 	if strings.IndexFunc(proxy+eng+file, unicode.IsSpace) >= 0 {
-		a.die("the engram proxy cannot be passed as one word: a path has whitespace (" + proxy + ", " + eng + ", " + file + ")")
+		a.Die("the engram proxy cannot be passed as one word: a path has whitespace (" + proxy + ", " + eng + ", " + file + ")")
 	}
 	if st, err := os.Stat(proxy); err != nil || st.Mode()&0o111 == 0 {
-		a.die("the engram label proxy is not on disk at " + proxy + ", and an executor is not launched with an unguarded engram")
+		a.Die("the engram label proxy is not on disk at " + proxy + ", and an executor is not launched with an unguarded engram")
 	}
 	doc := "{\n  \"mcpServers\": {\n    \"engram\": {\n      \"command\": " + reviveJSONString(proxy) + ",\n      \"args\": [\n        \"--label\",\n        " +
 		reviveJSONString(label) + ",\n        \"--\",\n        " + reviveJSONString(eng) + ",\n        \"mcp\",\n        \"--tools=agent\"\n      ]\n    }\n  }\n}\n"
 	if os.MkdirAll(filepath.Dir(file), 0o777) != nil || os.WriteFile(file, []byte(doc), 0o666) != nil {
-		a.die("could not write the engram proxy's --mcp-config at " + file)
+		a.Die("could not write the engram proxy's --mcp-config at " + file)
 	}
 	return "--mcp-config " + file
 }
 
 func reviveJSONString(s string) string {
 	var sb strings.Builder
-	writeJSONString(&sb, s)
+	jsonval.WriteJSONString(&sb, s)
 	return sb.String()
 }
 
@@ -255,7 +237,7 @@ func (a *app) reviveFrameworkArgs(st *reviveRunState, vendor, cmdArgs, rundir st
 			args += " " + ext + " " + skills
 		}
 		// Work retains its appended lane rules; personal Pi scopes them inside the adapter.
-		if add := piLaneRulesArgFor(a.c.brain, st.proj); !st.piPersonal && add != "" && !reviveHasWord(args, strings.TrimSpace(add)) {
+		if add := piLaneRulesArgFor(a.c.Brain, st.proj); !st.piPersonal && add != "" && !reviveHasWord(args, strings.TrimSpace(add)) {
 			args += add
 		}
 	}
@@ -312,10 +294,10 @@ func (a *app) reviveFrameworkArgs(st *reviveRunState, vendor, cmdArgs, rundir st
 		// file in the run's own directory, as at launch
 		if file := executorSettingsFile(rundir); !reviveHasWord(args, "--settings") && !vdSpace(file) {
 			lane := a.reviveLaneObj(st.proj)
-			if os.WriteFile(file, []byte(executorSettings(compactFile(a.c.brain, "executor"), a.c.t.sources, brainRulesPath(lane, st.cwd), lane)+"\n"), 0o600) == nil {
+			if os.WriteFile(file, []byte(executorSettings(compactFile(a.c.Brain, "executor"), a.c.T.Sources, brainRulesPath(lane, st.cwd), lane)+"\n"), 0o600) == nil {
 				args += " --settings " + file
 			} else {
-				a.warn("the executor's settings file could not be written to " + file + ": this executor starts with every skill listed")
+				a.Warn("the executor's settings file could not be written to " + file + ": this executor starts with every skill listed")
 			}
 		}
 		// And its cheap explorer: policy too, the recorded `--resume` never carried it. It goes to the revived run's own
@@ -348,16 +330,16 @@ func (a *app) reviveEnvValue(rundir, key string) string {
 }
 
 // reviveLaneObj is the lane's object in the table file, nil when the file or the lane is missing.
-func (a *app) reviveLaneObj(proj string) *jval {
-	data, err := os.ReadFile(a.c.t.file)
+func (a *app) reviveLaneObj(proj string) *jsonval.Jval {
+	data, err := os.ReadFile(a.c.T.File)
 	if err != nil {
 		return nil
 	}
-	vals, _ := parseStream(data)
+	vals, _ := jsonval.ParseStream(data)
 	if len(vals) == 0 {
 		return nil
 	}
-	return field(field(vals[0], "lanes"), proj)
+	return lanes.Field(lanes.Field(vals[0], "lanes"), proj)
 }
 
 // reviveLaneFields reads the three fields of a lane the lane table of hw-core does not keep, from the table the
@@ -369,9 +351,9 @@ func (a *app) reviveLaneFields(proj string) (space, artifacts string, guard bool
 	if v == nil {
 		return
 	}
-	space = orDefault(field(v, "space"), "")
-	artifacts = orDefault(field(v, "artifacts"), "deny")
-	if g := field(v, "brain_guard"); g != nil && g.kind == vBool && !g.b {
+	space = lanes.OrDefault(lanes.Field(v, "space"), "")
+	artifacts = lanes.OrDefault(lanes.Field(v, "artifacts"), "deny")
+	if g := lanes.Field(v, "brain_guard"); g != nil && g.Kind == jsonval.VBool && !g.B {
 		guard = false
 	}
 	return
@@ -386,7 +368,7 @@ func (a *app) revivePiArgs(proj string, personal bool) (ext, skills string) {
 	func() {
 		defer func() {
 			if r := recover(); r != nil {
-				if _, ok := r.(exitNow); ok {
+				if _, ok := r.(proc.ExitNow); ok {
 					a.reviveDie("could not build pi's extension set") // # MUTATION-ANCHOR: 863-G31
 				}
 				panic(r)

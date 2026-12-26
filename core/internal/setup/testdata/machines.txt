@@ -1,0 +1,1251 @@
+=== everything
+prerequisites
+  ok    git
+  ok    python3
+  ok    herdr
+  ok    claude
+  ok    herdr 0.9.1 (>= 0.9.1)
+  ok    claude 2.1.289 (>= 2.1.289)
+  ok    macOS
+  ok    herdr's claude integration
+  ok    engram
+  ok    fzf
+  ok    rg
+  ok    engram 3.0.0 (>= 3.0.0)
+
+first run of Claude Code in this account (yours to do)
+  ok    welcome completed
+  ok    logged in
+  ok    Bypass Permissions warning accepted
+
+permissions (hw and brain launch agents with prompts skipped, or asked)
+  permissions: skip (default (recommended)) — --check writes nothing
+  ok    engram is wired into Claude Code
+  ok    $H/.local/bin is on your PATH
+
+--check: nothing written. A run would install into $H/b
+
+fixes, in the order they must be done (each needs the ones above it)
+  1. a lane for one of your repositories: ./install.sh --brain b --lane <name> --repo <path>
+
+Next step: ./install.sh --brain b --lane <name> --repo <path>
+=== nothing but git and python3
+prerequisites
+  ok    git
+  ok    python3
+  MISSING herdr — every brainer and executor is a herdr pane. Install: https://herdr.dev
+  MISSING a supported agent — executors run on Claude Code (claude), pi or the Antigravity CLI (agy); install at least one. Install: https://claude.com/claude-code
+  ok    macOS
+  WARN  engram not found — optional: persistent memory for brainers and executors (brew install gentleman-programming/tap/engram)
+  WARN  fzf not found — optional: only hw's interactive pickers use it (brew install fzf)
+  WARN  rg not found — optional: the shipped rules suggest it (brew install ripgrep)
+  a real run would stop here — the rest is still checked, so every fix is named in one pass
+
+permissions (hw and brain launch agents with prompts skipped, or asked)
+  permissions: skip (default (recommended)) — --check writes nothing
+  ok    $H/.local/bin is on your PATH
+
+fixes, in the order they must be done (each needs the ones above it)
+  1. install: https://herdr.dev
+  2. install: a supported agent: https://claude.com/claude-code (or pi, agy)
+  3. engram, memory across sessions (recommended): brew install gentleman-programming/tap/engram
+  4. engram, wired into Claude Code (recommended): engram setup claude-code   — it asks "Add to allowlist? (y/N)": answer y (it lists only engram's own mem_* tools, so saving to memory never stops to ask)
+  5. a lane for one of your repositories: ./install.sh --brain b --lane <name> --repo <path>
+
+Next step: https://herdr.dev
+
+--check: nothing written. A real run would stop at the MISSING lines above.
+=== nothing, with Homebrew
+prerequisites
+  ok    git
+  ok    python3
+  MISSING herdr — every brainer and executor is a herdr pane. Install: https://herdr.dev
+  MISSING a supported agent — executors run on Claude Code (claude), pi or the Antigravity CLI (agy); install at least one. Install: https://claude.com/claude-code
+  ok    macOS
+  WARN  engram not found — optional: persistent memory for brainers and executors (brew install gentleman-programming/tap/engram)
+  WARN  fzf not found — optional: only hw's interactive pickers use it (brew install fzf)
+  WARN  rg not found — optional: the shipped rules suggest it (brew install ripgrep)
+  a real run would stop here — the rest is still checked, so every fix is named in one pass
+
+permissions (hw and brain launch agents with prompts skipped, or asked)
+  permissions: skip (default (recommended)) — --check writes nothing
+  ok    $H/.local/bin is on your PATH
+
+fixes, in the order they must be done (each needs the ones above it)
+  (Homebrew can install the missing packages in one step: ./install.sh --with-recommended)
+  1. install: https://herdr.dev
+  2. install: a supported agent: https://claude.com/claude-code (or pi, agy)
+  3. engram, memory across sessions (recommended): brew install gentleman-programming/tap/engram
+  4. engram, wired into Claude Code (recommended): engram setup claude-code   — it asks "Add to allowlist? (y/N)": answer y (it lists only engram's own mem_* tools, so saving to memory never stops to ask)
+  5. a lane for one of your repositories: ./install.sh --brain b --lane <name> --repo <path>
+
+Next step: https://herdr.dev
+
+--check: nothing written. A real run would stop at the MISSING lines above.
+=== nothing, with Homebrew and --with-recommended
+prerequisites
+  ok    git
+  ok    python3
+  MISSING herdr — every brainer and executor is a herdr pane. Install: https://herdr.dev
+  MISSING a supported agent — executors run on Claude Code (claude), pi or the Antigravity CLI (agy); install at least one. Install: https://claude.com/claude-code
+  ok    macOS
+  WARN  engram not found — optional: persistent memory for brainers and executors (brew install gentleman-programming/tap/engram)
+  WARN  fzf not found — optional: only hw's interactive pickers use it (brew install fzf)
+  WARN  rg not found — optional: the shipped rules suggest it (brew install ripgrep)
+  a real run would stop here — the rest is still checked, so every fix is named in one pass
+
+permissions (hw and brain launch agents with prompts skipped, or asked)
+  permissions: skip (default (recommended)) — --check writes nothing
+  ok    $H/.local/bin is on your PATH
+
+fixes, in the order they must be done (each needs the ones above it)
+  1. install: https://herdr.dev
+  2. install: a supported agent: https://claude.com/claude-code (or pi, agy)
+  3. engram, memory across sessions (recommended): brew install gentleman-programming/tap/engram
+  4. engram, wired into Claude Code (recommended): engram setup claude-code   — it asks "Add to allowlist? (y/N)": answer y (it lists only engram's own mem_* tools, so saving to memory never stops to ask)
+  5. a lane for one of your repositories: ./install.sh --brain b --lane <name> --repo <path>
+
+Next step: https://herdr.dev
+
+--check: nothing written. A real run would stop at the MISSING lines above.
+=== nothing on Linux
+prerequisites
+  MISSING git — worktrees and branches. Install: apt install git
+  ok    python3
+  MISSING herdr — every brainer and executor is a herdr pane. Install: https://herdr.dev
+  MISSING a supported agent — executors run on Claude Code (claude), pi or the Antigravity CLI (agy); install at least one. Install: https://claude.com/claude-code
+  ok    Linux (tested in a container; no macOS Keychain — see docs/KNOWN-LIMITATIONS.md)
+  WARN  engram not found — optional: persistent memory for brainers and executors (brew install gentleman-programming/tap/engram)
+  WARN  fzf not found — optional: only hw's interactive pickers use it (brew install fzf)
+  WARN  rg not found — optional: the shipped rules suggest it (brew install ripgrep)
+  a real run would stop here — the rest is still checked, so every fix is named in one pass
+
+permissions (hw and brain launch agents with prompts skipped, or asked)
+  permissions: skip (default (recommended)) — --check writes nothing
+  ok    $H/.local/bin is on your PATH
+
+fixes, in the order they must be done (each needs the ones above it)
+  1. install: apt install git
+  2. install: https://herdr.dev
+  3. install: a supported agent: https://claude.com/claude-code (or pi, agy)
+  4. engram, memory across sessions (recommended): see https://github.com/Gentleman-Programming/engram/blob/main/docs/INSTALLATION.md
+  5. engram, wired into Claude Code (recommended): engram setup claude-code   — it asks "Add to allowlist? (y/N)": answer y (it lists only engram's own mem_* tools, so saving to memory never stops to ask)
+  6. a lane for one of your repositories: ./install.sh --brain b --lane <name> --repo <path>
+
+Next step: apt install git
+
+--check: nothing written. A real run would stop at the MISSING lines above.
+=== nothing, a real run
+prerequisites
+  ok    git
+  ok    python3
+  MISSING herdr — every brainer and executor is a herdr pane. Install: https://herdr.dev
+  MISSING a supported agent — executors run on Claude Code (claude), pi or the Antigravity CLI (agy); install at least one. Install: https://claude.com/claude-code
+  ok    macOS
+  WARN  engram not found — optional: persistent memory for brainers and executors (brew install gentleman-programming/tap/engram)
+  WARN  fzf not found — optional: only hw's interactive pickers use it (brew install fzf)
+  WARN  rg not found — optional: the shipped rules suggest it (brew install ripgrep)
+install: install the missing prerequisites above and run this again; nothing was written
+=== git and python3 are shims
+prerequisites
+  MISSING git — worktrees and branches. Install: xcode-select --install
+  MISSING python3 — the guards and the JSON merges. Install: xcode-select --install
+  ok    herdr
+  ok    claude
+  ok    herdr 0.9.1 (>= 0.9.1)
+  ok    claude 2.1.289 (>= 2.1.289)
+install: python3 is required to continue and does not run here (macOS: xcode-select --install; Linux: apt install python3)
+=== git is a shim
+prerequisites
+  MISSING git — worktrees and branches. Install: xcode-select --install
+  ok    python3
+  ok    herdr
+  ok    claude
+  ok    herdr 0.9.1 (>= 0.9.1)
+  ok    claude 2.1.289 (>= 2.1.289)
+  ok    macOS
+  ok    herdr's claude integration
+  ok    engram
+  ok    fzf
+  ok    rg
+  ok    engram 3.0.0 (>= 3.0.0)
+  a real run would stop here — the rest is still checked, so every fix is named in one pass
+
+first run of Claude Code in this account (yours to do)
+  ok    welcome completed
+  ok    logged in
+  ok    Bypass Permissions warning accepted
+
+permissions (hw and brain launch agents with prompts skipped, or asked)
+  permissions: skip (default (recommended)) — --check writes nothing
+  ok    engram is wired into Claude Code
+  ok    $H/.local/bin is on your PATH
+
+fixes, in the order they must be done (each needs the ones above it)
+  1. install: xcode-select --install
+  2. a lane for one of your repositories: ./install.sh --brain b --lane <name> --repo <path>
+
+Next step: xcode-select --install
+
+--check: nothing written. A real run would stop at the MISSING lines above.
+=== only pi
+prerequisites
+  ok    git
+  ok    python3
+  ok    herdr
+  ok    pi
+  ok    herdr 0.9.1 (>= 0.9.1)
+  NOTE  claude not found — the brainer (brain) runs on Claude Code today; executors run on: pi
+  ok    macOS
+  ok    engram
+  ok    fzf
+  ok    rg
+  ok    engram 3.0.0 (>= 3.0.0)
+
+permissions (hw and brain launch agents with prompts skipped, or asked)
+  permissions: skip (default (recommended)) — --check writes nothing
+  ok    engram is wired into Claude Code
+  ok    $H/.local/bin is on your PATH
+
+--check: nothing written. A run would install into $H/b
+
+fixes, in the order they must be done (each needs the ones above it)
+  1. a lane for one of your repositories: ./install.sh --brain b --lane <name> --repo <path>
+
+Next step: ./install.sh --brain b --lane <name> --repo <path>
+=== old herdr and old agy
+prerequisites
+  ok    git
+  ok    python3
+  ok    herdr
+  ok    claude
+  ok    agy
+  MISSING herdr >= 0.9.1 — found 0.9.0. Install: herdr update
+  ok    claude 2.1.289 (>= 2.1.289)
+  WARN  agy 1.0.0 is below the floor 1.5.19; update: agy update (optional: only --agent antigravity runs it); the install goes on
+  ok    macOS
+  ok    herdr's claude integration
+  ok    engram
+  ok    fzf
+  ok    rg
+  ok    engram 3.0.0 (>= 3.0.0)
+  a real run would stop here — the rest is still checked, so every fix is named in one pass
+
+first run of Claude Code in this account (yours to do)
+  ok    welcome completed
+  ok    logged in
+  ok    Bypass Permissions warning accepted
+
+permissions (hw and brain launch agents with prompts skipped, or asked)
+  permissions: skip (default (recommended)) — --check writes nothing
+  ok    engram is wired into Claude Code
+  PENDING agy has no engram server through foreman's label proxy, so --agent antigravity refuses to launch — a real run of this installer registers it
+  ok    $H/.local/bin is on your PATH
+
+fixes, in the order they must be done (each needs the ones above it)
+  1. install: herdr update
+  2. a lane for one of your repositories: ./install.sh --brain b --lane <name> --repo <path>
+
+Next step: herdr update
+
+--check: nothing written. A real run would stop at the MISSING lines above.
+=== old claude, a floor with a page to read
+prerequisites
+  ok    git
+  ok    python3
+  ok    herdr
+  ok    claude
+  ok    herdr 0.9.1 (>= 0.9.1)
+  MISSING claude >= 2.1.289 — found 2.0.0. Install: https://claude.com/claude-code
+  ok    macOS
+  ok    herdr's claude integration
+  ok    engram
+  ok    fzf
+  ok    rg
+  ok    engram 3.0.0 (>= 3.0.0)
+  a real run would stop here — the rest is still checked, so every fix is named in one pass
+
+first run of Claude Code in this account (yours to do)
+  ok    welcome completed
+  ok    logged in
+  ok    Bypass Permissions warning accepted
+
+permissions (hw and brain launch agents with prompts skipped, or asked)
+  permissions: skip (default (recommended)) — --check writes nothing
+  ok    engram is wired into Claude Code
+  ok    $H/.local/bin is on your PATH
+
+fixes, in the order they must be done (each needs the ones above it)
+  1. install: claude >= 2.1.289: https://claude.com/claude-code
+  2. a lane for one of your repositories: ./install.sh --brain b --lane <name> --repo <path>
+
+Next step: claude >= 2.1.289: https://claude.com/claude-code
+
+--check: nothing written. A real run would stop at the MISSING lines above.
+=== old engram
+prerequisites
+  ok    git
+  ok    python3
+  ok    herdr
+  ok    claude
+  ok    herdr 0.9.1 (>= 0.9.1)
+  ok    claude 2.1.289 (>= 2.1.289)
+  ok    macOS
+  ok    herdr's claude integration
+  ok    engram
+  ok    fzf
+  ok    rg
+  MISSING engram >= 3.0.0 — found 2.0.0. Install: brew upgrade engram
+  a real run would stop here — the rest is still checked, so every fix is named in one pass
+
+first run of Claude Code in this account (yours to do)
+  ok    welcome completed
+  ok    logged in
+  ok    Bypass Permissions warning accepted
+
+permissions (hw and brain launch agents with prompts skipped, or asked)
+  permissions: skip (default (recommended)) — --check writes nothing
+  ok    engram is wired into Claude Code
+  ok    $H/.local/bin is on your PATH
+
+fixes, in the order they must be done (each needs the ones above it)
+  1. install: brew upgrade engram
+  2. a lane for one of your repositories: ./install.sh --brain b --lane <name> --repo <path>
+
+Next step: brew upgrade engram
+
+--check: nothing written. A real run would stop at the MISSING lines above.
+=== a version that cannot be read
+prerequisites
+  ok    git
+  ok    python3
+  ok    herdr
+  ok    claude
+  WARN  could not read herdr's version from `herdr --version` — its floor is 0.9.1
+  ok    claude 2.1.289 (>= 2.1.289)
+  ok    macOS
+  ok    herdr's claude integration
+  ok    engram
+  ok    fzf
+  ok    rg
+  ok    engram 3.0.0 (>= 3.0.0)
+
+first run of Claude Code in this account (yours to do)
+  ok    welcome completed
+  ok    logged in
+  ok    Bypass Permissions warning accepted
+
+permissions (hw and brain launch agents with prompts skipped, or asked)
+  permissions: skip (default (recommended)) — --check writes nothing
+  ok    engram is wired into Claude Code
+  ok    $H/.local/bin is on your PATH
+
+--check: nothing written. A run would install into $H/b
+
+fixes, in the order they must be done (each needs the ones above it)
+  1. a lane for one of your repositories: ./install.sh --brain b --lane <name> --repo <path>
+
+Next step: ./install.sh --brain b --lane <name> --repo <path>
+=== the floors come from HW_DEPS_CONF
+prerequisites
+  ok    git
+  ok    python3
+  ok    herdr
+  ok    claude
+  MISSING herdr >= 9.0.0 — found 0.9.1. Install: herdr update
+  ok    claude 2.1.289 (>= 2.1.289)
+  ok    macOS
+  ok    herdr's claude integration
+  ok    engram
+  ok    fzf
+  ok    rg
+  ok    engram 3.0.0 (>= 3.0.0)
+  a real run would stop here — the rest is still checked, so every fix is named in one pass
+
+first run of Claude Code in this account (yours to do)
+  ok    welcome completed
+  ok    logged in
+  ok    Bypass Permissions warning accepted
+
+permissions (hw and brain launch agents with prompts skipped, or asked)
+  permissions: skip (default (recommended)) — --check writes nothing
+  ok    engram is wired into Claude Code
+  ok    $H/.local/bin is on your PATH
+
+fixes, in the order they must be done (each needs the ones above it)
+  1. install: herdr update
+  2. a lane for one of your repositories: ./install.sh --brain b --lane <name> --repo <path>
+
+Next step: herdr update
+
+--check: nothing written. A real run would stop at the MISSING lines above.
+=== a floor table without a row
+prerequisites
+  ok    git
+  ok    python3
+  ok    herdr
+  ok    claude
+install: lib/hw/deps.conf has no row for herdr
+=== a floor probe sees the given environment
+prerequisites
+  ok    git
+  ok    python3
+  ok    herdr
+  ok    claude
+  ok    herdr 0.9.1 (>= 0.9.1)
+  ok    claude 2.1.289 (>= 2.1.289)
+  ok    macOS
+  ok    herdr's claude integration
+  ok    engram
+  ok    fzf
+  ok    rg
+  ok    engram 9.9.9 (>= 3.0.0)
+
+first run of Claude Code in this account (yours to do)
+  ok    welcome completed
+  ok    logged in
+  ok    Bypass Permissions warning accepted
+
+permissions (hw and brain launch agents with prompts skipped, or asked)
+  permissions: skip (default (recommended)) — --check writes nothing
+  ok    engram is wired into Claude Code
+  ok    $H/.local/bin is on your PATH
+
+--check: nothing written. A run would install into $H/b
+
+fixes, in the order they must be done (each needs the ones above it)
+  1. a lane for one of your repositories: ./install.sh --brain b --lane <name> --repo <path>
+
+Next step: ./install.sh --brain b --lane <name> --repo <path>
+=== herdr without claude's integration
+prerequisites
+  ok    git
+  ok    python3
+  ok    herdr
+  ok    claude
+  ok    herdr 0.9.1 (>= 0.9.1)
+  ok    claude 2.1.289 (>= 2.1.289)
+  ok    macOS
+  MISSING herdr's claude integration — hw reads an agent's state through it. Install: herdr integration install claude
+  ok    engram
+  ok    fzf
+  ok    rg
+  ok    engram 3.0.0 (>= 3.0.0)
+  a real run would stop here — the rest is still checked, so every fix is named in one pass
+
+first run of Claude Code in this account (yours to do)
+  ok    welcome completed
+  ok    logged in
+  ok    Bypass Permissions warning accepted
+
+permissions (hw and brain launch agents with prompts skipped, or asked)
+  permissions: skip (default (recommended)) — --check writes nothing
+  ok    engram is wired into Claude Code
+  ok    $H/.local/bin is on your PATH
+
+fixes, in the order they must be done (each needs the ones above it)
+  1. herdr integration install claude
+  2. a lane for one of your repositories: ./install.sh --brain b --lane <name> --repo <path>
+
+Next step: herdr integration install claude
+
+--check: nothing written. A real run would stop at the MISSING lines above.
+=== not logged in, no git identity
+prerequisites
+  ok    git
+  WARN  git has no user.name/user.email — an executor's commit fails without them. Set them: git config --global user.name 'Your Name' && git config --global user.email you@example.com
+  ok    python3
+  ok    herdr
+  ok    claude
+  ok    herdr 0.9.1 (>= 0.9.1)
+  ok    claude 2.1.289 (>= 2.1.289)
+  ok    macOS
+  ok    herdr's claude integration
+  ok    engram
+  ok    fzf
+  ok    rg
+  ok    engram 3.0.0 (>= 3.0.0)
+
+first run of Claude Code in this account (yours to do)
+  ok    welcome completed
+  ok    Bypass Permissions warning accepted
+  PENDING not logged in
+    do it once, in a terminal: claude --dangerously-skip-permissions   — finish the welcome and login, accept the warning, /exit
+
+permissions (hw and brain launch agents with prompts skipped, or asked)
+  permissions: skip (default (recommended)) — --check writes nothing
+  ok    engram is wired into Claude Code
+  ok    $H/.local/bin is on your PATH
+
+--check: nothing written. A run would install into $H/b
+
+fixes, in the order they must be done (each needs the ones above it)
+  1. install: git identity: git config --global user.name 'Your Name' && git config --global user.email you@example.com
+  2. Claude Code's first run, yours — finish the welcome and login, accept the warning, /exit: claude --dangerously-skip-permissions
+  3. a lane for one of your repositories: ./install.sh --brain b --lane <name> --repo <path>
+
+Next step: git identity: git config --global user.name 'Your Name' && git config --global user.email you@example.com
+=== a login that cannot be read
+prerequisites
+  ok    git
+  ok    python3
+  ok    herdr
+  ok    claude
+  ok    herdr 0.9.1 (>= 0.9.1)
+  ok    claude 2.1.289 (>= 2.1.289)
+  ok    macOS
+  ok    herdr's claude integration
+  ok    engram
+  ok    fzf
+  ok    rg
+  ok    engram 3.0.0 (>= 3.0.0)
+
+first run of Claude Code in this account (yours to do)
+  ok    welcome completed
+  ok    Bypass Permissions warning accepted
+
+permissions (hw and brain launch agents with prompts skipped, or asked)
+  permissions: skip (default (recommended)) — --check writes nothing
+  ok    engram is wired into Claude Code
+  ok    $H/.local/bin is on your PATH
+
+--check: nothing written. A run would install into $H/b
+
+fixes, in the order they must be done (each needs the ones above it)
+  1. a lane for one of your repositories: ./install.sh --brain b --lane <name> --repo <path>
+
+Next step: ./install.sh --brain b --lane <name> --repo <path>
+=== a second account, never used
+prerequisites
+  ok    git
+  ok    python3
+  ok    herdr
+  ok    claude
+  ok    herdr 0.9.1 (>= 0.9.1)
+  ok    claude 2.1.289 (>= 2.1.289)
+  ok    macOS
+  ok    herdr's claude integration
+  ok    engram
+  ok    fzf
+  ok    rg
+  ok    engram 3.0.0 (>= 3.0.0)
+
+first run of Claude Code in this account (yours to do)
+  ok    logged in
+  PENDING the welcome (theme, then login) was never completed — `claude auth login` alone does not complete it, and the first interactive claude would show it again
+  PENDING the Bypass Permissions warning was never accepted — every brainer and executor starts in that mode
+    do it once, in a terminal: CLAUDE_CONFIG_DIR=$H/two claude --dangerously-skip-permissions   — finish the welcome and login, accept the warning, /exit
+
+permissions (hw and brain launch agents with prompts skipped, or asked)
+  permissions: skip (default (recommended)) — --check writes nothing
+  PENDING engram is installed but Claude Code has no engram server, so reports never reach memory — run: engram setup claude-code
+  ok    $H/.local/bin is on your PATH
+
+--check: nothing written. A run would install into $H/b
+
+fixes, in the order they must be done (each needs the ones above it)
+  1. Claude Code's first run, yours — finish the welcome and login, accept the warning, /exit: CLAUDE_CONFIG_DIR=$H/two claude --dangerously-skip-permissions
+  2. engram, wired into Claude Code (recommended): engram setup claude-code   — it asks "Add to allowlist? (y/N)": answer y (it lists only engram's own mem_* tools, so saving to memory never stops to ask)
+  3. a lane for one of your repositories: ./install.sh --brain b --lane <name> --repo <path>
+
+Next step: CLAUDE_CONFIG_DIR=$H/two claude --dangerously-skip-permissions
+=== engram wired by its plugin
+prerequisites
+  ok    git
+  ok    python3
+  ok    herdr
+  ok    claude
+  ok    herdr 0.9.1 (>= 0.9.1)
+  ok    claude 2.1.289 (>= 2.1.289)
+  ok    macOS
+  ok    herdr's claude integration
+  ok    engram
+  ok    fzf
+  ok    rg
+  ok    engram 3.0.0 (>= 3.0.0)
+
+first run of Claude Code in this account (yours to do)
+  ok    welcome completed
+  ok    logged in
+  ok    Bypass Permissions warning accepted
+
+permissions (hw and brain launch agents with prompts skipped, or asked)
+  permissions: skip (default (recommended)) — --check writes nothing
+  ok    engram is wired into Claude Code
+  ok    $H/.local/bin is on your PATH
+
+--check: nothing written. A run would install into $H/b
+
+fixes, in the order they must be done (each needs the ones above it)
+  1. a lane for one of your repositories: ./install.sh --brain b --lane <name> --repo <path>
+
+Next step: ./install.sh --brain b --lane <name> --repo <path>
+=== engram not wired
+prerequisites
+  ok    git
+  ok    python3
+  ok    herdr
+  ok    claude
+  ok    herdr 0.9.1 (>= 0.9.1)
+  ok    claude 2.1.289 (>= 2.1.289)
+  ok    macOS
+  ok    herdr's claude integration
+  ok    engram
+  ok    fzf
+  ok    rg
+  ok    engram 3.0.0 (>= 3.0.0)
+
+first run of Claude Code in this account (yours to do)
+  ok    welcome completed
+  ok    logged in
+  ok    Bypass Permissions warning accepted
+
+permissions (hw and brain launch agents with prompts skipped, or asked)
+  permissions: skip (default (recommended)) — --check writes nothing
+  PENDING engram is installed but Claude Code has no engram server, so reports never reach memory — run: engram setup claude-code
+  ok    $H/.local/bin is on your PATH
+
+--check: nothing written. A run would install into $H/b
+
+fixes, in the order they must be done (each needs the ones above it)
+  1. engram, wired into Claude Code (recommended): engram setup claude-code   — it asks "Add to allowlist? (y/N)": answer y (it lists only engram's own mem_* tools, so saving to memory never stops to ask)
+  2. a lane for one of your repositories: ./install.sh --brain b --lane <name> --repo <path>
+
+Next step: engram setup claude-code
+=== no engram on Linux
+prerequisites
+  ok    git
+  ok    python3
+  ok    herdr
+  ok    claude
+  ok    herdr 0.9.1 (>= 0.9.1)
+  ok    claude 2.1.289 (>= 2.1.289)
+  ok    Linux (tested in a container; no macOS Keychain — see docs/KNOWN-LIMITATIONS.md)
+  ok    herdr's claude integration
+  WARN  engram not found — optional: persistent memory for brainers and executors (brew install gentleman-programming/tap/engram)
+  ok    fzf
+  ok    rg
+
+first run of Claude Code in this account (yours to do)
+  ok    welcome completed
+  ok    logged in
+  ok    Bypass Permissions warning accepted
+
+permissions (hw and brain launch agents with prompts skipped, or asked)
+  permissions: skip (default (recommended)) — --check writes nothing
+  ok    $H/.local/bin is on your PATH
+
+--check: nothing written. A run would install into $H/b
+
+fixes, in the order they must be done (each needs the ones above it)
+  1. engram, memory across sessions (recommended): see https://github.com/Gentleman-Programming/engram/blob/main/docs/INSTALLATION.md
+  2. engram, wired into Claude Code (recommended): engram setup claude-code   — it asks "Add to allowlist? (y/N)": answer y (it lists only engram's own mem_* tools, so saving to memory never stops to ask)
+  3. a lane for one of your repositories: ./install.sh --brain b --lane <name> --repo <path>
+
+Next step: see https://github.com/Gentleman-Programming/engram/blob/main/docs/INSTALLATION.md
+=== agy wired
+prerequisites
+  ok    git
+  ok    python3
+  ok    herdr
+  ok    claude
+  ok    agy
+  ok    herdr 0.9.1 (>= 0.9.1)
+  ok    claude 2.1.289 (>= 2.1.289)
+  ok    agy 1.5.19 (>= 1.5.19)
+  ok    macOS
+  ok    herdr's claude integration
+  ok    engram
+  ok    fzf
+  ok    rg
+  ok    engram 3.0.0 (>= 3.0.0)
+
+first run of Claude Code in this account (yours to do)
+  ok    welcome completed
+  ok    logged in
+  ok    Bypass Permissions warning accepted
+
+permissions (hw and brain launch agents with prompts skipped, or asked)
+  permissions: skip (default (recommended)) — --check writes nothing
+  ok    engram is wired into Claude Code
+  ok    engram is wired into the Antigravity CLI (foreman's label proxy)
+  ok    $H/.local/bin is on your PATH
+
+--check: nothing written. A run would install into $H/b
+
+fixes, in the order they must be done (each needs the ones above it)
+  1. a lane for one of your repositories: ./install.sh --brain b --lane <name> --repo <path>
+
+Next step: ./install.sh --brain b --lane <name> --repo <path>
+=== agy not wired
+prerequisites
+  ok    git
+  ok    python3
+  ok    herdr
+  ok    claude
+  ok    agy
+  ok    herdr 0.9.1 (>= 0.9.1)
+  ok    claude 2.1.289 (>= 2.1.289)
+  ok    agy 1.5.19 (>= 1.5.19)
+  ok    macOS
+  ok    herdr's claude integration
+  ok    engram
+  ok    fzf
+  ok    rg
+  ok    engram 3.0.0 (>= 3.0.0)
+
+first run of Claude Code in this account (yours to do)
+  ok    welcome completed
+  ok    logged in
+  ok    Bypass Permissions warning accepted
+
+permissions (hw and brain launch agents with prompts skipped, or asked)
+  permissions: skip (default (recommended)) — --check writes nothing
+  ok    engram is wired into Claude Code
+  PENDING agy has no engram server through foreman's label proxy, so --agent antigravity refuses to launch — a real run of this installer registers it
+  ok    $H/.local/bin is on your PATH
+
+--check: nothing written. A run would install into $H/b
+
+fixes, in the order they must be done (each needs the ones above it)
+  1. a lane for one of your repositories: ./install.sh --brain b --lane <name> --repo <path>
+
+Next step: ./install.sh --brain b --lane <name> --repo <path>
+=== bin dir under HOME, not on PATH
+prerequisites
+  ok    git
+  ok    python3
+  ok    herdr
+  ok    claude
+  ok    herdr 0.9.1 (>= 0.9.1)
+  ok    claude 2.1.289 (>= 2.1.289)
+  ok    macOS
+  ok    herdr's claude integration
+  ok    engram
+  ok    fzf
+  ok    rg
+  ok    engram 3.0.0 (>= 3.0.0)
+
+first run of Claude Code in this account (yours to do)
+  ok    welcome completed
+  ok    logged in
+  ok    Bypass Permissions warning accepted
+
+permissions (hw and brain launch agents with prompts skipped, or asked)
+  permissions: skip (default (recommended)) — --check writes nothing
+  ok    engram is wired into Claude Code
+  WARN  $H/.local/bin is not on your PATH — brain and hw will not be found until it is
+
+--check: nothing written. A run would install into $H/b
+
+fixes, in the order they must be done (each needs the ones above it)
+  1. a lane for one of your repositories: ./install.sh --brain b --lane <name> --repo <path>
+  2. PATH: add it to your shell profile (~/.zshrc or ~/.bashrc), open a new terminal, then restart herdr so its panes inherit it: export PATH="$HOME/.local/bin:$PATH"
+
+Next step: ./install.sh --brain b --lane <name> --repo <path>
+=== bin dir elsewhere, not on PATH
+prerequisites
+  ok    git
+  ok    python3
+  ok    herdr
+  ok    claude
+  ok    herdr 0.9.1 (>= 0.9.1)
+  ok    claude 2.1.289 (>= 2.1.289)
+  ok    macOS
+  ok    herdr's claude integration
+  ok    engram
+  ok    fzf
+  ok    rg
+  ok    engram 3.0.0 (>= 3.0.0)
+
+first run of Claude Code in this account (yours to do)
+  ok    welcome completed
+  ok    logged in
+  ok    Bypass Permissions warning accepted
+
+permissions (hw and brain launch agents with prompts skipped, or asked)
+  permissions: skip (default (recommended)) — --check writes nothing
+  ok    engram is wired into Claude Code
+  WARN  /opt/foreman/bin is not on your PATH — brain and hw will not be found until it is
+
+--check: nothing written. A run would install into $H/b
+
+fixes, in the order they must be done (each needs the ones above it)
+  1. a lane for one of your repositories: ./install.sh --brain b --lane <name> --repo <path>
+  2. PATH: add it to your shell profile (~/.zshrc or ~/.bashrc), open a new terminal, then restart herdr so its panes inherit it: export PATH="/opt/foreman/bin:$PATH"
+
+Next step: ./install.sh --brain b --lane <name> --repo <path>
+=== another system
+prerequisites
+  ok    git
+  ok    python3
+  ok    herdr
+  ok    claude
+  ok    herdr 0.9.1 (>= 0.9.1)
+  ok    claude 2.1.289 (>= 2.1.289)
+  WARN  Plan9 is not supported — macOS and Linux only
+  ok    herdr's claude integration
+  ok    engram
+  ok    fzf
+  ok    rg
+  ok    engram 3.0.0 (>= 3.0.0)
+
+first run of Claude Code in this account (yours to do)
+  ok    welcome completed
+  ok    logged in
+  ok    Bypass Permissions warning accepted
+
+permissions (hw and brain launch agents with prompts skipped, or asked)
+  permissions: skip (default (recommended)) — --check writes nothing
+  ok    engram is wired into Claude Code
+  ok    $H/.local/bin is on your PATH
+
+--check: nothing written. A run would install into $H/b
+
+fixes, in the order they must be done (each needs the ones above it)
+  1. a lane for one of your repositories: ./install.sh --brain b --lane <name> --repo <path>
+
+Next step: ./install.sh --brain b --lane <name> --repo <path>
+=== the lines of the other parts
+prerequisites
+  ok    git
+  ok    python3
+  ok    herdr
+  ok    claude
+  ok    herdr 0.9.1 (>= 0.9.1)
+  ok    claude 2.1.289 (>= 2.1.289)
+  MISSING go >= 1.22 — hw-core is built from source
+  ok    macOS
+  ok    herdr's claude integration
+  ok    engram
+  ok    fzf
+  ok    rg
+  ok    engram 3.0.0 (>= 3.0.0)
+  a real run would stop here — the rest is still checked, so every fix is named in one pass
+
+first run of Claude Code in this account (yours to do)
+  ok    welcome completed
+  ok    logged in
+  ok    Bypass Permissions warning accepted
+
+permissions (hw and brain launch agents with prompts skipped, or asked)
+  permissions: skip (default (recommended)) — --check writes nothing
+  ok    engram is wired into Claude Code
+  ok    $H/.local/bin is on your PATH
+
+fixes, in the order they must be done (each needs the ones above it)
+  1. install: go >= 1.22: https://go.dev/dl
+  2. a lane for one of your repositories: ./install.sh --brain b --lane <name> --repo <path>
+  3. Judgment Day (optional): ./install.sh --brain b --with-judgment-day
+
+Next step: go >= 1.22: https://go.dev/dl
+
+--check: nothing written. A real run would stop at the MISSING lines above.
+=== Judgment Day off
+prerequisites
+  ok    git
+  ok    python3
+  ok    herdr
+  ok    claude
+  ok    herdr 0.9.1 (>= 0.9.1)
+  ok    claude 2.1.289 (>= 2.1.289)
+  ok    macOS
+  ok    herdr's claude integration
+  ok    engram
+  ok    fzf
+  ok    rg
+  ok    engram 3.0.0 (>= 3.0.0)
+
+first run of Claude Code in this account (yours to do)
+  ok    welcome completed
+  ok    logged in
+  ok    Bypass Permissions warning accepted
+
+permissions (hw and brain launch agents with prompts skipped, or asked)
+  permissions: skip (default (recommended)) — --check writes nothing
+  ok    engram is wired into Claude Code
+  ok    $H/.local/bin is on your PATH
+
+--check: nothing written. A run would install into $H/b
+
+fixes, in the order they must be done (each needs the ones above it)
+  1. a lane for one of your repositories: ./install.sh --brain b --lane <name> --repo <path>
+  2. Judgment Day (optional): ./install.sh --brain b --with-judgment-day
+
+Next step: ./install.sh --brain b --lane <name> --repo <path>
+=== Judgment Day off but asked for
+prerequisites
+  ok    git
+  ok    python3
+  ok    herdr
+  ok    claude
+  ok    herdr 0.9.1 (>= 0.9.1)
+  ok    claude 2.1.289 (>= 2.1.289)
+  ok    macOS
+  ok    herdr's claude integration
+  ok    engram
+  ok    fzf
+  ok    rg
+  ok    engram 3.0.0 (>= 3.0.0)
+
+first run of Claude Code in this account (yours to do)
+  ok    welcome completed
+  ok    logged in
+  ok    Bypass Permissions warning accepted
+
+permissions (hw and brain launch agents with prompts skipped, or asked)
+  permissions: skip (default (recommended)) — --check writes nothing
+  ok    engram is wired into Claude Code
+  ok    $H/.local/bin is on your PATH
+
+--check: nothing written. A run would install into $H/b
+
+fixes, in the order they must be done (each needs the ones above it)
+  1. a lane for one of your repositories: ./install.sh --brain b --lane <name> --repo <path>
+
+Next step: ./install.sh --brain b --lane <name> --repo <path>
+=== a lane to install
+prerequisites
+  ok    git
+  ok    python3
+  ok    herdr
+  ok    claude
+  ok    herdr 0.9.1 (>= 0.9.1)
+  ok    claude 2.1.289 (>= 2.1.289)
+  ok    macOS
+  ok    herdr's claude integration
+  ok    engram
+  ok    fzf
+  ok    rg
+  ok    engram 3.0.0 (>= 3.0.0)
+
+first run of Claude Code in this account (yours to do)
+  ok    welcome completed
+  ok    logged in
+  ok    Bypass Permissions warning accepted
+
+permissions (hw and brain launch agents with prompts skipped, or asked)
+  permissions: skip (default (recommended)) — --check writes nothing
+  ok    engram is wired into Claude Code
+  ok    $H/.local/bin is on your PATH
+
+--check: nothing written. A run would install into $H/b, lane app over /r p (base main)
+
+fixes, in the order they must be done (each needs the ones above it)
+  1. install, lane app: ./install.sh --brain b --lane app --repo '/r p'
+
+Next step: ./install.sh --brain b --lane app --repo '/r p'
+=== a brain with a lane
+prerequisites
+  ok    git
+  ok    python3
+  ok    herdr
+  ok    claude
+  ok    herdr 0.9.1 (>= 0.9.1)
+  ok    claude 2.1.289 (>= 2.1.289)
+  ok    macOS
+  ok    herdr's claude integration
+  ok    engram
+  ok    fzf
+  ok    rg
+  ok    engram 3.0.0 (>= 3.0.0)
+
+first run of Claude Code in this account (yours to do)
+  ok    welcome completed
+  ok    logged in
+  ok    Bypass Permissions warning accepted
+
+permissions (hw and brain launch agents with prompts skipped, or asked)
+  permissions: skip (default (recommended)) — --check writes nothing
+  ok    engram is wired into Claude Code
+  ok    $H/.local/bin is on your PATH
+
+--check: nothing written. A run would install into $H/b
+
+fixes, in the order they must be done (each needs the ones above it)
+  1. open the brainer of lane demo: brain demo   (another repository later: ./install.sh --brain b --lane <name> --repo <path>)
+
+Next step: brain demo
+=== everything a run would add
+prerequisites
+  ok    git
+  ok    python3
+  ok    herdr
+  ok    claude
+  ok    herdr 0.9.1 (>= 0.9.1)
+  ok    claude 2.1.289 (>= 2.1.289)
+  ok    macOS
+  ok    herdr's claude integration
+  ok    engram
+  ok    fzf
+  ok    rg
+  ok    engram 3.0.0 (>= 3.0.0)
+
+first run of Claude Code in this account (yours to do)
+  ok    welcome completed
+  ok    logged in
+  ok    Bypass Permissions warning accepted
+
+permissions (hw and brain launch agents with prompts skipped, or asked)
+  permissions: skip (default (recommended)) — --check writes nothing
+  ok    engram is wired into Claude Code
+  ok    $H/.local/bin is on your PATH
+
+--check: nothing written. A run would install into $H/b, and Judgment Day into /c, and the review plugins into $H/b/plugins
+  old form line
+
+fixes, in the order they must be done (each needs the ones above it)
+  1. a lane for one of your repositories: ./install.sh --brain b --lane <name> --repo <path>
+
+Next step: ./install.sh --brain b --lane <name> --repo <path>
+=== the account is asked about after the prerequisites
+prerequisites
+  ok    git
+  ok    python3
+  ok    herdr
+  ok    claude
+  ok    herdr 0.9.1 (>= 0.9.1)
+  ok    claude 2.1.289 (>= 2.1.289)
+  ok    macOS
+  ok    herdr's claude integration
+  ok    engram
+  ok    fzf
+  ok    rg
+  ok    engram 3.0.0 (>= 3.0.0)
+
+first run of Claude Code in this account (yours to do)
+  ok    welcome completed
+  ok    logged in
+  ok    Bypass Permissions warning accepted
+
+permissions (hw and brain launch agents with prompts skipped, or asked)
+  permissions: skip (default (recommended)) — --check writes nothing
+  ok    engram is wired into Claude Code
+  ok    $H/.local/bin is on your PATH
+
+--check: nothing written. A run would install into $H/b
+
+fixes, in the order they must be done (each needs the ones above it)
+  1. a lane for one of your repositories: ./install.sh --brain b --lane <name> --repo <path>
+
+Next step: ./install.sh --brain b --lane <name> --repo <path>
+[wrote asked]
+=== a real run, no choice of permissions
+prerequisites
+  ok    git
+  ok    python3
+  ok    herdr
+  ok    claude
+  ok    herdr 0.9.1 (>= 0.9.1)
+  ok    claude 2.1.289 (>= 2.1.289)
+  ok    macOS
+  ok    herdr's claude integration
+  ok    engram
+  ok    fzf
+  ok    rg
+  ok    engram 3.0.0 (>= 3.0.0)
+
+first run of Claude Code in this account (yours to do)
+  ok    welcome completed
+  ok    logged in
+  ok    Bypass Permissions warning accepted
+
+permissions (hw and brain launch agents with prompts skipped, or asked)
+  permissions: skip (default (recommended)) — change with install.sh --permissions ask|skip, or hw --permissions ask|skip
+  ok    engram is wired into Claude Code
+=== a real run, asked
+prerequisites
+  ok    git
+  ok    python3
+  ok    herdr
+  ok    claude
+  ok    herdr 0.9.1 (>= 0.9.1)
+  ok    claude 2.1.289 (>= 2.1.289)
+  ok    macOS
+  ok    herdr's claude integration
+  ok    engram
+  ok    fzf
+  ok    rg
+  ok    engram 3.0.0 (>= 3.0.0)
+
+first run of Claude Code in this account (yours to do)
+  ok    welcome completed
+  ok    logged in
+  ok    Bypass Permissions warning accepted
+
+permissions (hw and brain launch agents with prompts skipped, or asked)
+  skip (recommended): Claude Code runs with --dangerously-skip-permissions, so executors
+  never stop on a prompt. ask: that flag is left off, and an executor's permission prompts are REFUSED, since nobody is at its pane.
+  ok    engram is wired into Claude Code
+[to write: ask]
+=== a real run, asked and answered nothing
+prerequisites
+  ok    git
+  ok    python3
+  ok    herdr
+  ok    claude
+  ok    herdr 0.9.1 (>= 0.9.1)
+  ok    claude 2.1.289 (>= 2.1.289)
+  ok    macOS
+  ok    herdr's claude integration
+  ok    engram
+  ok    fzf
+  ok    rg
+  ok    engram 3.0.0 (>= 3.0.0)
+
+first run of Claude Code in this account (yours to do)
+  ok    welcome completed
+  ok    logged in
+  ok    Bypass Permissions warning accepted
+
+permissions (hw and brain launch agents with prompts skipped, or asked)
+  skip (recommended): Claude Code runs with --dangerously-skip-permissions, so executors
+  never stop on a prompt. ask: that flag is left off, and an executor's permission prompts are REFUSED, since nobody is at its pane.
+  ok    engram is wired into Claude Code
+[to write: skip]
+=== a real run, answered wrong
+prerequisites
+  ok    git
+  ok    python3
+  ok    herdr
+  ok    claude
+  ok    herdr 0.9.1 (>= 0.9.1)
+  ok    claude 2.1.289 (>= 2.1.289)
+  ok    macOS
+  ok    herdr's claude integration
+  ok    engram
+  ok    fzf
+  ok    rg
+  ok    engram 3.0.0 (>= 3.0.0)
+
+first run of Claude Code in this account (yours to do)
+  ok    welcome completed
+  ok    logged in
+  ok    Bypass Permissions warning accepted
+
+permissions (hw and brain launch agents with prompts skipped, or asked)
+  skip (recommended): Claude Code runs with --dangerously-skip-permissions, so executors
+  never stop on a prompt. ask: that flag is left off, and an executor's permission prompts are REFUSED, since nobody is at its pane.
+install: permissions must be ask or skip (got: 'no', from chosen (--permissions))
+=== a real run, --permissions
+prerequisites
+  ok    git
+  ok    python3
+  ok    herdr
+  ok    claude
+  ok    herdr 0.9.1 (>= 0.9.1)
+  ok    claude 2.1.289 (>= 2.1.289)
+  ok    macOS
+  ok    herdr's claude integration
+  ok    engram
+  ok    fzf
+  ok    rg
+  ok    engram 3.0.0 (>= 3.0.0)
+
+first run of Claude Code in this account (yours to do)
+  ok    welcome completed
+  ok    logged in
+  ok    Bypass Permissions warning accepted
+
+permissions (hw and brain launch agents with prompts skipped, or asked)
+  ok    engram is wired into Claude Code
+[to write: ask]
+=== a real run, a machine file
+prerequisites
+  ok    git
+  ok    python3
+  ok    herdr
+  ok    claude
+  ok    herdr 0.9.1 (>= 0.9.1)
+  ok    claude 2.1.289 (>= 2.1.289)
+  ok    macOS
+  ok    herdr's claude integration
+  ok    engram
+  ok    fzf
+  ok    rg
+  ok    engram 3.0.0 (>= 3.0.0)
+
+first run of Claude Code in this account (yours to do)
+  ok    welcome completed
+  ok    logged in
+  ok    Bypass Permissions warning accepted
+
+permissions (hw and brain launch agents with prompts skipped, or asked)
+  permissions: ask (machine config $H/.config/hw/permissions) — change with install.sh --permissions ask|skip, or hw --permissions ask|skip
+  ok    engram is wired into Claude Code
+=== a real run, HW_PERMISSIONS
+prerequisites
+  ok    git
+  ok    python3
+  ok    herdr
+  ok    claude
+  ok    herdr 0.9.1 (>= 0.9.1)
+  ok    claude 2.1.289 (>= 2.1.289)
+  ok    macOS
+  ok    herdr's claude integration
+  ok    engram
+  ok    fzf
+  ok    rg
+  ok    engram 3.0.0 (>= 3.0.0)
+
+first run of Claude Code in this account (yours to do)
+  ok    welcome completed
+  ok    logged in
+  ok    Bypass Permissions warning accepted
+
+permissions (hw and brain launch agents with prompts skipped, or asked)
+  permissions: ask (HW_PERMISSIONS) — change with install.sh --permissions ask|skip, or hw --permissions ask|skip
+  ok    engram is wired into Claude Code
+=== --check never asks
+prerequisites
+  ok    git
+  ok    python3
+  ok    herdr
+  ok    claude
+  ok    herdr 0.9.1 (>= 0.9.1)
+  ok    claude 2.1.289 (>= 2.1.289)
+  ok    macOS
+  ok    herdr's claude integration
+  ok    engram
+  ok    fzf
+  ok    rg
+  ok    engram 3.0.0 (>= 3.0.0)
+
+first run of Claude Code in this account (yours to do)
+  ok    welcome completed
+  ok    logged in
+  ok    Bypass Permissions warning accepted
+
+permissions (hw and brain launch agents with prompts skipped, or asked)
+  permissions: skip (default (recommended)) — --check writes nothing
+  ok    engram is wired into Claude Code
+  ok    $H/.local/bin is on your PATH
+
+--check: nothing written. A run would install into $H/b
+
+fixes, in the order they must be done (each needs the ones above it)
+  1. a lane for one of your repositories: ./install.sh --brain b --lane <name> --repo <path>
+
+Next step: ./install.sh --brain b --lane <name> --repo <path>
+=== an invalid permissions value
+prerequisites
+  ok    git
+  ok    python3
+  ok    herdr
+  ok    claude
+  ok    herdr 0.9.1 (>= 0.9.1)
+  ok    claude 2.1.289 (>= 2.1.289)
+  ok    macOS
+  ok    herdr's claude integration
+  ok    engram
+  ok    fzf
+  ok    rg
+  ok    engram 3.0.0 (>= 3.0.0)
+
+first run of Claude Code in this account (yours to do)
+  ok    welcome completed
+  ok    logged in
+  ok    Bypass Permissions warning accepted
+
+permissions (hw and brain launch agents with prompts skipped, or asked)
+install: permissions must be ask or skip (got: 'maybe', from HW_PERMISSIONS)

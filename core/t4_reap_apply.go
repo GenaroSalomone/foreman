@@ -15,6 +15,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"hwcore/internal/proc"
 )
 
 // ── the removal ────────────────────────────────────────────────────────────────
@@ -74,7 +76,7 @@ func (r *reapApplyRun) archiveClosed(wt, dest string) bool {
 // archiveEntries is _reap_archive_entries (and `hw done`'s doneArchiveEntries, which is the same function): each copy is
 // verified, not assumed.
 func (r *reapApplyRun) archiveEntries(wt, dest string, entries []string) bool {
-	return archiveVerified(wt, dest, entries, r.a.warn, func(src, dst string) bool {
+	return archiveVerified(wt, dest, entries, r.a.Warn, func(src, dst string) bool {
 		return reapApplyRC("diff", "-q", src, dst) == 0 // # MUTATION-ANCHOR: 865-G17
 	})
 }
@@ -200,16 +202,16 @@ func (r *reapApplyRun) reapWorktree(proj, main, wt, branch, base string) bool {
 		dest = r.archiveClosedDest(proj, wt)
 		if !r.archiveClosed(wt, dest) {
 			r.rmWorkdir(dest)
-			a.warn("kept " + reapApplyBasename(wt) + " — the copy of its uncommitted work into " + dest + " could not be verified, so nothing was removed")
+			a.Warn("kept " + reapApplyBasename(wt) + " — the copy of its uncommitted work into " + dest + " could not be verified, so nothing was removed")
 			return false
 		}
 		if reapApplyExists(dest) {
 			r.archiveDir = dest
-			a.ok("archived the uncommitted work of " + reapApplyBasename(wt) + " → " + dest)
+			a.Ok("archived the uncommitted work of " + reapApplyBasename(wt) + " → " + dest)
 		}
 		r.disposition(main, wt, branch, base) // re-verdict: the removal below is --force
 		if r.verdict != "closed" {
-			a.warn("kept " + reapApplyBasename(wt) + " — after its work was archived it reads " + r.verdict + ": " + r.why)
+			a.Warn("kept " + reapApplyBasename(wt) + " — after its work was archived it reads " + r.verdict + ": " + r.why)
 			return false
 		}
 	}
@@ -219,17 +221,17 @@ func (r *reapApplyRun) reapWorktree(proj, main, wt, branch, base string) bool {
 		if !r.archiveEntries(wt, dest, entries) {
 			// The partial copy goes: the originals are untouched
 			r.rmWorkdir(dest)
-			a.warn("kept " + reapApplyBasename(wt) + " — the copy into " + dest + " could not be verified, so nothing was removed")
+			a.Warn("kept " + reapApplyBasename(wt) + " — the copy into " + dest + " could not be verified, so nothing was removed")
 			return false
 		}
 		r.archiveDir = dest
-		a.ok("archived " + strings.Join(entries, " ") + "→ " + dest)
+		a.Ok("archived " + strings.Join(entries, " ") + "→ " + dest)
 		for _, rel := range entries {
 			r.rmWorkdir(wt + "/" + rel)
 		}
 		r.disposition(main, wt, branch, base)
 		if r.verdict != "safe" {
-			a.warn("kept " + reapApplyBasename(wt) + " — with its outputs archived it reads " + r.verdict + ": " + r.why)
+			a.Warn("kept " + reapApplyBasename(wt) + " — with its outputs archived it reads " + r.verdict + ": " + r.why)
 			return false
 		}
 	}
@@ -237,10 +239,10 @@ func (r *reapApplyRun) reapWorktree(proj, main, wt, branch, base string) bool {
 	if r.agentsBlock { // # MUTATION-ANCHOR: 865-G41
 		reapApplyGitRC(wt, "checkout", "--", "AGENTS.md")
 	}
-	a.reapBrowsersOfDir(wt) // a browser of a run in this worktree dies with it, whatever profile its launcher picked
-	a.dockerReapTask(wt, true) // and so do its Docker containers and their volumes
+	a.reapBrowsersOfDir(wt)                    // a browser of a run in this worktree dies with it, whatever profile its launcher picked
+	a.dockerReapTask(wt, true)                 // and so do its Docker containers and their volumes
 	a.reapChannel(proj, reapApplyBasename(wt)) // and what a person gave it through the channel
-	transcriptDir := dest // beside the archived outputs, or where they would go
+	transcriptDir := dest                      // beside the archived outputs, or where they would go
 	if transcriptDir == "" {
 		transcriptDir = r.archiveRoot() + "/" + proj + "/" + reapApplyBasename(wt)
 	}
@@ -252,19 +254,19 @@ func (r *reapApplyRun) reapWorktree(proj, main, wt, branch, base string) bool {
 	if r.verdict == "closed" || branch == "" || branch == "detached" { // what was archived; a detached cache tree
 		rm = append(rm, "--force")
 	}
-	if !removeWithRunTmps(r.a.getenv, wt, transcriptDir, a.warn, a.info, func() bool { return reapApplyGitRC(main, append(rm, wt)...) == 0 }) {
-		a.warn("could not remove " + wt + " — run it by hand and read what git says")
+	if !removeWithRunTmps(r.a.getenv, wt, transcriptDir, a.Warn, a.Info, func() bool { return reapApplyGitRC(main, append(rm, wt)...) == 0 }) {
+		a.Warn("could not remove " + wt + " — run it by hand and read what git says")
 		return false
 	}
-	a.ok("removed " + reapApplyBasename(wt))
+	a.Ok("removed " + reapApplyBasename(wt))
 	switch {
 	case r.verdict == "closed": // a branch is never deleted for this: its commits are all that is left of the work
-		a.info("kept " + branch)
+		a.Info("kept " + branch)
 	case branch == "" || branch == "detached":
 	case r.deleteBranch(main, branch, base):
-		a.info("deleted " + branch)
+		a.Info("deleted " + branch)
 	default:
-		a.warn("kept " + branch + " — git refused a safe delete, so something is not merged after all")
+		a.Warn("kept " + branch + " — git refused a safe delete, so something is not merged after all")
 	}
 	r.reapDB(proj, main, wt, dest)
 	return true
@@ -286,10 +288,10 @@ func (r *wtEngine) deleteBranch(main, branch, base string) bool {
 func (r *reapApplyRun) orphanBranches(proj, main, base string) []string {
 	a := r.a
 	branchOf := func(task string) string {
-		if !a.c.t.known(proj) {
+		if !a.c.T.Known(proj) {
 			return "task/" + task
 		}
-		return a.c.lanePath(proj, "branch", task)
+		return a.c.LanePath(proj, "branch", task)
 	}
 	whole := branchOf("X")
 	prefix := strings.TrimSuffix(whole, "X")
@@ -403,13 +405,13 @@ func (r *reapApplyRun) dropDB(u, db string) (string, bool) {
 // reapDB is _reap_db: the worktree's database is dumped, the dump verified, and only then dropped.
 func (r *reapApplyRun) reapDB(proj, main, wt, dest string) {
 	a := r.a
-	if a.c.t.get(proj, "db_provisioned") == "" {
+	if a.c.T.Get(proj, "db_provisioned") == "" {
 		return
 	}
 	db := reapApplyDBName(reapApplyBasename(wt))
 	mainDB := reapApplyDBName(reapApplyBasename(main))
 	if db == mainDB {
-		a.warn("kept database " + db + " — it is the main checkout's name")
+		a.Warn("kept database " + db + " — it is the main checkout's name")
 		return
 	}
 	u := reapApplyUser()
@@ -420,7 +422,7 @@ func (r *reapApplyRun) reapDB(proj, main, wt, dest string) {
 		dest = r.archiveDest(proj, wt)
 	}
 	if reapApplyRC("mkdir", "-p", dest) != 0 {
-		a.warn("kept database " + db + " — could not create " + dest)
+		a.Warn("kept database " + db + " — could not create " + dest)
 		return
 	}
 	pgv := ""
@@ -428,7 +430,7 @@ func (r *reapApplyRun) reapDB(proj, main, wt, dest string) {
 		var majors []string
 		for _, l := range strings.Split(o, "\n") {
 			if reapApplyAllDigits(l) {
-				majors = append(majors, itoa(int(reapApplyAtoi(l)/10000)))
+				majors = append(majors, proc.Itoa(int(reapApplyAtoi(l)/10000)))
 			}
 		}
 		pgv = strings.Join(majors, "\n")
@@ -441,9 +443,9 @@ func (r *reapApplyRun) reapDB(proj, main, wt, dest string) {
 	if verified {
 		r.archiveDir = dest
 		if why, dropped := r.dropDB(u, db); dropped {
-			a.ok("database " + db + " dumped to " + dest + "/" + db + ".dump and dropped")
+			a.Ok("database " + db + " dumped to " + dest + "/" + db + ".dump and dropped")
 		} else {
-			a.warn("database " + db + " dumped to " + dest + "/" + db + ".dump but NOT dropped — " + why)
+			a.Warn("database " + db + " dumped to " + dest + "/" + db + ".dump but NOT dropped — " + why)
 		}
 		return
 	}
@@ -456,7 +458,7 @@ func (r *reapApplyRun) reapDB(proj, main, wt, dest string) {
 		}
 		tail = ": " + last
 	}
-	a.warn("kept database " + db + " — its pg_dump into " + dest + " could not be verified, so it was not dropped" + tail)
+	a.Warn("kept database " + db + " — its pg_dump into " + dest + " could not be verified, so it was not dropped" + tail)
 }
 
 // ── build output ──────────────────────────────────────────────────────
@@ -578,7 +580,7 @@ func (r *reapApplyRun) buildDirsShown(wt string) string {
 // logRetention is _reap_log_retention: one tab-separated line per removal by retention (age and reason from WD_*).
 func (r *reapApplyRun) logRetention(lane, path string, kb int64) bool {
 	line := reapApplyDate("+%Y-%m-%dT%H:%M:%S%z", "2006-01-02T15:04:05-0700") + "\t" + lane + "\t" + path + "\t" + reapApplyBasename(path) + "\t" +
-		r.wdRetAge + "d\t" + itoa(int(kb)) + "KB\t" + r.wdWhy + "\n"
+		r.wdRetAge + "d\t" + proc.Itoa(int(kb)) + "KB\t" + r.wdWhy + "\n"
 	return reapApplyAppend(r.logFile(), line)
 }
 
@@ -646,10 +648,10 @@ var reapApplyRunName = regexp.MustCompile(`^2[0-9]{7}-[0-9]{6}-[0-9]+$`)
 // runDirsEveryLane is `_hw_run_dirs --every-lane`: $WORK (what fd finds) and each lane's worktree root outside it.
 func (r *reapApplyRun) runDirsEveryLane() []string {
 	a := r.a
-	work := a.c.work
+	work := a.c.Work
 	var roots []string
-	for _, lane := range a.c.t.survey {
-		sr := a.c.lanePath(lane, "worktree_root", "")
+	for _, lane := range a.c.T.Survey {
+		sr := a.c.LanePath(lane, "worktree_root", "")
 		if sr == "" || sr == work || strings.HasPrefix(sr, work+"/") {
 			continue
 		}
@@ -672,10 +674,10 @@ func (r *reapApplyRun) runDirsEveryLane() []string {
 func (r *reapApplyRun) closeBlocked(proj, task string) bool {
 	bin := r.a.getenv("HW_CORE_BIN_DIR")
 	if bin == "" {
-		bin = r.a.c.brain + "/bin"
+		bin = r.a.c.Brain + "/bin"
 	}
 	cmd := exec.Command(bin+"/hw", "done", proj, task, "--blocked")
-	cmd.Stdout, cmd.Stderr = r.a.term.out, r.a.term.err
+	cmd.Stdout, cmd.Stderr = r.a.Term.Out, r.a.Term.Err
 	cmd.Stdin = r.a.stdin
 	return cmd.Run() == nil
 }

@@ -1,6 +1,6 @@
 package main
 
-// `hw-core brain`: bin/brain (and the parts of bin/project-spaces.sh it uses), ported. Every message, every herdr call and its order,
+// `hw-core brain`: bin/brain and its former Bash lane helpers, ported. Every message, every herdr call and its order,
 // and every exit status are the bash's. This file is the floor: what a run of the command holds, the seam every outside program goes through,
 // and the small readers of JSON the bash did with jq.
 
@@ -12,6 +12,11 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"hwcore/internal/jsonval"
+
+	"hwcore/internal/lanes"
+	"hwcore/internal/proc"
 )
 
 // brainCmd is one run of an outside program as bin/brain asked for it.
@@ -53,7 +58,7 @@ type brainRun struct {
 	// (herdrChecked); every other herdr failure refuses as it always did.
 	viaHC, herdrChecked bool
 
-	tab    *table
+	tab    *lanes.Table
 	a      *app
 	brain  string // BRAIN
 	binDir string // BRAIN_BIN
@@ -71,17 +76,17 @@ type brainRun struct {
 	verdict, paneCwd                 string
 	permissions, permissionsSrc      string
 	permissionsErr                   string
-	permsNoted                       bool // the `permissions: ask` notice was printed
+	permsNoted                       bool     // the `permissions: ask` notice was printed
 	piProgram                        []string // a pi brainer's program words (brain_pi.go), set with its argv
 	agyProgram                       string   // an antigravity brainer's program, agy by absolute path (brain_agy.go), set with its argv
 	agentAsked                       string   // the `--agent` this launch named, "" when it named none
 }
 
-func (b *brainRun) errf(f string, a ...any) { b.a.errf(f, a...) }
-func (b *brainRun) outf(f string, a ...any) { b.a.printf(f, a...) }
+func (b *brainRun) errf(f string, a ...any) { b.a.Errf(f, a...) }
+func (b *brainRun) outf(f string, a ...any) { b.a.Printf(f, a...) }
 
 // exit is bash's `exit n`: it unwinds to the entry point.
-func (b *brainRun) exit(rc int) { panic(exitNow{rc}) }
+func (b *brainRun) exit(rc int) { panic(proc.ExitNow{Code: rc}) }
 
 // setenv is `export k=v` in brain: the children that follow inherit it.
 func (b *brainRun) setenv(k, v string) {
@@ -162,11 +167,8 @@ func realBrainExec(b *brainRun, c brainCmd) brainRes {
 		}
 	}
 	err := cmd.Run()
-	return brainRes{Out: out.String(), Err: errb.String(), RC: exitStatus(err)}
+	return brainRes{Out: out.String(), Err: errb.String(), RC: proc.ExitStatus(err)}
 }
-
-// brTrimNL is what `$( )` does: it drops the trailing newlines.
-func brTrimNL(s string) string { return strings.TrimRight(s, "\n") }
 
 // headLines is `head -n | tr '\n' ' '`.
 func headLinesSpaced(s string, n int) string {
@@ -184,21 +186,6 @@ func headLinesSpaced(s string, n int) string {
 
 // ── jq, for the few shapes bin/brain asks of herdr's replies ─────────────────────────────────────────────────────
 
-// bjGet walks object keys; nil when anything on the way is not an object or the key is missing.
-func bjGet(v any, path ...string) any {
-	for _, k := range path {
-		m, ok := v.(jmap)
-		if !ok {
-			return nil
-		}
-		v = m[k]
-	}
-	return v
-}
-
-// bjParse is jq's read of a document: false when it is not JSON.
-func bjParse(s string) (any, bool) { return pyLoads(s) }
-
 // bjRaw is what `jq -r` prints for a value.
 func bjRaw(v any) string {
 	switch x := v.(type) {
@@ -212,7 +199,7 @@ func bjRaw(v any) string {
 		}
 		return "false"
 	}
-	return pyStr(v)
+	return jsonval.PyStr(v)
 }
 
 // bjAlt is `a // b`: the first of the values that is neither null nor false.
@@ -231,21 +218,21 @@ func bjAlt(vs ...any) any {
 
 // bjTest is `jq -e <path> == "<want>"` on a reply's text: success only when the document says exactly that.
 func bjTestEq(text string, want string, path ...string) bool {
-	v, ok := bjParse(text)
+	v, ok := proc.BjParse(text)
 	if !ok {
 		return false
 	}
-	s, isStr := bjGet(v, path...).(string)
+	s, isStr := proc.BjGet(v, path...).(string)
 	return isStr && s == want
 }
 
 // bjRawOr is `jq -r '<path> // empty'`.
 func bjRawOr(text string, path ...string) string {
-	v, ok := bjParse(text)
+	v, ok := proc.BjParse(text)
 	if !ok {
 		return ""
 	}
-	r := bjGet(v, path...)
+	r := proc.BjGet(v, path...)
 	if r == nil {
 		return ""
 	}

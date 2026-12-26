@@ -883,7 +883,7 @@ export function runTurnEnd(hadInput: boolean, extra: Record<string, unknown> = {
 // text block to the result the model reads next, so the SAME hook runs here (bin/hw-stop-hook.sh post-tool: its bash
 // fast path starts nothing until a line is due) and its additionalContext is that block. The due-rule and the 5h bar
 // reader stay in Go; nothing is reimplemented.
-// SEND, THEN CLAIM (steerPi's order). As vendor pi the hook only READS a queued ruling and names it (`hwSent`); the handler
+// DELIVER, THEN CLAIM. As vendor pi the hook only READS a queued ruling and names it (`hwSent`); the handler
 // calls it again with those names once the text is in the result, and only then is the ruling recorded delivered. A hook that
 // outlives its budget (5 s) is given up on with nothing claimed: the ruling comes back on the next call. A claim that fails
 // leaves it queued, so it can repeat, never be lost.
@@ -2522,15 +2522,20 @@ export default function (pi: any) {
     } catch (e: any) { outcome = `FAILED (${String(e?.message ?? e).slice(0, 80)})`; /* advisory only */ }
     receiptRow("pi_exploration_budget", `${exploration.lookups} lookups, ${exploration.bytes} bytes; steer ${outcome} → ${agent}`, "hw-executor.ts tool_result");
   });
-  // The clock line (and a queued ruling) between tool calls: the root executor's, one hook run per call.
-  pi.on("tool_result", async (event: any, ctx: any) => {
+  // Parallel tools can finish together. Hold the next peek until this result's acknowledgment finishes.
+  let postToolTail = Promise.resolve();
+  pi.on("tool_result", (event: any, ctx: any) => {
     if (event?.parentToolCallId || !isHwExecutor() || !ensureRoot(ctx)) return;
-    const hook = await runPostTool(sessionOf(ctx), String(event?.toolName ?? ""));
-    if (!hook) return;
-    const patch = { content: [...(Array.isArray(event?.content) ? event.content : []), { type: "text", text: hook.text }] };
-    // the text is in the result now: only now is a ruling recorded delivered
-    if (hook.sent.length) await postToolHook({ session_id: sessionOf(ctx) ?? "", tool_name: String(event?.toolName ?? ""), hw_delivered: hook.sent });
-    return patch;
+    const result = postToolTail.then(async () => {
+      const sessionId = sessionOf(ctx), toolName = String(event?.toolName ?? "");
+      const hook = await runPostTool(sessionId, toolName);
+      if (!hook) return;
+      const patch = { content: [...(Array.isArray(event?.content) ? event.content : []), { type: "text", text: hook.text }] };
+      if (hook.sent.length) await postToolHook({ session_id: sessionId ?? "", tool_name: toolName, hw_delivered: hook.sent });
+      return patch;
+    });
+    postToolTail = result.then(() => {}, () => {}); // a failed result must not poison the chain
+    return result;
   });
   pi.on("model_select", (_e: any, ctx: any) => publishRuntime(ctx));
   pi.on("thinking_level_select", (_e: any, ctx: any) => publishRuntime(ctx));

@@ -21,8 +21,8 @@ func killsRefusal(kills string) string {
 // say instead of dying: the suite dry-runs setup dispatches on a machine whose own executors are alive.
 func (d *dsp) setupRefuse(msg string) {
 	if d.dispatchDry {
-		d.warn("WOULD BE REFUSED (a real dispatch is): " + msg)
+		d.Warn("WOULD BE REFUSED (a real dispatch is): " + msg)
 		return
 	}
-	d.die(msg + " NOTHING was built.")
+	d.Die(msg + " NOTHING was built.")
 }

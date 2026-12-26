@@ -10,6 +10,10 @@ import (
 	"io"
 	"os"
 	"strings"
+
+	"hwcore/internal/jsonval"
+
+	"hwcore/internal/proc"
 )
 
 // reviewWorkdir is `${HW_WORKDIR:-$PWD}`.
@@ -29,8 +33,8 @@ func gitRun(dir string, stdin []byte, args ...string) ([]byte, bool) {
 // gitRunErr is gitRun with git's stderr sent to errw (nil: dropped). `_file_pid` in bash redirects nothing, so what
 // git says about a file it cannot diff is part of the answer.
 func gitRunErr(dir string, stdin []byte, errw io.Writer, args ...string) ([]byte, bool) {
-	r := extRun(extCall{Name: "git", Args: append([]string{"-C", dir}, args...), Stdin: string(stdin), KeepErr: errw != nil})
-	r.writeErr(errw)
+	r := proc.ExtRun(proc.ExtCall{Name: "git", Args: append([]string{"-C", dir}, args...), Stdin: string(stdin), KeepErr: errw != nil})
+	r.WriteErr(errw)
 	return []byte(r.Out), r.RC == 0
 }
 
@@ -38,25 +42,25 @@ func gitRunErr(dir string, stdin []byte, errw io.Writer, args ...string) ([]byte
 func (a *app) reviewRange(print bool) (string, int) {
 	wd, ref := a.reviewWorkdir(), a.getenv("HW_REVIEW_BASE_BRANCH")
 	if ref == "" {
-		fmt.Fprintf(a.err, "hw review-range: HW_REVIEW_BASE_BRANCH is not set, so there is no base to judge from (no worktree or no base was resolved at dispatch)\n")
+		fmt.Fprintf(a.Err, "hw review-range: HW_REVIEW_BASE_BRANCH is not set, so there is no base to judge from (no worktree or no base was resolved at dispatch)\n")
 		return "", 1
 	}
 	if _, ok := gitRun(wd, nil, "rev-parse", "--verify", "--quiet", ref+"^{commit}"); !ok {
-		fmt.Fprintf(a.err, "hw review-range: base ref %s does not resolve in %s\n", ref, wd)
+		fmt.Fprintf(a.Err, "hw review-range: base ref %s does not resolve in %s\n", ref, wd)
 		return "", 1
 	}
 	out, _ := gitRun(wd, nil, "merge-base", "HEAD", ref)
 	sha := strings.TrimRight(string(out), "\n")
 	if sha == "" { // # MUTATION-ANCHOR: 871-G41
-		fmt.Fprintf(a.err, "hw review-range: HEAD and %s share no history in %s, so there is no merge-base\n", ref, wd)
+		fmt.Fprintf(a.Err, "hw review-range: HEAD and %s share no history in %s, so there is no merge-base\n", ref, wd)
 		return "", 1
 	}
 	if head, _ := gitRun(wd, nil, "rev-parse", "HEAD"); print && strings.TrimRight(string(head), "\n") == sha { // print: only the review-range command warns, review-delta's own stderr stays its own
 		// 2026-11-09: a `base: task/<x>` brief resolves the base to its own tip, so `base..HEAD` is empty and the judges got nothing.
-		fmt.Fprintf(a.err, "hw review-range: WARNING the range is EMPTY: HEAD is the merge-base with %s (%s). Nothing is committed past the base, or the base branch already holds your commits (a `base: task/<x>` brief): commit first, or review against the branch your work started from.\n", ref, sha)
+		fmt.Fprintf(a.Err, "hw review-range: WARNING the range is EMPTY: HEAD is the merge-base with %s (%s). Nothing is committed past the base, or the base branch already holds your commits (a `base: task/<x>` brief): commit first, or review against the branch your work started from.\n", ref, sha)
 	}
 	if print {
-		fmt.Fprintf(a.out, "%s\n", sha)
+		fmt.Fprintf(a.Out, "%s\n", sha)
 	}
 	return sha, 0
 }
@@ -99,18 +103,18 @@ func filePatchID(top string, errw io.Writer, from, to, path string) (string, boo
 func (a *app) cmdReviewDelta() int {
 	wd := a.reviewWorkdir()
 	if len(a.args) != 2 || a.args[0] == "" || a.args[1] == "" {
-		fmt.Fprintf(a.err, "usage: hw review-delta <judged-base> <judged-head>  (the range the last Judgment Day judged)\n")
+		fmt.Fprintf(a.Err, "usage: hw review-delta <judged-base> <judged-head>  (the range the last Judgment Day judged)\n")
 		return 1
 	}
 	jb, jh := a.args[0], a.args[1]
 	// every exit 1 below is "cannot tell": the executor's instruction is the one the closing note no longer carries
 	cannotTell := func() int {
-		fmt.Fprintf(a.err, "hw review-delta: cannot tell — judge the full range again\n")
+		fmt.Fprintf(a.Err, "hw review-delta: cannot tell — judge the full range again\n")
 		return 1
 	}
 	for _, f := range []string{jb, jh} {
 		if _, ok := gitRun(wd, nil, "rev-parse", "--verify", "--quiet", f+"^{commit}"); !ok {
-			fmt.Fprintf(a.err, "hw review-delta: judged ref %s does not resolve in %s\n", f, wd)
+			fmt.Fprintf(a.Err, "hw review-delta: judged ref %s does not resolve in %s\n", f, wd)
 			return cannotTell()
 		}
 	}
@@ -121,11 +125,11 @@ func (a *app) cmdReviewDelta() int {
 	topOut, ok := gitRun(wd, nil, "rev-parse", "--show-toplevel")
 	top := strings.TrimRight(string(topOut), "\n")
 	if !ok || top == "" {
-		fmt.Fprintf(a.err, "hw review-delta: %s is not inside a git work tree\n", wd)
+		fmt.Fprintf(a.Err, "hw review-delta: %s is not inside a git work tree\n", wd)
 		return cannotTell()
 	}
 	listErr := func() int {
-		fmt.Fprintf(a.err, "hw review-delta: git could not list the changed files in %s\n", top)
+		fmt.Fprintf(a.Err, "hw review-delta: git could not list the changed files in %s\n", top)
 		return cannotTell()
 	}
 	n1, ok1 := gitRun(top, nil, "diff", "--no-renames", "--name-only", "-z", jb, jh)
@@ -145,17 +149,17 @@ func (a *app) cmdReviewDelta() int {
 			names = append(names, string(n))
 		}
 	}
-	names = sortLocale(names, true)
+	names = jsonval.SortLocale(names, true)
 	var changed strings.Builder
 	for _, f := range names {
-		idA, okA := filePatchID(top, a.err, jb, jh, f)
+		idA, okA := filePatchID(top, a.Err, jb, jh, f)
 		var idB string
 		okB := false
 		if okA {
-			idB, okB = filePatchID(top, a.err, nb, "HEAD", f)
+			idB, okB = filePatchID(top, a.Err, nb, "HEAD", f)
 		}
 		if !okA || !okB {
-			fmt.Fprintf(a.err, "hw review-delta: git could not diff %s, so it cannot tell whether it changed\n", f)
+			fmt.Fprintf(a.Err, "hw review-delta: git could not diff %s, so it cannot tell whether it changed\n", f)
 			return cannotTell()
 		}
 		if idA != idB { // # MUTATION-ANCHOR: 871-G40
@@ -163,12 +167,12 @@ func (a *app) cmdReviewDelta() int {
 		}
 	}
 	if changed.Len() == 0 {
-		fmt.Fprintf(a.err, "hw review-delta: unchanged — the own diff %s..HEAD is the one judged as %s..%s; the verdict stands\n",
+		fmt.Fprintf(a.Err, "hw review-delta: unchanged — the own diff %s..HEAD is the one judged as %s..%s; the verdict stands\n",
 			cut12(nb), cut12(jb), cut12(jh))
 		return 0
 	}
-	fmt.Fprint(a.out, changed.String())
-	fmt.Fprintf(a.err, "hw review-delta: re-judge ONLY these files, as a scoped re-judgment — it does not reset the fix-round budget\n")
+	fmt.Fprint(a.Out, changed.String())
+	fmt.Fprintf(a.Err, "hw review-delta: re-judge ONLY these files, as a scoped re-judgment — it does not reset the fix-round budget\n")
 	return 3
 }
 

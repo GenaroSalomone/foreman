@@ -7,31 +7,34 @@ package main
 import (
 	"os"
 	"strings"
+
+	"hwcore/internal/jsonval"
+	lanetab "hwcore/internal/lanes"
 )
 
 // vdState is what area B keeps for itself (anything another area reads is a field of dsp).
 type vdState struct {
-	vdTable      *jval // projects.json as jq reads it, loaded on first use
+	vdTable      *jsonval.Jval // projects.json as jq reads it, loaded on first use
 	vdTableTried bool
 }
 
 // vdLaneObj is the lane's object in the lane table file, nil when it cannot be read.
-func (d *dsp) vdLaneObj(proj string) *jval {
+func (d *dsp) vdLaneObj(proj string) *jsonval.Jval {
 	if !d.vdTableTried {
 		d.vdTableTried = true
-		if data, err := os.ReadFile(d.c.t.file); err == nil {
-			if vals, perr := parseStream(data); perr == nil && len(vals) > 0 {
+		if data, err := os.ReadFile(d.c.T.File); err == nil {
+			if vals, perr := jsonval.ParseStream(data); perr == nil && len(vals) > 0 {
 				d.vdTable = vals[0]
 			}
 		}
 	}
-	lanes := field(d.vdTable, "lanes")
-	if lanes == nil || lanes.kind != vObj {
+	lanes := lanetab.Field(d.vdTable, "lanes")
+	if lanes == nil || lanes.Kind != jsonval.VObj {
 		return nil
 	}
-	for _, m := range lanes.obj {
-		if m.k == proj {
-			return m.v
+	for _, m := range lanes.Obj {
+		if m.K == proj {
+			return m.V
 		}
 	}
 	return nil
@@ -39,36 +42,36 @@ func (d *dsp) vdLaneObj(proj string) *jval {
 
 // vdLane is lane_get for the fields the Go lane table does not load (lane_config_load's emit lines).
 func (d *dsp) vdLane(proj, name string) string {
-	if !d.c.t.known(proj) {
+	if !d.c.T.Known(proj) {
 		return ""
 	}
 	switch name {
 	case "vendor", "model", "account", "engram":
-		return d.c.t.get(proj, name)
+		return d.c.T.Get(proj, name)
 	}
 	v := d.vdLaneObj(proj)
 	switch name {
 	case "model_floor":
-		return orDefault(field(field(v, "model_floor"), "tier"), "") // # MUTATION-ANCHOR: 844-B01
+		return lanetab.OrDefault(lanetab.Field(lanetab.Field(v, "model_floor"), "tier"), "") // # MUTATION-ANCHOR: 844-B01
 	case "model_floor_accepts":
-		return joinStrs(field(field(v, "model_floor"), "accepts"), " ") // # MUTATION-ANCHOR: 844-B02
+		return lanetab.JoinStrs(lanetab.Field(lanetab.Field(v, "model_floor"), "accepts"), " ") // # MUTATION-ANCHOR: 844-B02
 	case "model_pins":
-		pins := field(v, "model_pins")
-		if pins == nil || pins.kind != vObj {
+		pins := lanetab.Field(v, "model_pins")
+		if pins == nil || pins.Kind != jsonval.VObj {
 			return ""
 		}
-		parts := make([]string, len(pins.obj))
-		for i, m := range pins.obj {
-			parts[i] = m.k + "=" + m.v.tostring() // # MUTATION-ANCHOR: 844-B03
+		parts := make([]string, len(pins.Obj))
+		for i, m := range pins.Obj {
+			parts[i] = m.K + "=" + m.V.Tostring() // # MUTATION-ANCHOR: 844-B03
 		}
 		return strings.Join(parts, " ")
 	case "brain_guard":
-		if bg := field(v, "brain_guard"); bg != nil && bg.kind == vBool && !bg.b { // # MUTATION-ANCHOR: 844-B04
+		if bg := lanetab.Field(v, "brain_guard"); bg != nil && bg.Kind == jsonval.VBool && !bg.B { // # MUTATION-ANCHOR: 844-B04
 			return "0"
 		}
 		return "1"
 	case "artifacts":
-		return orDefault(field(v, "artifacts"), "deny") // # MUTATION-ANCHOR: 844-B06
+		return lanetab.OrDefault(lanetab.Field(v, "artifacts"), "deny") // # MUTATION-ANCHOR: 844-B06
 	}
 	return ""
 }
@@ -294,7 +297,7 @@ func (d *dsp) checkModelFloor() {
 			d.modelFloorLine = floor + " — met (pinned: no model was named, and claude's inherited default is unmeasured)"
 		} else {
 			d.modelFloorLine = floor + " — UNESTABLISHED: " + d.agent + "'s inherited default is not a model hw can rank"
-			d.warn("model floor: " + d.proj + " requires at least " + floor + ", and this " + d.agent + " dispatch names no model, so what it runs was not checked")
+			d.Warn("model floor: " + d.proj + " requires at least " + floor + ", and this " + d.agent + " dispatch names no model, so what it runs was not checked")
 		}
 		return
 	}
@@ -305,13 +308,13 @@ func (d *dsp) checkModelFloor() {
 			return
 		}
 		if d.belowFloorWhy == "" { // # MUTATION-ANCHOR: 844-B28
-			d.die(d.model + " is below " + d.proj + "'s model floor (" + floor + "), declared in projects.json. NOTHING was built. The floor is the lane's own decision (setup/decisions.md). Launch with --model " + floor + ", or, if this dispatch really must run lower, say why with --below-floor-why \"<reason>\" — it is written to the manifest and the receipt.")
+			d.Die(d.model + " is below " + d.proj + "'s model floor (" + floor + "), declared in projects.json. NOTHING was built. The floor is the lane's own decision (setup/decisions.md). Launch with --model " + floor + ", or, if this dispatch really must run lower, say why with --below-floor-why \"<reason>\" — it is written to the manifest and the receipt.")
 		}
 		if strings.Contains(d.belowFloorWhy, "\n") {
-			d.die("--below-floor-why must be one line so the manifest and the receipt stay parseable")
+			d.Die("--below-floor-why must be one line so the manifest and the receipt stay parseable")
 		}
 		d.modelFloorLine = floor + " — BELOW, by --below-floor-why: " + d.belowFloorWhy
-		d.warn("model floor: " + d.model + " is below " + d.proj + "'s floor (" + floor + "); launching on the stated reason: " + d.belowFloorWhy) // # MUTATION-ANCHOR: 844-B29
+		d.Warn("model floor: " + d.model + " is below " + d.proj + "'s floor (" + floor + "); launching on the stated reason: " + d.belowFloorWhy) // # MUTATION-ANCHOR: 844-B29
 		return
 	}
 	for _, m := range vdIFSFields(accepts) {
@@ -321,7 +324,7 @@ func (d *dsp) checkModelFloor() {
 		}
 	}
 	d.modelFloorLine = floor + " — UNESTABLISHED: " + d.model + " is not on the Claude ladder and " + d.proj + "'s floor does not list it"
-	d.warn("model floor: " + d.proj + " requires at least " + floor + ", and whether " + d.model + " meets it is UNESTABLISHED — it is not a Claude tier and projects.json does not accept it") // # MUTATION-ANCHOR: 844-B31
+	d.Warn("model floor: " + d.proj + " requires at least " + floor + ", and whether " + d.model + " meets it is UNESTABLISHED — it is not a Claude tier and projects.json does not accept it") // # MUTATION-ANCHOR: 844-B31
 }
 
 // effortFromBrief takes the brief's `effort:` as the level when --effort was not given (brief eff-dispatch-quick-fixes, 2026-11-29): a

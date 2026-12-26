@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"hwcore/internal/proc"
 )
 
 // baDevOf is `df "$1" 2>/dev/null | awk 'NR==2 {print $1}'`; pipefail makes a failed df the status of the substitution.
@@ -176,7 +178,7 @@ func baRun(w *wenv, args []string) int {
 	passFile := tmp + "/pass"
 	os.WriteFile(passFile, nil, 0o600)
 	var gpgArgs []string
-	if w.stdinFile != nil && isTerminal(w.stdinFile) {
+	if w.stdinFile != nil && proc.IsTerminal(w.stdinFile) {
 		info("gpg will ask for a passphrase once, and use it for both files")
 	} else {
 		info("reading the passphrase from stdin (no terminal)")

@@ -6,62 +6,66 @@ package main
 // T5's own file, so the loader stays as T0/T1 hold it: only what is MISSING from a lane is filled, from the same
 // projects.json, with lane_config_load's defaults.
 
-import "os"
+import (
+	"hwcore/internal/jsonval"
+	lanetab "hwcore/internal/lanes"
+	"os"
+)
 
-func t5FillLaneFields(t *table, home string) {
-	data, err := os.ReadFile(t.file)
+func t5FillLaneFields(t *lanetab.Table, home string) {
+	data, err := os.ReadFile(t.File)
 	if err != nil {
 		return
 	}
-	vals, err := parseStream(data)
+	vals, err := jsonval.ParseStream(data)
 	if err != nil || len(vals) == 0 {
 		return
 	}
-	lanes := field(vals[0], "lanes")
-	if lanes == nil || lanes.kind != vObj {
+	lanes := lanetab.Field(vals[0], "lanes")
+	if lanes == nil || lanes.Kind != jsonval.VObj {
 		return
 	}
-	for _, m := range lanes.obj {
-		l := t.lanes[m.k]
-		v := m.v
-		if l == nil || v.kind != vObj {
+	for _, m := range lanes.Obj {
+		l := t.Lanes[m.K]
+		v := m.V
+		if l == nil || v.Kind != jsonval.VObj {
 			continue
 		}
 		set := func(k, val string) {
-			if _, ok := l.f[k]; !ok {
-				l.f[k] = val
+			if _, ok := l.F[k]; !ok {
+				l.F[k] = val
 			}
 		}
-		str := func(k, def string) string { return orDefault(field(v, k), def) }
-		flag := func(o *jval, k string) string { // `if $v.k == true then "1" else "" end`
-			if p := field(o, k); p != nil && p.kind == vBool && p.b {
+		str := func(k, def string) string { return lanetab.OrDefault(lanetab.Field(v, k), def) }
+		flag := func(o *jsonval.Jval, k string) string { // `if $v.k == true then "1" else "" end`
+			if p := lanetab.Field(o, k); p != nil && p.Kind == jsonval.VBool && p.B {
 				return "1"
 			}
 			return ""
 		}
-		sub := func(o, k string) *jval { return field(field(v, o), k) }
+		sub := func(o, k string) *jsonval.Jval { return lanetab.Field(lanetab.Field(v, o), k) }
 		set("engram", str("engram", "brain"))
 		set("vendor", str("vendor", "claude"))
 		set("model", str("model", ""))
-		set("model_floor", orDefault(sub("model_floor", "tier"), ""))
-		set("model_floor_accepts", joinStrs(sub("model_floor", "accepts"), " "))
+		set("model_floor", lanetab.OrDefault(sub("model_floor", "tier"), ""))
+		set("model_floor_accepts", lanetab.JoinStrs(sub("model_floor", "accepts"), " "))
 		pins := ""
-		if mp := field(v, "model_pins"); mp != nil && mp.kind == vObj {
-			for i, e := range mp.obj {
+		if mp := lanetab.Field(v, "model_pins"); mp != nil && mp.Kind == jsonval.VObj {
+			for i, e := range mp.Obj {
 				if i > 0 {
 					pins += " "
 				}
-				pins += e.k + "=" + e.v.tostring()
+				pins += e.K + "=" + e.V.Tostring()
 			}
 		}
 		set("model_pins", pins)
 		pim := ""
-		if pm := field(v, "pi_subagent_models"); pm != nil && pm.kind == vObj {
-			for i, e := range pm.obj {
+		if pm := lanetab.Field(v, "pi_subagent_models"); pm != nil && pm.Kind == jsonval.VObj {
+			for i, e := range pm.Obj {
 				if i > 0 {
 					pim += " "
 				}
-				pim += e.k + "=" + orDefault(field(e.v, "model"), "inherit") + "|" + orDefault(field(e.v, "thinking"), "inherit")
+				pim += e.K + "=" + lanetab.OrDefault(lanetab.Field(e.V, "model"), "inherit") + "|" + lanetab.OrDefault(lanetab.Field(e.V, "thinking"), "inherit")
 			}
 		}
 		set("pi_subagent_models", pim)
@@ -72,20 +76,20 @@ func t5FillLaneFields(t *table, home string) {
 		set("artifacts", str("artifacts", "deny"))
 		set("repoless", flag(v, "repoless"))
 		set("product_repo", flag(v, "product_repo"))
-		set("checkout", expandHome(str("checkout", ""), home))
+		set("checkout", lanetab.ExpandHome(str("checkout", ""), home))
 		set("checkout_var", str("checkout_var", ""))
 		set("base", str("base", ""))
 		set("branch", str("branch", "task/{task}"))
-		set("worktree_root", expandHome(str("worktree_root", ""), home))
-		set("worktree", expandHome(str("worktree", ""), home))
-		set("hint_aliases", joinStrs(field(v, "hint_aliases"), "|"))
+		set("worktree_root", lanetab.ExpandHome(str("worktree_root", ""), home))
+		set("worktree", lanetab.ExpandHome(str("worktree", ""), home))
+		set("hint_aliases", lanetab.JoinStrs(lanetab.Field(v, "hint_aliases"), "|"))
 		set("build", str("build", ""))
-		if p := field(v, "sweep"); p != nil && p.kind == vBool && !p.b {
+		if p := lanetab.Field(v, "sweep"); p != nil && p.Kind == jsonval.VBool && !p.B {
 			set("sweep", "0")
 		} else {
 			set("sweep", "1")
 		}
-		if p := field(v, "brain_guard"); p != nil && p.kind == vBool && !p.b {
+		if p := lanetab.Field(v, "brain_guard"); p != nil && p.Kind == jsonval.VBool && !p.B {
 			set("brain_guard", "0")
 		} else {
 			set("brain_guard", "1")
@@ -93,14 +97,14 @@ func t5FillLaneFields(t *table, home string) {
 		set("agents_from", str("agents_from", ""))
 		set("brief_note", str("brief_note", ""))
 		set("qa_note", str("qa_note", ""))
-		set("deps_line", orDefault(sub("deps", "line"), ""))
-		set("deps_contention", flag(field(v, "deps"), "contention"))
-		set("db_line", orDefault(sub("db", "line"), ""))
-		set("db_provisioned", flag(field(v, "db"), "provisioned"))
-		set("db_no_worktree", orDefault(sub("db", "no_worktree"), ""))
-		set("db_no_db_inert", flag(field(v, "db"), "no_db_inert"))
-		set("devserver", orDefault(sub("devserver", "start"), ""))
-		set("devserver_line", orDefault(sub("devserver", "line"), ""))
-		set("devserver_off", orDefault(sub("devserver", "off"), ""))
+		set("deps_line", lanetab.OrDefault(sub("deps", "line"), ""))
+		set("deps_contention", flag(lanetab.Field(v, "deps"), "contention"))
+		set("db_line", lanetab.OrDefault(sub("db", "line"), ""))
+		set("db_provisioned", flag(lanetab.Field(v, "db"), "provisioned"))
+		set("db_no_worktree", lanetab.OrDefault(sub("db", "no_worktree"), ""))
+		set("db_no_db_inert", flag(lanetab.Field(v, "db"), "no_db_inert"))
+		set("devserver", lanetab.OrDefault(sub("devserver", "start"), ""))
+		set("devserver_line", lanetab.OrDefault(sub("devserver", "line"), ""))
+		set("devserver_off", lanetab.OrDefault(sub("devserver", "off"), ""))
 	}
 }

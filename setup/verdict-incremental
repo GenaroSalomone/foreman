@@ -25,7 +25,7 @@ least (never T2's own incremental record, whose red jobs are rerun too), and rer
   · the jobs red in T1;
   · what setup/gate-select says the changed paths reach — the fast subjects,
     the `# gate-reference:` goldens, the changed subject files themselves, and
-    EVERY slow subject `touched` names (its budget cut is the pre-commit's
+    EVERY slow subject `touched` names (its budget cut is a commit's
     economy; this is the full run, so nothing is cut);
   · the subjects a change reaches without their text naming it (gate-select, go_hits): the goldens of what hw prints, the bin/ shims a
     Go file implements, the contract corpora it moves, the subjects that dispatch when a dispatch golden moved;
@@ -59,8 +59,7 @@ IT FALLS BACK TO A FULL RUN, saying why, when any of these holds:
   · `--full` (or HW_VERDICT_FULL=1);
   · no usable record (none at all, or every one at the hop cap or with a red that
     belongs to no job);
-  · the diff touches what the runner loads — the list is READ from setup/test-hw (every `$HERE/<file>` and
-    `$SOURCE_ROOT/<file>` it names, plus what those scripts source), not kept by hand — or a file under setup/tests/ that is not a
+  · the diff touches what the runner loads — verdict-cache RUNNER_FILES — or a file under setup/tests/ that is not a
     subject. These are mapped to the jobs they can move instead:
       - the budgets, setup/tests/_*_checks.py, guards.json and data in a directory of setup/tests (is_mapped), and the runner files that only
         pick, order or account for jobs (VERDICT_NEUTRAL): the subjects setup/suite-data/subject-deps.txt last saw read them (a data file
@@ -76,7 +75,7 @@ IT FALLS BACK TO A FULL RUN, saying why, when any of these holds:
   · gate-select FAILS (an error is not an answer).
 
 A path gate-select cannot map (`all`: built at runtime, named by no fast
-subject) is NOT a fall back: the pre-commit already answers it with the whole
+subject) is NOT a fall back: an executor's verify already answers it with the whole
 FAST gate, and so does this, plus every slow subject `touched` names. Measured
 on 20 sampled commits, 7 answered `all`, mostly a bin/ script only slow
 subjects name; falling back to the full suite for those would leave most fixes
@@ -143,16 +142,17 @@ DATA_DIR = re.compile(r"^setup/tests/(?:(?:fixtures|contract-hw)/)?([^/]+)/")  #
 # Runner files that decide neither how a job of the full gate runs nor how it is judged (read off setup/test-hw, 2026-12-12: a
 # setup/heavy change paid a 654-job full run). A change to one reruns what reads it; gate-select is asked for it as for any path.
 VERDICT_NEUTRAL = (
-    "setup/heavy",                        # test-hw reads only SHORT_CAP from it; a full gate's jobs run in test-hw's own pool
+    "setup/heavy",                        # test-hw does not read it; a full gate's jobs run in test-hw's own pool
     "bin/suite-gate",                     # the machine turnstile: scheduling only
     "setup/gate-receipt.sh",              # writes the executor's receipt row after the run
     "setup/first-exec-count",             # the fast gate only
-    "setup/measure/subject-deps-refresh",  # the nightly re-measure of main; no gate runs it
     "setup/hw-test-prune",                # temp-dir pruning
     "setup/sparse-widen",                 # review worktrees
     # These pick, order and account for the jobs. What a job checks is in its own file, the run that judges the change already
     # uses the new copy, and their readers run (2026-12-23: 7 of 64 merges paid the whole suite for one of them).
     "setup/test-hw",
+    "setup/runner-shim.sh",
+    *(d + "/*" for d in VC.RUNNER_GO),
     "setup/verify-for-push",
     "setup/verdict-incremental",
     "setup/verdict-cache",
@@ -160,7 +160,7 @@ VERDICT_NEUTRAL = (
     "setup/gocache.sh",
 )
 GO_CORE = "setup/go-test-core.sh"  # runs the Go partitions, no bash subject
-GO_DIRS = ("bin/", "lib/", "lanes/", "setup/guards/")  # the MAPPED directories of go-test-deps.txt that are not Go
+GO_DIRS = ("bin/", "lib/", "setup/guards/")  # the MAPPED directories of go-test-deps.txt that are not Go
 
 
 def git(root, *args, check=True):
@@ -183,45 +183,6 @@ def read(path):
             return fh.read()
     except OSError:
         return ""
-
-
-# ── what the runner loads: read from it, never kept by hand ───────────────────
-
-def runner_files(root):
-    """Repo-relative paths the runner names or sources; globs allowed."""
-    found = {"setup/test-hw"}
-    text = uncommented(read(os.path.join(root, "setup", "test-hw")))
-    todo = []
-    for m in re.finditer(r"\$\{?(HERE|SOURCE_ROOT)\}?/([A-Za-z0-9_./-]+)", text):
-        base = "setup" if m.group(1) == "HERE" else ""
-        rel = os.path.normpath(os.path.join(base, m.group(2)))
-        if rel.startswith(".."):
-            continue
-        todo.append(rel)
-    for m in re.finditer(r"\$HERE/\.\./([A-Za-z0-9_./-]+)", text):
-        todo.append(os.path.normpath(m.group(1)))
-    seen = set()
-    while todo:
-        rel = todo.pop()
-        if rel in seen:
-            continue
-        seen.add(rel)
-        full = os.path.join(root, rel)
-        # Directories the runner walks are not files it loads: guards/ and
-        # tests/ are handled by what a job IS (a guard job, a subject).
-        if not os.path.isfile(full):
-            continue
-        found.add(rel)
-        # One level of what a loaded script sources: `. "$HERE/x"`, `source x`.
-        for sm in re.finditer(r"(?m)^\s*(?:\.|source)\s+[\"']?[^\s\"';]*?([A-Za-z0-9_-]+\.sh)\b",
-                              uncommented(read(full))):
-            for d in ("setup", "bin", "setup/tests"):
-                cand = os.path.join(d, sm.group(1))
-                if os.path.isfile(os.path.join(root, cand)) and cand not in seen:
-                    todo.append(cand)
-    found.discard("setup/guards")
-    # The guard drivers and mutation arm are JOBS, selected by what they are.
-    return {f for f in found if not f.startswith("setup/guards/") and not f.startswith("setup/tests/[")}
 
 
 # A `# MUTATION-ANCHOR: <id>` (or -END) comment closing a line, alone or several in a row. It is a
@@ -486,7 +447,7 @@ def usable_base(path, tree_from_name, chain=False, platform=""):
     if not rec:
         return None, "unreadable"
     h = rec["head"]
-    if (h.get("platform") or "") != platform:  # MUTATION-ANCHOR: 1130-M03
+    if (h.get("platform") or "") != platform:
         return None, "it measured platform=%s, this run is platform=%s" % (h.get("platform") or "host", platform or "host")
     if (h.get("impl") or "go") != "go":
         # A record is rows of jobs as ONE implementation judged them; a plan would vouch for rows it never ran.
@@ -823,7 +784,7 @@ def select_jobs(root, base, tree, changed, tests, shared, rows):
             for n in moved:
                 run.setdefault(n, "its row of %s moved" % p)
             continue
-        if p in VERDICT_NEUTRAL or p == GO_CORE:
+        if in_shared(p, VERDICT_NEUTRAL) or p == GO_CORE:
             read_paths.add(p)
             if gate_select_module(root).RUNNER.search(p):
                 machinery.add(p)
@@ -919,7 +880,7 @@ def cmd_plan(root, full, out, expect_tree=None, platform="", only_base=None):
     tests = subject_tests(root)
     if not tests:
         return fallback("no subject files found")
-    shared = set(EXTRA_SHARED) | runner_files(root)
+    shared = set(EXTRA_SHARED) | set(VC.RUNNER_FILES)
 
     best = None
     skipped = []

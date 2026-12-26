@@ -16,6 +16,9 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"hwcore/internal/lanes"
+	"hwcore/internal/proc"
 )
 
 const (
@@ -39,7 +42,7 @@ func (a *app) dockerHoldTask(wt string) {
 	owned, ok, why := a.dockerOwned(wt)
 	if !ok {
 		a.dockerDown = true
-		a.info(why + " — no Docker containers were looked for")
+		a.Info(why + " — no Docker containers were looked for")
 		return
 	}
 	up := dockerWhere(owned, func(c dockerCtr) bool { return c.state == "running" })
@@ -53,10 +56,10 @@ func (a *app) dockerHoldTask(wt string) {
 		f.Close()
 	}
 	if out, rc := dockerCall(dockerHoldTimeout, append([]string{"stop"}, ids...)...); rc != 0 {
-		a.warn("docker could not stop every container of this task (" + t4FirstLine(out) + ") — docker stop " + strings.Join(ids, " "))
+		a.Warn("docker could not stop every container of this task (" + t4FirstLine(out) + ") — docker stop " + strings.Join(ids, " "))
 		return
 	}
-	a.info("stopped " + itoa(len(up)) + " Docker container(s) of this task, kept for its next task (`hw next` starts them again): " + dockerNames(up))
+	a.Info("stopped " + proc.Itoa(len(up)) + " Docker container(s) of this task, kept for its next task (`hw next` starts them again): " + dockerNames(up))
 }
 
 // dockerResumeTask starts again the containers dockerHoldTask stopped for the task of the work dir wt, before the brief or ruling lands.
@@ -72,23 +75,23 @@ func (a *app) dockerResumeTask(wt string) {
 	}
 	list, ok, why := dockerList()
 	if !ok {
-		a.warn(why + " — the Docker containers stopped for this task were not started: docker start " + strings.Join(held, " "))
+		a.Warn(why + " — the Docker containers stopped for this task were not started: docker start " + strings.Join(held, " "))
 		return
 	}
-	down := dockerWhere(list, func(c dockerCtr) bool { return has(held, c.id) && c.state != "running" })
+	down := dockerWhere(list, func(c dockerCtr) bool { return lanes.Has(held, c.id) && c.state != "running" })
 	if len(down) == 0 {
 		return
 	}
 	if out, rc := dockerCall(dockerHoldTimeout, append([]string{"start"}, dockerIDs(down)...)...); rc != 0 {
-		a.warn("docker could not start every container of this task (" + t4FirstLine(out) + ") — docker start " + strings.Join(dockerIDs(down), " "))
+		a.Warn("docker could not start every container of this task (" + t4FirstLine(out) + ") — docker start " + strings.Join(dockerIDs(down), " "))
 		return
 	}
-	a.info("started " + itoa(len(down)) + " Docker container(s) of this task again: " + dockerNames(down))
+	a.Info("started " + proc.Itoa(len(down)) + " Docker container(s) of this task again: " + dockerNames(down))
 }
 
 // dockerRunDir is the run directory of a run id: a task dir under the work root or under a lane's worktree root, or "".
 func (a *app) dockerRunDir(run string) string {
-	pats := []string{a.c.work + "/*/*/.hw/" + run}
+	pats := []string{a.c.Work + "/*/*/.hw/" + run}
 	for _, r := range a.nextLaneRoots() {
 		pats = append(pats, r+"/*/.hw/"+run)
 	}

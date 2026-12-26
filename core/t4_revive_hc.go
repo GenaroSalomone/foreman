@@ -18,6 +18,11 @@ import (
 	"time"
 
 	"hwcore/internal/runstate"
+
+	"hwcore/internal/jsonval"
+
+	"hwcore/internal/lanes"
+	"hwcore/internal/proc"
 )
 
 // clearCloseStatus drops the predecessor's close markers before a replacement is spawned.
@@ -47,7 +52,7 @@ func (a *app) reviveReopen(rundir, marker string) {
 	first := runstate.Generation(dir)
 	row := strconv.FormatInt(time.Now().Unix(), 10) + runstate.RevivedRow + "\n"
 	if err := newFsx(a.getenv).appendTo(dir+"/blocked-resumed", []byte(row), 0o666); err != nil {
-		a.warn("could not start a new report generation (" + err.Error() + "): the next report may be taken for the earlier one")
+		a.Warn("could not start a new report generation (" + err.Error() + "): the next report may be taken for the earlier one")
 	} else {
 		for _, mark := range []string{"/delivery-uncertain", "/queued"} { // left, they make the next report read as replaced; the outbox still owes the first
 			if doneFirstKey(dir+mark, "envelope") == first {
@@ -65,7 +70,7 @@ func (a *app) reviveReopen(rundir, marker string) {
 	os.Remove(marker)
 	os.Remove(runstate.Current(rundir) + "/blocked-waiting") // hw ruling resumes from it only beside a done marker, and it would outlive a later done report
 	a.receiptInto(rundir, "reopened", "yes", "the run had reported and hw revive gave it a live pane; it is open again so the next done-invoker can deliver (the earlier report stays in the receipt and the ledger)")
-	a.ok("run marked reopened — its earlier report stands, a new done-invoker is expected (no --retask), and hw status shows it as reopened")
+	a.Ok("run marked reopened — its earlier report stands, a new done-invoker is expected (no --retask), and hw status shows it as reopened")
 }
 
 // hcResumes is the vendors hw revive can resume in the app, each one's resume measured there.
@@ -82,14 +87,14 @@ func (a *app) reviveOnHC(st *reviveRunState, sid, vendor, cmdArgs string, envSho
 	}
 	// One task, one terminal. AN UNREAD LIST IS NOT AN EMPTY ONE.
 	raw, ok := hcOut(20*time.Second, "ls", "--json", "--label", "hw_project="+proj, "--label", "hw_task="+task)
-	v, parsed := bjParse(brTrimNL(raw))
-	list, isList := bjGet(v, "terminals").([]any)
+	v, parsed := proc.BjParse(proc.BrTrimNL(raw))
+	list, isList := proc.BjGet(v, "terminals").([]any)
 	if !ok || !parsed || !isList {
 		a.reviveDie("could not read whether " + proj + ":" + task + " is already live — `hc ls` did not answer. Refusing rather than resuming a session twice.")
 	}
 	var addrs []string
 	for _, e := range list {
-		if m, isMap := e.(jmap); isMap && hcStr(m, "address") != "" {
+		if m, isMap := e.(jsonval.Jmap); isMap && hcStr(m, "address") != "" {
 			addrs = append(addrs, hcStr(m, "address"))
 		}
 	}
@@ -114,13 +119,13 @@ func (a *app) reviveOnHC(st *reviveRunState, sid, vendor, cmdArgs string, envSho
 	var stale []string // live terminals holding only a shell under this task's labels: ended before the new one starts
 	for _, addr := range agents {
 		raw, _ := get(addr)
-		v, _ := bjParse(brTrimNL(raw))
-		m, _ := v.(jmap)
+		v, _ := proc.BjParse(proc.BrTrimNL(raw))
+		m, _ := v.(jsonval.Jmap)
 		switch verdict, what := hcSessionProcess(m, addr); verdict {
 		case "live":
 			a.reviveDie("session " + sid + " of run " + filepath.Base(rundir) + " is still live in " + addr + " (" + what + ") — a live session is never resumed twice")
 		case "stale":
-			a.warn(addr + " carries this task's labels but no session: " + what + ". Its labels are stale")
+			a.Warn(addr + " carries this task's labels but no session: " + what + ". Its labels are stale")
 			if hcStr(m, "state") == "live" {
 				stale = append(stale, addr)
 			}
@@ -140,7 +145,7 @@ func (a *app) reviveOnHC(st *reviveRunState, sid, vendor, cmdArgs string, envSho
 
 	args := []string{"run", "--bg", "--json", "--no-parent", "--no-notify", "--name", task, "--cwd", cwd,
 		"--label", "hw_project=" + proj, "--label", "hw_task=" + task, "--label", "hw_run=" + filepath.Base(rundir),
-		"--label", "herdr.space=" + a.c.t.get(proj, "space"),
+		"--label", "herdr.space=" + a.c.T.Get(proj, "space"),
 		"--", "env", "-u", "HERDR_ENV", "-u", "HERDR_PANE_ID", "-u", "HERDR_SOCKET_PATH", "-u", "HERDR_TAB_ID", "-u", "HERDR_WORKSPACE_ID",
 		"-u", "HW_INVOKER_PANE", "-u", "CLAUDE_CODE_CHILD_SESSION"}
 	if vendor == "claude" { // -u before the first NAME=VALUE: the brainer's compact window is not an executor's
@@ -153,8 +158,8 @@ func (a *app) reviveOnHC(st *reviveRunState, sid, vendor, cmdArgs string, envSho
 		if exe = piExe(a.getenv("PATH"), a.getenv("HOME")); exe == "" {
 			a.reviveDie(piExeMissing)
 		}
-		if nextReceiptValue(rundir+"/receipt.jsonl", "pi_roster") != piPersonalProfile {
-			args = append(args, piKeyWords(a.c.t.piKeyItems(vendor))...)
+		if nextReceiptValue(rundir+"/receipt.jsonl", "pi_roster") != lanes.PiPersonalProfile {
+			args = append(args, piKeyWords(piKeyItems(a.c.T, vendor))...)
 		}
 	}
 	args = append(args, exe)
@@ -171,21 +176,21 @@ func (a *app) reviveOnHC(st *reviveRunState, sid, vendor, cmdArgs string, envSho
 		if !hcEndedWithin(addr, 5) {
 			a.reviveDie(addr + " holds only a shell under this task's name and could not be ended (`hc kill " + addr + "` left it live or unread), so `hc run --name " + task + "` would be refused. Nothing was started; end it and revive again.")
 		}
-		a.info("ended " + addr + ": a stale shell holding this task's name")
+		a.Info("ended " + addr + ": a stale shell holding this task's name")
 	}
 	a.clearCloseStatus(rundir)
 	out, ok := hcOut(60*time.Second, args...)
-	rv, _ := bjParse(brTrimNL(out))
+	rv, _ := proc.BjParse(proc.BrTrimNL(out))
 	addr := ""
-	if m, isMap := rv.(jmap); isMap {
+	if m, isMap := rv.(jsonval.Jmap); isMap {
 		addr = hcStr(m, "address")
 	}
 	if !ok || addr == "" {
 		a.reviveDie("`hc run` did not start " + vendor + " for " + proj + ":" + task + ": " + reviveHead(out, 3))
 	}
 	if err := os.WriteFile(rundir+"/hc", []byte(proj+" "+task+" "+addr+"\n"), 0o666); err != nil { // the newest record is the one `hw done` reads
-		a.err.Write([]byte("hw: " + rundir + "/hc: " + reviveErrno(err) + "\n"))
-		panic(exitNow{1})
+		a.Err.Write([]byte("hw: " + rundir + "/hc: " + reviveErrno(err) + "\n"))
+		panic(proc.ExitNow{Code: 1})
 	}
 	// the address and the core that holds it travel as a pair (dispatch writes both): a revive in another core re-pairs them
 	if id := hcCoreID(a.getenv); id != "" {
@@ -206,7 +211,11 @@ func (a *app) reviveOnHC(st *reviveRunState, sid, vendor, cmdArgs string, envSho
 	budget, _ := strconv.Atoi(orStr(a.getenv("HW_HC_PROOF_MS"), "30000"))
 	for waited := 0; ; waited += 1000 {
 		info, read := hcOut(20*time.Second, "get", addr, "--json")
-		if m, isMap := func() (jmap, bool) { x, p := bjParse(brTrimNL(info)); mm, k := x.(jmap); return mm, p && k }(); read && isMap && hcStr(m, "state") == "live" {
+		if m, isMap := func() (jsonval.Jmap, bool) {
+			x, p := proc.BjParse(proc.BrTrimNL(info))
+			mm, k := x.(jsonval.Jmap)
+			return mm, p && k
+		}(); read && isMap && hcStr(m, "state") == "live" {
 			live = true
 			if vendor == agyVendor { // agy writes no per-pid session file: --conversation names it, and the run's next PreInvocation records it
 				break
@@ -235,14 +244,14 @@ func (a *app) reviveOnHC(st *reviveRunState, sid, vendor, cmdArgs string, envSho
 	}
 	switch {
 	case sid != "" && got != "" && got != sid:
-		a.warn("the agent came up with session " + got + ", not the recorded " + sid + " — reattachment is NOT claimed; read the terminal")
+		a.Warn("the agent came up with session " + got + ", not the recorded " + sid + " — reattachment is NOT claimed; read the terminal")
 		a.receiptInto(rundir, "revived_session", got+" (recorded: "+sid+") — MISMATCH", proof)
 	case got != "":
 		a.receiptInto(rundir, "revived_session", got, proof)
 	}
 	a.reviveReopen(rundir, marker)
-	a.ok("revived " + proj + ":" + task + " in " + addr + " (herdr-core) — " + vendor + " " + st.agentArgs + " in " + cwd)
-	a.info("nothing was rebuilt: worktree, ports and database are whatever the directory still holds")
+	a.Ok("revived " + proj + ":" + task + " in " + addr + " (herdr-core) — " + vendor + " " + st.agentArgs + " in " + cwd)
+	a.Info("nothing was rebuilt: worktree, ports and database are whatever the directory still holds")
 }
 
 // piSessionOfPid is the session the run's pi-runtime.json names for the process pid, "" while it names another process.
@@ -286,7 +295,7 @@ var (
 // hcSessionProcess says whether a session runs in the terminal `hc get` described (m): "live" when its foreground process is
 // claude, pi or agy, "stale" when the terminal is finished or holds only a shell, and "unknown" for anything else (no record,
 // no foreground process, another program), with what was read. Unknown is never stale: the caller refuses on it.
-func hcSessionProcess(m jmap, addr string) (verdict, what string) {
+func hcSessionProcess(m jsonval.Jmap, addr string) (verdict, what string) {
 	if m == nil {
 		return "unknown", "`hc get` gave no record"
 	}
@@ -296,7 +305,7 @@ func hcSessionProcess(m jmap, addr string) (verdict, what string) {
 		}
 		return "unknown", "its state is " + orStr(st, "missing")
 	}
-	fg, _ := m["foreground"].(jmap)
+	fg, _ := m["foreground"].(jsonval.Jmap)
 	argv, _ := fg["argv"].([]any)
 	if len(argv) == 0 {
 		return "unknown", "`hc get` names no foreground process"
@@ -318,7 +327,7 @@ func hcSessionProcess(m jmap, addr string) (verdict, what string) {
 
 // herdrAppOut is `herdr-app <args>` as hcNameTab takes it: (stdout, exit status); a call that cannot run is status 1.
 func herdrAppOut(args ...string) (string, int) {
-	_, cmd, cancel := boundedCmd(20*time.Second, 100*time.Millisecond, "herdr-app", args...)
+	_, cmd, cancel := proc.BoundedCmd(20*time.Second, 100*time.Millisecond, "herdr-app", args...)
 	defer cancel()
 	cmd.Env = childEnv()
 	out, err := cmd.Output()

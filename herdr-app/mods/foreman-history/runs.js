@@ -24,11 +24,11 @@ done | xargs -0 jq -R -n -c '
 export const listArgs = (roots) => [roots.work, roots.archive, ...(roots.lanes ?? []).map((l) => `lane:${l.path}`)];
 
 // The value of each named variable, "NAME<TAB>value" per line: hw honours a lane's `checkout_var` over its `checkout`
-// (core/lanes.go `checkout`), and the app's own environment is not the shell's.
+// (core/internal/lanes/lanes.go `checkout`), and the app's own environment is not the shell's.
 export const ENV_SCRIPT = `for v in "$@"; do printf '%s\\t%s\\n' "$v" "$(printenv "$v")"; done`;
 
 /** The folders besides work/ and archive/ where hw keeps a lane's worktrees, and so its `.hw` runs, resolved as hw does
- *  (core/lanes.go `lanePath`, core/sweep.go `hwRunDirs`): the lane's `worktree_root` from projects.json with {checkout}
+ *  (core/internal/lanes/lanes.go `lanePath`, core/sweep.go `hwRunDirs`): the lane's `worktree_root` from projects.json with {checkout}
  *  (its `checkout_var` from `env` first, else `checkout`), {work}, {lane} and {brain} filled and `~` as the home. A root under
  *  work/ is the work scan's already. `prefix`: what the lane's `worktree` template puts before {task} in the folder's name
  *  (website: `task-`). No `sweep` filter: that flag is about closing panes, not about what happened. */

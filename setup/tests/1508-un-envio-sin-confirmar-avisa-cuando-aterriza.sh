@@ -115,9 +115,10 @@ await '[ ! -e "$RD/outbox/run-d.meta" ]' || fail "1508 outbox: a landed report s
 pass "1508: a landed report leaves the outbox through hw outbox flush, not resent"
 
 # E. no site of an exit 5 guesses any more: the fact the settler will state is what every message says
-SITES=(core/invokers/done.go core/invokers/ask.go core/invokers/guard.go core/t3_ruling.go core/t4_next_run.go core/hw_chan.go core/t3_outbox.go
-  core/outbox.go core/status_quiet.go core/t4_done_guard.go core/channel_send.go core/channel_send_herdr.go core/channel_send_hc.go
-  core/channel_send_claude.go core/channel_send_help.txt bin/channel-send bin/done-invoker)
+# channel-send and the invokers are links to the binary: their texts are in these sources
+SITES=(core/t3_ruling.go core/t4_next_run.go core/hw_chan.go core/t3_outbox.go core/outbox.go core/status_quiet.go
+  core/t4_done_guard.go core/channel_send_help.txt $(cd "$ROOT" && ls core/invokers/*.go core/channel_send*.go | grep -v '_test\.go$'))
+[ -f "$ROOT/core/invokers/done.go" ] && [ -f "$ROOT/core/channel_send.go" ] || fail "1508 wording: the sources of the linked commands moved"
 OLD='MAY already|may already be (in|there)|UNCERTAIN \(channel-send|(persistence|ingestion|submission) is UNCONFIRMED|receiver ingestion UNCONFIRMED|blind-retry|read (that|the (brainer.s|receiving)) pane|read it with `hc read'
 left=$(cd "$ROOT" && rg -n "$OLD" "${SITES[@]}" || true)
 [ -z "$left" ] || fail "1508 wording: an exit 5 still guesses where it says the fact:

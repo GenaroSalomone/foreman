@@ -5,8 +5,8 @@ ADVANCED
     --permissions <ask|skip>
                        skip (recommended, and the default): Claude Code gets
                        --dangerously-skip-permissions. ask: not that flag, so every
-                       permission prompt stays on; an unattended executor then waits
-                       on it and a person must answer in its pane. Order: the flag,
+                       permission prompt stays on; an executor's is then refused at
+                       once, since nobody is at its pane. Order: the flag,
                        HW_PERMISSIONS, the machine file ~/.config/hw/permissions
                        (one word; install.sh --permissions writes it), the default.
                        The manifest's `permissions` line says which and from where.

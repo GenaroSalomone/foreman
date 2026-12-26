@@ -32,13 +32,13 @@ func (a *app) pickerFzf(input string, args ...string) (pick string, ok bool) {
 // cmdPicker is _interactive.
 func (a *app) cmdPicker() int {
 	if _, err := exec.LookPath("fzf"); err != nil {
-		a.die("fzf not installed — brew install fzf")
+		a.Die("fzf not installed — brew install fzf")
 	}
-	if !isDir(a.c.brain) {
-		a.die("no brain at " + a.c.brain)
+	if !isDir(a.c.Brain) {
+		a.Die("no brain at " + a.c.Brain)
 	}
 	// `rows="$(_picker_rows)"$'\n'` strips the trailing newlines of the rows, then ends them with one
-	rows := strings.TrimRight(ledgerPickerRows(a.c.brain, a.c.t.names), "\n") + "\n" + "+ new brief\t\t(author one from BRIEF-TEMPLATE.md)"
+	rows := strings.TrimRight(ledgerPickerRows(a.c.Brain, a.c.T.Names), "\n") + "\n" + "+ new brief\t\t(author one from BRIEF-TEMPLATE.md)"
 	col := exec.Command("column", "-t", "-s", "\t")
 	col.Stdin = strings.NewReader(rows + "\n")
 	col.Stderr = os.Stderr
@@ -64,9 +64,9 @@ func (a *app) cmdPicker() int {
 		task = f[1]
 	}
 	if task == "" {
-		a.die("could not parse the selection")
+		a.Die("could not parse the selection")
 	}
-	a.info("launching " + proj + " / " + task)
+	a.Info("launching " + proj + " / " + task)
 	return a.pickerExecHw(proj, task)
 }
 
@@ -74,7 +74,7 @@ func (a *app) cmdPicker() int {
 func (a *app) pickerExecHw(argv ...string) int {
 	hw := a.hwBin()
 	err := execReplace(hw, append([]string{hw}, argv...), os.Environ())
-	a.die("cannot run " + hw + ": " + err.Error())
+	a.Die("cannot run " + hw + ": " + err.Error())
 	return 1
 }
 
@@ -116,37 +116,37 @@ func pickerUntouched(body string) bool {
 
 // pickerNewBrief is _new_brief: author a brief, then launch it. The file is created in brain/, never in a repo.
 func (a *app) pickerNewBrief() int {
-	proj, ok := a.pickerFzf(strings.Join(a.c.t.names, "\n")+"\n", "--height=20%", "--reverse", "--prompt=lane > ")
+	proj, ok := a.pickerFzf(strings.Join(a.c.T.Names, "\n")+"\n", "--height=20%", "--reverse", "--prompt=lane > ")
 	if !ok || proj == "" {
 		return 0
 	}
-	a.printf("task name (kebab-case): ")
+	a.Printf("task name (kebab-case): ")
 	task := pickerReadLine(a.stdin)
 	if task == "" {
-		a.die("no task name given")
+		a.Die("no task name given")
 	}
 	if strings.Contains(task, "/") {
-		a.die("task must be a bare name: " + task)
+		a.Die("task must be a bare name: " + task)
 	}
-	file := filepath.Join(a.c.brain, proj, "briefs", task+".md")
+	file := filepath.Join(a.c.Brain, proj, "briefs", task+".md")
 	if _, err := os.Lstat(file); err == nil {
-		a.warn("brief already exists, opening it: " + file)
+		a.Warn("brief already exists, opening it: " + file)
 	} else {
 		(&dsp{app: a}).archivedBriefGate(proj, task)
 		if err := os.MkdirAll(filepath.Dir(file), 0o777); err != nil {
-			a.die("cannot create " + filepath.Dir(file) + ": " + err.Error())
+			a.Die("cannot create " + filepath.Dir(file) + ": " + err.Error())
 		}
 		// a project may carry its own template; fall back to the shared one (docs/, else the root it used to sit in)
-		tpl := filepath.Join(a.c.brain, proj, "BRIEF-TEMPLATE.md")
+		tpl := filepath.Join(a.c.Brain, proj, "BRIEF-TEMPLATE.md")
 		if !isFile(tpl) {
-			tpl = filepath.Join(a.c.brain, "docs", "BRIEF-TEMPLATE.md")
+			tpl = filepath.Join(a.c.Brain, "docs", "BRIEF-TEMPLATE.md")
 		}
 		if !isFile(tpl) {
-			tpl = filepath.Join(a.c.brain, "BRIEF-TEMPLATE.md")
+			tpl = filepath.Join(a.c.Brain, "BRIEF-TEMPLATE.md")
 		}
 		dst, err := os.Create(file)
 		if err != nil {
-			a.die("cannot create " + file + ": " + err.Error())
+			a.Die("cannot create " + file + ": " + err.Error())
 		}
 		sed := exec.Command("sed", "s/<task-name>/"+task+"/", tpl)
 		sed.Stdout, sed.Stderr = dst, os.Stderr
@@ -155,7 +155,7 @@ func (a *app) pickerNewBrief() int {
 		if runErr != nil {
 			return pickerRC(runErr)
 		}
-		a.ok("created " + file)
+		a.Ok("created " + file)
 	}
 	ed := a.getenv("VISUAL")
 	if ed == "" {
@@ -171,7 +171,7 @@ func (a *app) pickerNewBrief() int {
 	}
 	// an untouched template is a brief nobody wrote; launching on it would hand the agent a page of angle brackets
 	if body, err := os.ReadFile(file); err == nil && pickerUntouched(string(body)) {
-		a.warn("brief still looks like the untouched template — launching anyway")
+		a.Warn("brief still looks like the untouched template — launching anyway")
 	}
 	return a.pickerExecHw(proj, task, "--brief", file)
 }

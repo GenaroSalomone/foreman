@@ -2,7 +2,7 @@ package main
 
 // brief-lint: the dispatch's gates that read nothing but the brief, run when the brief is WRITTEN.
 //
-// MEASURED 2026-12-11 (setup/evals/dispatch-friction.sh, 14 d): of 200 dispatch-path refusals about 75 were properties of the
+// MEASURED 2026-12-11 (setup/evals/dispatch-friction.py, 14 d): of 200 dispatch-path refusals about 75 were properties of the
 // brief file alone — `simplest:` missing or a placeholder 31, the top tier with no decision named ~27, `review: none` on a fix
 // round 5, a `## Verificación` with no runnable command 5, `review: plugins` naming no review plugin 3, `secrets:` items that do not
 // resolve 3 — and each cost an attempt, a refusal and a retry. A brainer that sees the line the moment the brief is saved fixes it
@@ -23,6 +23,8 @@ import (
 	"io"
 	"os"
 	"strings"
+
+	"hwcore/internal/proc"
 )
 
 // briefGate is one refusal of the dispatch that is decided by the brief.
@@ -88,7 +90,7 @@ func (l *briefLint) try(g briefGate) {
 	defer func() {
 		switch r := recover(); r.(type) {
 		case nil:
-		case exitNow:
+		case proc.ExitNow:
 			var lines []string
 			for _, line := range strings.Split(l.raw.String(), "\n") {
 				if line = strings.TrimSpace(strings.TrimPrefix(line, "  ✗ ")); line != "" && !strings.HasPrefix(line, "! ") {
@@ -110,18 +112,18 @@ const briefLintUsage = "usage: hw-core brief-lint <lane> <task> [--brief <path>]
 // cmdBriefLint is `hw-core brief-lint`: the dispatch's brief-only gates over a brief, with the dispatch's own functions.
 func (a *app) cmdBriefLint() int {
 	if len(a.args) != 2 && !(len(a.args) == 4 && a.args[2] == "--brief") {
-		a.errf("%s\n", briefLintUsage)
+		a.Errf("%s\n", briefLintUsage)
 		return 64
 	}
-	if !a.c.t.known(a.c.t.canonProject(a.args[0])) {
-		a.errf("brief-lint: unknown lane: %s — try: %s\n", a.args[0], a.c.t.namesBar())
+	if !a.c.T.Known(a.c.T.CanonProject(a.args[0])) {
+		a.Errf("brief-lint: unknown lane: %s — try: %s\n", a.args[0], a.c.T.NamesBar())
 		return 64
 	}
-	t5FillLaneFields(a.c.t, a.c.home)
+	t5FillLaneFields(a.c.T, a.c.Home)
 	quiet := *a
-	quiet.term = newTerm(io.Discard, io.Discard, false)
+	quiet.Term = proc.NewTerm(io.Discard, io.Discard, false)
 	d := &dsp{app: &quiet, lint: &briefLint{}}
-	d.err = &d.lint.raw
+	d.Err = &d.lint.raw
 	d.readonly = true
 	d.dispatchDefaults(a.args)
 	d.dispatchDry = true
@@ -131,7 +133,7 @@ func (a *app) cmdBriefLint() int {
 		d.brief = d.inferBrief()
 	}
 	if !isFile(d.brief) {
-		a.errf("brief-lint: no brief for %s %s (looked for %s)\n", d.proj, d.task, orDefaultStr(d.brief, d.c.brain+"/"+d.proj+"/briefs/"+d.task+".md"))
+		a.Errf("brief-lint: no brief for %s %s (looked for %s)\n", d.proj, d.task, orDefaultStr(d.brief, d.c.Brain+"/"+d.proj+"/briefs/"+d.task+".md"))
 		return 66
 	}
 	data, err := os.ReadFile(d.brief)
@@ -150,10 +152,10 @@ func (a *app) cmdBriefLint() int {
 	if len(d.lint.found) == 0 {
 		return 0
 	}
-	a.printf("brief-lint %s/%s — a dispatch of this brief would be refused, and nothing was built:\n", d.proj, d.task)
+	a.Printf("brief-lint %s/%s — a dispatch of this brief would be refused, and nothing was built:\n", d.proj, d.task)
 	for _, m := range d.lint.found {
-		a.printf("  ✗ %s\n", m)
+		a.Printf("  ✗ %s\n", m)
 	}
-	a.printf("  (hw-core brief-lint reads only the brief: flags typed at dispatch — --top-tier-why — can answer some of these)\n")
+	a.Printf("  (hw-core brief-lint reads only the brief: flags typed at dispatch — --top-tier-why — can answer some of these)\n")
 	return 1
 }

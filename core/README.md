@@ -7,7 +7,7 @@ The Go half of `bin/hw`, as a pilot (trains T0, T1, T2, T3 and T5, the dispatch 
 ported. Since 0.6.0 Go is the only implementation of `bin/hw`, `bin/brain`, `bin/channel-send`, `bin/ask-invoker` and
 `bin/done-invoker` (go-060 S3): `HW_IMPL`, `HW_IMPL_<VERB>` and the switch file `~/.config/hw/impl` no longer choose, and nothing reads them; `hw shadow` is gone (exit 64). `bin/hw` has no bash body left (go-060 S4):
 it is a shim that execs hw-core, and hw-core's two former re-entries into it, `hw ruling` of a task that reported `--blocked` and a lane
-build hook outside `lanes/`, were ported (`resumeBlocked`, and a refusal). The internal seam `HW_BASH_BODY=1` is gone (go-060 S5 deleted the last bash bodies, those of `bin/brain`,
+`build` naming no builder, were ported (`resumeBlocked`, and a refusal). The internal seam `HW_BASH_BODY=1` is gone (go-060 S5 deleted the last bash bodies, those of `bin/brain`,
 `bin/channel-send`, `bin/ask-invoker` and `bin/done-invoker`): setting it does nothing. Since 0.7.0 the eight small tools are shims too.
 
 `hw-core status-full` prints all of `hw status` (the table, `worktrees --quiet`, and the quiet checks after them: outbox, release,
@@ -93,25 +93,25 @@ in one line, and lets the export leave the pilot out with one `exclude core/` (`
 
 ## Layout
 
+    internal/jsonval/  JSON and text values as jq and Python print them: jsonjq.go (jq's stream, numbers, escapes),
+                 pyport.go (the Python behaviours status.sh leans on), sortlocale.go (the order of `sort` itself), t5_brief_difflib.go
+    internal/proc/     running a program with a limit (ext.go), the read memo (ext_memo.go), the herdr client (herdr*.go: the CLI
+                 reads and the NDJSON socket), HW_TRACE (trace*.go), info / warn / die and the terminal (term.go, isatty_*.go),
+                 kill -0 (pid_unix.go, t3_pid_unix.go); core/proc_env.go hands it the dispatch's exports (childenv.go)
     app.go       entry, the lane table's lookups, the process's exit
-    lanes.go     projects.json, loaded and checked as lane_config_load does
+    internal/lanes/  projects.json, loaded and checked as lane_config_load does (lanes.go), and the pi model names it validates against
     receipt.go   receipt and log
     snapshot.go  the report snapshot and the context line (both read the pane through the herdr CLI)
-    herdr.go     the herdr client: the CLI reads (parallel, bounded) and the NDJSON socket (the pane.exited backlog)
     status.go    the table of `hw status` and the sections after it; statusdata.go: what it reads of each run directory
     worktrees.go worktrees, and who is working in a stray one
-    pyport.go    the Python behaviours status.sh leans on (int, float, %g, repr, json.dump, glob, realpath)
     reap.go      reap (dry run): worktrees by disposition, loose work dirs, orphan branches, the database ledger, build output
     sweep.go     sweep (dry run), with markers.go: the done / reopened / blocked markers and the leases of a run
     reports.go   reports; review.go review-range and review-delta; outbox.go outbox list; preflight.go preflight --json
     wait.go      wait, wait-one, wait-monitor: the exit contract (rcTimeout 2, rcSettled 5, rcHuman 6, rcStranded 7, rcRefused 8)
-    sortlocale.go the locale order bash sorts and globs by, asked of `sort` itself
     handle.go    handle
     help.go      help (and fold)
-    jsonjq.go    JSON as jq reads and writes it: the stream, the numbers, the escapes
-    term.go      info / warn / die, colour
     t3*.go       the marker writers: t3.go (dispatch, the fsx write plan), t3_ruling.go, t3_turnend.go,
-                 t3_lease.go, t3_outbox.go, t3_simple.go (human-boundary, output, stage), t3_pid_*.go
+                 t3_lease.go, t3_outbox.go, t3_simple.go (human-boundary, output, stage)
     t5*.go       the dispatch's dry run: t5.go (flow, flags), t5_state.go, t5_manifest.go, t5_lanefields.go,
                  t5_brief*.go, t5_vendor*.go, t5_reuse*.go, t5_sdd*.go
     t6_pi*.go    `--agent pi`: the dispatch half (t6_pi.go: roster, extension and skill args, manifest lines) and the launch half

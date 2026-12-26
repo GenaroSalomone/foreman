@@ -11,28 +11,30 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"hwcore/internal/proc"
 )
 
 // cmdExecHelper is `exec "$HW_BIN_DIR/<prog>" "$@"`.
 func (a *app) cmdExecHelper(prog string) int {
 	path := filepath.Join(a.binDir(), prog)
 	if _, err := os.Stat(path); err != nil { // bash's exec: "<path>: No such file or directory", status 127
-		a.errf("%s/hw: line 0: exec: %s: not found\n", a.binDir(), path)
+		a.Errf("%s/hw: line 0: exec: %s: not found\n", a.binDir(), path)
 		return 127
 	}
 	cmd := exec.Command(path, a.args...)
 	cmd.Stdin = a.stdin
-	cmd.Stdout = a.out
-	cmd.Stderr = a.err
+	cmd.Stdout = a.Out
+	cmd.Stderr = a.Err
 	if f, ok := a.stdin.(*os.File); ok {
 		cmd.Stdin = f
 	}
-	return exitStatus(cmd.Run())
+	return proc.ExitStatus(cmd.Run())
 }
 
 // cmdVersion is `printf 'hw %s\n' "$(cli_version "$BRAIN")"`.
-func cmdVersion(t *term, brain string) int {
-	t.printf("hw %s\n", cliVersion(brain))
+func cmdVersion(t *proc.Term, brain string) int {
+	t.Printf("hw %s\n", cliVersion(brain))
 	return 0
 }
 
@@ -52,11 +54,11 @@ func cliVersion(root string) string {
 	}
 	if v == "" || v == "null" {
 		v = ""
-		if r := extRun(extCall{Name: "git", Args: []string{"-C", root, "describe", "--tags", "--exact-match"}}); r.RC == 0 {
+		if r := proc.ExtRun(proc.ExtCall{Name: "git", Args: []string{"-C", root, "describe", "--tags", "--exact-match"}}); r.RC == 0 {
 			v = strings.TrimRight(r.Out, "\n")
 		}
 		if v == "" {
-			if r := extRun(extCall{Name: "git", Args: []string{"-C", root, "rev-parse", "--short", "HEAD"}}); r.RC == 0 {
+			if r := proc.ExtRun(proc.ExtCall{Name: "git", Args: []string{"-C", root, "rev-parse", "--short", "HEAD"}}); r.RC == 0 {
 				v = strings.TrimRight(r.Out, "\n")
 			}
 		}

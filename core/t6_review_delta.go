@@ -16,6 +16,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"hwcore/internal/lanes"
 )
 
 // reviewDelta is a re-check of V..head: V's verdict and where its review.md is, the reviewer that wrote it, and T.
@@ -113,7 +115,7 @@ func (a *app) reviewPriorOf(lane, wt string) (d reviewDelta, ok bool) {
 // cannot see it, so it never stands in for a dispatch.
 func (a *app) reviewBriefedPrior(lane, task string) (best reviewDelta, ok bool) {
 	chain := a.reviewChainOf(lane, task)
-	briefs, _ := filepath.Glob(a.c.brain + "/" + lane + "/briefs/*-review-*.md")
+	briefs, _ := filepath.Glob(a.c.Brain + "/" + lane + "/briefs/*-review-*.md")
 	var newest time.Time
 	archive := (&doneRun{app: a}).archiveRoot() + "/" + lane + "/" // walked once: <task> and <date>/<task>, a repeat suffixed .<stamp>
 	archived, _ := filepath.Glob(archive + "*/.artifacts/review.md")
@@ -123,7 +125,7 @@ func (a *app) reviewBriefedPrior(lane, task string) (best reviewDelta, ok bool) 
 		rtask := strings.TrimSuffix(filepath.Base(brief), ".md")
 		of, sha, _ := strings.Cut(nextFmValue("review_of", brief), "@")
 		of, mine := strings.CutPrefix(of, lane+":")
-		if !mine || !has(chain, of) || strings.Contains(rtask, "-review-at-") {
+		if !mine || !lanes.Has(chain, of) || strings.Contains(rtask, "-review-at-") {
 			continue
 		}
 		paths := []string{a.reviewerArtifactsOf(lane, rtask) + "/review.md"}
@@ -225,7 +227,7 @@ func (a *app) reviewRoute(p *reviewPlan, account string) {
 			p.retaskWhy = "the delta runs Judgment Day, and the reviewer was launched without the judges"
 		case len(missing) > 0:
 			p.retaskWhy = "the delta's pieces need plugins the reviewer was not launched with: " + strings.Join(missing, ", ")
-		case has(p.list, reviewQAItem) && len(receiptValues(rundir, "web_port")) == 0:
+		case lanes.Has(p.list, reviewQAItem) && len(receiptValues(rundir, "web_port")) == 0:
 			p.retaskWhy = "the delta runs qa, and the reviewer was launched with no dev server (no web_port in its receipt)"
 		case a.nextAgentGet(pane) == "":
 			p.retaskWhy = "pane " + pane + " does not answer"
@@ -271,8 +273,8 @@ func reviewJudgesDenied(rundir string) bool {
 
 // reviewRunHW runs the brain's own `hw` with args, its output on ours: the verbs `hw review` hands the work to.
 func (a *app) reviewRunHW(args []string) error {
-	cmd := exec.Command(a.c.brain+"/bin/hw", args...)
-	cmd.Stdout, cmd.Stderr = a.out, a.err
+	cmd := exec.Command(a.c.Brain+"/bin/hw", args...)
+	cmd.Stdout, cmd.Stderr = a.Out, a.Err
 	return cmd.Run()
 }
 
@@ -287,8 +289,8 @@ func (d *reviewDelta) priorPath() string {
 // reviewMissingPlugins is the plugins the reviewer's `review:` list loads that its pane was not launched with.
 func reviewMissingPlugins(list, loaded []string) []string {
 	var out []string
-	for _, n := range reviewPluginsOfList("["+strings.Join(list, ", ")+"]") {
-		if !has(loaded, n) {
+	for _, n := range reviewPluginsOfList("[" + strings.Join(list, ", ") + "]") {
+		if !lanes.Has(loaded, n) {
 			out = append(out, n)
 		}
 	}
@@ -303,16 +305,16 @@ func (a *app) reviewRetask(p *reviewPlan, brief string, dry bool) bool {
 	rwt := a.workTree(p.lane, p.rwtTask)
 	if !dry {
 		if _, ok := gitRun(rwt, nil, "merge", "--ff-only", p.head); !ok {
-			a.warn("the reviewer's worktree " + rwt + " would not fast-forward to " + p.head + ": a fresh reviewer takes the delta instead")
+			a.Warn("the reviewer's worktree " + rwt + " would not fast-forward to " + p.head + ": a fresh reviewer takes the delta instead")
 			return false
 		}
 		if out, ok := gitRun(rwt, nil, "rev-parse", "HEAD"); !ok || strings.TrimSpace(string(out)) != p.head {
-			a.warn("the reviewer's worktree is not at " + p.head + " after the fast-forward: a fresh reviewer takes the delta instead")
+			a.Warn("the reviewer's worktree is not at " + p.head + " after the fast-forward: a fresh reviewer takes the delta instead")
 			return false
 		}
 		prior, err := os.ReadFile(p.delta.review)
 		if err != nil || os.WriteFile(p.delta.kept, prior, 0o666) != nil {
-			a.warn("could not keep the prior review.md beside the new one (" + p.delta.kept + "): a fresh reviewer takes the delta instead")
+			a.Warn("could not keep the prior review.md beside the new one (" + p.delta.kept + "): a fresh reviewer takes the delta instead")
 			return false
 		}
 	}
@@ -320,12 +322,12 @@ func (a *app) reviewRetask(p *reviewPlan, brief string, dry bool) bool {
 	if dry {
 		args = append(args, "--dry-run")
 	}
-	a.step("re-task  hw " + strings.Join(args, " "))
+	a.Step("re-task  hw " + strings.Join(args, " "))
 	_, rundir := a.reviewReviewerPane(p.lane, p.rwtTask)
 	before := nextCurrentTask(rundir)
 	if err := a.reviewRunHW(args); err != nil {
 		// hw next may have half-delivered: a fresh reviewer beside it is two reviewers for one round, so nothing more is dispatched
-		a.die("hw next did not take the delta (" + err.Error() + "): the re-task of pane " + p.retask + " failed, so NO other reviewer was dispatched for this round and nothing was recorded. Pane " + p.retask + " now: " + a.reviewPaneFact(p.retask, rundir, before) + ". Then run `hw review " + p.lane + " " + p.task + "` again. If hw next refuses again, the rerun picks this same pane: `hw done " + p.lane + " " + p.rwtTask + "` (it takes <lane> <task>, not a pane), and the rerun dispatches a fresh reviewer.")
+		a.Die("hw next did not take the delta (" + err.Error() + "): the re-task of pane " + p.retask + " failed, so NO other reviewer was dispatched for this round and nothing was recorded. Pane " + p.retask + " now: " + a.reviewPaneFact(p.retask, rundir, before) + ". Then run `hw review " + p.lane + " " + p.task + "` again. If hw next refuses again, the rerun picks this same pane: `hw done " + p.lane + " " + p.rwtTask + "` (it takes <lane> <task>, not a pane), and the rerun dispatches a fresh reviewer.")
 	}
 	return true
 }

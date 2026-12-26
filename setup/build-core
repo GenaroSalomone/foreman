@@ -4,7 +4,7 @@
 #     setup/build-core                  all four targets into core/dist/<os>-<arch>/, plus SHA256SUMS
 #     setup/build-core --native         only this machine's target
 #     setup/build-core --verify         build everything a second time elsewhere and require the same sha256 (outside the short lane)
-#     setup/build-core --pack           also pack each target as hw-core-<os>-<arch>.tar.gz (hw-core, invokers and their SHA256SUMS: what a
+#     setup/build-core --pack           also pack each target as hw-core-<os>-<arch>.tar.gz (hw-core and its SHA256SUMS: what a
 #                                       release attaches and the Homebrew formula's resources fetch), and list those archives' sha256 in SHA256SUMS.tgz
 #     setup/build-core --time           also print how long each target took to build
 #     setup/build-core --out <dir>      write there instead of core/dist (a new or empty directory, or one a
@@ -46,8 +46,9 @@ command -v go >/dev/null 2>&1 || { echo "build-core: no go toolchain on PATH" >&
 
 # An 11-second build does not queue behind a run of hours: take setup/heavy's short lane (<= 120 s, beside the slot
 # holder). Not when already inside a slot or a short job (HW_HEAVY_RUNNING), and not for --verify, which builds twice
-# and has no business under a 120 s cap on a cold Go cache.
-if [ "$VERIFY" = 0 ] && [ -z "${HW_HEAVY_RUNNING:-}" ] && [ -x "$HERE/heavy" ]; then
+# and has no business under a 120 s cap on a cold Go cache. Not for core-rebuild's build either: it has its own lock, and
+# setup/heavy asking for it would wait for itself.
+if [ "$VERIFY" = 0 ] && [ -z "${HW_HEAVY_RUNNING:-}" ] && [[ "$OUT" != */hw-core-rebuild.* ]] && [ -x "$HERE/heavy" ]; then
   exec "$HERE/heavy" --short --tag build-core -- "${BASH_SOURCE[0]}" ${ARGS[@]+"${ARGS[@]}"}
 fi
 
@@ -60,19 +61,17 @@ sha256() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$@"; else sh
 # build_all <out dir>: every target, then SHA256SUMS in that directory.
 build_all() {
   local out="$1" t os arch ext dest start end
-  # only what this script creates is removed: the target directories and SHA256SUMS, never the directory itself
-  for t in $TARGETS; do rm -rf "${out:?}/${t%/*}-${t#*/}"; done
+  # only what this script creates is removed, never the directory itself
+  # no target directory is removed first: each binary is renamed into place, so a command run meanwhile meets the old one or the new one
+  for t in $TARGETS; do rm -f "$out/${t%/*}-${t#*/}/invokers" "$out/${t%/*}-${t#*/}/SHA256SUMS"; done
   rm -f "$out/SHA256SUMS" "$out/SHA256SUMS.invokers" "$out/SHA256SUMS.tgz" "$out"/hw-core-*.tar.gz; mkdir -p "$out"; : > "$out/$MARK"
   for t in $TARGETS; do
     os="${t%/*}"; arch="${t#*/}"; dest="$out/$os-$arch/hw-core"
     mkdir -p "$(dirname "$dest")"
     start="$(date +%s)"
     ( cd "$SRC" && env -u GOFLAGS CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" GOTOOLCHAIN=local GOWORK=off \
-        go build -trimpath -buildvcs=false -ldflags "-s -w -buildid=" -o "$dest" . )
-    # ask-invoker and done-invoker, one small binary beside hw-core (bin/ask-invoker and bin/done-invoker
-    # exec it under HW_IMPL=go). Its sums go in SHA256SUMS.invokers, so SHA256SUMS keeps naming hw-core only.
-    ( cd "$SRC" && env -u GOFLAGS CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" GOTOOLCHAIN=local GOWORK=off \
-        go build -trimpath -buildvcs=false -ldflags "-s -w -buildid=" -o "$(dirname "$dest")/invokers" ./cmd/invokers )
+        go build -trimpath -buildvcs=false -ldflags "-s -w -buildid=" -o "$dest.new.$$" . )
+    mv -f "$dest.new.$$" "$dest"
     end="$(date +%s)"
     [ "$TIME" = 0 ] || printf 'build-core: %-14s %3ss  %s bytes\n' "$os/$arch" "$((end - start))" "$(wc -c < "$dest" | tr -d ' ')"
   done
@@ -80,14 +79,11 @@ build_all() {
   local -a built=()
   for t in $TARGETS; do built+=("${t%/*}-${t#*/}/hw-core"); done
   ( cd "$out" && sha256 -- "${built[@]}" | sed 's|  \*\{0,1\}|  |' | LC_ALL=C sort -k2 > SHA256SUMS )
-  local -a built_inv=()
-  for t in $TARGETS; do built_inv+=("${t%/*}-${t#*/}/invokers"); done
-  ( cd "$out" && sha256 -- "${built_inv[@]}" | sed 's|  \*\{0,1\}|  |' | LC_ALL=C sort -k2 > SHA256SUMS.invokers )
   if [ "$PACK" = 1 ]; then
     # the pair's own sums go beside it: what install.sh checks a prebuilt against, wherever the pair was unpacked
     for t in $TARGETS; do
-      ( cd "$out/${t%/*}-${t#*/}" && sha256 -- hw-core invokers | sed 's|  \*\{0,1\}|  |' > SHA256SUMS )
-      tar -C "$out/${t%/*}-${t#*/}" -czf "$out/hw-core-${t%/*}-${t#*/}.tar.gz" hw-core invokers SHA256SUMS
+      ( cd "$out/${t%/*}-${t#*/}" && sha256 -- hw-core | sed 's|  \*\{0,1\}|  |' > SHA256SUMS )
+      tar -C "$out/${t%/*}-${t#*/}" -czf "$out/hw-core-${t%/*}-${t#*/}.tar.gz" hw-core SHA256SUMS
     done
     ( cd "$out" && sha256 -- hw-core-*.tar.gz | sed 's|  \*\{0,1\}|  |' | LC_ALL=C sort -k2 > SHA256SUMS.tgz )
   fi
@@ -97,6 +93,9 @@ if [ "$OUT_GIVEN" = 1 ] && [ -e "$OUT" ] && [ ! -e "$OUT/$MARK" ]; then
   { [ -d "$OUT" ] && [ -z "$(ls -A "$OUT")" ]; } || { echo "build-core: --out $OUT exists and build-core did not make it; refusing to write there (name a new or empty directory)" >&2; exit 64; }
 fi
 build_all "$OUT"
+# the tracked links of bin/ point at core/dist/native: name this machine's target there
+host="$(cd "$SRC" && go env GOHOSTOS)-$(cd "$SRC" && go env GOHOSTARCH)"
+if [ "$OUT" = "$SRC/dist" ] && [ -x "$OUT/$host/hw-core" ] && [ "$(readlink "$OUT/native" 2>/dev/null)" != "$host" ]; then ln -sfn "$host" "$OUT/native"; fi
 printf 'build-core: %s target(s) in %s\n' "$(printf '%s\n' $TARGETS | wc -l | tr -d ' ')" "$OUT"
 cat "$OUT/SHA256SUMS"
 

@@ -282,6 +282,10 @@ def main():
         if base == root or root in base.parents:
             raise RuntimeError('temporary snapshot directory is inside the source checkout; set TMPDIR outside it')
         candidate = base / 'brain'
+        cmd = sys.argv[2:]
+        # the Go runner's binary is a build of the live tree (core/dist, not copied): a later shim call there rebuilds it
+        if cmd and (root / 'core/dist') in Path(cmd[0]).resolve().parents:
+            cmd[0] = shutil.copy2(cmd[0], base / Path(cmd[0]).name)
         persistent = None
         for attempt in range(1, CAPTURE_ATTEMPTS + 1):
             remove_tree(candidate)
@@ -337,7 +341,8 @@ def main():
         # Windows Python has no SIGHUP: install the handlers for the signals this platform has.
         for signum in [getattr(signal, n) for n in ('SIGTERM', 'SIGHUP', 'SIGINT') if hasattr(signal, n)]:  # MUTATION-ANCHOR: 881-M01
             signal.signal(signum, forward)  # MUTATION-ANCHOR-END: 881-M01
-        proc = subprocess.Popen(['bash', str(candidate / 'setup/test-hw')],
+        # the Go runner passes its own command line; it runs with the candidate as its directory
+        proc = subprocess.Popen(cmd or ['bash', str(candidate / 'setup/test-hw')],
                                 cwd=candidate, env=env, stdout=subprocess.PIPE)
         child.append(proc)
         pending = []

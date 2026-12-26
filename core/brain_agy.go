@@ -17,6 +17,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"hwcore/internal/proc"
 )
 
 // agyExePath is agy on the PATH brain runs with, else where its installer puts it (~/.local/bin/agy); "" when neither has it.
@@ -75,7 +77,7 @@ func agyBrainerHooks(script, dir string) map[string]any {
 	cmd := func(mode, extra string) string { return "python3 -I " + script + " " + mode + extra }
 	return map[string]any{"foreman": map[string]any{
 		"PreToolUse": []any{map[string]any{"matcher": agyHookMatcher, "hooks": []any{map[string]any{"type": "command",
-			"command": "env HW_WORKDIR=" + dir + " " + cmd("pre", " --budget "+itoa(agyPreBudget)), "timeout": agyPreTimeout}}}},
+			"command": "env HW_WORKDIR=" + dir + " " + cmd("pre", " --budget "+proc.Itoa(agyPreBudget)), "timeout": agyPreTimeout}}}},
 		"PreInvocation": []any{map[string]any{"type": "command", "command": cmd("brainer-invocation", " --project "+dir), "timeout": 60}},
 		"Stop":          []any{map[string]any{"type": "command", "command": cmd("brainer-stop", " --project "+dir), "timeout": 60}},
 	}}

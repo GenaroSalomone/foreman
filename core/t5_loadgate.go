@@ -1,27 +1,24 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"hwcore/internal/machine"
 )
 
 // wait is one line of ~/.cache/hw/waits.log (HW_HEAVY_DIR/waits.log), the append-only record of every wait: setup/heavy writes one per job
 // (`<iso> wait=<s> run=<s> why=<none|queue|cold|mem> tag=<tag>`), and the load gate writes `<iso> refuse <lane>:<task> cause=<load|swap|live>[,..] <why>`
-// per refusal and `<iso> launch <lane>:<task>` per launch (a `hw review` dispatch goes through the same gate). setup/evals/waits.sh reads it.
+// per refusal and `<iso> launch <lane>:<task>` per launch (a `hw review` dispatch goes through the same gate). setup/evals/waits.py reads it.
 // A failed write loses a line and never a dispatch.
 func (d *dsp) waitsLog(line string) {
-	dir := d.getenv("HW_HEAVY_DIR")
-	if dir == "" {
-		dir = d.getenv("HOME") + "/.cache/hw"
-	}
+	dir := machine.OpenQueue(machine.New(d.getenv)).Dir
 	if os.MkdirAll(dir, 0o755) != nil {
 		return
 	}
@@ -42,16 +39,9 @@ var (
 // defaultWaitMin is --wait with no =MIN.
 const defaultWaitMin = 60
 
-// memGuard is the machine's memory reading, bin/memguard's (the one setup/heavy reads too): its one line when the machine is FULL
-// (swap over its cap with memory pressure), "" when it is clear, when memguard is missing or when it cannot say. A var: unit tests answer it.
-var memGuard = func(binDir string) string {
-	out, err := exec.Command(binDir + "/memguard").Output()
-	var ee *exec.ExitError
-	if !errors.As(err, &ee) || ee.ExitCode() != 1 { // exit 0 clear; anything but its exit 1 is not a reading
-		return ""
-	}
-	return strings.TrimSpace(string(out))
-}
+// memGuard is the machine's memory reading (machine.Full, bin/memguard's answer): its one line when the machine is FULL, ""
+// when it is clear or cannot say. A var: unit tests answer it.
+var memGuard = func(getenv func(string) string) string { return machine.New(getenv).Full() }
 
 const (
 	retroBatchMaxLive = 10 // live executors at or over which nothing is launched (brain/CLAUDE.md, One heavy run at a time)
@@ -61,32 +51,13 @@ const (
 // retroLoad1 is the machine's 1-minute load average; ok false when it cannot be read (a machine that cannot say is not held).
 // A var: the unit tests answer it. HW_LOAD1=<n> pins the reading (every test subject exports 0, setup/tests/_common.sh, so a loaded
 // machine does not refuse the dispatches a subject rehearses); a value that is no number pins "cannot say".
-var retroLoad1 = func() (float64, bool) {
-	if pin := os.Getenv("HW_LOAD1"); pin != "" {
-		v, err := strconv.ParseFloat(pin, 64)
-		return v, err == nil
-	}
-	out, err := exec.Command("sysctl", "-n", "vm.loadavg").Output() // `{ 3.49 3.12 2.80 }`
-	f := strings.Fields(strings.Trim(string(out), "{} \n"))
-	if err != nil || len(f) == 0 {
-		b, err := os.ReadFile("/proc/loadavg")
-		if err != nil {
-			return 0, false
-		}
-		f = strings.Fields(string(b))
-	}
-	if len(f) == 0 {
-		return 0, false
-	}
-	v, err := strconv.ParseFloat(strings.ReplaceAll(f[0], ",", "."), 64)
-	return v, err == nil
-}
+var retroLoad1 = func() (float64, bool) { return machine.New(os.Getenv).Load1() }
 
 var retroLiveLine = regexp.MustCompile(`(?m)^- \S+ running in \S+ \(auto since \d{4}-\d{2}-\d{2}\)$`)
 
 // retroLiveExecutors counts every lane's ledger line still `running` (not marked done, blocked or closed).
 func (a *app) retroLiveExecutors() int {
-	files, _ := filepath.Glob(a.c.brain + "/*/ledger.md")
+	files, _ := filepath.Glob(a.c.Brain + "/*/ledger.md")
 	n := 0
 	for _, f := range files {
 		if body, ok := readText(f); ok {
@@ -107,14 +78,14 @@ func (d *dsp) loadGate() {
 	// --ignore-load lifts the load rows (live executors, load1), never a FULL memguard: a launch on a machine out of memory only deepens the swap
 	// that froze the running jobs (2026-12-08: 10 executors queued behind 3 frozen holders, swap 92%).
 	if d.ignoreLoad != "" {
-		if m := memGuard(d.binDir()); m != "" {
+		if m := memGuard(d.getenv); m != "" {
 			why := "memguard: " + m
 			if d.dispatchDry {
 				d.loadLine = "REFUSED — a launch now would not start, and --ignore-load does not lift it: " + why
 				return
 			}
 			d.waitsLog("refuse " + d.proj + ":" + d.task + " cause=swap " + why)
-			d.die("not launching " + d.proj + ":" + d.task + " — the machine is out of memory, and --ignore-load lifts the load caps only, never memguard: " + why + ". Re-run once it clears. Nothing was built.")
+			d.Die("not launching " + d.proj + ":" + d.task + " — the machine is out of memory, and --ignore-load lifts the load caps only, never memguard: " + why + ". Re-run once it clears. Nothing was built.")
 		}
 	}
 	if d.waitMin > 0 && d.ignoreLoad == "" && !d.dispatchDry {
@@ -129,7 +100,7 @@ func (d *dsp) loadGate() {
 			d.loadLine = "REFUSED — a launch now would not start: " + why + ". Override: --ignore-load \"<why>\"; or --wait to hold for the cap"
 		default:
 			d.waitsLog("refuse " + d.proj + ":" + d.task + " cause=" + causes + " " + why)
-			d.die(d.loadRefusal(why))
+			d.Die(d.loadRefusal(why))
 		}
 	}
 	if !d.dispatchDry { // die unwound a refusal; a dry run launches nothing
@@ -156,14 +127,14 @@ func (d *dsp) loadWait() {
 	for {
 		rel, held, err := dispatchTryLock(path)
 		if err != nil { // a courtesy to the other waiters, never a new way to refuse one
-			d.warn("UNESTABLISHED  load-gate lock " + path + ": " + err.Error() + " — waiting without it")
+			d.Warn("UNESTABLISHED  load-gate lock " + path + ": " + err.Error() + " — waiting without it")
 			rel, held = func() {}, true
 		}
 		causes := ""
 		if held {
 			if why, causes = d.loadOver(); why == "" {
 				if announced {
-					d.info("the cap is clear: launching " + d.proj + ":" + d.task)
+					d.Info("the cap is clear: launching " + d.proj + ":" + d.task)
 				}
 				var once sync.Once // release removes the lock file: a second call must not remove the next holder's
 				d.loadRelease = func() { once.Do(rel) }
@@ -180,12 +151,12 @@ func (d *dsp) loadWait() {
 			logged = true
 		}
 		if !announced {
-			d.info("waiting for the cap: " + why)
+			d.Info("waiting for the cap: " + why)
 			announced = true
 		}
 		d.loadWaitMarker(why)
 		if waited >= time.Duration(d.waitMin)*time.Minute {
-			d.die(d.loadRefusal(why) + " (waited " + strconv.Itoa(d.waitMin) + " min)")
+			d.Die(d.loadRefusal(why) + " (waited " + strconv.Itoa(d.waitMin) + " min)")
 		}
 		loadGateSleep(loadGatePoll)
 		waited += loadGatePoll
@@ -227,7 +198,7 @@ func (d *dsp) loadOver() (why, causes string) {
 		over = append(over, fmt.Sprintf("load1 %.1f (cap %.0f)", l, retroBatchMaxLoad))
 		cs = append(cs, "load")
 	}
-	if m := memGuard(d.binDir()); m != "" {
+	if m := memGuard(d.getenv); m != "" {
 		over = append(over, m)
 		cs = append(cs, "swap")
 	}

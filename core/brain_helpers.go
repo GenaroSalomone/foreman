@@ -6,6 +6,8 @@ package main
 
 import (
 	"bytes"
+	"hwcore/internal/claudecfg"
+	"hwcore/internal/deps"
 	"net/http"
 	"os"
 	"path"
@@ -15,6 +17,10 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"hwcore/internal/jsonval"
+
+	"hwcore/internal/proc"
 )
 
 var reUUID = regexp.MustCompile(`^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$`)
@@ -42,7 +48,7 @@ func (b *brainRun) laneOfCwd(cwd string) string {
 	if cwd == "" {
 		return ""
 	}
-	real := pyRealpath(cwd) // # MUTATION-ANCHOR: go-806-M07
+	real := jsonval.PyRealpath(cwd) // # MUTATION-ANCHOR: go-806-M07
 	rootSt, err := os.Stat(b.brain)
 	if err != nil {
 		return ""
@@ -55,7 +61,7 @@ func (b *brainRun) laneOfCwd(cwd string) string {
 	if err != nil {
 		return ""
 	}
-	lanes := strings.Fields(strings.Join(b.tab.names, " ")) // # MUTATION-ANCHOR: go-806-M04
+	lanes := strings.Fields(strings.Join(b.tab.Names, " ")) // # MUTATION-ANCHOR: go-806-M04
 	sort.Strings(lanes)
 	for _, e := range lanes {
 		st, err := os.Stat(b.brain + "/" + e)
@@ -77,14 +83,14 @@ func (b *brainRun) inputDraft(pane string) (string, bool) {
 	if r.RC != 0 {
 		return "", false
 	}
-	return inputDraftOf(brTrimNL(r.Out)), true
+	return inputDraftOf(proc.BrTrimNL(r.Out)), true
 }
 
 func inputDraftOf(screen string) string {
 	src := strings.Split(screen, "\n")
 	plain := make([]string, len(src))
 	for i, l := range src {
-		plain[i] = pyStrip(reCSI.ReplaceAllString(l, ""))
+		plain[i] = jsonval.PyStrip(reCSI.ReplaceAllString(l, ""))
 	}
 	var lines []string
 	for i := 1; i < len(src); i++ {
@@ -135,14 +141,14 @@ func inputDraftOf(screen string) string {
 	if i := strings.Index(s, "❯"); i >= 0 {
 		s = s[i+len("❯"):]
 	}
-	return pyStrip(strings.ReplaceAll(s, " ", " "))
+	return jsonval.PyStrip(strings.ReplaceAll(s, " ", " "))
 }
 
 // exitConfirmation is brain_exit_confirmation: the question claude asks on /exit with background work. Positive
 // evidence only: herdr says `blocked` AND the screen carries the prompt.
 func (b *brainRun) exitConfirmation(pane, reply string) bool {
 	r := b.herdr(brainCmd{}, "agent", "read", pane, "--source", "detection", "--lines", "40")
-	screen := brTrimNL(r.Out)
+	screen := proc.BrTrimNL(r.Out)
 	if !bjTestEq(reply, "blocked", "result", "agent", "agent_status") { // # MUTATION-ANCHOR: go-893-M01
 		return false
 	}
@@ -159,14 +165,14 @@ func (b *brainRun) exitConfirmation(pane, reply string) bool {
 // claudeDescendants is brain_claude_descendants: the pids claude holds as background work, one per entry.
 func (b *brainRun) claudeDescendants(pane string) []string {
 	r := b.herdr(brainCmd{}, "pane", "process-info", "--pane", pane)
-	v, ok := bjParse(brTrimNL(r.Out))
+	v, ok := proc.BjParse(proc.BrTrimNL(r.Out))
 	if !ok {
 		return nil
 	}
 	pid := ""
-	procs, _ := bjGet(v, "result", "process_info", "foreground_processes").([]any)
+	procs, _ := proc.BjGet(v, "result", "process_info", "foreground_processes").([]any)
 	for _, e := range procs {
-		p, isMap := e.(jmap)
+		p, isMap := e.(jsonval.Jmap)
 		if !isMap {
 			continue
 		}
@@ -233,7 +239,7 @@ func (b *brainRun) claudeDescendants(pane string) []string {
 // false = Esc is the caller's next move (the agent is untouched).
 func (b *brainRun) moveToBackground(pane string) bool {
 	read := func() string {
-		return brTrimNL(b.herdr(brainCmd{}, "agent", "read", pane, "--source", "visible", "--lines", "30").Out)
+		return proc.BrTrimNL(b.herdr(brainCmd{}, "agent", "read", pane, "--source", "visible", "--lines", "30").Out)
 	}
 	if !strings.Contains(read(), "2. Move to background and exit") {
 		return false
@@ -252,12 +258,12 @@ func (b *brainRun) moveToBackground(pane string) bool {
 
 // trustDir is brain_trust_dir: mark dir trusted in the account's .claude.json, never lowering a decision.
 func (b *brainRun) trustDir(dir, acctDir string) {
-	cfg := claudeAccountJSON(acctDir, b.home)
+	cfg := claudecfg.AccountJSON(acctDir, b.home)
 	if !brFileExists(cfg) {
 		return
 	}
 	bak := cfg + ".bak-brain-" + b.now().Format("20060102-150405")
-	switch trustClaudeJSON(&fsx{}, cfg, pyRealpath(dir), bak) {
+	switch trustClaudeJSON(&fsx{}, cfg, jsonval.PyRealpath(dir), bak) {
 	case 0:
 		b.errf("brain: %s marked trusted in %s (Claude Code would otherwise open on its folder-trust question)\n", dir, cfg)
 	case 2:
@@ -267,7 +273,7 @@ func (b *brainRun) trustDir(dir, acctDir string) {
 }
 
 // versionAtLeast is _version_at_least: dotted a >= b, three numeric parts.
-func versionAtLeast(a, b string) bool { return depsAtLeast(a, b) } // # MUTATION-ANCHOR: go-803-M06
+func versionAtLeast(a, b string) bool { return deps.AtLeast(a, b) } // # MUTATION-ANCHOR: go-803-M06
 
 // ── the account, the permissions ────────────────────────────────────────────────────────────────────────────────
 
@@ -296,12 +302,12 @@ func (b *brainRun) resumeAccount(declared string) string {
 
 // laneAccountDir is the CLAUDE_CONFIG_DIR the lane's declared account names ("" for the default account).
 func (b *brainRun) laneAccountDir(proj string) string {
-	return b.accountDirOf(b.tab.get(proj, "account"))
+	return b.accountDirOf(b.tab.Get(proj, "account"))
 }
 
 // accountEnv is brain_account_env: the --env argument (or nothing), the state on stderr; ok=false when it refuses.
 func (b *brainRun) accountEnv(proj, kind string) (string, bool) {
-	acct := b.tab.get(proj, "account")
+	acct := b.tab.Get(proj, "account")
 	if acct == "" {
 		acct = "default"
 	}
@@ -345,56 +351,14 @@ func (b *brainRun) accountVerify(acct string) bool {
 	return b.run(brainCmd{Name: verifier, Args: []string{"--check"}, AllErr: true}).RC == 0 // # MUTATION-ANCHOR: go-122-M01
 }
 
-// permissionsResolve is hw_permissions_resolve "": PERMISSIONS and where it came from; false when the winner is
-// neither ask nor skip (PERMISSIONS_ERR says so).
+// permissionsResolve sets permissions/permissionsSrc; false (with permissionsErr) when the value is neither ask nor skip.
 func (b *brainRun) permissionsResolve() bool {
-	v, src := "", ""
-	cfgHome := b.getenv("XDG_CONFIG_HOME")
-	if cfgHome == "" {
-		cfgHome = b.home + "/.config"
+	v, src, err := claudecfg.Permissions("", b.getenv)
+	b.permissions, b.permissionsSrc, b.permissionsErr = v, src, ""
+	if err != nil {
+		b.permissionsErr = err.Error()
 	}
-	f := cfgHome + "/hw/permissions"
-	b.permissionsErr = ""
-	switch {
-	case b.getenv("HW_PERMISSIONS") != "":
-		v, src = b.getenv("HW_PERMISSIONS"), "HW_PERMISSIONS"
-	case brFileExists(f):
-		data, _ := os.ReadFile(f)
-		v = strings.Map(func(r rune) rune {
-			if r == ' ' || r == '\t' || r == '\n' || r == '\r' || r == '\v' || r == '\f' {
-				return -1
-			}
-			return r
-		}, string(data))
-		src = "machine config " + f
-	default:
-		v, src = "skip", "default (recommended)"
-	}
-	if v == "ask" || v == "skip" {
-		b.permissions, b.permissionsSrc = v, src
-		return true
-	}
-	b.permissions, b.permissionsSrc = "skip", src
-	b.permissionsErr = "permissions must be ask or skip (got: '" + v + "', from " + src + ")"
-	return false
-}
-
-// firstRunPending is claude_first_run_pending: the once-per-account steps still ahead, one word each.
-func (b *brainRun) firstRunPending(cfgDir string) []string {
-	jsonPath := claudeAccountJSON(cfgDir, b.home)
-	settings := b.home + "/.claude/settings.json"
-	if cfgDir != "" {
-		settings = cfgDir + "/settings.json"
-	}
-	g, s := vdLoadDict(jsonPath), vdLoadDict(settings)
-	var out []string
-	if g["hasCompletedOnboarding"] != true {
-		out = append(out, "onboarding")
-	}
-	if g["bypassPermissionsModeAccepted"] != true && s["skipDangerousModePermissionPrompt"] != true {
-		out = append(out, "bypass")
-	}
-	return out
+	return err == nil
 }
 
 // sessionEnvPrep: a claude launched here is never a child session.
@@ -403,12 +367,12 @@ func (b *brainRun) sessionEnvPrep(pane string) {
 		return
 	}
 	r := b.herdr(brainCmd{}, "agent", "get", pane)
-	if v, ok := bjParse(brTrimNL(r.Out)); r.RC == 0 && ok && bjGet(v, "result", "agent") != nil {
+	if v, ok := proc.BjParse(proc.BrTrimNL(r.Out)); r.RC == 0 && ok && proc.BjGet(v, "result", "agent") != nil {
 		return
 	}
-	prep := "unset CLAUDE_CODE_CHILD_SESSION"                  // # MUTATION-ANCHOR: go-810-M03
-	prep += "; export CLAUDE_CODE_FORCE_SESSION_PERSISTENCE=1" // # MUTATION-ANCHOR: go-810-M04
-	prep += "; export CLAUDE_CODE_BASH_EDIT_DIFF=0"            // # MUTATION-ANCHOR: go-810-M05
+	prep := "unset CLAUDE_CODE_CHILD_SESSION"                                     // # MUTATION-ANCHOR: go-810-M03
+	prep += "; export CLAUDE_CODE_FORCE_SESSION_PERSISTENCE=1"                    // # MUTATION-ANCHOR: go-810-M04
+	prep += "; export CLAUDE_CODE_BASH_EDIT_DIFF=0"                               // # MUTATION-ANCHOR: go-810-M05
 	prep += "; export " + compactWindowEnv + "=" + reviveQuote(b.compactWindow()) // a reused pane got no `--env`
 	if !b.herdrOK("pane", "run", pane, prep) {
 		b.errf("claude: could not clear CLAUDE_CODE_CHILD_SESSION in %s; Claude may report 'Transcript saving is off'.\n", pane)
@@ -443,6 +407,8 @@ func (b *brainRun) paneConfigDir(pane string) (string, bool) {
 	os.Remove(f + ".tmp")
 	return "", false
 }
+
+func (a *app) lookPath(name string) string { return deps.LookPath(a.getenv, name) }
 
 // ── engram ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -536,7 +502,7 @@ func (b *brainRun) flushOutbox(proj, pane string) {
 		return
 	}
 	r := b.run(brainCmd{Name: b.brain + "/bin/hw", Args: []string{"outbox", "flush", proj, "--to", pane}, Merge: true, Extra: []string{"HW_INVOKER_WAIT_MS=30000"}})
-	out := brTrimNL(r.Out)
+	out := proc.BrTrimNL(r.Out)
 	if r.RC != 0 { // # MUTATION-ANCHOR: go-243-M03
 		b.errf("brain: some undelivered reports could not be redelivered to %s — `hw outbox %s` lists them\n%s\n", pane, proj, out)
 		return
@@ -556,10 +522,10 @@ func (b *brainRun) cliVersion(root string) string {
 	}
 	if v == "" || v == "null" {
 		r := b.run(brainCmd{Name: "git", Args: []string{"-C", root, "describe", "--tags", "--exact-match"}})
-		v = brTrimNL(r.Out)
+		v = proc.BrTrimNL(r.Out)
 		if r.RC != 0 {
 			r = b.run(brainCmd{Name: "git", Args: []string{"-C", root, "rev-parse", "--short", "HEAD"}})
-			v = brTrimNL(r.Out)
+			v = proc.BrTrimNL(r.Out)
 			if r.RC != 0 {
 				v = ""
 			}
@@ -576,7 +542,7 @@ func (b *brainRun) cliVersion(root string) string {
 // and the next is still read), trailing newlines dropped. A version that is not a string prints as jq prints it:
 // an object or an array pretty-printed, a number as its literal.
 func jqVersion(data []byte) string {
-	docs, _ := parseStream(data)
+	docs, _ := jsonval.ParseStream(data)
 	var out strings.Builder
 	for _, d := range docs {
 		if s, ok := jqVersionOf(d); ok {
@@ -588,42 +554,42 @@ func jqVersion(data []byte) string {
 }
 
 // jqVersionOf is the program on one document; ok is false when jq errors on it (it prints nothing).
-func jqVersionOf(d *jval) (string, bool) {
-	ver, ok := d.get("version")
+func jqVersionOf(d *jsonval.Jval) (string, bool) {
+	ver, ok := d.Get("version")
 	if !ok {
 		return "", false
 	}
-	if ver.truthy() { // # MUTATION-ANCHOR: go-p2-M01
+	if ver.Truthy() { // # MUTATION-ANCHOR: go-p2-M01
 		return reviveRaw(ver), true // # MUTATION-ANCHOR: go-p2-M02
 	}
-	com, _ := d.get("commit") // d is an object or null here: get cannot fail
-	if !com.truthy() {
-		com = jstr("")
+	com, _ := d.Get("commit") // d is an object or null here: get cannot fail
+	if !com.Truthy() {
+		com = jsonval.Jstr("")
 	}
-	switch com.kind {
-	case vStr:
-		r := []rune(com.s)
+	switch com.Kind {
+	case jsonval.VStr:
+		r := []rune(com.S)
 		if len(r) > 7 { // # MUTATION-ANCHOR: go-p2-M03
 			r = r[:7]
 		}
 		return string(r), true
-	case vArr:
-		cut := &jval{kind: vArr, arr: com.arr[:min(len(com.arr), 7)]}
+	case jsonval.VArr:
+		cut := &jsonval.Jval{Kind: jsonval.VArr, Arr: com.Arr[:min(len(com.Arr), 7)]}
 		return reviveRaw(cut), true
 	}
 	return "", false // `.[0:7]` of a number, a boolean or an object is a jq error
 }
 
 // cockpitFloor is the claude row of lib/hw/deps.conf (the one place the versions live): the floor, and whether the
-// row was found at all. lib/hw/deps.sh is looked for beside bin/, else in HW_LIB_DIR.
+// row was found at all. lib/hw/deps.conf is looked for beside bin/, else in HW_LIB_DIR.
 func (b *brainRun) cockpitFloor() (string, bool) {
 	lib := b.binDir + "/../lib"
-	if !isReadable(lib + "/hw/deps.sh") {
+	if !isReadable(lib + "/hw/deps.conf") {
 		if d := b.getenv("HW_LIB_DIR"); d != "" {
 			lib = d
 		}
 	}
-	if !isReadable(lib + "/hw/deps.sh") {
+	if !isReadable(lib + "/hw/deps.conf") {
 		return "", false
 	}
 	conf := b.getenv("HW_DEPS_CONF")

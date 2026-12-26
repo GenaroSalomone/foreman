@@ -4,6 +4,11 @@ import (
 	"os"
 
 	"hwcore/internal/mux"
+
+	"hwcore/internal/jsonval"
+
+	"hwcore/internal/lanes"
+	"hwcore/internal/proc"
 )
 
 // reviewLockPath is the lock of one reviewer task (a lane, a build and a head), held while an `hw review` dispatches it.
@@ -22,9 +27,9 @@ func (a *app) reviewClaim(p *reviewPlan, dry bool) (release func(), owned, inFli
 		rel, held, err := dispatchTryLock(lock)
 		switch {
 		case err != nil:
-			a.warn("UNESTABLISHED review lock: " + err.Error() + " — reviewing without it")
+			a.Warn("UNESTABLISHED review lock: " + err.Error() + " — reviewing without it")
 		case !held:
-			a.ok(p.lane + ":" + p.rtask + " is being dispatched by " + dispatchLockHolder(lock) + " for " + reviewShort(p.head) + ": this review dispatches and records nothing.")
+			a.Ok(p.lane + ":" + p.rtask + " is being dispatched by " + dispatchLockHolder(lock) + " for " + reviewShort(p.head) + ": this review dispatches and records nothing.")
 			return release, true, true
 		default:
 			release = rel
@@ -32,19 +37,19 @@ func (a *app) reviewClaim(p *reviewPlan, dry bool) (release func(), owned, inFli
 	}
 	for _, r := range runsNewestFirst(p.wt + "/.hw") {
 		dir := p.wt + "/.hw/" + r
-		if !has(receiptValues(dir, "review_run"), p.briefPath) {
+		if !lanes.Has(receiptValues(dir, "review_run"), p.briefPath) {
 			continue
 		}
 		rtask := reviewerTaskOf(dir)
 		ended, unread := a.reviewerEndedUnreported(p.lane, rtask, p.head)
 		if ended {
-			a.ok("the reviewer " + rtask + " of " + reviewShort(p.head) + " ended without a report: re-dispatching, same round")
+			a.Ok("the reviewer " + rtask + " of " + reviewShort(p.head) + " ended without a report: re-dispatching, same round")
 			continue
 		}
 		if unread != "" {
-			a.warn("whether the reviewer " + rtask + " still runs could not be read (" + unread + "): it keeps its round")
+			a.Warn("whether the reviewer " + rtask + " still runs could not be read (" + unread + "): it keeps its round")
 		}
-		a.ok(p.lane + ":" + rtask + " already owns the review of " + p.lane + ":" + p.task + " at " + reviewShort(p.head) + " (review_run " + p.briefPath + "): this review dispatches and records nothing.")
+		a.Ok(p.lane + ":" + rtask + " already owns the review of " + p.lane + ":" + p.task + " at " + reviewShort(p.head) + " (review_run " + p.briefPath + "): this review dispatches and records nothing.")
 		return release, true, false
 	}
 	return release, false, false
@@ -69,9 +74,9 @@ func (a *app) reviewerEndedUnreported(lane, rtask, head string) (ended bool, unr
 		}
 	}
 	if pane, _ := a.reviewReviewerPane(lane, rtask); pane != "" && !a.nextHC(pane) { // an app terminal is in hcOwned's list
-		rows, why := herdrRows(herdrClient{getenv: a.getenv, limit: hcReadTimeout}.read("pane", "list"), "panes")
+		rows, why := proc.HerdrRows(proc.HerdrClient{Getenv: a.getenv, Limit: hcReadTimeout}.Read("pane", "list"), "panes")
 		switch mux.Find(rows, why == "", func(row any) bool {
-			m, _ := row.(jmap)
+			m, _ := row.(jsonval.Jmap)
 			return m["pane_id"] == pane && m["agent"] != nil
 		}) {
 		case mux.Unreadable:

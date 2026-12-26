@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"hwcore/internal/jsonval"
 )
 
 func isDir(p string) bool {
@@ -100,37 +102,37 @@ func receiptRefusal(project, task, wt string, hasHW, hasRuns, hasReceipt bool) s
 
 func (a *app) cmdReceiptArgs() {
 	if len(a.args) < 2 { // # MUTATION-ANCHOR: 816-G18
-		a.die("usage: hw receipt <lane> <task>")
+		a.Die("usage: hw receipt <lane> <task>")
 	}
-	a.receipt(a.c.t.canonProject(a.args[0]), a.args[1])
+	a.receipt(a.c.T.CanonProject(a.args[0]), a.args[1])
 }
 
 // workTree is the `wt` both verbs compute: the lane's worktree path, else the
 // work directory, and the work directory again when the first has no .hw.
 func (a *app) workTree(proj, task string) string {
-	wt := a.c.lanePath(proj, "worktree", task)
+	wt := a.c.LanePath(proj, "worktree", task)
 	if wt == "" {
-		wt = a.c.work + "/" + proj + "/" + task
+		wt = a.c.Work + "/" + proj + "/" + task
 	}
 	if !isDir(wt + "/.hw") {
-		wt = a.c.work + "/" + proj + "/" + task // # MUTATION-ANCHOR: 816-G15
+		wt = a.c.Work + "/" + proj + "/" + task // # MUTATION-ANCHOR: 816-G15
 	}
 	return wt
 }
 
 func (a *app) receipt(proj, task string) {
-	if !a.c.t.known(proj) {
-		a.die("unknown lane: " + proj + " — try: " + a.c.t.namesBar())
+	if !a.c.T.Known(proj) {
+		a.Die("unknown lane: " + proj + " — try: " + a.c.T.NamesBar())
 	}
 	wt := a.workTree(proj, task)
 	if !isDir(wt + "/.hw") {
-		a.die(receiptRefusal(proj, task, wt, false, false, false))
+		a.Die(receiptRefusal(proj, task, wt, false, false, false))
 	}
 	runs := runsNewestFirst(wt + "/.hw")
 	if len(runs) == 0 {
-		a.die(receiptRefusal(proj, task, wt, true, false, false))
+		a.Die(receiptRefusal(proj, task, wt, true, false, false))
 	}
-	a.printf("\n")
+	a.Printf("\n")
 	n := 0
 	for _, r := range runs {
 		rundir := wt + "/.hw/" + r
@@ -142,21 +144,21 @@ func (a *app) receipt(proj, task string) {
 		// brainer, reading the lane receipt saves it before rendering.
 		a.snapshotDoneReport(rundir)
 		n++
-		a.printf("  %s%s%s  %s\n", a.cB, r, a.c0, rc)
-		a.printf("%s", receiptBody(rc))
-		a.printf("\n")
+		a.Printf("  %s%s%s  %s\n", a.CB, r, a.C0, rc)
+		a.Printf("%s", receiptBody(rc))
+		a.Printf("\n")
 		if n == 1 && !isFile(rundir+"/done") { // # MUTATION-ANCHOR: 816-G07
 			a.receiptContextLine(rc)
 		}
 		if disp, err := os.ReadFile(rundir + "/dispatch"); err == nil && readableFile(rundir+"/dispatch") {
-			a.printf("    %sintended (from the dispatch manifest)%s\n", a.cDim, a.c0) // # MUTATION-ANCHOR: 816-G08
-			a.printf("%s", dimIndent(disp, a.cDim, a.c0))
-			a.printf("\n")
+			a.Printf("    %sintended (from the dispatch manifest)%s\n", a.CDim, a.C0) // # MUTATION-ANCHOR: 816-G08
+			a.Printf("%s", dimIndent(disp, a.CDim, a.C0))
+			a.Printf("\n")
 		}
 	}
 	if n == 0 {
-		a.warn(receiptRefusal(proj, task, wt, true, true, false)) // # MUTATION-ANCHOR: 816-G32
-		a.info("receipts start with the run that introduced them; older runs only have .hw/<run>/dispatch")
+		a.Warn(receiptRefusal(proj, task, wt, true, true, false)) // # MUTATION-ANCHOR: 816-G32
+		a.Info("receipts start with the run that introduced them; older runs only have .hw/<run>/dispatch")
 	}
 }
 
@@ -180,16 +182,16 @@ func receiptBody(path string) string {
 	if err != nil {
 		return ""
 	}
-	vals, _ := parseStream(data)
+	vals, _ := jsonval.ParseStream(data)
 	var sb strings.Builder
 	for _, v := range vals {
-		k, ok1 := v.get("key")
-		val, ok2 := v.get("value")
-		src, ok3 := v.get("source")
+		k, ok1 := v.Get("key")
+		val, ok2 := v.Get("value")
+		src, ok3 := v.Get("source")
 		if !(ok1 && ok2 && ok3) {
 			continue
 		}
-		sb.WriteString("    " + k.tostring() + "\t" + val.tostring() + "\n      \x1b[2mmeasured by: " + src.tostring() + "\x1b[0m\n")
+		sb.WriteString("    " + k.Tostring() + "\t" + val.Tostring() + "\n      \x1b[2mmeasured by: " + src.Tostring() + "\x1b[0m\n")
 	}
 	return sb.String()
 }
@@ -215,18 +217,18 @@ func dimIndent(data []byte, dim, c0 string) string {
 
 func (a *app) cmdLogArgs() {
 	if len(a.args) != 2 {
-		a.die("usage: hw log <lane> <task>")
+		a.Die("usage: hw log <lane> <task>")
 	}
-	a.log(a.c.t.canonProject(a.args[0]), a.args[1])
+	a.log(a.c.T.CanonProject(a.args[0]), a.args[1])
 }
 
 func (a *app) log(proj, task string) {
-	if !a.c.t.known(proj) {
-		a.die("unknown lane: " + proj + " — try: " + a.c.t.namesBar())
+	if !a.c.T.Known(proj) {
+		a.Die("unknown lane: " + proj + " — try: " + a.c.T.NamesBar())
 	}
 	wt := a.workTree(proj, task)
 	if !isDir(wt + "/.hw") {
-		a.die("no hw runs for " + proj + ":" + task + " (looked in " + wt + "/.hw)")
+		a.Die("no hw runs for " + proj + ":" + task + " (looked in " + wt + "/.hw)")
 	}
 	n := 0
 	for _, r := range runsByName(wt + "/.hw") {
@@ -236,12 +238,12 @@ func (a *app) log(proj, task string) {
 			continue
 		}
 		n++
-		a.printf("%s%s%s  %s\n", a.cB, r, a.c0, wt+"/.hw/"+r+"/transcript.log")
+		a.Printf("%s%s%s  %s\n", a.CB, r, a.C0, wt+"/.hw/"+r+"/transcript.log")
 		if b, err := os.ReadFile(tl); err == nil {
-			a.out.Write(b)
+			a.Out.Write(b)
 		}
 	}
 	if n == 0 {
-		a.warn("no transcript for " + proj + ":" + task + " — nothing was asked, ruled or reported through the invokers yet (runs from before this log existed have none)")
+		a.Warn("no transcript for " + proj + ":" + task + " — nothing was asked, ruled or reported through the invokers yet (runs from before this log existed have none)")
 	}
 }

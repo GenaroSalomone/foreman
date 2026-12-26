@@ -3,7 +3,7 @@
 # invalidate setup/test-hw's verdict.
 #
 # WHY THIS FILE EXISTS. The same `grep -E` pattern used to be written twice
-# inside setup/hooks/pre-commit (once to decide whether to run the fast gate
+# inside the Bash pre-commit (once to decide whether to run the fast gate
 # at all, once again inside its failure branch to name what triggered it),
 # and setup/hooks/pre-push had no such pattern at all — it required a cached
 # verdict for every push regardless of what the push actually touched. Three
@@ -30,7 +30,9 @@
 # so a commit that touches ONLY it would otherwise run no gate at all (Judgment
 # Day, tests/361 S08). setup/suite-data/retired-subjects.txt and setup/go-test-core.sh since 2026-10-15: they decide which
 # subjects run and what runs in their place (Judgment Day, tests/1013).
-SUITE_TRIGGER_PATTERN='^(bin/|lib/|setup/test-hw|setup/gate-select|setup/suite-data/retired-subjects\.txt|setup/go-test-core\.sh|setup/tests/|setup/guards/|([^/]+/)?\.claude/hooks/deny-repo-writes\.py)'
+# core/, setup/heavy, setup/verify-for-push, setup/hooks/ and setup/release/ (2026-12-25, plan 2.5 step 0): they are the program, the
+# runner's slot and the gates themselves, and a push of only them asked for no verdict.
+SUITE_TRIGGER_PATTERN='^(bin/|lib/|setup/test-hw|setup/runner-shim\.sh|setup/gate-select|setup/suite-data/retired-subjects\.txt|setup/go-test-core\.(sh|old)|setup/tests/|setup/guards/|core/|setup/heavy|setup/verify-for-push|setup/hooks/|setup/release/|([^/]+/)?\.claude/hooks/deny-repo-writes\.py)'
 
 # LANE DOCUMENTATION THE SUITE DOES NOT READ — the ONE copy, shared by
 # setup/hooks/pre-push (a push) and bin/hw (`hw done`'s cached verification).

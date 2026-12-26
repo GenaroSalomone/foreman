@@ -6,9 +6,14 @@ package main
 // --dry-run=full asks for the whole text; the launch prints, and writes to the run directory, the whole text always.
 
 import (
+	"hwcore/internal/claudecfg"
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"hwcore/internal/jsonval"
+
+	"hwcore/internal/proc"
 )
 
 func trimNL(s string) string { return strings.TrimRight(s, "\n") }
@@ -37,14 +42,14 @@ func (d *dsp) effortShownAndMark() (string, string) {
 }
 
 // laneBase is `_lane_base`.
-func (d *dsp) laneBase() string { return d.c.t.get(d.proj, "base") }
+func (d *dsp) laneBase() string { return d.c.T.Get(d.proj, "base") }
 
 // laneBaseRefPrefix is `_lane_base_ref_prefix`: lane_get succeeds for a known lane, whose loader defaults the field.
 func (d *dsp) laneBaseRefPrefix() string {
-	if !d.c.t.known(d.proj) {
+	if !d.c.T.Known(d.proj) {
 		return "origin/" // `v="$(lane_get …)" || v='origin/'`
 	}
-	return d.c.t.get(d.proj, "base_ref_prefix")
+	return d.c.T.Get(d.proj, "base_ref_prefix")
 }
 
 // shaBase is a base that names a commit, as `hw review --at` passes one: a ref nobody prefixes with the lane's remote.
@@ -67,21 +72,21 @@ func (d *dsp) taskBase() string {
 	return d.laneBase()
 }
 
-func (d *dsp) laneHasRepo() bool { return d.c.checkout(d.proj) != "" }
+func (d *dsp) laneHasRepo() bool { return d.c.Checkout(d.proj) != "" }
 
 // taskBranch is the branch a task's worktree is on: the lane's template, task/<task> for a lane the table lacks.
 func (d *dsp) taskBranch() string {
-	if !d.c.t.known(d.proj) {
+	if !d.c.T.Known(d.proj) {
 		return "task/" + d.task
 	}
-	return d.c.lanePath(d.proj, "branch", d.task)
+	return d.c.LanePath(d.proj, "branch", d.task)
 }
 
 // newWorktreeText says what a worktree not yet built will be cut from, the truth the dispatch will act on:
 // a branch of the task's name left over from before is named, with what becomes of it.
 func (d *dsp) newWorktreeText() string {
 	ref, branch := d.baseRef(), d.taskBranch()
-	main := d.worktreeAddMain(filepath.Base(d.c.t.get(d.proj, "build")))
+	main := d.worktreeAddMain(builderName(d.c.T.Get(d.proj, "build")))
 	sha, ahead := "", 0
 	if main != "" {
 		sha, ahead = d.existingBranch(main, branch, ref)
@@ -99,26 +104,26 @@ func (d *dsp) newWorktreeText() string {
 // intendedWorkdir is `_intended_workdir`.
 func (d *dsp) intendedWorkdir() string {
 	if !d.wantWT {
-		return d.c.work + "/" + d.proj + "/" + d.task
+		return d.c.Work + "/" + d.proj + "/" + d.task
 	}
-	if wt := d.c.lanePath(d.proj, "worktree", d.task); wt != "" {
+	if wt := d.c.LanePath(d.proj, "worktree", d.task); wt != "" {
 		return wt
 	}
-	return d.c.work + "/" + d.proj + "/" + d.task
+	return d.c.Work + "/" + d.proj + "/" + d.task
 }
 
 // depsContendingOthers is `_deps_contending_others`: the live, unreported executors of the lane, one line each;
 // ok=false is bash's `return 1` (herdr or jq failed).
 func (d *dsp) depsContendingOthers(proj string) (string, bool) {
-	h := herdrClient{getenv: d.getenv, env: d.environ()}
-	agents, okList := h.stdout("agent", "list")
+	h := proc.HerdrClient{Getenv: d.getenv, Env: d.environ()}
+	agents, okList := h.Stdout("agent", "list")
 	if !okList {
 		return "", false
 	}
 	if agents == "" || trimNL(agents) == "" {
 		return "", true // `[ -n "$agents" ] || return 0` ($(…) strips the newlines)
 	}
-	vals, err := parseStream([]byte(agents))
+	vals, err := jsonval.ParseStream([]byte(agents))
 	if err != nil && len(vals) == 0 {
 		return "", false
 	}
@@ -130,23 +135,23 @@ func (d *dsp) depsContendingOthers(proj string) (string, bool) {
 			return "", false
 		}
 		for _, a := range list {
-			tk, _ := a.get("tokens")
+			tk, _ := a.Get("tokens")
 			hp := ""
 			if tk != nil {
-				if x, ok := tk.get("hw_project"); ok && x.truthy() {
-					hp = x.raw()
+				if x, ok := tk.Get("hw_project"); ok && x.Truthy() {
+					hp = x.Raw()
 				}
 			}
 			if hp != proj {
 				continue
 			}
 			var elems []string
-			if x, ok := a.get("pane_id"); ok && x.truthy() {
-				elems = append(elems, tsvEscape(x.raw()))
+			if x, ok := a.Get("pane_id"); ok && x.Truthy() {
+				elems = append(elems, tsvEscape(x.Raw()))
 			}
 			if tk != nil {
-				if x, ok := tk.get("hw_task"); ok && x.truthy() {
-					elems = append(elems, tsvEscape(x.raw()))
+				if x, ok := tk.Get("hw_task"); ok && x.Truthy() {
+					elems = append(elems, tsvEscape(x.Raw()))
 				}
 			}
 			line := strings.Join(elems, "\t")
@@ -163,7 +168,7 @@ func (d *dsp) depsContendingOthers(proj string) (string, bool) {
 		if c.pane == "" {
 			continue
 		}
-		info, _ := h.stdout("agent", "get", c.pane)
+		info, _ := h.Stdout("agent", "get", c.pane)
 		if info == "" {
 			continue
 		}
@@ -191,25 +196,25 @@ func (d *dsp) depsContendingOthers(proj string) (string, bool) {
 }
 
 // depsIter is `(.a.b // [])[]`: the elements jq would iterate, false for what it cannot iterate.
-func depsIter(v *jval, path ...string) ([]*jval, bool) {
+func depsIter(v *jsonval.Jval, path ...string) ([]*jsonval.Jval, bool) {
 	cur := v
 	for _, p := range path {
-		x, ok := cur.get(p)
+		x, ok := cur.Get(p)
 		if !ok || x == nil {
 			return nil, true
 		}
 		cur = x
 	}
-	if !cur.truthy() {
+	if !cur.Truthy() {
 		return nil, true
 	}
-	switch cur.kind {
-	case vArr:
-		return cur.arr, true
-	case vObj:
-		var vs []*jval
-		for _, m := range cur.obj {
-			vs = append(vs, m.v)
+	switch cur.Kind {
+	case jsonval.VArr:
+		return cur.Arr, true
+	case jsonval.VObj:
+		var vs []*jsonval.Jval
+		for _, m := range cur.Obj {
+			vs = append(vs, m.V)
 		}
 		return vs, true
 	}
@@ -224,16 +229,16 @@ func tsvEscape(s string) string {
 
 // depsLineFor is `_deps_line`: DEPS_LINE, from what the lane declares and who else is live on it.
 func (d *dsp) depsLineFor(proj string) {
-	base := d.c.t.get(proj, "deps_line")
+	base := d.c.T.Get(proj, "deps_line")
 	if base == "" {
-		if d.c.t.get(proj, "repoless") == "1" {
+		if d.c.T.Get(proj, "repoless") == "1" {
 			d.depsLine = "none (" + proj + " is repo-less)"
 		} else {
 			d.depsLine = "not declared for " + proj + " — bin/hw names no dependency sharing for this lane"
 		}
 		return
 	}
-	if d.c.t.get(proj, "deps_contention") != "1" {
+	if d.c.T.Get(proj, "deps_contention") != "1" {
 		d.depsLine = base
 		return
 	}
@@ -264,7 +269,7 @@ func (d *dsp) dispatchManifest(dir string) {
 	if verifyCmds != "" {
 		verifyLine = strings.SplitN(verifyCmds, "\n", 2)[0]
 		if n := len(strings.Split(verifyCmds, "\n")); n > 1 {
-			verifyLine += "  (+" + itoa(n-1) + " more)" // # MUTATION-ANCHOR: 844-M20
+			verifyLine += "  (+" + proc.Itoa(n-1) + " more)" // # MUTATION-ANCHOR: 844-M20
 		}
 		verifyLine += "  (hw runs this at close; the exit code goes to the receipt)" // # MUTATION-ANCHOR: 844-M21
 		for _, vc := range strings.Split(verifyCmds, "\n") {
@@ -280,7 +285,7 @@ func (d *dsp) dispatchManifest(dir string) {
 		}
 	} else if d.brief == "" {
 		verifyLine = "none — no brief, so nothing to run and nothing measured at close"
-	} else if k := d.briefKindForClose(); d.proj == d.c.t.selfLane() && (k == "" || k == "build") {
+	} else if k := d.briefKindForClose(); d.proj == d.c.T.SelfLane() && (k == "" || k == "build") {
 		// a setup build closes with NOT VERIFIED and a done-invoker that wants checks, and a plain "none" line here was read by no one: the retro of 2026-11-11 met it only at `hw done`
 		verifyLine = "! setup build with no fence: paste the BRIEF-TEMPLATE Done-when fence"
 	} else {
@@ -315,10 +320,10 @@ func (d *dsp) dispatchManifest(dir string) {
 		case measured:
 			effortLine += "\n  pi runs      thinking=" + runs + " (asked " + d.effort + ") — measured 2026-11-04 with pi's get_state on " + d.model
 			if runs != d.effort {
-				d.warn("pi CLAMPS thinking: asked " + d.effort + ", " + d.model + " runs " + runs + " — this model has no " + d.effort + " rung")
+				d.Warn("pi CLAMPS thinking: asked " + d.effort + ", " + d.model + " runs " + runs + " — this model has no " + d.effort + " rung")
 			}
 			if piThinkingAboveRuling(d.effort) {
-				d.warn("--effort " + d.effort + " is ABOVE the pi-roster ruling (build low, design/audit high, 2026-11-01) and runs as " + runs + " there: xhigh and max were measured on 2026-11-04 and are real, but nothing has measured them for this lane's work. A live session changes its level in place (`/thinking`, shift+tab), no relaunch needed.")
+				d.Warn("--effort " + d.effort + " is ABOVE the pi-roster ruling (build low, design/audit high, 2026-11-01) and runs as " + runs + " there: xhigh and max were measured on 2026-11-04 and are real, but nothing has measured them for this lane's work. A live session changes its level in place (`/thinking`, shift+tab), no relaunch needed.")
 			}
 		default:
 			effortLine += "\n  pi runs      UNESTABLISHED — no measured level map for " + d.model + "; the receipt's thinking_running says what really ran"
@@ -330,17 +335,17 @@ func (d *dsp) dispatchManifest(dir string) {
 	case d.here:
 		placement = "here (splits the brainer pane)"
 	case d.onHC():
-		placement = "herdr-core terminal (`hc run --bg --no-parent`) labelled herdr.space=" + d.c.t.get(d.proj, "space") + " — no herdr workspace, tab or layout"
+		placement = "herdr-core terminal (`hc run --bg --no-parent`) labelled herdr.space=" + d.c.T.Get(d.proj, "space") + " — no herdr workspace, tab or layout"
 	case d.tab:
-		placement = "own tab in space " + d.c.t.get(d.proj, "space") // # MUTATION-ANCHOR: 844-M28
+		placement = "own tab in space " + d.c.T.Get(d.proj, "space") // # MUTATION-ANCHOR: 844-M28
 	default:
 		placement = "own workspace (legacy model)"
 	}
 	placement += "  (" + d.hereSrc + ")"
-	dbText := d.c.t.get(d.proj, "db_line")
-	dbNoWT := d.c.t.get(d.proj, "db_no_worktree")
+	dbText := d.c.T.Get(d.proj, "db_line")
+	dbNoWT := d.c.T.Get(d.proj, "db_no_worktree")
 	switch {
-	case d.c.t.get(d.proj, "db_provisioned") == "1":
+	case d.c.T.Get(d.proj, "db_provisioned") == "1":
 		if !d.wantWT {
 			dbLine = dbNoWT + "  (" + d.wtSrc + ")"
 		} else if d.wantDB {
@@ -356,16 +361,16 @@ func (d *dsp) dispatchManifest(dir string) {
 			dbLine = dbNoWT + "  (" + d.wtSrc + ")"
 		} else {
 			dbLine = dbText
-			if !d.wantDB && d.c.t.get(d.proj, "db_no_db_inert") == "1" {
+			if !d.wantDB && d.c.T.Get(d.proj, "db_no_db_inert") == "1" {
 				dbLine += " (--no-db has no effect)"
 			}
 		}
-	case d.c.t.get(d.proj, "repoless") == "1":
+	case d.c.T.Get(d.proj, "repoless") == "1":
 		dbLine = "none (" + d.proj + " is repo-less)"
 	default:
 		dbLine = "none — bin/hw provisions no database for " + d.proj
 	}
-	switch dev := d.c.devServerMode(d.proj); dev {
+	switch dev := devServerMode(d.c, d.proj); dev {
 	case "always", "opt-in":
 		switch {
 		case !d.wantWT:
@@ -375,9 +380,9 @@ func (d *dsp) dispatchManifest(dir string) {
 		case dev == "always":
 			devserverLine = "always started (this lane has no opt-out)"
 		case d.wantDevserver: // # MUTATION-ANCHOR: 844-M32
-			devserverLine = d.c.t.get(d.proj, "devserver_line") + "  (" + d.devserverSrc + ")"
+			devserverLine = d.c.T.Get(d.proj, "devserver_line") + "  (" + d.devserverSrc + ")"
 		default:
-			devserverLine = d.c.t.get(d.proj, "devserver_off") + "  (" + d.devserverSrc + ")" // # MUTATION-ANCHOR: 844-M31
+			devserverLine = d.c.T.Get(d.proj, "devserver_off") + "  (" + d.devserverSrc + ")" // # MUTATION-ANCHOR: 844-M31
 		}
 	default:
 		devserverLine = "n/a (" + d.proj + " has no dev server)"
@@ -440,7 +445,7 @@ func (d *dsp) dispatchManifest(dir string) {
 	case "claude:skip":
 		permissionsLine = "skip  (" + d.permissionsSrc + ") — --dangerously-skip-permissions" // # MUTATION-ANCHOR: 844-M38
 	case "claude:ask":
-		permissionsLine = "ask  (" + d.permissionsSrc + ") — no skip flag; the executor WAITS on every permission dialog, and nothing answers it in an unattended pane"
+		permissionsLine = "ask  (" + d.permissionsSrc + ") — no skip flag; every permission dialog of the executor is REFUSED, since nobody is at its pane"
 	case "pi:skip":
 		permissionsLine = "skip  (" + d.permissionsSrc + ") — pi has no permission prompts; hw's write guard is the tool_call veto in setup/pi/hw-executor.ts"
 	case "antigravity:skip":
@@ -459,7 +464,7 @@ func (d *dsp) dispatchManifest(dir string) {
 		if d.reportToChosen { // # MUTATION-ANCHOR: 844-M41
 			invokerLine = d.invokerPane() + "  (chosen by --report-to; foreign routing deliberately permitted)"
 		} else {
-			invokerLine = d.invokerPane() + "  (resolved by " + d.invokerHowWord() + "; verified as label=brain cwd=" + d.c.brain + "/" + d.proj + ")"
+			invokerLine = d.invokerPane() + "  (resolved by " + d.invokerHowWord() + "; verified as label=brain cwd=" + d.c.Brain + "/" + d.proj + ")"
 		}
 	default:
 		invokerLine = "UNRESOLVED — ask-invoker and done-invoker will refuse, so this executor could not report back"
@@ -485,7 +490,7 @@ func (d *dsp) dispatchManifest(dir string) {
 		permissionsLine = "the REUSED session's own, fixed at ITS launch — --permissions cannot change a live session"
 		d.reuseModel = d.nextDispatchModel(d.reuseRundir)
 		d.reuseEffort = d.nextDispatchEffort(d.reuseRundir)
-		hv, _ := herdrClient{getenv: d.getenv, env: d.environ()}.stdout("agent", "get", d.reusePane)
+		hv, _ := proc.HerdrClient{Getenv: d.getenv, Env: d.environ()}.Stdout("agent", "get", d.reusePane)
 		d.reuseVendor = jqRawOr(hv, "", "result", "agent", "agent")
 		modelLine = d.reuseModelFieldLine()
 		effortLine = d.reuseEffortFieldLine()
@@ -597,59 +602,59 @@ func (d *dsp) dispatchManifest(dir string) {
 	d.dispatchText = trimNL(sb.String()) // DISPATCH_TEXT="$(cat <<EOF … EOF)"
 
 	if d.dispatchDry {
-		d.step("0/3  dispatch (dry run)")
+		d.Step("0/3  dispatch (dry run)")
 	} else {
-		d.step("0/3  dispatch")
+		d.Step("0/3  dispatch")
 	}
 	shown := d.dispatchText
 	if d.dispatchDry && !d.dispatchFull {
 		shown = d.shortManifest(runLabel, routeLine, modelLine, effortLine, agentLine, permissionsLine, invokerLine, dbLine, wtLine, baseLine, verifyLine, guardLine+piLines+pl)
 	}
 	for _, l := range strings.Split(shown, "\n") {
-		d.printf("  %s%s%s\n", d.cDim, l, d.c0)
+		d.Printf("  %s%s%s\n", d.CDim, l, d.C0)
 	}
 	if d.verifyFullSuite {
-		d.warn("this brief's verification names the full suite without HW_TEST_GATE=fast")
-		d.warn("hw runs it itself at close, bounded at " + brVerifyTimeout() + "s; the full suite is ~1000s, so it will exit 124 and read as a FAILED verification, not a slow one")
-		d.warn("full-suite coverage is already mandatory at push (setup/hooks/pre-push). Fix the brief now — it is free until this launches: HW_TEST_GATE=fast bash setup/test-hw")
+		d.Warn("this brief's verification names the full suite without HW_TEST_GATE=fast")
+		d.Warn("hw runs it itself at close, bounded at " + brVerifyTimeout() + "s; the full suite is ~1000s, so it will exit 124 and read as a FAILED verification, not a slow one")
+		d.Warn("full-suite coverage is already mandatory at push (setup/hooks/pre-push). Fix the brief now — it is free until this launches: HW_TEST_GATE=fast bash setup/test-hw")
 	}
 	if d.dispatchRoute == "reuse" {
 		return
 	}
 	if d.spaceExplicit { // # MUTATION-ANCHOR: 844-M44
-		d.warn("--placement legacy-space selects the LEGACY placement model")
-		d.warn("this task consumes a whole workspace instead of a tab in the project's " + d.c.t.get(d.proj, "space") + " space")
-		d.warn("prefer --placement project-tab unless this task specifically requires a separate workspace")
+		d.Warn("--placement legacy-space selects the LEGACY placement model")
+		d.Warn("this task consumes a whole workspace instead of a tab in the project's " + d.c.T.Get(d.proj, "space") + " space")
+		d.Warn("prefer --placement project-tab unless this task specifically requires a separate workspace")
 	}
 	d.refuseUnestablishedAccount()
 	if d.account != "default" && !d.accountApplies && d.agent != "claude" {
-		d.warn("account '" + d.account + "' does NOT apply to " + aOrAn(d.agent) + " executor — only Claude Code reads CLAUDE_CONFIG_DIR")
-		d.warn("this executor runs under whatever account " + d.agent + " is signed into. If the account matters, launch it with --agent claude.")
+		d.Warn("account '" + d.account + "' does NOT apply to " + aOrAn(d.agent) + " executor — only Claude Code reads CLAUDE_CONFIG_DIR")
+		d.Warn("this executor runs under whatever account " + d.agent + " is signed into. If the account matters, launch it with --agent claude.")
 	}
 	if d.agent == "claude" && d.accountVerdict != "refused" {
-		if pend := d.claudeFirstRunPending(d.accountConfigDir); len(pend) > 0 {
-			d.warn("Claude Code's first run is not finished in this account (" + strings.Join(pend, " ") + ") — this executor will stop on it, and finishing it is yours:")
-			d.warn("  run once in a terminal: " + d.claudeFirstRunCommand(d.accountConfigDir) + "  — finish the welcome and login, accept the Bypass Permissions warning, /exit")
+		if pend := claudecfg.FirstRunPending(d.accountConfigDir, d.env("HOME")); len(pend) > 0 {
+			d.Warn("Claude Code's first run is not finished in this account (" + strings.Join(pend, " ") + ") — this executor will stop on it, and finishing it is yours:")
+			d.Warn("  run once in a terminal: " + claudecfg.FirstRunCommand(d.accountConfigDir) + "  — finish the welcome and login, accept the Bypass Permissions warning, /exit")
 		}
 	}
 	if !d.keepPane && d.wantReport && !d.here { // # MUTATION-ANCHOR: 844-67-M01
-		d.warn("no --keep-pane: this executor's pane CLOSES on its proved report, and that is IRREVERSIBLE")
-		d.warn("HW_CHAINING_ENABLED is baked in at spawn — it cannot be turned on afterwards, so") // # MUTATION-ANCHOR: 844-67-M02
-		d.warn("`hw next` will have no pane to re-task and new scope means a fresh session that")
-		d.warn("has learned nothing about this repo. Decide it NOW, while it is still free:")
-		d.warn("  --keep-pane [4h] --why \"<who or what will re-task it>\"") // # MUTATION-ANCHOR: 844-67-M03
+		d.Warn("no --keep-pane: this executor's pane CLOSES on its proved report, and that is IRREVERSIBLE")
+		d.Warn("HW_CHAINING_ENABLED is baked in at spawn — it cannot be turned on afterwards, so") // # MUTATION-ANCHOR: 844-67-M02
+		d.Warn("`hw next` will have no pane to re-task and new scope means a fresh session that")
+		d.Warn("has learned nothing about this repo. Decide it NOW, while it is still free:")
+		d.Warn("  --keep-pane [4h] --why \"<who or what will re-task it>\"") // # MUTATION-ANCHOR: 844-67-M03
 	}
 	if d.brief != "" {
 		bb := strings.TrimSuffix(basename(d.brief), ".md")
 		if bb != d.task { // # MUTATION-ANCHOR: 844-M47
-			d.warn("the brief is named '" + bb + "' but the task is '" + d.task + "' — deliberate, or a copy-paste?")
-			d.warn("everything else (worktree, branch, engram, hw done) will say '" + d.task + "'")
+			d.Warn("the brief is named '" + bb + "' but the task is '" + d.task + "' — deliberate, or a copy-paste?")
+			d.Warn("everything else (worktree, branch, engram, hw done) will say '" + d.task + "'")
 		}
 	}
 	d.refuseUnrunnableVerification(verifyCmds) // the lint's "verification" gate (t5_brief_lint.go): printed after the manifest, as it always was
 	if verifyCmds == "" && d.brief != "" {
-		d.warn("nothing in this brief can be RUN to verify the work: hw will measure nothing at close")
-		d.warn("put the command in a fenced block under Testing/Verification and hw runs it in hw done")
+		d.Warn("nothing in this brief can be RUN to verify the work: hw will measure nothing at close")
+		d.Warn("put the command in a fenced block under Testing/Verification and hw runs it in hw done")
 	}
 
 	if d.dispatchDry {
@@ -659,24 +664,23 @@ func (d *dsp) dispatchManifest(dir string) {
 			if fs == "" {
 				fs = "--fresh"
 			}
-			d.info("route BOUND as fresh by " + fs + " itself; nothing was recorded to bind a later launch, and any earlier forecast for " + d.proj + ":" + d.task + " was dropped")
+			d.Info("route BOUND as fresh by " + fs + " itself; nothing was recorded to bind a later launch, and any earlier forecast for " + d.proj + ":" + d.task + " was dropped")
 		} else {
 			if rf := d.routeForecastWrite(d.proj, d.task, "fresh", d.reuseLine); rf != "" {
 				if d.dispatchFull {
-					d.info("route FROZEN as fresh for the next " + d.routeForecastTTL + " s (" + rf + "). If a reusable pane appears before you launch, the launch REFUSES and names the change instead of switching routes.")
+					d.Info("route FROZEN as fresh for the next " + d.routeForecastTTL + " s (" + rf + "). If a reusable pane appears before you launch, the launch REFUSES and names the change instead of switching routes.")
 				} else {
-					d.info("route FROZEN as fresh for the next " + d.routeForecastTTL + " s: a reusable pane appearing before you launch makes the launch refuse (--fresh binds it)")
+					d.Info("route FROZEN as fresh for the next " + d.routeForecastTTL + " s: a reusable pane appearing before you launch makes the launch refuse (--fresh binds it)")
 				}
 			}
 		}
 		if d.dispatchFull {
-			d.ok("dry run — nothing created, no agent started (except the route forecast named above)")
+			d.Ok("dry run — nothing created, no agent started (except the route forecast named above)")
 		} else {
-			d.ok("dry run — nothing created, no agent started (except the route forecast named above). --dry-run=full prints the whole manifest")
+			d.Ok("dry run — nothing created, no agent started (except the route forecast named above). --dry-run=full prints the whole manifest")
 		}
 		return
 	}
-
 
 }
 

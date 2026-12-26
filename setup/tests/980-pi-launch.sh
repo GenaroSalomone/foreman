@@ -81,6 +81,6 @@ case "$gout" in *"for testing only"*) fail "go roster printed the testing-only w
 table_mutant "$TMP/pi-bad-roster.json" 't["pi_roster"] = "paid"'
 for pair in "free:$TMP/pi-free-roster.json:0" "go:$TMP/pi-go-roster.json:0" "paid:$TMP/pi-bad-roster.json:1"; do
   nm="${pair%%:*}"; rest="${pair#*:}"; f="${rest%:*}"; want="${rest##*:}"
-  rc=0; ( . "$ROOT/bin/project-spaces.sh"; HW_PROJECTS_JSON="$f" lane_config_load "$HW_BRAIN_ROOT" >/dev/null 2>&1 ) || rc=1
+  rc=0; HW_PROJECTS_JSON="$f" "$HW_CORE" json work-root "$HW_BRAIN_ROOT" >/dev/null 2>&1 || rc=1
   [ "$rc" = "$want" ] && pass "lane_config_load: pi_roster=$nm -> rc $want" || fail "lane_config_load: pi_roster=$nm gave rc $rc, want $want"
 done
