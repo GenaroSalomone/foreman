@@ -61,8 +61,11 @@ def refresh_unreported(lane):
                            stderr=subprocess.DEVNULL, timeout=STATUS_TIMEOUT, check=False)
             with open(snapshot, encoding="utf-8") as f:
                 orphans = json.load(f)
+                at = os.fstat(f.fileno()).st_mtime  # the export, not when the whole status finishes
+            if not isinstance(orphans, list):
+                return
             with open(snapshot, "w", encoding="utf-8") as f:
-                json.dump({"at": time.time(), "orphans": orphans}, f)
+                json.dump({"at": at, "orphans": orphans}, f)
             os.replace(snapshot, dest)
     except (OSError, ValueError, subprocess.TimeoutExpired):
         pass  # keep the last successful snapshot, with its original timestamp

@@ -58,10 +58,11 @@ export async function runSheet({ hc, openOverlay, argv, label, height, saved = n
   let shown = false;
   let w;
   try {
+    let dismissed = false;
     if (saved !== null) {
-      const dismissed = new Promise((resolve) => dismissSave.set(id, resolve));
-      void dismissed.then(() => cancelSave(hc, id, () => onCancelFailure?.({ state: "failed",
-        text: `${label}: could not send Escape. The previous save may still be open. Use Give again to retry.` })));
+      const closed = new Promise((resolve) => dismissSave.set(id, () => { dismissed = true; resolve(); }));
+      void closed.then(() => cancelSave(hc, id, () => onCancelFailure?.({ state: "failed",
+        text: `${label}: could not send Escape. The save is still running.` })));
     }
     openOverlay({ kind: "dialog", modal: false, width: 0.5, height, layout: dialogLayout(id, saved !== null) });
     shown = true;
@@ -78,7 +79,7 @@ export async function runSheet({ hc, openOverlay, argv, label, height, saved = n
       } catch (e) {
         if (saved === null) throw e;
       }
-      if (++failures === 3) break;
+      if (dismissed && ++failures === 3) break;
       await pause(); // transport errors can return immediately; don't spin
     }
     if (w === undefined) return { state: "failed", text: `${label}: the result is unknown. Check whether the value arrived before giving it again.` };

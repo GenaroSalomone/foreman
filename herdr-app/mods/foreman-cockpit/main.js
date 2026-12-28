@@ -67,6 +67,7 @@ export default class Cockpit extends View {
     this.reading = false;
     this.held = [];
     this.opening = null; // the sheet that owns the dialog slot, not necessarily the only terminal still being watched
+    this.busySaves = new Map(); // a dismissed save's waiter owns its warning, independent of tab-scoped rows
     this.picked = null;
     this.published = "";
     this.invOf = new Map();
@@ -552,22 +553,24 @@ export default class Cockpit extends View {
   // Give / Look: one terminal hosted by a dialog. Dismissing it can cancel a prompt but cannot kill a submitted vault write.
   // Its outcome is said on the row afterwards: cancellation, a reason in words, or what was saved.
   sheet(r, o, inv, cx) {
-    if (this.opening) return; // a double click is one dialog
+    const save = o.verb === "vault-put", key = runKey(r);
+    if (this.opening || (save && this.busySaves.has(key))) return;
     const { argv, refused } = ttyArgv(this.verbs, o.verb, o.params, this.bin);
-    const say = (result, cx2) => { this.acts[r.id] = { mode: "idle", verb: o.id, result, inv, key: runKey(r) }; cx2.notify(); };
+    const say = (result, cx2) => { this.acts[r.id] = { mode: "idle", verb: o.id, result, inv, key }; cx2.notify(); };
     if (refused !== undefined) return say({ state: "failed", text: refused }, cx);
     const height = { "secret-look": 0.5, "vault-put": 0.3 }[o.verb] ?? 0.2;
-    const slot = this.opening = { row: r.id };
+    const slot = this.opening = {};
     cx.spawn(async (cx2) => {
-      let warning;
       const release = () => { if (this.opening === slot) this.opening = null; };
-      const out = await runSheet({ hc, openOverlay, argv, label: o.label, height, saved: o.verb === "vault-put" ? savedText : null,
+      const out = await runSheet({ hc, openOverlay, argv, label: o.label, height, saved: save ? savedText : null,
         pause: () => new Promise((resolve) => cx2.timer.after(1000, resolve)),
-        onCancelFailure: (result) => { warning = result; release(); say(result, cx2); },
+        onCancelFailure: (result) => { this.busySaves.set(key, { verb: o.id, result }); release(); cx2.notify(); },
       });
       release();
-      // A failed cancellation frees the slot, but its waiter must not overwrite a newer attempt on this row.
-      if (out.text !== "" && (warning === undefined || (this.opening?.row !== r.id && this.actFor(r)?.result === warning))) say(out, cx2);
+      // Only this waiter can unlock the request, even if it has no outcome text.
+      const wasBusy = save && this.busySaves.delete(key);
+      if (wasBusy && this.acts[r.id] !== undefined && this.actFor(r) === undefined) cx2.notify(); // don't overwrite a newer request's result
+      else if (wasBusy || out.text !== "") say(out.text === "" ? null : out, cx2);
     });
   }
 
@@ -619,19 +622,21 @@ export default class Cockpit extends View {
     const what = o.params.why ?? left?.what ?? ""; // what the value is for, as the agent said it
     const target = r.vault ? r.project : `${r.project}/${r.task}`;
     const at = Date.parse(left?.at ?? "");
+    const busy = o.verb === "vault-put" && this.busySaves.has(runKey(r));
     return v_flex().w_full().min_w(0).gap(1)
       .child(h_flex().w_full().min_w(0).gap(8).items_center()
         .child(div().flex_none().w(14).text_center().text_size(12).child("🔑"))
         .child(div().flex_1().min_w(0).truncate().text_size(look.id === "c" ? 12.5 : 13).font_weight(stop ? 600 : 400).text_color(t.foreground)
           .child(cut(what || o.params.name, 160)))
-        .child(action(`act-${r.id}-${o.id}-${o.params.name}`, o.label, t, look).on_click((_e, cx) => { if (this.canAct(r, o)) this.sheet(r, o, inv, cx); })))
+        .when(!busy, (e) => e.child(action(`act-${r.id}-${o.id}-${o.params.name}`, o.label, t, look)
+          .on_click((_e, cx) => { if (this.canAct(r, o)) this.sheet(r, o, inv, cx); }))))
       .child(this.line(`${scrub(o.params.name)} · ${target} · ${Number.isFinite(at) ? ago(now - at) : age(r, now)}`, t.dim).pl(22))
       .when(o.params.multiline === true, (e) => e.child(this.line(READ_SAYS, t.done, true).pl(22).font_semibold()));
   }
 
   // What a pressed button opened, for a verb of `offered`: the field, the question, the wait, and the outcome of the last press.
   pending(r, offered, t, look, indent) {
-    const a = this.actFor(r);
+    const a = (r.vault ? this.busySaves.get(runKey(r)) : undefined) ?? this.actFor(r);
     const o = offered.find((x) => x.id === a?.verb);
     if (a === undefined || o === undefined) return [];
     const row = (...kids) => h_flex().w_full().min_w(0).gap(6).items_center().pl(indent).children(kids);

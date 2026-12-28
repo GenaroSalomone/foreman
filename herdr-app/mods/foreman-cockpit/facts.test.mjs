@@ -32,7 +32,7 @@ try {
     export const h_flex = div, v_flex = div, Scrollbar = class {}, InputState = class {}, Input = class {};`,
     herdr: `export const exec = async () => ({}), focused = () => null, hc = (...a) => globalThis.sheetHost.hc(...a), home = () => "/h", layout = () => null,
       openOverlay = (spec) => globalThis.sheetHost.overlays.push(spec), props = () => globalThis.sheetHost?.props ?? {},
-      readTextFile = async () => "", run = (...a) => globalThis.ran?.push(a), setShared = () => {}, shared = () => null, terminals = () => [], theme = () => ({});`,
+      readTextFile = async () => "", run = (...a) => globalThis.ran?.push(a), setShared = () => {}, shared = (key) => globalThis.sheetHost?.shared?.[key] ?? null, terminals = () => [], theme = () => ({});`,
   };
   for (const [name, src] of Object.entries(stubs)) {
     mkdirSync(join(dir, "node_modules", name), { recursive: true });
@@ -61,8 +61,8 @@ try {
   const nodes = (e) => (typeof e === "string" ? [] : [e, ...e.kids.flatMap(nodes)]);
   const cx = { stop_propagation() { this.stopped = true; }, notify() {} };
   const panel = (r, extra = {}) => {
-    const c = Object.assign(Object.create(Cockpit.prototype), { open: new Set(), folded: new Set(), held: [], acts: {}, invOf: new Map(), inputs: new Map(),
-      verbs, bin: "/b", filter: "all", ...extra });
+    const c = Object.assign(Object.create(Cockpit.prototype), { open: new Set(), folded: new Set(), held: [], acts: {}, busySaves: new Map(),
+      invOf: new Map(), inputs: new Map(), verbs, bin: "/b", filter: "all", ...extra });
     const sheets = [];
     c.sheet = (row_, o) => sheets.push(o);
     c.canAct = () => true;
@@ -141,10 +141,15 @@ try {
   }
   console.log("ok - named Give in C, D and G opens the vault sheet only while the request is current");
 
-  const liveSheet = (keyFailures, submitted = false) => {
+  const otherGroup = { ...group, state: { ...group.state, vault_requests: [
+    ...group.state.vault_requests, { name: "other.token", why: "Another request", at: NOW - 1000 },
+  ] } };
+  const [, otherRequest] = attentionQueue([otherGroup]);
+  const liveSheet = (keyFailures, submitted = false, unread = false) => {
     const calls = [], overlays = [], tasks = [], ends = new Map();
     const ok = (json) => ({ code: 0, stdout: typeof json === "string" ? json : JSON.stringify(json) });
-    const host = { overlays, async hc(args) {
+    const shared = { "foreman.spaces.lanes": { setup: "personal" } };
+    const host = { overlays, shared, async hc(args) {
       calls.push(args);
       const [cmd, id] = args;
       if (cmd === "run") return ok({ address: `t${ends.size + 1}` });
@@ -156,6 +161,7 @@ try {
         if (!submitted) finish(id, 1);
       }
       if (cmd === "kill") ends.get(id)?.(ok({ ended: true, exit_code: null, signal: 1 }));
+      if (cmd === "read" && unread) throw new Error("fake screen read lost");
       return ok(cmd === "read" ? (submitted ? "stored deploy.token" : "cancelled, nothing stored") : "");
     } };
     const replyWait = (id, reply) => ends.get(id)(reply);
@@ -164,21 +170,35 @@ try {
     const { c } = panel(row);
     delete c.sheet;
     delete c.canAct;
-    c.groups = () => [group];
-    const draw = () => c.entry(request, NOW, t, LOOKS.g);
+    const state = { ...otherGroup.state, rows: [], generated_at: Date.now(), herdr: { ok: true }, totals: { omitted: 0 } };
+    c.states = [state];
+    const refreshWithoutRequest = (gap) => {
+      if (gap === "tab switch") shared["foreman.spaces.tab"] = "work";
+      else c.states = [{ ...state, vault_requests: state.vault_requests.slice(1) }];
+      c.settle();
+      assert.ok(!attentionQueue(c.groups(Date.now())).some((r) => r.id === request.id), "the scope still contains the request");
+      delete shared["foreman.spaces.tab"];
+      c.states = [state];
+      c.settle();
+    };
+    const draw = (r = request, look = "g") => c.entry(r, NOW, t, LOOKS[look]);
     const taskCx = { ...cx, timer: { after: (_ms, f) => queueMicrotask(f) }, spawn: (f) => tasks.push(f(taskCx)) };
-    const give = () => by(draw(), `act-${request.id}-vault-put-deploy.token`).on.click({}, taskCx);
-    const close = async () => {
-      host.props = overlays.at(-1).layout.children.find((e) => e.content.mod === "foreman-cockpit").content.props;
+    const clickGive = (r = request) => {
+      const button = by(draw(r), `act-${r.id}-vault-put-${r.task}`);
+      return () => button.on.click({}, taskCx);
+    };
+    const give = (r) => clickGive(r)();
+    const close = async (index = -1) => {
+      host.props = overlays.at(index).layout.children.find((e) => e.content.mod === "foreman-cockpit").content.props;
       const guard = new Cockpit();
       guard.init(host.props, {});
       await guard.close();
       await turn();
     };
-    return { calls, draw, give, close, finish, replyWait, tasks, overlays };
+    return { calls, draw, clickGive, give, close, finish, replyWait, tasks, overlays, refreshWithoutRequest };
   };
 
-  await test("R2: retry Escape once, then show failure and unlock Give", async () => {
+  await test("R2: retry Escape once", async () => {
     const once = liveSheet(["reject"]);
     once.give();
     await turn();
@@ -186,26 +206,92 @@ try {
     assert.equal(once.calls.filter(([cmd]) => cmd === "keys").length, 2, "failed Escape was not retried once");
     await once.tasks[0];
     assert.match(texts(once.draw()).join("\n"), /Give: cancelled, nothing stored/);
+  });
 
-    const twice = liveSheet(["exit", "reject"]);
-    twice.give();
+  await test("R6: double Escape failure blocks only the request still being observed", async () => {
+    const s = liveSheet(["exit", "reject"], true);
+    const staleGive = s.clickGive();
+    staleGive();
     await turn();
-    await twice.close();
-    assert.equal(twice.calls.filter(([cmd]) => cmd === "keys").length, 2);
-    assert.match(texts(twice.draw()).join("\n"), /could not send Escape.*Use Give again/i);
-    assert.deepEqual(twice.calls.filter(([cmd]) => ["kill", "read", "rm"].includes(cmd)), []);
-    twice.give();
+    await s.close();
+    assert.equal(s.calls.filter(([cmd]) => cmd === "keys").length, 2);
+    staleGive();
     await turn();
-    assert.equal(twice.overlays.length, 2, "the invisible prompt still blocks Give");
-    twice.finish("t1", 1);
-    await twice.tasks[0];
-    twice.give();
+    assert.equal(s.calls.filter(([cmd]) => cmd === "run").length, 1, "a stale same-request click launched a second save");
+    const feedback = texts(s.draw()).join("\n");
+    assert.match(feedback, /could not send Escape.*save is still running/i);
+    assert.doesNotMatch(feedback, /Use Give again/i);
+    assert.deepEqual(s.calls.filter(([cmd]) => ["kill", "read", "rm"].includes(cmd)), []);
+    s.give(otherRequest);
     await turn();
-    assert.equal(twice.overlays.length, 2, "the old waiter unlocked the new sheet");
-    twice.finish("t2", 1);
-    await twice.tasks[1];
-    assert.deepEqual(twice.calls.filter(([cmd]) => cmd === "rm"), [["rm", "t1"], ["rm", "t2"]]);
-    assert.deepEqual(twice.calls.filter(([cmd]) => cmd === "kill"), []);
+    assert.equal(s.overlays.length, 2, "another request could not open");
+    s.finish("t1", 0);
+    await s.tasks[0];
+    assert.match(texts(s.draw()).join("\n"), /Saved deploy.token to the vault/);
+    s.give();
+    await turn();
+    assert.equal(s.overlays.length, 2, "the old waiter unlocked the other request's sheet");
+    s.finish("t2", 0);
+    await s.tasks[1];
+    assert.deepEqual(s.calls.filter(([cmd]) => cmd === "rm"), [["rm", "t1"], ["rm", "t2"]]);
+    s.give();
+    await turn();
+    assert.equal(s.overlays.length, 3, "the original request stayed blocked after its result");
+    s.finish("t3", 0);
+    await s.tasks[2];
+  });
+
+  for (const gap of ["tab switch", "snapshot omission"]) {
+    await test(`R6.1: a ${gap} cannot unlock a pending save`, async () => {
+      const s = liveSheet(["exit", "reject"], true);
+      const staleGive = s.clickGive();
+      staleGive();
+      await turn();
+      await s.close();
+      s.refreshWithoutRequest(gap);
+      staleGive();
+      await turn();
+      assert.equal(s.calls.filter(([cmd]) => cmd === "run").length, 1, `a ${gap} allowed a second save`);
+      s.finish("t1", 0);
+      await s.tasks[0];
+    });
+  }
+
+  await test("R6.2: busy Give rows keep their own label, name and purpose", async () => {
+    const s = liveSheet(["exit", "reject", "exit", "reject"], true);
+    for (const r of [request, otherRequest]) {
+      s.give(r);
+      await turn();
+      await s.close();
+    }
+    for (const look of ["c", "d", "g"]) {
+      for (const r of [request, otherRequest]) {
+        const entry = s.draw(r, look);
+        assert.deepEqual(texts(entry).slice(0, 3), ["🔑", r.ask.secret.why, `${r.task} · setup · 1s`], `busy ${r.task} lost its identity in look ${look}`);
+        assert.equal(by(entry, `act-${r.id}-vault-put-${r.task}`), undefined, "busy Give is still offered");
+      }
+    }
+    s.finish("t1", 0);
+    s.finish("t2", 0);
+    await Promise.all(s.tasks);
+  });
+
+  await test("R6.3: completion with an unreadable screen releases the request", async () => {
+    const s = liveSheet(["exit", "reject"], true, true);
+    const staleGive = s.clickGive();
+    staleGive();
+    await turn();
+    await s.close();
+    s.finish("t1", 0);
+    await s.tasks[0];
+    assert.deepEqual(s.calls.filter(([cmd]) => cmd === "read"), [["read", "t1", "--lines", "40"]]);
+    const feedback = texts(s.draw()).join("\n");
+    staleGive();
+    await turn();
+    assert.equal(s.calls.filter(([cmd]) => cmd === "run").length, 2, "a completed save with no screen text left Give locked");
+    assert.doesNotMatch(feedback, /still running|saved/i);
+    s.finish("t2", 0);
+    await s.tasks[1];
   });
 
   await test("R3: the real guard preserves a submitted Give", async () => {
@@ -221,21 +307,41 @@ try {
   });
 
   const lostWait = { code: 1, stdout: "", stderr: "fake wait transport lost" };
-  for (const [scenario, before, last] of [
+  await test("R8: three lost waits do not retire a visible Give or its Escape handler", async () => {
+    const s = liveSheet([]);
+    s.give();
+    await turn();
+    for (let i = 0; i < 3; i++) {
+      s.replyWait("t1", lostWait);
+      await turn();
+    }
+    s.give(otherRequest);
+    await turn();
+    await s.close(0);
+    assert.deepEqual(s.calls.filter(([cmd]) => cmd === "keys"), [["keys", "t1", "esc"]], "the visible prompt lost Escape");
+    assert.equal(s.overlays.length, 1, "another Give opened before the visible one closed");
+    await s.tasks[0];
+    assert.match(texts(s.draw()).join("\n"), /Give: cancelled, nothing stored/);
+  });
+
+  for (const [scenario, before, last, keyFailures = []] of [
     ["persistent wait failure", [lostWait, lostWait], lostWait],
     ["a healthy timeout resets the count", [lostWait, lostWait, { code: 0, stdout: '{"ended":false,"reason":"timeout"}' }, lostWait, lostWait], lostWait],
     ["a missing terminal stops on the first reply", [], { code: 1, stdout: "", stderr: "terminal not found" }],
+    ["persistent wait failure after two failed Escapes", [lostWait, lostWait], lostWait, ["exit", "reject"]],
   ]) {
     await test(`R7: ${scenario}`, async () => {
-      const s = liveSheet([], true);
+      const escapes = keyFailures.length || 1;
+      const s = liveSheet(keyFailures, true);
+      const staleGive = s.clickGive();
       s.give();
       await turn();
       await s.close();
-      assert.deepEqual(s.calls.filter(([cmd]) => cmd === "keys"), [["keys", "t1", "esc"]]);
+      assert.deepEqual(s.calls.filter(([cmd]) => cmd === "keys"), Array.from({ length: escapes }, () => ["keys", "t1", "esc"]));
       for (const reply of before) {
         s.replyWait("t1", reply);
         await turn();
-        s.give();
+        staleGive();
         await turn();
         assert.equal(s.overlays.length, 1, "released the slot before enough consecutive failures");
       }

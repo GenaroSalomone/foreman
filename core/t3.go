@@ -97,6 +97,11 @@ func (f *fsx) write(p string, data []byte, mode os.FileMode) error {
 // writeAtomic is write through a temp file and a rename: like write, an existing file keeps its mode; a new one gets `mode`
 // (chmod, no umask) without the group and other write bits: `>` left 0644 here, and a run's markers are nobody else's to write. A plan records the fixed name `.hw-tmp`.
 func (f *fsx) writeAtomic(p string, data []byte, mode os.FileMode) error {
+	return f.writeAtomicMode(p, data, mode, true)
+}
+
+// writeAtomicMode can replace private files without inheriting the old mode or following a symlink.
+func (f *fsx) writeAtomicMode(p string, data []byte, mode os.FileMode, keepMode bool) error {
 	if f.readonly {
 		tmp := p + ".hw-tmp"
 		if err := f.write(tmp, data, mode); err != nil {
@@ -112,10 +117,12 @@ func (f *fsx) writeAtomic(p string, data []byte, mode os.FileMode) error {
 	if cerr := t.Close(); err == nil {
 		err = cerr
 	}
-	if old, serr := os.Stat(p); serr == nil {
-		mode = old.Mode().Perm()
-	} else {
-		mode &^= 0o022
+	if keepMode {
+		if old, serr := os.Stat(p); serr == nil {
+			mode = old.Mode().Perm()
+		} else {
+			mode &^= 0o022
+		}
 	}
 	if err == nil {
 		err = os.Chmod(t.Name(), mode)

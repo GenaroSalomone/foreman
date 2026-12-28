@@ -193,9 +193,21 @@ func PluginReviewGate(skills, summary string, proof *TranscriptProof, why string
 	}
 	how := "the way your vendor records an invocation"
 	if proof != nil && proof.Vendor == "pi" {
-		how = "the way pi records one: read the skill's SKILL.md (plugins/<plugin>/skills/<skill>/SKILL.md), or run the agent with the `subagent` tool, agent that full name AND a task AND async:false — a pstack agent, with pstack's `agent` tool, subagent_type that name and no run_in_background (a management call such as action:get, an async launch, and workflow:true or a script run nothing foreman can see)"
+		const agentHow = "run the agent with the `subagent` tool, agent that full name AND a task AND async:false — a pstack agent, with pstack's `agent` tool, subagent_type that name and no run_in_background (a management call such as action:get, an async launch, and workflow:true or a script run nothing foreman can see)"
+		how = "the way pi records one: read the skill's SKILL.md (plugins/<plugin>/skills/<skill>/SKILL.md), or " + agentHow
+		if len(proof.reviewSkillPaths) > 0 {
+			remedies := make([]string, 0, len(missing))
+			for _, sk := range missing {
+				if path, declared := proof.reviewSkillPaths[sk]; declared {
+					remedies = append(remedies, fmt.Sprintf("%s: read %q", sk, path))
+				} else {
+					remedies = append(remedies, sk+": "+agentHow)
+				}
+			}
+			how = "the way pi records each: " + strings.Join(remedies, "; ")
+		}
 	}
-	return "", die("%s", fmt.Sprintf("this task's closing named the plugin review skills %s, and there is no proof that %s ran: %s. Invoke each over your committed range under its full name (plugin:skill), "+how+". A plugin vendored in setup/vendor/plugins is never skipped: if you cannot run one, close with done-invoker --blocked naming it; a line  review-skip: <skill> — <why>  is accepted only for a piece no vendored plugin ships. A look-alike (pstack:…-subagent) is not the skill, and Judgment Day does not stand in for them. NOTHING was sent or marked.", strings.Join(shown, ", "), strings.Join(missing, ", "), proofIs))
+	return "", die("%s", fmt.Sprintf("this task's closing named the plugin review skills %s, and there is no proof that %s ran: %s. Invoke each over your committed range under its full name (plugin:skill), %s. A plugin vendored in setup/vendor/plugins is never skipped: if you cannot run one, close with done-invoker --blocked naming it; a line  review-skip: <skill> — <why>  is accepted only for a piece no vendored plugin ships. A look-alike (pstack:…-subagent) is not the skill, and Judgment Day does not stand in for them. NOTHING was sent or marked.", strings.Join(shown, ", "), strings.Join(missing, ", "), proofIs, how))
 }
 
 // PluginEvidenceGate holds a done report to what each plugin review LEFT: a skill loaded and never applied still shows in

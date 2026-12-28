@@ -280,6 +280,11 @@ func tierText(f *promptFacts) string {
 func memoryText(f *promptFacts) string {
 	label := orDefault2(f.label, "brain")
 	key := "a decision/discovery/bugfix save also needs a topic_key, e.g. " + f.lane + "/" + f.task + "/findings."
+	if f.vendor == "pi" {
+		key += "\nDone on write timeout:\n" +
+			"Engram write missing: mem_save " + f.lane + "/" + f.task + "/findings (MCP request timed out after 60000ms)\n" +
+			"Not for reads/blockers."
+	}
 	if f.session == "" {
 		return "Memory is engram, label " + label + " (another label is refused); " + key
 	}

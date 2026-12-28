@@ -20,6 +20,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -363,23 +364,28 @@ func (r *reapApplyRun) cmdReap() int {
 				a.Ok(e.path + "  " + a.CDim + e.why() + a.C0)
 				continue
 			}
+			background := a.getenv("HW_REAP_REPORT_ARCHIVE_DIRS") == "1"
+			path := e.path
+			if background {
+				path = strconv.Quote(path) // a path cannot start a second record in the worker's log
+			}
 			if !r.logReady() {
-				a.Warn("kept " + e.path + " — it is past retention but " + r.logFile() + " cannot be written, and a removal by retention is never unlogged")
+				a.Warn("kept " + path + " — it is past retention but " + r.logFile() + " cannot be written, and a removal by retention is never unlogged")
 				continue
 			}
 			kb := r.duKB(e.path)
 			if !r.rmWorkdir(e.path) {
-				a.Warn("could not remove " + e.path + " — run it by hand and read what rm says")
+				a.Warn("could not remove " + path + " — run it by hand and read what rm says")
 				continue
 			}
 			totalRemoved++
 			r.wdRetAge, r.wdWhy = proc.Itoa(int(e.age)), e.why()
 			r.logRetention(proj, e.path, kb)
 			verb := "removed "
-			if e.dir && a.getenv("HW_REAP_REPORT_ARCHIVE_DIRS") == "1" {
+			if e.dir && background {
 				verb = "pruned archive directory " // the detached worker counts successful prunes without changing manual output
 			}
-			a.Ok(verb + e.path + "  " + a.CDim + "(" + r.wdWhy + ")" + a.C0)
+			a.Ok(verb + path + "  " + a.CDim + "(" + r.wdWhy + ")" + a.C0)
 		}
 
 		// ── build output: the weight `df` actually gets back ──

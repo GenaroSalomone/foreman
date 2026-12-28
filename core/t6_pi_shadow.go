@@ -15,7 +15,8 @@ package main
 // inherits: `PI_CODING_AGENT_DIR` moves pi's agent directory, and therefore the settings.json that lists the packages.
 // So a pi launch whose brief declares plugins gets a PRIVATE agent directory under the run's artifacts: symlinks to the
 // real one (auth, models, trust, npm, bin, sessions — the identity the run must keep) and a settings.json copied from
-// it with `packages` and `extensions` removed. Discovery in a child then finds nothing ambient, while the top-level
+// it with `packages` and `extensions` removed. Its MCP config is also private when readable, with raw engram disabled.
+// Discovery in a child then finds nothing ambient, while the top-level
 // session is unaffected (`-ne` already loaded nothing ambient) and the user's own pi sessions keep their file untouched.
 // A plugin is the only thing that starts such a child, so the shadow is only taken when one is declared.
 //
@@ -352,9 +353,13 @@ func (l *lch) piShadowPrepare(dir string) (string, bool) {
 			}
 		}
 	}
+	mcp, err := l.piShadowMCP(real, dir)
+	if err != nil {
+		return "cannot prepare " + dir + "/mcp.json: " + err.Error(), false
+	}
 	for _, e := range ents {
 		name := e.Name()
-		if piShadowSkip(name) {
+		if piShadowSkip(name) || (mcp && name == "mcp.json") {
 			continue
 		}
 		link := dir + "/" + name
@@ -427,6 +432,37 @@ func (l *lch) piShadowPrepare(dir string) (string, bool) {
 		return "the theme " + strings.Join(missing, ", ") + " is named by the real settings but no file holds it (the real themes/ directory or a package's pi.themes): pi falls back to the system theme", true
 	}
 	return "", true
+}
+
+// The project's .pi/mcp.json is ignored under -na. Disable only raw engram in the already-private agent directory instead.
+// Missing or malformed ambient configs keep the old link behavior. Never write through a previous shadow's symlink.
+func (l *lch) piShadowMCP(real, dir string) (bool, error) {
+	raw, err := os.ReadFile(real + "/mcp.json")
+	var fields, servers, engram map[string]json.RawMessage
+	valid := err == nil && json.Unmarshal(raw, &fields) == nil && fields != nil
+	if valid && fields["mcpServers"] != nil {
+		valid = json.Unmarshal(fields["mcpServers"], &servers) == nil && servers != nil
+	}
+	if valid && servers["engram"] != nil {
+		valid = json.Unmarshal(servers["engram"], &engram) == nil && engram != nil
+	}
+	path := dir + "/mcp.json"
+	if !valid {
+		if fi, err := os.Lstat(path); err == nil && fi.Mode().IsRegular() {
+			return false, l.fs.remove(path)
+		}
+		return false, nil
+	}
+	if engram != nil {
+		engram["enabled"] = json.RawMessage("false")
+		servers["engram"], _ = json.Marshal(engram)
+		fields["mcpServers"], _ = json.Marshal(servers)
+		raw, err = json.MarshalIndent(fields, "", "  ")
+		if err != nil {
+			return false, err
+		}
+	}
+	return true, l.fs.writeAtomicMode(path, raw, 0o600, false)
 }
 
 // piChildGuardShim writes the one extension a plugin's child discovers under the private agent directory: a one-line

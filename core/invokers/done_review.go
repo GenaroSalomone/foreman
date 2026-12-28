@@ -149,7 +149,37 @@ func (c *Ctx) reviewPluginProof(receipt, skills, summary string, proof *Transcri
 	if c.personalPiReview(receipt) && (proof == nil || proof.Vendor != "pi") {
 		return "", die("personal Pi reviewer: no usable Pi transcript (%s); close with done-invoker --blocked. NOTHING was sent or marked.", why)
 	}
+	if proof != nil && proof.Vendor == "pi" && receiptValue(receipt, "review_of_t"+c.taskSeq()) != "" {
+		scoped := *proof
+		scoped.reviewSkillPaths = c.reviewSkillPaths()
+		proof = &scoped
+	}
 	return PluginReviewGate(skills, summary, proof, why)
+}
+
+// reviewSkillPaths reads the dispatch brief, not a path or skill name supplied by the transcript.
+func (c *Ctx) reviewSkillPaths() map[string]string {
+	lane, task := c.get("HW_PROJECT"), c.get("HW_TASK")
+	if !assignmentReportID.MatchString(lane) || !assignmentReportID.MatchString(task) {
+		return nil
+	}
+	raw, err := os.ReadFile(filepath.Join(c.brainRoot(), lane, "briefs", task+".md"))
+	if err != nil {
+		return nil
+	}
+	_, section, _ := strings.Cut("\n"+string(raw), "\n## What you run, in this one session\n")
+	section, _, _ = strings.Cut(section, "\n## ")
+	paths := map[string]string{}
+	for _, line := range strings.Split(section, "\n") {
+		if bullet, ok := strings.CutPrefix(line, "- `"); ok {
+			if name, value, ok := strings.Cut(bullet, "`: `"); ok {
+				if path, ok := strings.CutSuffix(value, "`"); ok && filepath.IsAbs(path) && filepath.Base(path) == "SKILL.md" {
+					paths[name] = path
+				}
+			}
+		}
+	}
+	return paths
 }
 
 // reviewDispatchedHere is whether done-invoker dispatches the independent review itself: a delivered build that owes it, at task 1,

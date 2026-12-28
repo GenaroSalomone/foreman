@@ -24,6 +24,9 @@ type TranscriptProof struct {
 	// many judge runs the call launched and the text its results carried. JudgmentDayProtocolGate reads the protocol
 	// (budget, frozen ledger) off these.
 	JudgeRounds []JudgeRound
+
+	piReadPaths      map[string]bool   // successful direct reads in the main Pi session
+	reviewSkillPaths map[string]string // exact declarations from the review task's brief, when closing a review
 }
 
 // JudgeRound is one launching call of Judgment Day judges and what came back.
@@ -72,6 +75,9 @@ func (p *TranscriptProof) Together(names ...string) bool {
 func (p *TranscriptProof) Has(name string) bool {
 	if p == nil {
 		return false
+	}
+	if path, declared := p.reviewSkillPaths[name]; declared {
+		return p.piReadPaths[path]
 	}
 	if strings.Contains(name, ":") {
 		return p.Names[name] // # MUTATION-ANCHOR: 1150-G12
@@ -124,13 +130,13 @@ type transcriptExtractor interface {
 // counts as a proof belongs to the reader, not here.
 type vendorTranscript struct {
 	files     func(*Ctx, string) []string
-	extractor func(*Ctx, string) transcriptExtractor
+	extractor func(*Ctx, string, bool) transcriptExtractor
 }
 
 var transcriptVendors = map[string]vendorTranscript{
-	"claude": {files: (*Ctx).transcriptFiles, extractor: func(*Ctx, string) transcriptExtractor { return &claudeExtractor{} }},
-	"pi": {files: (*Ctx).piTranscriptFiles, extractor: func(c *Ctx, file string) transcriptExtractor {
-		return &piExtractor{asyncRoot: c.piAsyncRoot(file)}
+	"claude": {files: (*Ctx).transcriptFiles, extractor: func(*Ctx, string, bool) transcriptExtractor { return &claudeExtractor{} }},
+	"pi": {files: (*Ctx).piTranscriptFiles, extractor: func(c *Ctx, file string, main bool) transcriptExtractor {
+		return &piExtractor{asyncRoot: c.piAsyncRoot(file), main: main}
 	}},
 }
 
@@ -177,7 +183,7 @@ func (c *Ctx) ReadTranscriptProof(receipt string, since time.Time) (*TranscriptP
 	if len(files) == 0 {
 		return nil, "no transcript file for session " + sid
 	}
-	p, err := scanTranscripts(files, since, func(file string) transcriptExtractor { return v.extractor(c, file) })
+	p, err := scanTranscripts(files, since, func(file string) transcriptExtractor { return v.extractor(c, file, file == files[0]) })
 	if err != nil {
 		return nil, "the transcript of session " + sid + " could not be read: " + err.Error()
 	}

@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"hwcore/internal/mux"
@@ -108,6 +109,33 @@ func notClosed(format string, a ...any) *Die {
 }
 
 var engramIDRe = regexp.MustCompile(`#[0-9]+`)
+var engramWriteTimeoutRe = regexp.MustCompile(`^Engram write missing: (?:mem_save|mem_update|mem_session_summary) (.+) \(MCP request timed out after [1-9][0-9]*ms\)$`)
+
+var summaryFenceRe = regexp.MustCompile("^ {0,3}(`{3,}|~{3,})(.*)$")
+
+// Set the declaration aside so Findings normalization cannot change what the gate and the brainer see.
+func splitEngramWriteTimeout(summary string) (body, declaration string) {
+	lines := strings.Split(summary, "\n")
+	var fence string
+	for i, line := range lines {
+		if mark := summaryFenceRe.FindStringSubmatch(line); mark != nil {
+			if fence == "" {
+				fence = mark[1]
+			} else if strings.HasPrefix(mark[1], fence) && strings.TrimSpace(mark[2]) == "" {
+				fence = ""
+			}
+			continue
+		}
+		if fence != "" {
+			continue
+		}
+		line = strings.TrimRightFunc(line, unicode.IsSpace)
+		if match := engramWriteTimeoutRe.FindStringSubmatch(line); match != nil && strings.TrimSpace(match[1]) != "" {
+			return strings.Join(append(lines[:i], lines[i+1:]...), "\n"), line
+		}
+	}
+	return summary, ""
+}
 
 func hasNonSpace(s string) bool {
 	for i := 0; i < len(s); i++ {
@@ -258,8 +286,15 @@ loop:
 
 	receipt := c.runDir() + "/receipt.jsonl"
 	refuse(c.draftPRGate(receipt, status, project, workdir, &preflight)) // C4: a build owing the review closes with a draft PR
-	// -- a completion names an observation that exists, under this lane
-	if status == "done" {
+	// A Pi MCP timeout can leave an otherwise finished task without its memory write. The executor names the
+	// missing write and quotes the timeout in the delivered summary; this does not waive any other gate.
+	reportSummary, missingWrite := summary, ""
+	if status == "done" && (c.get("HW_EXECUTOR_VENDOR") == "pi" || receiptValue(receipt, "session_vendor") == "pi") {
+		reportSummary, missingWrite = splitEngramWriteTimeout(summary)
+	}
+	if missingWrite != "" {
+		preflight = append(preflight, "engram: missing write reported with an MCP timeout; report will be sent without memory verification")
+	} else if status == "done" {
 		refuse(func() error {
 			if sess := receiptValue(receipt, "engram_session"); strings.HasPrefix(sess, "hw-") {
 				label := c.get("ENGRAM_PROJECT")
@@ -323,6 +358,7 @@ loop:
 				}
 				if saved {
 					summary += "\n\nengram (saved under the briefed topic_key):" + shown
+					reportSummary = summary
 				}
 				preflight = append(preflight, sprintf("engram:%s exists under project %s", shown, label))
 			} else {
@@ -343,7 +379,10 @@ loop:
 		}
 	}
 	reviewOf := receiptValue(receipt, "review_of_t"+c.taskSeq()) // an independent reviewer: <lane>:<task>@<sha>
-	content, findingNote := reportFindings(summary, reviewOf, artifacts)
+	content, findingNote := reportFindings(reportSummary, reviewOf, artifacts)
+	if missingWrite != "" {
+		content = strings.TrimRight(content, "\n") + "\n" + missingWrite
+	}
 	if findingNote != "" {
 		preflight = append(preflight, findingNote)
 	}
@@ -577,11 +616,15 @@ loop:
 	switch {
 	case status == "done":
 		head = DoneReportHead + "— " + project + ":" + task + ", pane " + herdrPane + "]"
-		tail = "Report: in engram under project `" + engramLabel + "` — search it, or\n" +
-			"mem_get_observation the ids named above.\n" +
-			"Artifacts: " + nfiles + " file(s) in " + artifacts + filesNote + checksNote + "\n\n" +
-			"Distil what is decision-grade into decisions.md; the raw report stays in engram.\n" +
-			"After the receiver admitted the report, done-invoker exits 0 and then, in a process of\n" +
+		memoryNote := "Report: in engram under project `" + engramLabel + "` — search it, or\n" +
+			"mem_get_observation the ids named above.\n"
+		distilNote := "Distil what is decision-grade into decisions.md; the raw report stays in engram.\n"
+		if missingWrite != "" {
+			memoryNote = "Report: use the summary above; engram was not verified after the reported MCP timeout.\n"
+			distilNote = ""
+		}
+		tail = memoryNote + "Artifacts: " + nfiles + " file(s) in " + artifacts + filesNote + checksNote + "\n\n" +
+			distilNote + "After the receiver admitted the report, done-invoker exits 0 and then, in a process of\n" +
 			"its own, closes the hw-owned task tab or workspace through `hw done`. If the brainer launched this run with\n" +
 			"`hw ... --keep-pane [duration] --why ...`, a bounded chaining lease keeps the pane\n" +
 			"for `hw next` and expiry closes it automatically.\n" +

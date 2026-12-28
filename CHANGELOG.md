@@ -4,6 +4,25 @@ All notable changes to this project are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/) with pre-release labels.
 
+## [2.6.2] — 2026-12-28
+
+foreman 2.6.2 closes the small issues left by 2.6.1, most of them on Pi.
+
+- **One memory server per Pi executor.** Runs with a private Pi profile start only Foreman's memory server, not a second one they could not use.
+- **A slow memory no longer blocks finished work.** The report closes as done and names the write that is missing.
+- **Give cannot save twice.** While a value is still being saved, the same request does not offer Give again, and its row keeps its name.
+- **Pi reviews close when they should.** Reading a skill at the exact path the brief names counts as proof.
+
+### Fixed
+- Pi completion reports can waive Engram verification only for a named write that timed out. Independent review reports retain that declaration when their findings are rewritten.
+- Pi replaces its private MCP configuration atomically, with mode `0600`.
+- Pi’s Engram timeout waiver ignores indented and fenced examples. The Pi prompt keeps one declaration example within its existing size budget.
+- Pi executors with an existing private agent directory disable the raw Engram server without trusting project configuration. Finished tasks can report a missing memory write after an MCP timeout without closing as blocked.
+- Background cleanup publishes complete orphan snapshots atomically, keeps the previous snapshot when an export is invalid or missing, and counts each expired archive directory once, even when its name contains a newline.
+- Pi 0.91 chain re-judgments use only their own step’s prompt, so a previous step cannot silently broaden the review scope.
+- Pi reviewers can close after directly reading a skill at the exact path declared in their brief. Failed, indirect, and alternate-path reads don’t count. Refusals tell reviewers which pieces to read and which agents to run.
+- Cockpit Give keeps visible prompts cancellable after connection errors and prevents a duplicate save on the same request while it checks the original. Other requests stay usable after the sheet closes.
+
 ## [2.6.1] — 2026-12-28
 
 foreman 2.6.1 fixes a lost secret in the cockpit, a cleanup hold that one path ignored, and support for pi-subagents 0.91.
@@ -4895,6 +4914,7 @@ by the suite but not yet on a live herdr and agent, and WSL2 is the proven way
 on Windows; Codex is not set up by the installer and
 its write tool is unguarded; OpenCode background subagents are experimental.
 
+[2.6.2]: https://github.com/GenaroSalomone/foreman/compare/v2.6.1...v2.6.2
 [2.6.1]: https://github.com/GenaroSalomone/foreman/compare/v2.6.0...v2.6.1
 [2.6.0]: https://github.com/GenaroSalomone/foreman/compare/v2.5.0...v2.6.0
 [2.5.0]: https://github.com/GenaroSalomone/foreman/compare/v2.4.0...v2.5.0

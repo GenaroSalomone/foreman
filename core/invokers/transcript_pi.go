@@ -146,6 +146,11 @@ type piChild struct {
 	Task  string `json:"task"`
 }
 
+type piChainStep struct {
+	piChild
+	Parallel []piChild `json:"parallel"`
+}
+
 // piExtractor reads a pi jsonl line. A toolCall proves nothing until the toolResult with its own id arrives: an
 // `isError` result, or none at all, means nothing ran. Only an ASSISTANT call counts — a toolCall quoted in a user
 // message or in a result is text about a call, not one.
@@ -154,13 +159,15 @@ type piCall struct {
 	args  string
 	async bool
 	tool  string
-	chain []int // 0.91: number of parallel children per step (zero for a single child)
+	path  string        // a candidate direct read, proved only by its own successful result
+	chain []piChainStep // 0.91: preserve each step's task text for its judgment scope
 }
 
 type piExtractor struct {
 	pending   map[string]piCall
 	async     map[string]piAsyncRound // workflow id -> unresolved round
 	asyncRoot string
+	main      bool
 }
 
 // piJudgeRuns is how many Judgment Day judges one call's names launch.
@@ -232,6 +239,15 @@ func (e *piExtractor) line(raw []byte, p *TranscriptProof) {
 		if call.tool == "subagent_workflow" && !piReviewChildRan(line.Message.Details) {
 			return
 		}
+		if call.path != "" {
+			if p.piReadPaths == nil {
+				p.piReadPaths = map[string]bool{}
+			}
+			p.piReadPaths[call.path] = true
+		}
+		if len(call.names) == 0 {
+			return
+		}
 		piProveCall(p, call)
 		if runs := piJudgeRuns(call.names); runs > 0 {
 			var text []string
@@ -248,12 +264,30 @@ func (e *piExtractor) line(raw []byte, p *TranscriptProof) {
 				continue
 			}
 			call := piCall{args: string(b.Arguments), tool: b.Name}
-			if b.Name == "subagent" {
+			switch b.Name {
+			case "subagent":
 				call.names, call.async, call.chain = piSubagentCall(b.Arguments)
-			} else {
+			case "read":
+				var a struct {
+					Path string `json:"path"`
+				}
+				if json.Unmarshal(b.Arguments, &a) != nil {
+					continue
+				}
+				if e.main && filepath.IsAbs(a.Path) && filepath.Base(a.Path) == "SKILL.md" {
+					call.path = a.Path
+				}
+				full, bare := piSkillName(a.Path)
+				if bare != "" {
+					call.names = append(call.names, bare)
+				}
+				if full != "" {
+					call.names = append(call.names, full)
+				}
+			default:
 				call.names = piCallNames(b.Name, b.Arguments)
 			}
-			if len(call.names) > 0 || len(call.chain) > 0 {
+			if len(call.names) > 0 || len(call.chain) > 0 || call.path != "" {
 				if e.pending == nil {
 					e.pending = map[string]piCall{}
 				}
@@ -263,25 +297,9 @@ func (e *piExtractor) line(raw []byte, p *TranscriptProof) {
 	}
 }
 
-// piCallNames identifies candidates for tools other than subagent.
+// piCallNames identifies the agent a non-read, non-subagent tool may launch.
 func piCallNames(name string, args json.RawMessage) []string {
 	switch name {
-	case "read":
-		var a struct {
-			Path string `json:"path"`
-		}
-		if json.Unmarshal(args, &a) != nil {
-			return nil
-		}
-		full, bare := piSkillName(a.Path)
-		var names []string
-		if bare != "" {
-			names = append(names, bare)
-		}
-		if full != "" {
-			names = append(names, full)
-		}
-		return names
 	case "subagent_workflow":
 		var a struct {
 			Name     string  `json:"name"`
@@ -345,24 +363,25 @@ func piReviewChildRan(details json.RawMessage) bool {
 	})
 }
 
-// The call supplies only the shape; 0.91's results supply the completed agent at each step-N[-M] key.
+// The call supplies each step's prompt; 0.91's results supply the completed agent at each step-N[-M] key.
 func piProveChain(p *TranscriptProof, call piCall, details json.RawMessage) {
 	children := map[string]piWorkflowChild{}
 	for _, r := range piCompletedChildren(details, "chain") {
 		children[r.WorkflowKey] = r
 	}
-	for i, width := range call.chain {
+	for i, st := range call.chain {
 		step := fmt.Sprintf("step-%d", i+1)
-		var names, text []string
-		for j := 0; j < max(1, width); j++ {
-			key := step
-			if width > 0 {
-				key = fmt.Sprintf("%s-%d", step, j+1)
+		var names, text, prompts []string
+		for j := 0; j < max(1, len(st.Parallel)); j++ {
+			key, task := step, st.Task
+			if len(st.Parallel) > 0 {
+				key, task = fmt.Sprintf("%s-%d", step, j+1), st.Parallel[j].Task
 			}
 			if r, ok := children[key]; ok {
 				names = append(names, r.Agent)
 				if isJudgeName(r.Agent) {
 					text = append(text, r.FinalOutput)
+					prompts = append(prompts, task)
 				}
 			}
 		}
@@ -371,17 +390,13 @@ func piProveChain(p *TranscriptProof, call piCall, details json.RawMessage) {
 			piProveCall(p, call)
 		}
 		if len(text) > 0 {
-			p.JudgeRounds = append(p.JudgeRounds, JudgeRound{Runs: len(text), Text: strings.Join(text, "\n"), Prompt: call.args})
+			p.JudgeRounds = append(p.JudgeRounds, JudgeRound{Runs: len(text), Text: strings.Join(text, "\n"), Prompt: strings.Join(prompts, "\n")})
 		}
 	}
 }
 
 // A detached launch is only a candidate. A parallel JD pair needs its own completion evidence.
-func piSubagentCall(args json.RawMessage) ([]string, bool, []int) {
-	type step struct {
-		piChild
-		Parallel []piChild `json:"parallel"`
-	}
+func piSubagentCall(args json.RawMessage) ([]string, bool, []piChainStep) {
 	var a struct {
 		Action   string          `json:"action"`
 		Agent    string          `json:"agent"`
@@ -389,9 +404,9 @@ func piSubagentCall(args json.RawMessage) ([]string, bool, []int) {
 		Async    *bool           `json:"async"`
 		Workflow json.RawMessage `json:"workflow"`
 		Tasks    []piChild       `json:"tasks"`
-		Chain    []step          `json:"chain"`
+		Chain    []piChainStep   `json:"chain"`
 		Options  struct {
-			Chain []step `json:"chain"`
+			Chain []piChainStep `json:"chain"`
 		} `json:"options"`
 		Args struct {
 			Tasks []piChild `json:"tasks"`
@@ -401,11 +416,7 @@ func piSubagentCall(args json.RawMessage) ([]string, bool, []int) {
 		return nil, false, nil
 	}
 	if a.Async != nil && !*a.Async && len(a.Chain) == 0 && len(a.Options.Chain) > 0 {
-		widths := make([]int, len(a.Options.Chain))
-		for i, st := range a.Options.Chain {
-			widths[i] = len(st.Parallel)
-		}
-		return nil, false, widths
+		return nil, false, a.Options.Chain
 	}
 	var wf string
 	_ = json.Unmarshal(a.Workflow, &wf)
