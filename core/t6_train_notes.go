@@ -74,7 +74,9 @@ func (r *trainRun) reviveDeadPush() {
 		at, reported := repushMark(r.state, r.proj)
 		if !reported && time.Since(at) >= repushGrace {
 			msg := fmt.Sprintf("the train-%s push %s died and its one automatic re-push died too: run `hw train push %s` by hand", r.proj, r.short(sha), r.proj)
-			proc.ExtRun(proc.ExtCall{Name: r.c.Brain + "/bin/ledger", Args: []string{"--lane", r.proj, "add", "owed", msg, "--expires", owedInAWeek()}})
+			if err := indexFindings(r.c.Brain, r.proj, "train", "repush:"+sha, "Findings: "+msg); err != nil {
+				r.say("WARNING: could not record the dead push in the work list: %v", err)
+			}
 			os.WriteFile(r.repush, []byte(at.UTC().Format(time.RFC3339)+" "+sha+" reported\n"), 0o666)
 		}
 		return

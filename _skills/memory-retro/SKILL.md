@@ -1,17 +1,17 @@
 ---
 name: memory-retro
-description: Use when `hw status` prints an `engram: … run the memory-retro skill` line, when bin/memory-audit names memories (type/expires, orphans, repeats a rule), or when the operator asks for a retro of the memories. Sorts the auto-memory into its layers, judges pending engram conflicts in batches with mem_judge, proposes rulings, and reports counts before and after. Trigger words - memory retro, retro de memorias, pending conflicts, conflictos pendientes.
+description: Use when `hw status` prints an `engram: … run the memory-retro skill` line, when bin/memory-audit names memories (type/expires, orphans, repeats a rule), or when the operator asks for a retro of the memories. Sorts preferences into their layers, judges pending engram conflicts in batches with mem_judge, proposes rulings, and reports counts before and after. Trigger words - memory retro, retro de memorias, pending conflicts, conflictos pendientes.
 ---
 
 # Memory retro — keep the layers apart, and the conflicts judged
 
 The layers, and the rule "one fact, one owner": a fact about the system lives in
 a ruling (`<lane>/decisions.md`) or a `CLAUDE.md`; how a brainer works lives in
-Claude's auto-memory; evidence lives in engram; none is copied into another.
+brainer `CLAUDE.md` or a scoped note; evidence lives in engram; none is copied into another.
 The deterministic half is `bin/memory-audit` (read-only, in `hw status`); this
 skill is the judgment it cannot make.
 
-You propose rulings and judge conflicts. You do **not** edit the auto-memory
+You propose rulings and judge conflicts. You do **not** edit the preference
 files, delete observations or touch `~/.engram/engram.db`: the brainer edits its
 own memory, and engram is reached only through its MCP and CLI.
 
@@ -26,17 +26,17 @@ engram stats --project brain                       # observations in total
 Write down: pending conflicts, observations without `topic_key` (the audit line
 gives the percentage), memory files, audit findings. These are the "before".
 
-## 2. The auto-memory against the layers
+## 2. Preferences against the layers
 
-Read the stores the audit names (`~/.claude*/projects/<the git root, every non-alphanumeric character turned into ->/memory/`).
+Read only the repository notes or product checkout indexes that the audit names.
 Read each flagged file and its description only; do not read all of them.
 
 | the memory says | it belongs in | proposal |
 |---|---|---|
 | a fact about the system (account, model, mechanism, what is ruled out) | a ruling in `<lane>/decisions.md`, or the `CLAUDE.md` that enforces it | write the ruling; the memory becomes a pointer or is retired |
-| how the operator wants the brainer to work | the auto-memory | keep; merge into the existing file that holds the topic |
+| how the operator wants the brainer to work | the brainer's `CLAUDE.md` or scoped note | keep; merge into the existing file that holds the topic |
 | a measurement, a report | engram, with a `topic_key` | `mem_save` it; retire the memory |
-| a `project` fact | auto-memory with `expires:` | add the date, or retire when past it |
+| a `project` fact | a scoped note with `expires:` | add the date, or retire when past it |
 
 The audit's "repeats a rule" line is a lead, not a verdict: open both sides and
 confirm they say the same thing before proposing to retire either.

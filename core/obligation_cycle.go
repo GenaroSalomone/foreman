@@ -108,6 +108,10 @@ func (b *obligationBook) workWakeText(lane, id, action, token string, s *workSte
 		command = fmt.Sprintf("Launch the named brief with `hw %s <brief-slug> --work-claim %s:%d:%s`. If admission is uncertain, leave the reservation in place; do not resend.", lane, id, s.Version, token)
 		command += fmt.Sprintf(" If a toolchain install is still pending, park it with `ledger work wait %s %d installed:<full-commit> <evidence> %s`; the cycle checks the local install receipt and reopens it automatically.", id, s.Version, token)
 	case workDecide, workEvaluate:
+		if s.Finding != nil {
+			command = fmt.Sprintf("Use `ledger work decide %s %d '<JSON with Evidence and Token=%s>'`: Plan holds Owner, Target and Criterion; after assignment supply closing Evidence. Or use ledger work revoke with the current order and a reason.", id, s.Version, token)
+			break
+		}
 		command = fmt.Sprintf("Use `ledger work decide %s %d '<JSON decision with Evidence and Token=%s>'`. To park the step, give WaitUntil in RFC3339.", id, s.Version, token)
 	}
 	return text + " " + command + " A turn declaration records no effect."

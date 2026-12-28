@@ -741,7 +741,7 @@ func (a *app) nextLedger(pane, rundir, seq, brief string, delivered bool) {
 		return
 	}
 	defer fh.Close()
-	fh.WriteString(obj.ToJSON() + "\n")
+	fh.WriteString("\n" + obj.ToJSON() + "\n")
 }
 
 // nextSubagentModelReceipt is _subagent_model_receipt_value as _ledger_next calls it, with AGENT the run's vendor and

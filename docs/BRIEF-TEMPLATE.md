@@ -53,6 +53,7 @@ Direct the executor to record round notes and responses in commits or `review.md
 - [ ] Rule: <…>. Purpose: <…>.
 - [ ] <observable, checkable condition>
 <investigate — name this section `## Answer` and say what the answer contains.>
+<Research: one row per source — source | our code today (file:line) | decision (take, discard, later) and why.>
 
 ## Verification
 ```

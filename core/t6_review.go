@@ -452,8 +452,8 @@ func (a *app) cmdReview() int {
 		if p.model == "" {
 			p.model, p.modelFrom = piPersonalRoster.review, "lane pi_profile: personal"
 		}
-		if p.model != lanes.PiPersonalSol && p.model != lanes.PiPersonalTerra {
-			a.Die("hw review: personal Pi requires a ChatGPT chat model (" + lanes.PiPersonalSol + " or " + lanes.PiPersonalTerra + "). Nothing was dispatched.")
+		if !lanes.Has(lanes.PiPersonalModels, p.model) {
+			a.Die("hw review: personal Pi requires a ChatGPT chat model (" + strings.Join(lanes.PiPersonalModels, ", ") + "). Nothing was dispatched.")
 		}
 		if p.effort == "" {
 			p.effort = "medium"

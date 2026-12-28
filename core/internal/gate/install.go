@@ -30,11 +30,7 @@ func onMain(repo verdict.Repo, path string) bool {
 
 // Stub is what git runs. Use -s because sh reads an empty executable as a script that succeeds.
 func Stub(hook string) string {
-	script := "#!/bin/sh\n"
-	if hook == "pre-commit" {
-		script += "[ \"${HW_GATE:-}\" != bash ] || exec \"$(git rev-parse --show-toplevel)/setup/hooks/pre-commit.old\" \"$@\"\n"
-	}
-	return script + "g=\"$(git rev-parse --git-common-dir)/hw-gate/foreman-dev\"\n" +
+	return "#!/bin/sh\ng=\"$(git rev-parse --git-common-dir)/hw-gate/foreman-dev\"\n" +
 		"[ -s \"$g\" ] && exec \"$g\" hook " + hook + " \"$@\"\n" +
 		"echo \"" + hook + ": the gate binary $g is absent or empty; run foreman-dev hooks install\" >&2\nexit 1\n"
 }

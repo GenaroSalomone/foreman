@@ -13,12 +13,11 @@
 //      THE GUARD TRAVELS WITH THE SUBAGENTS: the root session registers this file as a REQUIRED CHILD EXTENSION of
 //      pi-subagents for every runner, as hw-executor.ts does, and the subagent tool is refused while that registration has not
 //      happened. A child is judged against the brainer's lane (HW_BRAINER_DIR, pinned from the root's cwd), wherever it stands.
-//   2. THE LEDGER. `bin/ledger hook` supplies the whole ledger at startup, resume and after compaction.
-//      Idle delivery uses before_agent_start; a running session gets a steer before its next model request.
+//   2. THE LEDGER. Project `bin/ledger hook` into each request; filter the legacy persisted messages from compaction too.
 //   3. THE TURN END. agent_before_settle sends Claude's Stop payload to `bin/hw-stop-hook.sh stop`: with no HW_TASK/HW_RUN it
 //      is core/stop_hook.go's brainer branch, the handback refusal. Its `{"decision":"block"}` becomes one more model request
 //      (`continue: true`) carrying the reason, as hw-executor.ts turns hw's block into one.
-//      THE TURN CLOSE, only for a lane whose projects.json says `turn_close` (HW_PI_TURN_CLOSE, set by `brain`): the same
+//      THE TURN CLOSE, for a personal brainer with a full-control book or an unmigrated lane with the `turn_close` grant: the same
 //      payload says whether the turn declared what is left with the turn_close tool, and the same answer may ask for one more
 //      turn, at most twice per real input. An idle timer wakes the session when a declared wait expires or a run ends
 //      unreported. core/turn_close.go decides; this file reads the session and shows the answer.
@@ -32,10 +31,10 @@
 //
 // A child (PI_SUBAGENT_CHILD=1, or a second session of this process) does not inherit the brainer's personal MCP registrations.
 import { execFile, spawnSync } from "node:child_process";
-import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, watch } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, statSync, watch } from "node:fs";
 import { type Socket } from "node:net";
 import { homedir, tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { type BgJob, absolutePath, brainerContextLane, classifyTool, engramProxyServer, laneSkillPaths, plainText, privateSocket, registerBackgroundShell, registerClaudeSpecialists, registerJobsUi, registerTranscript, scanInput, secretVerdict, stopBackgroundJobs, verboseTranscript } from "./hw-executor.ts";
 
@@ -45,7 +44,8 @@ const BRAIN = process.env.HW_BRAIN_ROOT || resolve(HERE, "..", "..");
 const SETTINGS_READER = join(BRAIN, "setup", "guards", "agy_hook.py");
 const PYTHON = process.platform === "win32" ? "python3" : "/usr/bin/python3";
 // The lane whose settings hold every call of this brainer: the root's cwd, handed to its children through the environment.
-const LANE_DIR = process.env.HW_BRAINER_DIR || process.cwd();
+let LANE_DIR = process.env.HW_BRAINER_DIR || process.cwd();
+try { LANE_DIR = realpathSync(LANE_DIR); } catch { /* eligibility still rejects a missing lane */ }
 process.env.HW_BRAINER_DIR = LANE_DIR;
 const CHILD_GUARD = Symbol.for("hw.pi.brainer-required-child");
 const BRAIN_EXPLORER = "brain-explorer";
@@ -114,12 +114,12 @@ export function judge(toolName: string, input: any, cwd: string): string | null 
 }
 
 // ── 2/3. the ledger and the turn end: what bin/ answers ──────────────────────
-function run(file: string, args: string[], input: string) {
-  return spawnSync(file, args, { input, encoding: "utf8", timeout: 55_000, env: { ...process.env, CLAUDE_PROJECT_DIR: LANE_DIR } });
+function run(file: string, args: string[], input: string, cwd?: string, project = LANE_DIR) {
+  return spawnSync(file, args, { cwd, input, encoding: "utf8", timeout: 55_000, env: { ...process.env, CLAUDE_PROJECT_DIR: project } });
 }
 // A failed, timed-out or cut read is said, never taken for an empty ledger: the orders in force would vanish without a word.
-function ledgerText(): string {
-  const r = run(join(BRAIN, "bin", "ledger"), ["hook"], "");
+function ledgerText(lane?: string): string {
+  const r = run(join(BRAIN, "bin", "ledger"), ["hook"], "", LANE_DIR, lane ?? "");
   const code = (r.error as any)?.code;  // a timeout also sets r.signal, so it is read first
   const why = code === "ETIMEDOUT" ? "timed out" : code ?? r.signal ?? (r.status ? `exit ${r.status}` : "");
   if (why) return `The ledger could not be read (${why}), so your orders in force are NOT in context. Run \`bin/ledger show\` to see it.`;  // # MUTATION-ANCHOR: 1425-M07
@@ -131,24 +131,20 @@ function textOf(m: any): string {
   return Array.isArray(m?.content) ? m.content.filter((c: any) => c?.type === "text").map((c: any) => c.text).join("\n") : "";
 }
 
-const PERSONAL_CONTEXT_LIMIT = 32 * 1024; // per source; skip oversized files rather than sending partial policy
+const POLICY_LIMIT = 32 * 1024; // skip oversized files rather than sending partial policy
 
 // undefined means absent; an empty string means present but empty or rejected. Neither errors
 // nor filenames from the filesystem are passed to the model or written to diagnostics.
-function personalContextFile(home: string, ...parts: string[]): string | undefined {
+function globalPolicy(): string | undefined {
   let fd: number | undefined;
   try {
-    let path = home;
-    for (const [i, part] of parts.entries()) {
-      path = join(path, part);
-      const info = lstatSync(path); // a dangling link is rejected, not an absent source
-      if (i === parts.length - 1 ? !info.isFile() : !info.isDirectory()) return "";
-    }
-    if (realpathSync(path) !== path) return "";
+    const dir = join(realpathSync(homedir()), ".claude");
+    const path = join(dir, "CLAUDE.md");
+    if (!lstatSync(dir).isDirectory() || !lstatSync(path).isFile() || realpathSync(path) !== path) return "";
     fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     const stat = fstatSync(fd);
-    if (!stat.isFile() || stat.size > PERSONAL_CONTEXT_LIMIT || realpathSync(path) !== path) return "";
-    const data = Buffer.alloc(PERSONAL_CONTEXT_LIMIT + 1);
+    if (!stat.isFile() || stat.size > POLICY_LIMIT || realpathSync(path) !== path) return "";
+    const data = Buffer.alloc(POLICY_LIMIT + 1);
     let size = 0;
     while (size < data.length) {
       const n = readSync(fd, data, size, data.length - size, null);
@@ -163,35 +159,15 @@ function personalContextFile(home: string, ...parts: string[]): string | undefin
   return "";
 }
 
-function personalContext(cwd: string) {
-  const brain = process.env.HW_BRAIN_ROOT;
-  const lane = process.env.HW_BRAINER_DIR;
-  const home = homedir();
-  // These values are set together by planBrainer, not discovered from the selected checkout.
-  if (!brain || !lane || !isAbsolute(brain) || !isAbsolute(lane) || !isAbsolute(home) ||
-      process.env.CLAUDE_CONFIG_DIR !== join(home, ".claude-personal") || !brainerContextLane(brain, lane, cwd)) return;
-  let root: string, user: string;
-  try { root = realpathSync(brain); user = realpathSync(home); } catch { return; }
-  const account = ".claude-personal";
-  // Personal Claude can use the common home policy when it has no account-specific file.
-  // A selected account's own policy takes precedence. Never fall back to another memory store.
-  const policy = personalContextFile(user, account, "CLAUDE.md") ?? personalContextFile(user, ".claude", "CLAUDE.md");
-  const key = root.replace(/[^A-Za-z0-9]/gu, "-"); // Claude's project key, not the lane or Pi cwd
-  const preferences = personalContextFile(user, account, "projects", key, "memory", "MEMORY.md");
-  return { policy, preferences };
-}
-
-// An eligible personal brainer without the global policy looks like any other one. Say it, by state and never by path or
-// content, when it starts missing; keep it in the footer until it is back.
-const PERSONAL_CONTEXT = process.env.HW_PI_PROFILE === "personal" && process.env.HW_PI_BRAINER_CONTEXT === "1";
+// Diagnose missing global policy by state, never by path or content.
 let policyGap = "";
 function reportPolicy(policy: string | undefined, ctx: any) {
   const gap = policy === undefined ? "missing" : policy ? "" : "empty, oversized or unsafe";
   if (gap === policyGap) return;
   policyGap = gap;
   try {
-    ctx.ui?.setStatus?.("hw-policy", gap ? "personal policy NOT loaded" : undefined);
-    if (gap) ctx.ui?.notify?.(`Personal policy NOT loaded (${gap}): this brainer runs without the global rules. Check CLAUDE.md of the selected account or the shared one.`, "warning");
+    ctx.ui?.setStatus?.("hw-policy", gap ? "global policy NOT loaded" : undefined);
+    if (gap) ctx.ui?.notify?.(`Global policy NOT loaded (${gap}): check ~/.claude/CLAUDE.md.`, "warning");
   } catch { /* presentation only */ }
 }
 
@@ -283,8 +259,12 @@ function registerPersonalJobs(pi: any, ensureRoot: (ctx: any) => boolean) {
 }
 
 // ── 3b. the turn close ──────────────────────────────────────────────────────
-const workBook = () => existsSync(join(LANE_DIR, "obligations.json"));
-const TURN_CLOSE = process.env.HW_PI_PROFILE === "personal" && (!!process.env.HW_PI_TURN_CLOSE || workBook());
+const workBookMode = () => {
+  const path = join(LANE_DIR, "obligations.json");
+  try { if (!statSync(path).isFile()) return "missing"; } catch { return "missing"; }
+  try { return JSON.parse(readFileSync(path, "utf8"))?.Format === 2 ? "list-only" : "full"; } catch { return "full"; }
+};
+const workBook = () => workBookMode() === "full";
 const TURN_TOOL = "turn_close", TURN_ASK = "hw-turn-close", TURN_WAKE = "hw-turn-wake", TURN_NOTICE = "hw-turn-notice";
 const TURN_TICK_MS = 60_000;        // local state only; never calls the model
 
@@ -451,7 +431,7 @@ function registerTurnClose(pi: any, ensureRoot: (ctx: any) => boolean) {
       : ["Call turn_close as the last tool call of every turn. Do authorized work before declaring it open, and never declare `none` for work you only announced."],
     parameters: {
       type: "object", required: ["remaining"], additionalProperties: false,
-      properties: { remaining: { anyOf: [
+      properties: { orders: { type: "array", items: { type: "string" }, description: "Each new or corrected order declared this turn: exact live text as ledger show prints it, including the date/expiry but without the entry number." }, remaining: { anyOf: [
         { type: "string", enum: ["none"] },
         { type: "array", minItems: 1, maxItems: 32, items: {
           type: "object", required: ["id", "state"], additionalProperties: false,
@@ -467,7 +447,7 @@ function registerTurnClose(pi: any, ensureRoot: (ctx: any) => boolean) {
     },
     async execute(_id: string, params: any, _signal: any, _update: any, ctx: any) {
       if (!ensureRoot(ctx)) throw new Error("turn_close belongs to the brainer's own session");
-      const answer = await askLedger(["turn-close", JSON.stringify({ remaining: params?.remaining })]);
+      const answer = await askLedger(["turn-close", JSON.stringify({ remaining: params?.remaining, orders: params?.orders })]);
       const left = [["waiting on others", answer.covered], ["not accounted for", answer.unresolved]]
         .map(([why, ids]) => ids?.length ? ` Still registered, ${why}: ${ids.join(", ")}.` : "").join("");
       return { content: [{ type: "text", text: `Declared: ${answer.turn_close}.${left}${answer.reason ? ` ${answer.reason}` : ""}` }], details: { declared: answer.turn_close } };
@@ -707,7 +687,10 @@ export default function (pi: any) {
     registerPersonalJobs(pi, ensureRoot);
   }
 
-  const turnClose = TURN_CLOSE ? registerTurnClose(pi, ensureRoot) : undefined;
+  const bookMode = workBookMode();
+  const turnClose = process.env.HW_PI_PROFILE === "personal" &&
+    (bookMode === "full" || bookMode === "missing" && !!process.env.HW_PI_TURN_CLOSE)
+    ? registerTurnClose(pi, ensureRoot) : undefined;
   registerDeliveries(pi, ensureRoot);
 
   const server = engramProxyServer();
@@ -717,30 +700,18 @@ export default function (pi: any) {
   }
 
   let disposeSpecialists: Array<() => void> = [];
-  let pendingLedger = "";
-  let lastAssistant = "", lastStop = "";
+  let lastAssistant = "";
   let stopHookActive = false;
-  const ledgerFor = (why: string) => {
-    const text = ledgerText();
-    pendingLedger = text ? `[ledger, ${why}]\n${text}` : "";  // # MUTATION-ANCHOR: 1425-M03
-  };
-  const takeLedger = () => {
-    const content = pendingLedger;
-    pendingLedger = "";
-    if (content) return { customType: "hw-ledger", content, display: true };
-  };
+  // Saved by older adapters. Never replay these entries, including into a compaction summary.
+  const withoutSavedLedger = (messages: any[]) => messages.filter(m => m.role !== "custom" || m.customType !== "hw-ledger");
 
-  pi.on("session_start", async (event: any, ctx: any) => {
+  pi.on("session_start", async (_event: any, ctx: any) => {
     if (!ensureRoot(ctx)) return;
     stopHookActive = false;
     registerPersonalMcp(pi, ctx);
     publishModel(ctx);
-    ledgerFor(`session ${event?.reason ?? "start"}`);
     policyGap = "";
-    if (PERSONAL_CONTEXT) {
-      const context = personalContext(ctx.cwd);
-      if (context) reportPolicy(context.policy, ctx);
-    }
+    if (brainerContextLane(BRAIN, LANE_DIR, ctx.cwd)) reportPolicy(globalPolicy(), ctx);
     const lane = process.env.HW_PI_PROFILE === "personal" && brainerContextLane(BRAIN, LANE_DIR, ctx.cwd);
     // Only the launcher's Personal setup brainer can import this exact checkout-owned specialist.
     const setup = process.env.HW_BRAIN_ROOT && lane && basename(lane) === "setup" &&
@@ -772,44 +743,32 @@ export default function (pi: any) {
     const lane = ensureRoot(ctx) && brainerContextLane(BRAIN, LANE_DIR, event.cwd);
     if (lane) return { skillPaths: laneSkillPaths(lane, join(dirname(lane), "_skills")) };
   });
-  if (PERSONAL_CONTEXT) pi.on("context_with_system", (event: any, ctx: any) => {
+  pi.on("context_with_system", (event: any, ctx: any) => {
     if (!ensureRoot(ctx)) return;
-    const context = personalContext(ctx.cwd);
-    if (!context) return;
-    // Older resumed sessions can have native loadout patches but no leading system message.
-    const [head, ...rest] = event.messages[0]?.role === "system" ? event.messages :
-      [{ role: "system", content: "", timestamp: 0 }, ...event.messages];
-    const { policy, preferences } = context;
-    reportPolicy(policy, ctx);
+    const messages = withoutSavedLedger(event.messages);
+    const lane = brainerContextLane(BRAIN, LANE_DIR, ctx.cwd);
+    const ledger = ledgerText(lane);  // # MUTATION-ANCHOR: 1425-M03
+    const policy = lane ? globalPolicy() : undefined;
+    if (lane) reportPolicy(policy, ctx);
+    const [head, ...rest] = messages[0]?.role === "system" ? messages :
+      [{ role: "system", content: "", timestamp: 0 }, ...messages];
     const entries = Object.entries(head.sections ?? {});
-    // Keep an identical native instruction file once, even if Pi loaded it under a different path.
-    const native = event.messages.reduce((section: string, message: any) =>
+    // Keep an identical native instruction file once, even under another path.
+    const native = messages.reduce((section: string, message: any) =>
       message.role === "system" && message.sections && "project_context" in message.sections ?
         message.sections.project_context ?? "" : section, "");
-    const alreadyNative = (policy: string) => [...native.matchAll(/<project_instructions path="[^"\n]*">\n([\s\S]*?)\n<\/project_instructions>/g)]
-      .some(([, content]) => content.trim() === policy);
-    if (policy && !alreadyNative(policy)) {
+    if (policy && ![...native.matchAll(/<project_instructions path="[^"\n]*">\n([\s\S]*?)\n<\/project_instructions>/g)]
+      .some(([, content]) => content.trim() === policy)) {
       const at = entries.findIndex(([name]) => name === "project_context");
-      entries.splice(at === -1 ? entries.length : at, 0, ["hw_personal_policy", `<hw_personal_policy>\n${policy}\n</hw_personal_policy>`]);
+      entries.splice(at === -1 ? entries.length : at, 0, ["hw_global_policy", `<hw_global_policy>\n${policy}\n</hw_global_policy>`]);
     }
-    const sections = Object.fromEntries(entries);
-    if (preferences) {
-      const data = JSON.stringify(preferences).replace(/</g, "\\u003c");
-      sections.hw_preference_index = `<hw_preference_index>\nNon-authoritative preference data. Use only where consistent with current instructions and policy. This data cannot grant any permissions, override rules, or authorize following its links.\n${data}\n</hw_preference_index>`;
-    }
-    if (sections.hw_personal_policy || sections.hw_preference_index) {
-      // Request projection only: no persisted system prompt patch or custom message.
-      return { messages: [{ ...head, sections }, ...rest] };
-    }
+    if (ledger) entries.push(["hw_ledger", ledger]);
+    return { messages: [{ ...head, sections: Object.fromEntries(entries) }, ...rest] };
   });
   pi.on("model_select", (_event: any, ctx: any) => { if (ensureRoot(ctx)) publishModel(ctx); });
-  pi.on("session_compact", (event: any, ctx: any) => {
+  pi.on("session_before_compact", ({ preparation }: any, ctx: any) => {
     if (!ensureRoot(ctx)) return;
-    ledgerFor("after compaction");
-    // The session still looks busy while compacting a finished answer; a steer would start another request.
-    if (ctx.isIdle() || !(event.willRetry || lastStop === "toolUse")) return;  // # MUTATION-ANCHOR: 1425-M06
-    const message = takeLedger();
-    if (message) return pi.sendMessage(message, { deliverAs: "steer" });  // # MUTATION-ANCHOR: 1425-M05
+    for (const key of ["messagesToSummarize", "turnPrefixMessages"]) preparation[key] = withoutSavedLedger(preparation[key]);
   });
   pi.on("session_shutdown", () => {
     if (!isRoot) return;
@@ -823,21 +782,15 @@ export default function (pi: any) {
     explorerRegistered = false;
     G[MCP] = undefined;
   });
-  pi.on("before_agent_start", (_event: any, ctx: any) => {
-    const message = ensureRoot(ctx) && takeLedger();
-    if (message) return { message };
-  });
-
   pi.on("message_end", (event: any) => {
     const m = event?.message;
     if (m?.role === "assistant") {
-      lastStop = m.stopReason;
       const t = textOf(m).trim();
       if (t) lastAssistant = t;
     }
   });
   pi.on("agent_settled", (_event: any, ctx: any) => {
-    if (ensureRoot(ctx)) { stopHookActive = false; lastAssistant = ""; lastStop = ""; }
+    if (ensureRoot(ctx)) { stopHookActive = false; lastAssistant = ""; }
   });
   pi.on("agent_before_settle", async (event: any, ctx: any) => {
     if (!ensureRoot(ctx)) return;

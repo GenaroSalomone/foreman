@@ -1220,10 +1220,25 @@ func (r *trainRun) closeMerged(tasks []string) {
 			r.closeOpen(d, rv)
 		}
 	}
-	// after the closes, so what one of them owes about a landed task goes with it: bin/ledger `landed` drops the `task:<name>` lines
-	if isDir(r.c.Brain+"/"+r.proj) && isExecutable(d.binDir+"/ledger") {
-		d.ledgerCall(r.proj, append([]string{"landed"}, tasks...)...)
+}
+
+// a long task name, so the review of `ledger-act-on-closes` is `ledger-act-on-clo-review-<sha>`. A cut name can also be another task's stem.
+func reviewNamePrefixes(task string) []string {
+	const sha = "0000000"
+	seen, out := map[string]bool{}, []string{}
+	for i := 0; i <= 9; i++ {
+		t := task
+		if i > 0 {
+			t += "-fix" + strconv.Itoa(i)
+		}
+		for _, n := range []string{reviewTaskName(t, sha), reviewAtTaskName(t, sha)} {
+			if p := strings.TrimSuffix(n, sha); !seen[p] {
+				seen[p] = true
+				out = append(out, p)
+			}
+		}
 	}
+	return out
 }
 
 var trainReviewSHA = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
@@ -1249,17 +1264,11 @@ func (r *trainRun) closeOpen(d *doneRun, task string) {
 		return
 	}
 	cmd := exec.Command(d.binDir+"/hw", "done", r.proj, task)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
+	if err := cmd.Run(); err != nil {
 		r.say("WARNING: could not close %s:%s (%v) — run: hw done %s %s", r.proj, task, err, r.proj, task)
 		return
 	}
 	r.say("closed %s:%s (hw done)", r.proj, task)
-	for _, l := range strings.Split(string(out), "\n") {
-		if strings.Contains(l, "ledger: acted: ") {
-			r.Printf("%s\n", l)
-		}
-	}
 }
 
 func (r *trainRun) coldFlag() string {

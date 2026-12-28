@@ -684,7 +684,7 @@ func ledgerCollect(brain, ldir string, lanes []string, onlyTask, onlyState strin
 		if len(pending) > 0 && ok {
 			if fh, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o666); err == nil {
 				for _, p := range pending {
-					if _, err := fh.WriteString(ledgerDump(p) + "\n"); err != nil {
+					if _, err := fh.WriteString("\n" + ledgerDump(p) + "\n"); err != nil {
 						break
 					}
 				}

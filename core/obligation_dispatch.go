@@ -20,7 +20,7 @@ import (
 )
 
 func obligationEnabled(brain, lane string) bool {
-	return assignmentID.MatchString(lane) && isFile(filepath.Join(brain, lane, obligationFile))
+	return assignmentID.MatchString(lane) && invokers.ReadBookMode(filepath.Join(brain, lane, obligationFile)) == invokers.FullControl
 }
 
 type workLaunchOptions struct {

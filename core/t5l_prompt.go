@@ -237,9 +237,9 @@ func contractText(f *promptFacts) string {
 	}
 	return `HW TASK ` + f.lane + `/` + f.task + ` — ` + orDefault2(f.vendor, "an") + ` executor, unattended: nobody reads this pane.
 Your brief is below, and on disk at ` + brief + ` if you lose it.
+Report one line: Findings: none or item | item. Reviews use review.md.
 
-The task is open until you run done-invoker.
-done-invoker and ask-invoker are shell commands in ` + f.binDir + `, not tools:
+Close with done-invoker. The invokers are shell commands, not tools:
 
     ` + f.binDir + `/done-invoker "<what you established; the engram #ids; 900 chars max>"   # rehearse: done-invoker --check "<same paragraph>"
     ` + f.binDir + `/done-invoker --blocked "<what stopped you; what would unblock it>"   # you stay; a ruling resumes this task — never --retask it
@@ -250,7 +250,7 @@ No question tool reaches a person. A missing tool, capability or credential is a
 --blocked report, never a silent stop.
 
 A friction (a tool, hook or doc that cost time): mem_save with topic_key
-`+f.lane+`/`+f.task+`/friction, its #id in your done summary; never channel-send it.`
+` + f.lane + `/` + f.task + `/friction, its #id in your done summary; never channel-send it.`
 }
 
 // tierText renders the lines that apply to THIS executor: reading goes to the explorer only when it runs a different model than

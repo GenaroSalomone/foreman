@@ -1,14 +1,12 @@
 #!/usr/bin/env python3
-"""THE ALWAYS-LOADED MEMORY INDEXES, AUDITED. READ-ONLY, ONE LINE, OR NOTHING.
+"""REPO PREFERENCES, PRODUCT MEMORY AND ENGRAM. READ-ONLY, ONE LINE OR NOTHING.
 
     memory-audit [--root DIR] [--config-dir DIR]... [--budget-bytes N]
                  [--engram BIN] [--engram-project LABEL]
 
-Claude Code loads the whole MEMORY.md of a git root's auto-memory into every
-session started under it, one copy per account config dir. Nothing else in the
-harness keeps that index honest, so `hw status` runs this and prints its line.
-It checks the harness roots (this brain and every lane `checkout` in
-projects.json) under each account config dir, and says, in ONE line:
+Brainer notes live in the brain's memory/{shared,<org>}/, not in Claude's
+brain auto-memory. Audit their metadata and ruling references. For product
+checkouts listed in projects.json, keep auditing any Claude memory indexes:
 
   - an index over the byte budget (HW_MEMORY_INDEX_BUDGET, default 15000:
     under the 16961 B the brain index measured before its 2026-10-02 cleanup);
@@ -42,6 +40,7 @@ import concurrent.futures
 import datetime
 import json
 import os
+from pathlib import Path
 import re
 import shutil
 import sqlite3
@@ -82,8 +81,9 @@ def main_checkout(path):
     return os.path.dirname(out) if out.endswith("/.git") else path
 
 
-def harness_roots(root):
-    roots = [main_checkout(root)]
+def product_roots(root):
+    brain = main_checkout(root)
+    roots = []
     try:
         lanes = json.load(open(os.path.join(root, "projects.json"))).get("lanes", {})
     except (OSError, ValueError):
@@ -95,7 +95,7 @@ def harness_roots(root):
             checkouts.append(os.path.expanduser(co))
     with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:  # a `git rev-parse` per lane, side by side
         for co in ex.map(main_checkout, checkouts):
-            if co and co not in roots:
+            if co and co != brain and co not in roots:
                 roots.append(co)
     return roots
 
@@ -363,7 +363,19 @@ def main(argv):
     today = datetime.date.today().isoformat()
     lines = rule_lines(root)
     badfile, orphans, crowded, dupes = [], [], [], []
-    roots = harness_roots(root)  # one `git rev-parse` per lane: asked once, not once per account
+    def audit_note(path):
+        fm = frontmatter(path)
+        why = check_file(path.name, fm, today)
+        if why:
+            badfile.append("%s (%s)" % (path.stem, why))
+        twin = overlap(description(fm), lines)
+        if twin:
+            dupes.append("%s ~ %s" % (path.stem, twin))
+
+    notes = sorted(p for p in Path(root, "memory").glob("*/*.md") if p.name != "start.md")
+    for note in notes:
+        audit_note(note)
+    roots = product_roots(root)
     for cfg in cfgs:
         for r in roots:
             mem = os.path.join(cfg, "projects", store_key(r), "memory")
@@ -381,13 +393,7 @@ def main(argv):
             for f in files:
                 if "(%s)" % f not in index_text:  # MUTATION-ANCHOR: 660-M13
                     orphans.append("%s:%s" % (short(idx), f[:-3]))
-                fm = frontmatter(os.path.join(mem, f))
-                why = check_file(f, fm, today)
-                if why:
-                    badfile.append("%s (%s)" % (f[:-3], why))
-                twin = overlap(description(fm), lines)
-                if twin:
-                    dupes.append("%s ~ %s" % (f[:-3], twin))
+                audit_note(Path(mem, f))
             for line in index_text.splitlines():
                 m = LINK.search(line)
                 name = m.group(1) if m else ""
@@ -403,7 +409,7 @@ def main(argv):
                 if why:
                     retired.append("%s:%s (%s)" % (short(idx), name[:-3] if name else line[:40], why))
 
-    known = set()
+    known = {note.stem for note in notes}
     for mem, _ in stores:
         known.update(f[:-3] for f in os.listdir(mem) if f.endswith(".md"))
     for f in tracked_part.result().splitlines():

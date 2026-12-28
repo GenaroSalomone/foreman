@@ -21,7 +21,7 @@
 #     bash setup/tests/660-hw-status-audita-las-memorias.sh
 . "$(dirname "${BASH_SOURCE[0]}")/_common.sh"
 
-AUDIT="$ROOT/bin/memory-audit"
+AUDIT="${SUBJECT_AUDIT:-$ROOT/bin/memory-audit}"
 [ -f "$AUDIT" ] || fail "the subject of this test does not exist: $AUDIT"
 
 # A stub `engram`: `conflicts stats` and `export FILE` answer from STUB_* env, so
@@ -58,13 +58,13 @@ esac
 SH
 chmod +x "$STUB"
 
-# A fixture brain with one lane, and one account config dir holding its store.
+# A fixture brain with one lane and its product checkout's Claude store.
 fixture() {  # $1 = dir
   local r="$1/brain" c="$1/cfg"
-  mkdir -p "$r/setup" "$c"
-  printf '{"lanes": {"setup": {}}}\n' > "$r/projects.json"
+  mkdir -p "$r/setup" "$c" "$1/product"
+  printf '{"lanes": {"setup": {"checkout": "%s/product"}}}\n' "$1" > "$r/projects.json"
   printf '# SETUP — decisions\n\n## 2026-10-02 — a ruling\n**Ruling:** see [[kept-memory]] and `[[:space:]]`.\n' > "$r/setup/decisions.md"
-  local key; key="$(python3 -c 'import os,re,sys; print(re.sub(r"[^A-Za-z0-9]","-",os.path.realpath(sys.argv[1])))' "$r")"
+  local key; key="$(python3 -c 'import os,re,sys; print(re.sub(r"[^A-Za-z0-9]","-",os.path.realpath(sys.argv[1])))' "$1/product")"
   local m="$c/projects/$key/memory"; mkdir -p "$m"
   printf -- '---\nname: kept-memory\nmetadata:\n  type: feedback\n---\n\nHow the brainer works.\n' > "$m/kept-memory.md"
   printf -- '---\nname: loan\nmetadata:\n  type: project\n  expires: 2999-12-31\n---\n\nA live loan.\n' > "$m/loan.md"
@@ -78,6 +78,18 @@ add_memory() {  # $1 = store, $2 = slug, $3 = frontmatter lines, $4 = indexed? (
   [ "${4:-1}" = 1 ] && printf -- '- [%s](%s.md) — x\n' "$2" "$2" >> "$1/MEMORY.md"
   return 0
 }
+
+# Brainer notes are audited in the repository, never in its retired user store.
+B="$TMP/brainer"; fixture "$B" >/dev/null
+key="$(python3 -c 'import os,re,sys; print(re.sub(r"[^A-Za-z0-9]","-",os.path.realpath(sys.argv[1])))' "$B/brain")"
+mkdir -p "$B/cfg/projects/$key/memory" "$B/brain/memory/shared"
+printf -- '- [Retired](retired.md) — OBSOLETE\n' > "$B/cfg/projects/$key/memory/MEMORY.md"
+printf 'See [[live-brainer-note]].\n' >> "$B/brain/setup/decisions.md"
+add_memory "$B/brain/memory/shared" live-brainer-note 'description: x' 0
+rc=0; out="$(run_audit "$B")" || rc=$?
+[ "$rc" = 3 ] && [[ "$out" == *'live-brainer-note (no type)'* && "$out" != *'retired'* && "$out" != *'resolve nowhere'* ]] \
+  || fail "brainer notes must come from the repository, ignoring the retired account store: rc=$rc $out"
+pass "brainer notes: metadata and slug checked in the repo, retired account store ignored"
 
 # ── 1. a clean store prints nothing and exits 0 ─────────────────────────────
 F="$TMP/clean"; fixture "$F" >/dev/null

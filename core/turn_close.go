@@ -127,7 +127,44 @@ type turnCloseItem struct {
 
 // turnCloseCommand is `ledger turn-close <json>` (the tool) and `ledger wake claim|peek|ack` (the idle timer).
 func turnCloseCommand(brain, lane, cwd string, args []string, g func(string) string) (string, error) {
-	if obligationEnabled(brain, lane) {
+	control := obligationEnabled(brain, lane)
+	declaring := len(args) == 2 && args[0] == "turn-close"
+	var items []turnCloseItem
+	none := false
+	if declaring {
+		var in struct {
+			Orders, Remaining json.RawMessage
+		}
+		if json.Unmarshal([]byte(args[1]), &in) != nil {
+			return "", errors.New("unreadable turn-close declaration")
+		}
+		none = string(in.Remaining) == `"none"`
+		if !none && (json.Unmarshal(in.Remaining, &items) != nil || len(items) == 0 || len(items) > 32) {
+			return "", errors.New("remaining is \"none\" or a list of 1 to 32 items")
+		}
+		if in.Orders != nil {
+			var declarations []string
+			if json.Unmarshal(in.Orders, &declarations) != nil || declarations == nil {
+				return "", errors.New("orders must be an array of strings")
+			}
+			if !obligationBrainer(brain, lane, cwd, g) {
+				return "", errors.New("order declarations require this lane's brainer")
+			}
+			orders, err := obligationOrders(brain, lane, obligationNow())
+			if err != nil {
+				return "", err
+			}
+			for _, declared := range declarations {
+				if !slices.ContainsFunc(orders, func(o turnOrder) bool { return o.text == declared }) {
+					return "", fmt.Errorf("declared order is not current in ledger: %q", declared)
+				}
+			}
+			if !control && !turnCloseLane(brain, lane, g) && none {
+				return `{"turn_close":"settled"}`, nil
+			}
+		}
+	}
+	if control {
 		if !obligationBrainer(brain, lane, cwd, g) {
 			return "", errors.New("work requires this lane's brainer")
 		}
@@ -140,7 +177,10 @@ func turnCloseCommand(brain, lane, cwd string, args []string, g func(string) str
 			answer, err := obligationCycle(brain, lane, assignmentAddress(g), now, true)
 			return string(answer.bytes()), err
 		}
-		if len(args) == 2 && (args[0] == "wake" && args[1] == "peek" || args[0] == "turn-close" && json.Valid([]byte(args[1]))) {
+		if declaring && !none {
+			return "", errors.New("declare remaining work with ledger work before closing a control turn")
+		}
+		if declaring || len(args) == 2 && args[0] == "wake" && args[1] == "peek" {
 			ready, err := obligationReady(brain, lane, obligationNow())
 			answer := turnCloseAnswer{TurnClose: "settled", Work: true}
 			if ready.Ready {
@@ -187,14 +227,10 @@ func turnCloseCommand(brain, lane, cwd string, args []string, g func(string) str
 		}
 		return turnWake(brain, lane, owner, now, use, probe, g, attentionProof(seen))
 	}
-	var in struct {
-		Remaining json.RawMessage `json:"remaining"`
+	if !declaring {
+		return "", errors.New("expected turn-close declaration")
 	}
-	if json.Unmarshal([]byte(args[1]), &in) != nil {
-		return "", errors.New("unreadable declaration")
-	}
-	var none string
-	if json.Unmarshal(in.Remaining, &none) == nil && none == "none" {
+	if none {
 		var verdicts assignmentReviewEvidence
 		if assignmentLaneMode(brain, lane, g) == "enforce" {
 			verdicts = assignmentReviewVerdicts(brain, lane, g)
@@ -204,10 +240,6 @@ func turnCloseCommand(brain, lane, cwd string, args []string, g func(string) str
 			return "", turnCheckError(err, "assignment state could not be read; nothing was declared")
 		}
 		return string(turnCloseAnswer{TurnClose: "none", Unresolved: review.open, Covered: review.covered}.bytes()), nil
-	}
-	var items []turnCloseItem
-	if json.Unmarshal(in.Remaining, &items) != nil || len(items) == 0 || len(items) > 32 {
-		return "", errors.New("remaining is \"none\" or a list of 1 to 32 items")
 	}
 	answer := turnCloseAnswer{TurnClose: "remaining"}
 	if err := turnDeclare(brain, lane, now, items, probe, g, &answer); err != nil {

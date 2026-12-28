@@ -83,6 +83,63 @@ func (c *Ctx) draftPRGate(receipt, status, project, workdir string, preflight *[
 // core package (this one cannot import it), and a test there holds the two together.
 func KnownAccount(name string) bool { return name == "default" || name == "personal" }
 
+const findingsPrefix = "Findings:"
+
+// FindingsIndex is shared by report preflight and both delivery paths.
+func FindingsIndex(report string) (items []string, problem string, present bool) {
+	var parts []string
+	for _, line := range strings.Split(report, "\n") {
+		if list, ok := strings.CutPrefix(strings.TrimSpace(line), findingsPrefix); ok {
+			if parts != nil {
+				return nil, "Findings index appears twice (use one line)", true
+			}
+			parts = strings.Split(list, "|")
+			for i := range parts {
+				parts[i] = strings.TrimSpace(parts[i])
+			}
+		}
+	}
+	if parts == nil {
+		return nil, "Findings index missing (use Findings: none or list the items)", false
+	}
+	if len(parts) == 1 && parts[0] == "none" {
+		return nil, "", true
+	}
+	for _, part := range parts {
+		if part == "" {
+			return nil, "Findings index has an empty item", true
+		}
+	}
+	return parts, "", true
+}
+
+func reportFindings(summary, reviewOf, artifacts string) (string, string) {
+	if reviewOf != "" {
+		if raw, err := os.ReadFile(filepath.Join(artifacts, "review.md")); err == nil {
+			var rows []string
+			for _, line := range strings.Split(string(raw), "\n") {
+				cells := SplitUnescapedPipes(strings.TrimPrefix(strings.TrimSpace(line), "|"))
+				if len(cells) >= 3 && reviewIDRe.MatchString(strings.Trim(strings.TrimSpace(cells[0]), "` *")) && reviewLocRe.MatchString(cells[2]) {
+					rows = append(rows, strings.ReplaceAll(strings.Join(cells, " — "), "|", "¦"))
+				}
+			}
+			var body strings.Builder
+			for _, line := range strings.Split(summary, "\n") {
+				if !strings.HasPrefix(strings.TrimSpace(line), findingsPrefix) {
+					body.WriteString(line + "\n")
+				}
+			}
+			index := strings.Join(rows, " | ")
+			if index == "" {
+				index = "none"
+			}
+			return body.String() + findingsPrefix + " " + index, sprintf("Findings: %d rows from review.md", len(rows))
+		}
+	}
+	_, note, _ := FindingsIndex(summary)
+	return summary, note
+}
+
 func (c *Ctx) personalPiReview(receipt string) bool {
 	return (receiptValue(receipt, "pi_roster") == "personal" || c.get("HW_PI_PROFILE") == "personal") &&
 		receiptValue(receipt, "review_of_t"+c.taskSeq()) != ""
@@ -237,7 +294,7 @@ func (c *Ctx) reviewOutcome(hwBin string, env []string, workdir, lane, task, rev
 		state = c.runDir() + "/review-dispatch"
 	}
 	if !c.reviewDetached(hwBin, env, lane, task, review, state, log, told, args) {
-		c.oweInLedger(lane, "run "+review+" task:"+task)
+		c.noteWork(lane, task, "review-dispatch", "Dispatch the independent review: "+review)
 		return "NOT running — done-invoker could not start the dispatch, and nothing retries it: run `" + review + "`"
 	}
 	read := func() (string, bool) {
@@ -290,10 +347,12 @@ func (c *Ctx) reviewOutcome(hwBin string, env []string, workdir, lane, task, rev
 	}
 }
 
+const appendDetachedFinding = `[ -z "$journal" ] || (umask 077; mkdir -p -- "${journal%/*}" && printf '%s' "$frame" >> "$journal")`
+
 // reviewScript is the detached `hw review --wait`: it records its outcome in the state file, retries a failure by itself, and tells the
-// brainer (the lane ledger owes it when that fails) when it gives up, or when it started after the report said it had not.
+// brainer when it gives up, or when it started after the report said it had not. Status reads the recorded outcome.
 const reviewScript = `
-hw="$1"; cs="$2"; ledger="$3"; lane="$4"; task="$5"; review="$6"; route="$7"; pane="$8"; st="$9"; log="${10}"; told="${11}"; pause="${12}"; tries="${13}"; shift 13
+hw="$1"; cs="$2"; lane="$3"; task="$4"; review="$5"; route="$6"; pane="$7"; st="$8"; log="$9"; told="${10}"; pause="${11}"; tries="${12}"; journal="${13}"; frame="${14}"; shift 14
 bt=$(printf '\140'); tab=$(printf '\t')
 put() { printf '%s\n%s\n' "$1" "$review" > "$st.$$" && mv "$st.$$" "$st"; }
 say() { "$cs" --report "$route" "$pane" - "$lane: $1"; }
@@ -307,8 +366,9 @@ while :; do
   why=$(printf '%s' "${why:-no output}" | cut -c1-300)
   put "failed${tab}hw review exit $rc${tab}$why"
   if [ "$n" -ge "$tries" ]; then
-    say "the independent review was NOT dispatched (hw review exit $rc, $n tries: $why): run $bt$review$bt" ||
-      "$ledger" --lane "$lane" add owed "run $review (exit $rc) task:$task"
+    if ! say "the independent review was NOT dispatched (hw review exit $rc, $n tries: $why): run $bt$review$bt"; then
+      ` + appendDetachedFinding + `
+    fi
     exit 0
   fi
   sleep "$pause"
@@ -326,7 +386,11 @@ func (c *Ctx) reviewDetached(hwBin string, env []string, lane, task, review, sta
 	if !ok {
 		return false
 	}
-	argv := append([]string{"-c", reviewScript, "_", hwBin, c.channelSend(), c.BinDir + "/ledger", lane, task, review, c.route(), c.get("HW_INVOKER_PANE"), state, log, told, reviewRetryPause, reviewTries}, args...)
+	var journal, frame string
+	if c.DeferFinding != nil && c.get("HW_CORE_READONLY") != "1" {
+		journal, frame = c.DeferFinding(c.brainRoot(), lane, task, c.envelopePrefix()+":review-dispatch", "Findings: Dispatch the independent review: "+review)
+	}
+	argv := append([]string{"-c", reviewScript, "_", hwBin, c.channelSend(), lane, task, review, c.route(), c.get("HW_INVOKER_PANE"), state, log, told, reviewRetryPause, reviewTries, journal, frame}, args...)
 	cmd := exec.Command(bash, argv...)
 	cmd.Dir = filepath.Dir(filepath.Clean(c.BinDir)) // not the worktree: a close removes what runs in it
 	cmd.Env = append(env, "HW_BRAIN_ROOT="+cmd.Dir)
@@ -343,18 +407,12 @@ var reviewSpawn = func(cmd *exec.Cmd) error {
 	return nil
 }
 
-// owe tells the brainer one line and, whether or not it heard, owes the same in the lane ledger: a closed brainer reads it at its start.
-func (c *Ctx) owe(lane, line, row string) {
+func (c *Ctx) noteWork(lane, task, kind, line string) {
 	c.deliver(line, "")
-	c.oweInLedger(lane, row)
-}
-
-// oweInLedger is the lane ledger's owed row; the warning names it when even the ledger could not be marked.
-func (c *Ctx) oweInLedger(lane, row string) {
-	cmd := exec.Command(c.BinDir+"/ledger", "--lane", lane, "add", "owed", row)
-	cmd.Env = append(os.Environ(), "HW_BRAIN_ROOT="+filepath.Dir(filepath.Clean(c.BinDir)))
-	if out, err := cmd.CombinedOutput(); err != nil {
-		c.errf("done-invoker: warning: the %s ledger could not be marked (%s): %s\n", lane, strings.TrimSpace(string(out)), row)
+	if c.IndexFindings != nil {
+		if err := c.IndexFindings(c.brainRoot(), lane, task, c.envelopePrefix()+":"+kind, "Findings: "+line); err != nil {
+			c.errf("done-invoker: work list could not be marked: %v\n", err)
+		}
 	}
 }
 

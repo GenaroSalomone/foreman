@@ -123,7 +123,7 @@ func (r *trainRun) sayEjected(e trainHit) {
 }
 
 // tellBrainer is the one notice of an ejection whose executor was not told: to the brainer's pane when this push knows it, and
-// owed in the lane ledger for a closed or unknown one.
+// an item in the work list when its executor cannot act.
 func (r *trainRun) tellBrainer(e trainHit, why error) {
 	log := ""
 	if e.log != "" {
@@ -134,9 +134,9 @@ func (r *trainRun) tellBrainer(e trainHit, why error) {
 	if pane := r.getenv("HW_INVOKER_PANE"); pane != "" { // channel-send turns `herdr` into `hc` for an app's address
 		sent = proc.ExtRun(proc.ExtCall{Name: filepath.Join(r.binDir(), "channel-send"), Args: []string{"--report", "herdr", pane, "-", msg}}).RC == 0
 	}
-	owed := proc.ExtRun(proc.ExtCall{Name: r.c.Brain + "/bin/ledger", Args: []string{"--lane", r.proj, "add", "owed", msg + " task:" + e.task}}).RC == 0
+	owed := indexFindings(r.c.Brain, r.proj, e.task, "train:"+e.task+":"+e.sha, "Findings: "+msg) == nil
 	if !sent && !owed { // no `owed` event: auto-land still tells
-		r.say("WARNING: nobody was told and the ledger could not be marked: %s", msg)
+		r.say("WARNING: nobody was told and the work list could not be marked: %s", msg)
 		return
 	}
 	r.event("owed", e.task, e.sha)

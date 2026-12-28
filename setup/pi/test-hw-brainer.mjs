@@ -327,7 +327,7 @@ try {
       writeFileSync(join(root, "bin", "ledger"), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
       const told = (from, when) => {
         const got = stub.requests.slice(from).flatMap((b) => b.messages ?? []).map((m) => text(m.content));
-        const hit = got.some((c) => c.includes(`[ledger, ${when}`) && c.includes(`${FAILED} (${why})`) && c.includes("bin/ledger show"));
+        const hit = got.some((c) => c.includes(`${FAILED} (${why})`) && c.includes("bin/ledger show"));
         ok(withAdapter ? hit && !got.some((c) => c.includes("PARTIAL-LEDGER-LINE")) : !hit, `${label}, ${when}: ${withAdapter ? "the model is told" : "no message (control)"}`);
       };
       let at = stub.requests.length;

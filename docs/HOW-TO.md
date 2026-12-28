@@ -294,20 +294,38 @@ brain myapp --reset            # replaces the agent, keeping the space, tab and 
 
 ## Keep a brainer's agreed state
 
-The brainer's orders in force, items it owes and facts it was handed live in a conversation that compacts, and you want them to survive.
+Keep standing orders and facts in the brainer's ledger, and pending work in the lane's work list, so neither is lost when the conversation compacts.
 
 Run `ledger` from `<brain>/<lane>`, or pass `--lane <lane>`.
 
 ```sh
-ledger add order "Never merge on Fridays" --expires 2026-12-31
-ledger add owed "merge the parser task:parser"      # removed when `hw train push` lands parser
-ledger add owed "reply to the vendor" --expires 2026-12-31
-ledger add fact "the staging key rotates monthly"
-ledger show                  # numbered across the three sections
-ledger done 2                # remove entry 2
+ledger add order "Never merge on Fridays"
+ledger add fact "The staging database resets nightly"
+ledger show
+ledger done 2                # remove the fact, if show lists it as entry 2
 ```
 
-The [brainer's ledger](CONCEPTS.md#brainers-ledger) is `<brain>/<lane>/ledger.md`. Foreman restores the whole ledger at start, resume and compaction. An order is standing unless `--expires` is given. An owed item needs a `task:<name>` token or `--expires`: `hw train push` removes the items of the tasks it lands, and `show` marks an expired one `EXPIRED`. A write past 4096 bytes warns, and one past 32768 is refused. Claude brainers launched by `brain` get up to four numbered hook pages of at most 9,500 bytes each. Pages may arrive out of order; an entry split across pages has a numbered continuation. If a densely packed ledger needs more than four pages, page four tells you to run `bin/ledger show`. Pi and agy get the whole ledger in one message; Pi restores it before the next model call after an in-run compaction. Finish an item with `done`.
+The [brainer's ledger](CONCEPTS.md#brainers-ledger) is `<brain>/<lane>/ledger.md`. Foreman restores the whole ledger at start, resume and compaction. An order is standing unless `--expires` is given. `ledger done` removes an order or fact, not a work item. A write past 4096 bytes warns, and one past 32768 is refused. Claude brainers launched by `brain` get up to four numbered hook pages of at most 9,500 bytes each. Pages may arrive out of order; an entry split across pages has a numbered continuation. If a densely packed ledger needs more than four pages, page four tells you to run `bin/ledger show`. Pi and agy get the whole ledger in one message; Pi restores it before the next model call after an in-run compaction.
+
+**Reports and follow-ups.** A report's `Findings:` line lists its findings, separated by `|`, or says `Findings: none`. Findings go into the lane's work list. Run `ledger work ready` to see ready work, including findings and their IDs and versions.
+
+Use `ledger work decide` to assign a finding an owner, target version and acceptance criterion. Once you have checked the result against that criterion, run it again with closing evidence. Use the ID and current version from `ready` each time. For example:
+
+```sh
+ledger work ready
+ledger work decide finding/20261228-120000-101:done/1 1 '{"Evidence":"The export needs a usage example","Plan":{"Owner":"docs maintainer","Target":"2.6","Criterion":"The guide shows how to export CSV"}}'
+ledger work ready
+ledger work decide finding/20261228-120000-101:done/1 2 '{"Evidence":"Checked that the published guide includes a working CSV export example"}'
+```
+
+For work that did not come from a report, register a goal with a stable ID and the evidence for doing it:
+
+```sh
+ledger work goal update-install-guide "The operator asked for installation instructions for new users"
+ledger work ready
+```
+
+The new goal's first step is to define how you will know it is done.
 
 ## Keep the memory honest
 
@@ -339,7 +357,7 @@ The `CLAUDE.md` says that the chief reads each lane through `ledger --lane X sho
 
 ### Org chief role
 
-An org chief is a brainer, not a third role. It gives you three things: a status across the lanes of one org from one question, a meeting transcript split so each lane receives only its items, and one paste for an order that crosses lanes. It does not dispatch, because a brief is the contract of one lane and that lane's brainer writes it; the chief routes your words and the lane decides what to build. The receiving brainer records the order in its own ledger; the chief keeps it as owed until that ledger shows it. `channel-send` exit 1 may be retried, exits 4 and 5 never.
+An org chief is a brainer, not a third role. It gives you three things: a status across the lanes of one org from one question, a meeting transcript split so each lane receives only its items, and one paste for an order that crosses lanes. It does not dispatch, because a brief is the contract of one lane and that lane's brainer writes it; the chief routes your words and the lane decides what to build. The receiving brainer records the order in its own ledger; the chief tracks the handoff in its work list until that ledger shows the order. `channel-send` exit 1 may be retried, exits 4 and 5 never.
 
 ## Give every executor of a lane one rule
 

@@ -66,7 +66,7 @@ func (b *obligationBook) prune(brain, lane string, now time.Time) error {
 	leaving := map[string]bool{}
 	archivedGoals := map[string]string{} // evaluations leaving, even if their attempts stay
 	for id, s := range b.Steps {
-		if s.State != workResolved || s.Resolution == nil || s.Dependency != nil || held[s.Attempt] || escalated[id] {
+		if s.State != workResolved || s.Resolution == nil || s.Dependency != nil || s.Finding != nil || held[s.Attempt] || escalated[id] {
 			continue // a dependency is what keeps applyEvidence from raising the same review again
 		}
 		at := workResolutionUndatedBefore

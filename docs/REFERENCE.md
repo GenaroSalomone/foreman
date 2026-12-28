@@ -618,13 +618,12 @@ EXIT CODES, because callers branch on them:
 
 <!-- BEGIN GENERATED: ledger --help -->
 ```text
-    ledger [--lane L] add order|owed|fact "<text>" [--expires YYYY-MM-DD]
-    ledger [--lane L] landed <task>...                   (written by `hw train push`, not by hand)
+    ledger [--lane L] add order|fact "<text>" [--expires YYYY-MM-DD]
     ledger [--lane L] done <n>
     ledger [--lane L] show
-    ledger [--lane L] work migrate                      (retain assignments.json and ledger.md)
-    ledger [--lane L] work rollback-migration           (only before new work)
-    ledger [--lane L] work ready                        (authorized, ready, unowned obligations)
+    ledger [--lane L] work migrate                      (import the read-only Owed section)
+    ledger [--lane L] work rollback-migration           (stop 2.6 writers, roll back, then switch to the old binary)
+    ledger [--lane L] work ready                        (ready work and findings; retries refused writes)
     ledger [--lane L] work goal <id> <evidence>
     ledger [--lane L] work criterion <step> <version> <text> <expected-report-sha256> [claim]
     ledger [--lane L] work decide <step> <version> '<JSON decision>'
@@ -641,9 +640,6 @@ EXIT CODES, because callers branch on them:
     ledger [--lane L] item revoke <assignment-id> <item-id> order:<n> "<who revoked it>: <why>"  (live Orders in force entry must contain revoke:<assignment/item>)
     ledger [--lane L] turn-close <json>               (written by the Pi brainer's turn_close tool, not by hand)
     ledger [--lane L] wake claim|peek|ack <id>...    (asked by the Pi brainer's idle timer, not by hand)
-    ledger [--lane L] running <task> <pane>           (written by `hw <lane> <task>`, not by hand)
-    ledger [--lane L] report <task> done|blocked|closed   (written by done-invoker and `hw done`, not by hand)
-    ledger [--lane L] acted <prefix>...                  (written by `hw done` of a build, not by hand)
     ledger hook [<page>]             prints the whole ledger, or one Claude SessionStart page, for a brainer only
 
 Exit codes: 0 done, 1 refused (cap, bad number), 64 usage.
@@ -988,7 +984,8 @@ What `install.sh` puts where is the table in [INSTALL.md](INSTALL.md#what-it-ins
 | Path | What it is |
 |---|---|
 | `<work>/<lane>/<task>/.hw/<run>/` | The run directory: its environment (`env`), receipt, transcript log and done marker. It lives in the task's work directory. |
-| `<brain>/<lane>/ledger.md` | The brainer's ledger: the orders in force, the items owed and the facts handed over, kept by `ledger`. Foreman reloads it at session start, resume and after compaction; a dense Claude ledger that exceeds four pages points to `bin/ledger show`. |
+| `<brain>/<lane>/ledger.md` | The brainer's ledger: orders in force and facts handed over, kept by `ledger`. Foreman reloads it at session start, resume and after compaction; a dense Claude ledger that exceeds four pages points to `bin/ledger show`. |
+| `<brain>/<lane>/obligations.json` | The lane's work list: pending work and findings. |
 
 ## Compaction
 

@@ -826,7 +826,7 @@ const (
 	PiPersonalLuna    = "openai/gpt-6-luna"
 	PiPersonalTerra   = "openai/gpt-6.1-terra"
 	PiPersonalSol     = "openai/gpt-6.2-sol"
-	PiPersonalAstra   = "openai/gpt-6.3-astra" // design/audit executors only; never a lane row (lanes.go)
+	PiPersonalAstra   = "openai/gpt-6.3-astra" // never a lane row (lanes.go)
 )
 
 // The native subagent scope stays OpenAI-only; Flash is an executor opt-in.

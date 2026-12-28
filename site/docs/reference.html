@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="foreman-source" content="docs/REFERENCE.md sha256:a7a2a9cb335a60ede372697a7cf8610c7e5a7acf1f81f9954c983a8fab0b5194">
+<meta name="foreman-source" content="docs/REFERENCE.md sha256:de99e758e3e4057c1bc1b73e0b31582298a8df1c2a1b0839fc3541662b05dc87">
 <title>foreman reference — foreman</title>
 <link rel="canonical" href="https://foremanhq.genarosalomone.workers.dev/docs/reference.html">
 <link rel="icon" href="../favicon.svg" type="image/svg+xml">
@@ -585,13 +585,12 @@ EXIT CODES, because callers branch on them:
 <p>&lt;!-- END GENERATED --&gt;</p>
 <h3 id="ledger">ledger</h3>
 <p>&lt;!-- BEGIN GENERATED: ledger --help --&gt;</p>
-<pre><code class="language-text">    ledger [--lane L] add order|owed|fact "&lt;text&gt;" [--expires YYYY-MM-DD]
-    ledger [--lane L] landed &lt;task&gt;...                   (written by `hw train push`, not by hand)
+<pre><code class="language-text">    ledger [--lane L] add order|fact "&lt;text&gt;" [--expires YYYY-MM-DD]
     ledger [--lane L] done &lt;n&gt;
     ledger [--lane L] show
-    ledger [--lane L] work migrate                      (retain assignments.json and ledger.md)
-    ledger [--lane L] work rollback-migration           (only before new work)
-    ledger [--lane L] work ready                        (authorized, ready, unowned obligations)
+    ledger [--lane L] work migrate                      (import the read-only Owed section)
+    ledger [--lane L] work rollback-migration           (stop 2.6 writers, roll back, then switch to the old binary)
+    ledger [--lane L] work ready                        (ready work and findings; retries refused writes)
     ledger [--lane L] work goal &lt;id&gt; &lt;evidence&gt;
     ledger [--lane L] work criterion &lt;step&gt; &lt;version&gt; &lt;text&gt; &lt;expected-report-sha256&gt; [claim]
     ledger [--lane L] work decide &lt;step&gt; &lt;version&gt; '&lt;JSON decision&gt;'
@@ -608,9 +607,6 @@ EXIT CODES, because callers branch on them:
     ledger [--lane L] item revoke &lt;assignment-id&gt; &lt;item-id&gt; order:&lt;n&gt; "&lt;who revoked it&gt;: &lt;why&gt;"  (live Orders in force entry must contain revoke:&lt;assignment/item&gt;)
     ledger [--lane L] turn-close &lt;json&gt;               (written by the Pi brainer's turn_close tool, not by hand)
     ledger [--lane L] wake claim|peek|ack &lt;id&gt;...    (asked by the Pi brainer's idle timer, not by hand)
-    ledger [--lane L] running &lt;task&gt; &lt;pane&gt;           (written by `hw &lt;lane&gt; &lt;task&gt;`, not by hand)
-    ledger [--lane L] report &lt;task&gt; done|blocked|closed   (written by done-invoker and `hw done`, not by hand)
-    ledger [--lane L] acted &lt;prefix&gt;...                  (written by `hw done` of a build, not by hand)
     ledger hook [&lt;page&gt;]             prints the whole ledger, or one Claude SessionStart page, for a brainer only
 
 Exit codes: 0 done, 1 refused (cap, bad number), 64 usage.</code></pre>
@@ -749,7 +745,7 @@ mode). foreman declares none. An <strong>example</strong>, not a default:</p>
 <p><strong>Where a lane's own programs go.</strong> The brain guard lets a product executor run, from brain, only the programs it lists: foreman's own in <code>setup/suite-data/brain-guard-programs.txt</code>, and a lane's in <code>&lt;brain&gt;/&lt;lane&gt;/guard-programs.txt</code>, read only for that lane's executors (<code>HW_PROJECT</code>). The rows have the same format, <code>&lt;path relative to brain&gt; [via=&lt;interpreter&gt;] [first=&lt;arg&gt;[,&lt;arg&gt;…]]</code>. A row may name only a program under <code>&lt;lane&gt;/</code> or <code>tools/</code> (a program two lanes run lives in <code>tools/</code> and appears in both files); any other row is ignored, so a lane file adds programs and never widens the shipped list. The shipped list names no lane.</p>
 <h2 id="files">Files</h2>
 <p>What <code>install.sh</code> puts where is the table in <a href="install.html#what-it-installs">INSTALL.md</a>. Two things it does not list:</p>
-<div class="table"><table><thead><tr><th>Path</th><th>What it is</th></tr></thead><tbody><tr><td><code>&lt;work&gt;/&lt;lane&gt;/&lt;task&gt;/.hw/&lt;run&gt;/</code></td><td>The run directory: its environment (<code>env</code>), receipt, transcript log and done marker. It lives in the task's work directory.</td></tr><tr><td><code>&lt;brain&gt;/&lt;lane&gt;/ledger.md</code></td><td>The brainer's ledger: the orders in force, the items owed and the facts handed over, kept by <code>ledger</code>. Foreman reloads it at session start, resume and after compaction; a dense Claude ledger that exceeds four pages points to <code>bin/ledger show</code>.</td></tr></tbody></table></div>
+<div class="table"><table><thead><tr><th>Path</th><th>What it is</th></tr></thead><tbody><tr><td><code>&lt;work&gt;/&lt;lane&gt;/&lt;task&gt;/.hw/&lt;run&gt;/</code></td><td>The run directory: its environment (<code>env</code>), receipt, transcript log and done marker. It lives in the task's work directory.</td></tr><tr><td><code>&lt;brain&gt;/&lt;lane&gt;/ledger.md</code></td><td>The brainer's ledger: orders in force and facts handed over, kept by <code>ledger</code>. Foreman reloads it at session start, resume and after compaction; a dense Claude ledger that exceeds four pages points to <code>bin/ledger show</code>.</td></tr><tr><td><code>&lt;brain&gt;/&lt;lane&gt;/obligations.json</code></td><td>The lane's work list: pending work and findings.</td></tr></tbody></table></div>
 <h2 id="compaction">Compaction</h2>
 <p>Every Claude brainer and executor carries a <code>PreCompact</code> hook in the <code>--settings</code> file foreman writes at launch, revive included, so no lane registers anything. Its stdout is the standing instructions of the summary, for a manual <code>/compact</code> and an automatic one:</p>
 <div class="table"><table><thead><tr><th>Session</th><th>Text</th></tr></thead><tbody><tr><td>brainer</td><td><code>&lt;brain&gt;/lib/compact/brainer.md</code></td></tr><tr><td>executor</td><td><code>&lt;brain&gt;/lib/compact/executor.md</code></td></tr></tbody></table></div>

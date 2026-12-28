@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="foreman-source" content="docs/CONCEPTS.md sha256:65cb021a4c8e940bfb49ea7f6e10f43c5aa1bf8a091509f89fb4a60ed87ec802">
+<meta name="foreman-source" content="docs/CONCEPTS.md sha256:c780cdb1f10d04d16877a44d9ce924a400dfcdd0bf7a852981b0784f007edd19">
 <title>Concepts — foreman</title>
 <link rel="canonical" href="https://foremanhq.genarosalomone.workers.dev/docs/concepts.html">
 <link rel="icon" href="../favicon.svg" type="image/svg+xml">
@@ -124,7 +124,8 @@ because the <a href="reference.html#what-2x-promises">2.x promise</a> covers it.
 <h3 id="dispatch-ledger">dispatch ledger</h3>
 <p>One line per real dispatch, in <code>~/work/.hw-ledger/&lt;lane&gt;.jsonl</code>. <code>hw status</code> reads it.</p>
 <h3 id="brainers-ledger">brainer's ledger</h3>
-<p>The brainer's agreed state (orders in force, items owed, facts handed over) in <code>&lt;brain&gt;/&lt;lane&gt;/ledger.md</code>. <code>bin/ledger</code> writes it, and foreman reloads it at session start, resume and after compaction; Claude's fourth page points to <code>bin/ledger show</code> if there is more.</p>
+<p>The brainer's orders in force and facts handed over live in <code>&lt;brain&gt;/&lt;lane&gt;/ledger.md</code>. Pending work and findings live separately in the lane's work list (<code>obligations.json</code>).</p>
+<p>Foreman reloads the ledger at session start, resume and after compaction; Claude's fourth page points to <code>bin/ledger show</code> if there is more.</p>
 <p><strong>herdr and the cockpit</strong></p>
 <h3 id="herdr">herdr</h3>
 <p>The terminal multiplexer that foreman opens every brainer and executor in, in its terminal UI or its desktop app.</p>

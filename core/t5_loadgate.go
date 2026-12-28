@@ -4,7 +4,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
+
+	"hwcore/internal/runstate"
 	"strconv"
 	"strings"
 	"sync"
@@ -53,15 +54,24 @@ const (
 // machine does not refuse the dispatches a subject rehearses); a value that is no number pins "cannot say".
 var retroLoad1 = func() (float64, bool) { return machine.New(os.Getenv).Load1() }
 
-var retroLiveLine = regexp.MustCompile(`(?m)^- \S+ running in \S+ \(auto since \d{4}-\d{2}-\d{2}\)$`)
-
-// retroLiveExecutors counts every lane's ledger line still `running` (not marked done, blocked or closed).
+// Count existing dispatches, not legacy Owed prose. Retasks share a run.
 func (a *app) retroLiveExecutors() int {
-	files, _ := filepath.Glob(a.c.Brain + "/*/ledger.md")
-	n := 0
+	files, _ := filepath.Glob(filepath.Join(a.nextLedgerDir(), "*.jsonl"))
+	live := map[string]bool{}
 	for _, f := range files {
-		if body, ok := readText(f); ok {
-			n += len(retroLiveLine.FindAllString(body, -1))
+		rows, _, _ := ledgerRecs(f)
+		for _, r := range rows {
+			dir := ledgerGet(r, "rundir").S
+			if dir != "" && ledgerGet(r, "delivered").B && isDir(dir) && !live[dir] && closedByHand(dir) == nil {
+				report, waiting := runstate.ReportOf(runstate.Current(dir))
+				live[dir] = report < runstate.Sent && !waiting && len(receiptValues(dir, "review_of_t1")) == 0
+			}
+		}
+	}
+	n := 0
+	for _, v := range live {
+		if v {
+			n++
 		}
 	}
 	return n

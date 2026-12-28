@@ -338,6 +338,7 @@ func brainerSettings(compact string, hide []string) string {
 		skills[s] = "off"
 	}
 	m["precomputeCompactionEnabled"] = false
+	m["autoMemoryEnabled"] = false
 	var pages []any
 	for page := 1; page <= 4; page++ {
 		pages = append(pages, map[string]any{"type": "command", "command": `"$CLAUDE_PROJECT_DIR/../bin/ledger" hook ` + strconv.Itoa(page)})

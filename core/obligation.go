@@ -17,7 +17,10 @@ import (
 	"hwcore/invokers"
 )
 
-const obligationFile = "obligations.json"
+const (
+	obligationFile = "obligations.json"
+	workListFormat = 2 // a list without opting into the legacy work-control Stop driver
+)
 
 var obligationNow = time.Now // test replay substitutes only the work clock
 
@@ -39,10 +42,14 @@ type obligationBook struct {
 	Goals            map[string]*workGoal
 	Steps            map[string]*workStep
 	Attempts         map[string]*workAttempt
-	Migration        *workMigration `json:",omitempty"`
-	LastClaim        string         `json:",omitempty"`
-	AuthorityEpisode string         `json:",omitempty"`
-	AuthorityShown   bool           `json:",omitempty"`
+	Migration        *workMigration             `json:",omitempty"` // legacy assignment/control cutover, not finding-list creation
+	LegacyOwed       string                     `json:",omitempty"` // exact rollback material; no active second queue
+	OwedVersions     map[string]uint64          `json:",omitempty"`
+	OwedBefore       string                     `json:",omitempty"`
+	Indexed          map[string]json.RawMessage `json:",omitempty"`
+	LastClaim        string                     `json:",omitempty"`
+	AuthorityEpisode string                     `json:",omitempty"`
+	AuthorityShown   bool                       `json:",omitempty"`
 }
 
 type workResolution struct {
@@ -136,6 +143,7 @@ type workStep struct {
 	Retry                       *workRetry       `json:",omitempty"`
 	WaitUntil                   *time.Time       `json:",omitempty"`
 	WaitEvent                   string           `json:",omitempty"`
+	Finding                     *workFinding     `json:",omitempty"`
 }
 
 type workIdentity struct {
@@ -186,7 +194,9 @@ type pendingWorkReport struct {
 type readyWork struct {
 	ID, Goal, Action, Task, Attempt string
 	Version                         uint64
-	DoneReport                      bool `json:",omitempty"`
+	DoneReport                      bool         `json:",omitempty"`
+	Finding                         *workFinding `json:",omitempty"`
+	Evidence                        string       `json:",omitempty"`
 }
 
 func newObligationBook() *obligationBook {
@@ -198,8 +208,13 @@ func decodeObligationBook(raw []byte) (*obligationBook, error) {
 		return nil, errWorkNotMigrated
 	}
 	b := new(obligationBook)
-	if json.Unmarshal(raw, b) != nil || b.Format != 1 || b.Goals == nil || b.Steps == nil || b.Attempts == nil {
+	if json.Unmarshal(raw, b) != nil || b.Format != 1 && b.Format != workListFormat || b.Goals == nil || b.Steps == nil || b.Attempts == nil {
 		return nil, errors.New("invalid obligation book")
+	}
+	for _, step := range b.Steps {
+		if step == nil {
+			return nil, errors.New("invalid obligation book: null step")
+		}
 	}
 	return b, nil
 }
@@ -207,6 +222,10 @@ func decodeObligationBook(raw []byte) (*obligationBook, error) {
 func obligationTxn(brain, lane string, f func(*obligationBook) (bool, error)) error {
 	return assignmentFileTxn(brain, lane, obligationFile, true, func(raw []byte) ([]byte, error) {
 		b, err := decodeObligationBook(raw)
+		if raw == nil {
+			b, err = newObligationBook(), nil
+			b.Format = workListFormat
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -334,7 +353,11 @@ func (b *obligationBook) ready(orders turnOrders, now time.Time) []readyWork {
 	for id, s := range b.Steps {
 		if action := b.action(s, orders, now); action != "" && !s.liveClaim(now) && (s.Retry == nil || s.Retry.Version != s.Version || !now.Before(s.Retry.NotBefore)) {
 			g := b.Goals[s.Goal]
-			jobs = append(jobs, readyWork{id, s.Goal, action, s.Task, s.Attempt, s.Version, action == workEvaluate && g != nil && g.Criterion.hasDoneReport(b.Attempts[s.Attempt])})
+			row := readyWork{ID: id, Goal: s.Goal, Action: action, Task: s.Task, Attempt: s.Attempt, Version: s.Version, DoneReport: action == workEvaluate && g != nil && g.Criterion.hasDoneReport(b.Attempts[s.Attempt])}
+			if s.Finding != nil {
+				row.Finding, row.Evidence = s.Finding, s.Evidence
+			}
+			jobs = append(jobs, row)
 		}
 	}
 	sort.Slice(jobs, func(i, j int) bool {
@@ -577,7 +600,10 @@ type workDecision struct {
 	Evidence, Token string
 	Successor       *workSuccessor
 	FinishGoal      bool
-	WaitUntil       *time.Time `json:",omitempty"`
+	WaitUntil       *time.Time   `json:",omitempty"`
+	Plan            *workFinding `json:",omitempty"`
+	Reopen          bool         `json:",omitempty"`
+	Order           string       `json:",omitempty"`
 }
 
 func (b *obligationBook) decide(id string, version uint64, in workDecision, now time.Time, orders turnOrders) (bool, error) {
@@ -587,6 +613,12 @@ func (b *obligationBook) decide(id string, version uint64, in workDecision, now 
 	s := b.Steps[id]
 	if s == nil {
 		return false, errors.New("unknown step")
+	}
+	if s.Finding != nil {
+		return decideFinding(s, version, in, now, orders)
+	}
+	if in.Plan != nil || in.Reopen || in.Order != "" {
+		return false, errors.New("finding fields require a finding")
 	}
 	raw, _ := json.Marshal(struct {
 		Version uint64

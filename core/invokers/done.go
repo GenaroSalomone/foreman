@@ -1,7 +1,6 @@
 package invokers
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -344,6 +343,10 @@ loop:
 		}
 	}
 	reviewOf := receiptValue(receipt, "review_of_t"+c.taskSeq()) // an independent reviewer: <lane>:<task>@<sha>
+	content, findingNote := reportFindings(summary, reviewOf, artifacts)
+	if findingNote != "" {
+		preflight = append(preflight, findingNote)
+	}
 	// -- a build closes on checks.md
 	checksNote := ""
 	if status == "done" { // 818-M05
@@ -610,7 +613,7 @@ loop:
 		return die("this report was already delivered. Do not send it again; ask the brainer to run hw outbox flush to finish local bookkeeping.")
 	}
 	msg := head + "\nEnvelope: " + envelope + ". Process this envelope even if your inbox coalesced it\nwith other messages.\n\n" +
-		retaskNote + summary + "\n\n" + tail
+		retaskNote + content + "\n\n" + tail
 	c.reviewAutoProbe(hwBin, receipt, status, project, task)
 
 	publishDone := func(state string) (int, error) {
@@ -661,10 +664,15 @@ loop:
 		}
 		c.errf("done-invoker: warning: could not write the outbox copy under %s; the report is only in the message and the tokens.\n", c.outboxDir())
 	}
+	if c.IndexFindings != nil && c.get("HW_CORE_READONLY") != "1" { // before either sender offers the durable body
+		if err := c.IndexFindings(c.brainRoot(), project, task, envelope, msg); err != nil {
+			c.errf("done-invoker: findings for %s could not be written: %v; report delivery continues. See hw status.\n", envelope, err)
+		}
+	}
 	// The run reported (or will, once `brain` delivers it): its containers stop, and `hw next` or a ruling starts them again.
 	// Best effort, and after the report is safe: a failure here never un-reports.
-	holdContainers := func(stdout, stderr io.Writer) {
-		c.run(runOpts{stdout: stdout, stderr: stderr}, c.BinDir+"/hw", "docker-hold")
+	holdContainers := func() {
+		c.run(runOpts{stdout: c.Stdout, stderr: c.Stderr}, c.BinDir+"/hw", "docker-hold")
 	}
 	// queueReport holds the report in the outbox for a brainer that cannot take it NOW (closed, or stuck on a dialog): it stays what it
 	// is (done or blocked), pending, and the caller says who delivers it. The pane is kept (the outbox lives in this run's worktree).
@@ -676,7 +684,7 @@ loop:
 			return die("%s and the report could not be marked queued (%v). Nothing was reported; retry.", why, err)
 		}
 		retaskKept = true
-		holdContainers(c.Stdout, c.Stderr)
+		holdContainers()
 		c.landAfterDelivery(hwBin, reviewOf, artifacts, status) // a landing needs no brainer: the page it may owe goes to the ledger
 		if status == "blocked" {
 			c.printf(c.Stdout, "QUEUED, not delivered: %s. Your blocked report is held in %s and %s; then `hw ruling` resumes this task. Do NOT re-run done-invoker. END YOUR TURN and wait in this pane.\n", why, c.outboxDir(), deliveredBy)
@@ -783,26 +791,12 @@ loop:
 	os.Remove(stateDir + "/queued") // a direct delivery after the reopen supersedes the queued one
 	c.transcriptAppend(stateDir, "REPORT", envelope, summary)
 	publishDone("delivered")
-	if status == "blocked" {
-		// The ledger records delivery, not readiness to resume. It can run beside
-		// the Docker hold, but both must finish before arming a ruling.
-		ledgerDone := make(chan struct{})
-		go func() {
-			defer close(ledgerDone)
-			c.ledgerReported(project, task, status)
-		}()
-		var stdout, stderr bytes.Buffer
-		holdContainers(&stdout, &stderr)
-		<-ledgerDone
-		stdout.WriteTo(c.Stdout)
-		stderr.WriteTo(c.Stderr)
-	} else {
-		if err := os.Remove(stateDir + "/blocked-waiting"); err != nil && !errors.Is(err, os.ErrNotExist) { // this done replaced an older blocked report
+	if status != "blocked" { // this done replaced an older blocked report
+		if err := os.Remove(stateDir + "/blocked-waiting"); err != nil && !errors.Is(err, os.ErrNotExist) {
 			c.errf("done-invoker: warning: %v, so this done still reads as blocked.\n", err)
 		}
-		holdContainers(c.Stdout, c.Stderr)
-		c.ledgerReported(project, task, status)
 	}
+	holdContainers()
 	c.landAfterDelivery(hwBin, reviewOf, artifacts, status) // an approve lands the build it judged, before its lease ends
 	c.leaseByVerdict(hwBin, reviewOf, status)
 

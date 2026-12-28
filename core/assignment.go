@@ -167,11 +167,14 @@ func assignmentTable(brain string, g func(string) string) *lanes.Table {
 }
 
 func assignmentLane(brain, lane string, g func(string) string) bool {
-	if !assignmentID.MatchString(lane) {
+	if !obligationEnabled(brain, lane) && assignmentTable(brain, g).Get(lane, "account") != "personal" {
 		return false
 	}
-	// A migrated book opts the lane in whatever account runs it; the legacy pilot stays personal-only.
-	if !obligationEnabled(brain, lane) && assignmentTable(brain, g).Get(lane, "account") != "personal" {
+	return assignmentLanePath(brain, lane)
+}
+
+func assignmentLanePath(brain, lane string) bool {
+	if !assignmentID.MatchString(lane) {
 		return false
 	}
 	// Refuse paths that escape the brain through a lane symlink.
@@ -188,7 +191,11 @@ func assignmentAddress(g func(string) string) string {
 }
 
 func assignmentBrainer(brain, lane, cwd string, g func(string) string) bool {
-	if assignmentLaneMode(brain, lane, g) == "" || !assignmentLane(brain, lane, g) || g("HW_TASK") != "" || g("HW_RUN") != "" || g("PI_SUBAGENT_CHILD") != "" || assignmentAddress(g) == "" {
+	return assignmentBrainerFor(brain, lane, cwd, g, false)
+}
+
+func assignmentBrainerFor(brain, lane, cwd string, g func(string) string, work bool) bool {
+	if !work && (assignmentLaneMode(brain, lane, g) == "" || !assignmentLane(brain, lane, g)) || !assignmentLanePath(brain, lane) || g("HW_TASK") != "" || g("HW_RUN") != "" || g("PI_SUBAGENT_CHILD") != "" || assignmentAddress(g) == "" {
 		return false
 	}
 	want, err := filepath.EvalSymlinks(filepath.Join(brain, lane))
@@ -199,29 +206,33 @@ func assignmentBrainer(brain, lane, cwd string, g func(string) string) bool {
 	if err != nil || (dir != want && !strings.HasPrefix(dir, want+"/")) {
 		return false
 	}
-	if g("HW_PI_PROFILE") != "" {
+	personal := assignmentTable(brain, g).Get(lane, "account") == "personal"
+	pi := g("HW_PI_PROFILE") != ""
+	if pi {
 		// a Pi left over on a lane that moved off the personal account must not claim beside the new brainer
-		if g("HW_PI_PROFILE") != "personal" || g("CLAUDE_CODE_CHILD_SESSION") != "" || assignmentTable(brain, g).Get(lane, "account") != "personal" {
+		if (!work || personal) && (g("HW_PI_PROFILE") != "personal" || !personal) || g("CLAUDE_CODE_CHILD_SESSION") != "" {
 			return false
 		}
-		return sameDir(g("HW_BRAINER_DIR"), want) && g("CLAUDE_CONFIG_DIR") == filepath.Join(g("HOME"), ".claude-personal")
+	}
+	if bound := g("HW_BRAINER_DIR"); (pi || bound != "") && !sameDir(bound, want) {
+		return false
 	}
 	// A Claude brainer, on whichever account the lane declares (the unmigrated pilot's lane is personal: assignmentLane).
 	// Claude Code sets CLAUDE_CODE_CHILD_SESSION=1 in every Bash tool (measured 2.1.354, main and subagent alike) and
 	// gives it no CLAUDE_PROJECT_DIR, so a migrated lane asks for neither. A subagent therefore passes as its brainer,
 	// on purpose: the env cannot tell them apart and it acts under that brainer's authority.
 	project := g("CLAUDE_PROJECT_DIR")
-	if !obligationEnabled(brain, lane) && (g("CLAUDE_CODE_CHILD_SESSION") != "" || project == "") {
+	if !pi && !work && !obligationEnabled(brain, lane) && (g("CLAUDE_CODE_CHILD_SESSION") != "" || project == "") {
 		return false
 	}
-	if project != "" && !sameDir(project, want) {
+	if !pi && project != "" && !sameDir(project, want) {
 		return false
 	}
-	if obligationEnabled(brain, lane) && namedForAnother(lane, g) {
+	if (work || obligationEnabled(brain, lane)) && namedForAnother(lane, g) {
 		return false // another lane's brainer that cd'd into this one
 	}
 	cfg, home := g("CLAUDE_CONFIG_DIR"), g("HOME")
-	if assignmentTable(brain, g).Get(lane, "account") == "personal" {
+	if personal {
 		return cfg == filepath.Join(home, ".claude-personal")
 	}
 	return cfg == "" || cfg == filepath.Join(home, ".claude")

@@ -16,20 +16,22 @@ import (
 // the state the bash kept in shell variables. A test builds one with a map for
 // an environment and buffers for the streams; the binary builds it from os.*.
 type Ctx struct {
-	Prog      string // INVOKER_PROG
-	BinDir    string // INVOKER_BIN_DIR: the real brain/bin
-	Env       map[string]string
-	Stdin     io.Reader
-	Stdout    io.Writer
-	Stderr    io.Writer
-	StdoutTTY bool
-	StdinTTY  bool
-	Cwd       string
-	Pid       int
-	Now       func() time.Time
-	Sleep     func(time.Duration)
-	LockWait  time.Duration // the 120 s a waiter gives a busy holder
-	Exit      func(int)     // what a signal handler ends the process with
+	Prog          string // INVOKER_PROG
+	BinDir        string // INVOKER_BIN_DIR: the real brain/bin
+	Env           map[string]string
+	Stdin         io.Reader
+	Stdout        io.Writer
+	Stderr        io.Writer
+	StdoutTTY     bool
+	StdinTTY      bool
+	Cwd           string
+	Pid           int
+	Now           func() time.Time
+	Sleep         func(time.Duration)
+	LockWait      time.Duration // the 120 s a waiter gives a busy holder
+	Exit          func(int)     // what a signal handler ends the process with
+	IndexFindings func(brain, lane, task, envelope, report string) error
+	DeferFinding  func(brain, lane, task, envelope, report string) (journal, frame string)
 
 	exitSpoken      bool
 	checking        bool   // done-invoker --check: nothing is delivered, so a refusal is not a failed delivery

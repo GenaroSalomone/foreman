@@ -247,6 +247,7 @@ func (a *app) statusTable(project string, all bool) (int, []orphanLine) {
 		a.Term.Out.Write(o)
 	}
 	a.Term.Out.Write(a.guardDriftOutput())
+	a.findingStatus(project)
 	return 0, s.orphanLines(orphans)
 }
 

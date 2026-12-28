@@ -258,8 +258,7 @@ func (d *doneRun) run(proj, task string) int {
 		vendor, _ := doneReceiptLast(rundir+"/receipt.jsonl", "session_vendor")
 		guardHC = vendor == "pi"
 	}
-	// what can still refuse the close runs before anything is written: a refusal after the ledger says "closed" (and `reopened` is
-	// gone) leaves a live pane the hook no longer tells the brainer about
+	// Refusals must run before clearing a reopened marker or recording a close.
 	d.brainLeakAtClose(proj, wt, branch)
 	v0 := doneNow()
 	d.verifyAtClose(d.newestRundir(proj, task), wt, proj, task, branch)
@@ -291,8 +290,6 @@ func (d *doneRun) run(proj, task string) int {
 			return 1
 		}
 	}
-	d.ledgerOwed(proj, task, rundir)
-	d.ledgerReported(proj, task, rundir)
 	if rundir != "" && isFile(runstate.Current(rundir)+"/reopened") {
 		os.Remove(runstate.Current(rundir) + "/reopened")
 		a.Info("run was reopened by hw revive; closing it clears that marker")

@@ -401,6 +401,7 @@ func runInvoker(args []string, stderr io.Writer) int {
 		return 64
 	}
 	c := invokers.NewCtx(prog, binDir)
+	c.IndexFindings, c.DeferFinding = indexFindings, deferFinding
 	ch := make(chan os.Signal, 2)
 	signal.Notify(ch, syscall.SIGINT, syscall.SIGTERM)
 	go func() {

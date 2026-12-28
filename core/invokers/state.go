@@ -165,7 +165,7 @@ func (c *Ctx) outboxWriteMeta(envelope, state, status, approval string) error {
 	run := c.or("HW_RUN", "norun")
 	body := "envelope=" + envelope + "\nproject=" + c.get("HW_PROJECT") + "\ntask=" + c.get("HW_TASK") +
 		"\nrun=" + run + "\nstatus=" + status + "\nstate=" + state + "\nat=" + c.stamp() + "\npid=" + itoa(c.Pid) + "\n" + c.piReportTurn
-	if project := c.get("HW_PROJECT"); assignmentReportID.MatchString(project) && isRegular(c.brainRoot()+"/"+project+"/obligations.json") {
+	if project := c.get("HW_PROJECT"); assignmentReportID.MatchString(project) && ReadBookMode(c.brainRoot()+"/"+project+"/obligations.json") == FullControl {
 		if message, err := os.ReadFile(d + "/" + key + ".msg"); err == nil {
 			body += "work_pane=" + c.selfAddress() + "\nwork_owner=" + c.get("HW_INVOKER_PANE") + "\n"
 			body += fmt.Sprintf("work_digest=%x\n", sha256.Sum256(message))

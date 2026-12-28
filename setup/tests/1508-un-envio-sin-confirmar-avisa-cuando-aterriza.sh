@@ -15,7 +15,10 @@ CORE="${CS1508_CORE:-$(contract_core_bin "$TMP/core")}"  # CS1508_CORE: a hw-cor
 
 SID=11111111-2222-3333-4444-555555555555
 H="$TMP/home"; HWB="$TMP/hwb"; SENT="$TMP/sent"
-mkdir -p "$HWB" "$TMP/cwd" "$H/.claude/sessions" "$H/.claude/projects/p" "$TMP/root/setup"
+mkdir -p "$HWB" "$TMP/cwd" "$H/.claude/sessions" "$H/.claude/projects/p" "$TMP/root/setup" "$TMP/root/bin"
+printf '{"work":"%s","lanes":{"setup":{"space":"fixture","checkout_var":"FIXTURE_CHECKOUT"}}}\n' "$TMP/root" > "$TMP/root/projects.json"
+# The detached settler infers its brainer root from the directory of its bin.
+cp -L "$ROOT/bin/channel-send" "$ROOT/bin/hw" "$ROOT/bin/claude-delivery-receipt.py" "$TMP/root/bin/"
 printf '{"pid":222,"sessionId":"%s","cwd":"%s"}' "$SID" "$TMP/cwd" > "$H/.claude/sessions/222.json"
 TR="$H/.claude/projects/p/$SID.jsonl"
 
@@ -42,8 +45,8 @@ cs() { # <env…> -- <message>: fills $TMP/err, rc in $RC
   local envs=(); while [ "$1" != -- ]; do envs+=("$1"); shift; done; shift
   RC=0
   env -i PATH="$HWB:/usr/bin:/bin" HOME="$H" TMPDIR="$TMP" HW_CORE="$CORE" CWD="$TMP/cwd" SENT="$SENT" TR="$TR" WORK="$TMP/root" \
-    HC_TERMINAL_ID=t7 HW_HC_PROOF_MS=300 HW_HC_LAND_MS=100 HW_SETTLE_POLL_MS=100 ${envs[@]+"${envs[@]}"} \
-    "$ROOT/bin/channel-send" --report hc tB - "$1" > "$TMP/out" 2> "$TMP/err" || RC=$?
+    HC_TERMINAL_ID=t7 HW_HC_PROOF_MS=300 HW_HC_LAND_MS=100 HW_SETTLE_POLL_MS=100 HW_LEDGER_DIR="$TMP/ledger" ${envs[@]+"${envs[@]}"} \
+    "$TMP/root/bin/channel-send" --report hc tB - "$1" > "$TMP/out" 2> "$TMP/err" || RC=$?
 }
 notices() { rg -c '^t7 \[delivery-settler\]' "$SENT" 2>/dev/null || echo 0; }
 await() { local i; for i in $(seq 1 150); do eval "$1" && return 0; sleep 0.1; done; return 1; }
@@ -83,8 +86,8 @@ entry() { # <name>: what done-invoker writes after exit 5 (a blocked report: its
 }
 flush() { # <pane>: the brainer's own flush, as `brain <lane>` runs it
   env -i PATH="$HWB:/usr/bin:/bin" HOME="$H" TMPDIR="$TMP" HW_CORE="$CORE" CWD="$TMP/cwd" SENT="$SENT" TR="$TR" WORK="$TMP/root" \
-    HC_TERMINAL_ID=t7 HW_HC_PROOF_MS=300 HW_HC_LAND_MS=100 HW_BRAIN_ROOT="$ROOT" \
-    "$ROOT/bin/hw" outbox flush setup --to "$1" > "$TMP/flush.out" 2>&1 || true
+    HC_TERMINAL_ID=t7 HW_HC_PROOF_MS=300 HW_HC_LAND_MS=100 HW_BRAIN_ROOT="$TMP/root" HW_LEDGER_DIR="$TMP/ledger" \
+    "$TMP/root/bin/hw" outbox flush setup --to "$1" > "$TMP/flush.out" 2>&1 || true
 }
 reset; entry late
 cs HW_SETTLE_BOUND_S=1 HW_SETTLE_META="$RD/outbox/run-d.meta" -- "Envelope: run-d. blocked"
@@ -106,11 +109,13 @@ flush w1:1; flush w1:1
 [ ! -s "$SENT" ] && [ ! -s "$SENT.herdr" ] || fail "1508 herdr: an unconfirmed entry was resent without a transcript to check: $(cat "$SENT" "$SENT.herdr") / $(cat "$TMP/flush.out")"
 rg -q "^state=uncertain$" "$RD/outbox/run-d.meta" || fail "1508 herdr: the entry left uncertain: $(cat "$RD/outbox/run-d.meta")"
 pass "1508: an entry with no transcript to read is never resent blind"
+rm -f "$TMP/root/setup/obligations.json" "$TMP/ledger/setup.jsonl"
 rm -rf "$TMP/root/setup/herdr"; reset; entry landed   # (the uncertain one above is held by the same flush)
 cs HW_SETTLE_BOUND_S=30 HW_WORKDIR="$TMP/root/setup/landed" HW_RUN=run-d -- "Envelope: run-d. blocked"
 printf '{"type":"user","message":{"content":"Envelope: run-d. blocked"}}\n' >> "$TR"
 await '[ ! -e "$RD/outbox/run-d.meta" ]' || fail "1508 outbox: a landed report stayed in the outbox: $(cat "$RD/outbox/run-d.meta") / $(tail -20 "$TMP"/hw-settle-*.out)"
 [ ! -e "$RD/delivery-uncertain" ] || fail "1508 outbox: delivery-uncertain was left behind"
+[ -f "$TMP/root/setup/obligations.json" ] && [ -f "$TMP/ledger/setup.jsonl" ] || fail "1508 outbox: detached report indexing escaped the fixture"
 [ "$(rg -c '^tB ' "$SENT")" = 1 ] || fail "1508 outbox: a landed report was sent again: $(cat "$SENT")"
 pass "1508: a landed report leaves the outbox through hw outbox flush, not resent"
 

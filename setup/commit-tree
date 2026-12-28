@@ -3,9 +3,8 @@
 #
 #   setup/commit-tree [--onto <ref>] -m <msg>|-F <file> <path>...
 #
-# A shim of `foreman-dev commit-tree` (core/internal/gate), built from this tree. HW_GATE=bash runs the Bash it replaced.
+# A shim of `foreman-dev commit-tree` (core/internal/gate), built from this tree.
 set -euo pipefail
 here="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-[ "${HW_GATE:-}" != bash ] || exec bash "$here/commit-tree.old" "$@"
 . "$here/runner-shim.sh"
 runner_exec "$here/commit-tree" commit-tree "$@"

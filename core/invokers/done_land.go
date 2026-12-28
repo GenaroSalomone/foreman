@@ -13,7 +13,7 @@ import (
 // runs whether or not the brainer is there: the report is safe by then, and the landing needs nobody. ReviewerGate has already passed in
 // this process (review.md bound to the SHA the reviewer judged, `approve` carrying no blocker row), and `hw train add` asks the `hw done`
 // merge gate again, so a head that moved since is refused there. A red push is `hw train push`'s own hold (`<lane>.held`): the detached
-// copy tells the brainer, or owes it in the lane ledger, and later approvals do not push that same tree again.
+// copy tells the brainer, or leaves a pending finding if the notice fails. Later approvals do not push that same tree again.
 
 // environWithout is the context's environment minus the variables that begin with any of prefixes (`HW_TASK=`): a brainer verb run
 // by hw's own invoker runs without the executor's identity, which bin/hw would otherwise refuse (setup/tests/1338).
@@ -74,10 +74,14 @@ func (c *Ctx) landAfterDelivery(hwBin, reviewOf, artifacts, status string) {
 	if rc != 0 {
 		why := strings.TrimSpace(out.String())
 		c.printf(c.Stdout, "THE REPORT IS DELIVERED AND SAFE, but auto-land did NOT add %s:%s to the train (hw train add exit %d): %s\n", lane, task, rc, why)
-		c.owe(lane, sprintf("%s: auto-land did NOT add %s to the train (hw train add exit %d): %s", lane, task, rc, strings.SplitN(why, "\n", 2)[0]), sprintf("run hw train add %s %s, then hw train push %s (exit %d) task:%s", lane, task, lane, rc, task))
+		c.noteWork(lane, task, "train-add", sprintf("%s: auto-land did NOT add %s to the train (hw train add exit %d)", lane, task, rc))
 		return
 	}
-	argv := []string{"-c", landScript, "_", hwBin, c.channelSend(), c.BinDir + "/ledger", lane, c.route(), c.get("HW_INVOKER_PANE"), c.brainRoot(), task}
+	var journal, frame string
+	if c.DeferFinding != nil && c.get("HW_CORE_READONLY") != "1" {
+		journal, frame = c.DeferFinding(c.brainRoot(), lane, task, c.envelopePrefix()+":train-push-held", "Findings: Read the auto-land log, fix the red push, then run hw train push "+lane)
+	}
+	argv := []string{"-c", landScript, "_", hwBin, c.channelSend(), lane, c.route(), c.get("HW_INVOKER_PANE"), c.brainRoot(), journal, frame}
 	bash, found := c.lookPath("bash")
 	cmd := exec.Command(bash, argv...)
 	cmd.Dir = c.brainRoot()
@@ -85,24 +89,24 @@ func (c *Ctx) landAfterDelivery(hwBin, reviewOf, artifacts, status string) {
 	cmd.Env = append(c.environWithout("HW_TASK=", "HW_RUN=", "TMPDIR="), "HW_BRAIN_ROOT="+filepath.Clean(c.brainRoot()))
 	if !found || reviewSpawn(cmd) != nil {
 		c.printf(c.Stdout, "auto-land: %s:%s is on the train, but its push could not be started: run `hw train push %s`.\n", lane, task, lane)
-		c.owe(lane, sprintf("%s: auto-land added %s but could not start its push: run `hw train push %s`", lane, task, lane), sprintf("run hw train push %s (%s is on the train) task:%s", lane, task, task))
+		c.noteWork(lane, task, "train-push", sprintf("%s: auto-land added %s but could not start its push: run `hw train push %s`", lane, task, lane))
 		return
 	}
 	c.printf(c.Stdout, "auto-land: %s:%s is on the %s train; a detached `hw train push %s` lands it (a held train is pushed by it only when the tree changed since the red).\n", lane, task, lane, lane)
 }
 
-// landScript is the detached push: `hw train push` itself decides what a hold stops (HW_TRAIN_AUTO); a push that ended red leaves the hold, and the brainer is told, or the
-// lane ledger owes it (a closed brainer reads the ledger at its start). A task the push took off the train (eject) is told and owed the same way. A push that failed leaving no hold writes
+// landScript is the detached push: `hw train push` itself decides what a hold stops (HW_TRAIN_AUTO).
+// A red push leaves the hold and notifies the brainer or appends a finding. A push that failed leaving no hold writes
 // `<lane>.failed`, a status line, and nobody is owed anything; one already running (it takes this add through its drain) or nothing to push
 // writes nothing.
 const landScript = `
-hw="$1"; cs="$2"; ledger="$3"; lane="$4"; route="$5"; pane="$6"; brain="$7"; task="$8"
+hw="$1"; cs="$2"; lane="$3"; route="$4"; pane="$5"; brain="$6"; journal="$7"; frame="$8"
 root=/private/tmp; [ -d "$root" ] || root=/tmp # the short root of the per-run TMPDIRs: a socket path is 103 characters
 if own=$(mktemp -d "$root/hw-land.XXXXXX"); then export TMPDIR="$own"; trap 'rm -rf "$own"' EXIT; fi
 bt=$(printf '\140')
 state=$(git -C "$brain" rev-parse --path-format=absolute --git-common-dir) || exit 0
 state="$state/hw-train"; mkdir -p "$state"; held="$state/$lane.held"; log="$state/$lane.auto.log"
-tell() { "$cs" --report "$route" "$pane" - "$1"; "$ledger" --lane "$lane" add owed "$2"; }   # the brainer now, and the ledger for a closed one
+tell() { "$cs" --report "$route" "$pane" - "$1"; }
 ev="$state/$lane.events"; n0=0; [ -f "$ev" ] && n0=$(wc -l <"$ev")
 # already on main before the push: it has nothing to push. Asked before: a push that advanced main and then failed is a failure
 empty=; git -C "$brain" merge-base --is-ancestor "train-$lane" HEAD 2>/dev/null && empty=1
@@ -117,8 +121,7 @@ printf '%s\n' "$new" | awk '$2 == "eject"' | while read -r _ _ t _ jobs _; do
     continue
   fi
   printf '%s\n' "$new" | grep -qF " owed $t " && continue   # the push already told the brainer: its executor was not told
-  tell "$lane: a red auto-land push took $t off the train: red $jobs (log $log); the rest of the train went on. Fix it, then ${bt}hw train add $lane $t${bt}." \
-       "$t EJECTED from the $lane train (red $jobs, log $log): fix it, then hw train add $lane $t task:$t"
+  tell "$lane: a red auto-land push took $t off the train: red $jobs (log $log); the rest of the train went on. Fix it, then ${bt}hw train add $lane $t${bt}."
 done
 [ "$rc" = 0 ] && exit 0
 if [ ! -e "$held" ] || [ "$(cat "$held")" = "$before" ]; then
@@ -128,6 +131,7 @@ if [ ! -e "$held" ] || [ "$(cat "$held")" = "$before" ]; then
   echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $rc $log" >"$state/$lane.failed"   # the line hw status shows (trainNotes)
   exit 0
 fi
-tell "$lane: auto-land push went RED, main did not move, and the $lane train is HELD (the red is not run again by itself). Read $log, fix it, then run ${bt}hw train push $lane${bt}: a green push clears the hold." \
-     "train $lane HELD after a red auto-land push (log $log): fix it, then hw train push $lane task:$task"
+if ! tell "$lane: auto-land push went RED, main did not move, and the $lane train is HELD (the red is not run again by itself). Read $log, fix it, then run ${bt}hw train push $lane${bt}: a green push clears the hold."; then
+  ` + appendDetachedFinding + `
+fi
 `

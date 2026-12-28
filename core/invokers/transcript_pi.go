@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -56,8 +57,10 @@ func (c *Ctx) piTranscriptFiles(sid string) []string {
 	if rel, err := filepath.Rel(root, sid); err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return nil
 	}
-	if !piSessionIsOfRun(sid, c.get("HW_WORKDIR")) {
-		return nil
+	if wd := c.get("HW_WORKDIR"); wd != "" {
+		if cwd := piSessionCwd(sid); cwd == "" || !sameDir(cwd, wd) {
+			return nil
+		}
 	}
 	files := []string{sid}
 	dir := strings.TrimSuffix(sid, ".jsonl")
@@ -85,16 +88,11 @@ func (c *Ctx) piTranscriptFiles(sid string) []string {
 	return append(files, kids...)
 }
 
-// piSessionIsOfRun: the session's header (`{"type":"session","cwd":…}`, its first line) names the directory pi ran in; it
-// must be this run's workdir, or a receipt naming another run's session would prove this one's reviews. With no workdir
-// to compare against (outside an executor) there is nothing to check.
-func piSessionIsOfRun(sid, workdir string) bool {
-	if workdir == "" {
-		return true
-	}
+// piSessionCwd is the launch cwd, recorded by Pi in the session's first line, not the invoker's cwd.
+func piSessionCwd(sid string) string {
 	fh, err := os.Open(sid)
 	if err != nil {
-		return false
+		return ""
 	}
 	defer fh.Close()
 	var head struct {
@@ -102,10 +100,10 @@ func piSessionIsOfRun(sid, workdir string) bool {
 		Cwd  string `json:"cwd"`
 	}
 	line, _ := bufio.NewReaderSize(fh, 1<<16).ReadBytes('\n')
-	if json.Unmarshal(line, &head) != nil || head.Type != "session" || head.Cwd == "" {
-		return false
+	if json.Unmarshal(line, &head) != nil || head.Type != "session" || !filepath.IsAbs(head.Cwd) {
+		return ""
 	}
-	return sameDir(head.Cwd, workdir)
+	return head.Cwd
 }
 
 func sameDir(a, b string) bool {
@@ -150,9 +148,16 @@ type piChild struct {
 // piExtractor reads a pi jsonl line. A toolCall proves nothing until the toolResult with its own id arrives: an
 // `isError` result, or none at all, means nothing ran. Only an ASSISTANT call counts — a toolCall quoted in a user
 // message or in a result is text about a call, not one.
+type piCall struct {
+	names []string
+	args  string
+	async bool
+}
+
 type piExtractor struct {
-	pending map[string][]string
-	args    map[string]string // toolCall id -> its arguments, the prompt of a judge call
+	pending   map[string]piCall
+	async     map[string]piAsyncRound // workflow id -> unresolved round
+	asyncRoot string
 }
 
 // piJudgeRuns is how many Judgment Day judges one call's names launch.
@@ -166,17 +171,27 @@ func piJudgeRuns(names []string) int {
 	return n
 }
 
-func (e *piExtractor) flush(*TranscriptProof) {
-	e.pending, e.args = map[string][]string{}, map[string]string{}
+func (e *piExtractor) flush(p *TranscriptProof) {
+	p.JudgeRounds = slices.DeleteFunc(p.JudgeRounds, func(r JudgeRound) bool { return r.Runs == 0 })
+	clear(e.pending)
+	clear(e.async)
+}
+
+func piProveCall(p *TranscriptProof, call piCall) {
+	for _, n := range call.names {
+		p.Names[n] = true
+	}
+	p.Groups = append(p.Groups, call.names) // one toolCall is one group, including a parallel workflow
 }
 
 func (e *piExtractor) line(raw []byte, p *TranscriptProof) {
 	var line struct {
 		Type    string `json:"type"`
 		Message struct {
-			Role       string `json:"role"`
-			ToolCallID string `json:"toolCallId"`
-			IsError    bool   `json:"isError"`
+			Role       string          `json:"role"`
+			ToolCallID string          `json:"toolCallId"`
+			IsError    bool            `json:"isError"`
+			Details    json.RawMessage `json:"details"`
 			Content    []struct {
 				Type      string          `json:"type"`
 				ID        string          `json:"id"`
@@ -186,62 +201,62 @@ func (e *piExtractor) line(raw []byte, p *TranscriptProof) {
 			} `json:"content"`
 		} `json:"message"`
 	}
-	if json.Unmarshal(raw, &line) != nil || line.Type != "message" {
+	if json.Unmarshal(raw, &line) != nil {
+		return
+	}
+	if line.Type == "custom_message" && len(e.async) != 0 {
+		e.piAsyncNotice(raw, p)
+	}
+	if line.Type != "message" {
 		return
 	}
 	switch line.Message.Role {
 	case "toolResult":
-		names, ok := e.pending[line.Message.ToolCallID]
-		if !ok {
+		id := line.Message.ToolCallID
+		call, ok := e.pending[id]
+		delete(e.pending, id)
+		if !ok || line.Message.IsError {
 			return
 		}
-		delete(e.pending, line.Message.ToolCallID)
-		callArgs := e.args[line.Message.ToolCallID]
-		delete(e.args, line.Message.ToolCallID)
-		if line.Message.IsError {
+		if call.async {
+			e.piAsyncLaunch(p, id, line.Message.Details, call)
 			return
 		}
-		for _, n := range names {
-			p.Names[n] = true
-		}
-		// this call's own names, together: a toolCall is one call, so its `workflow:"parallel"`
-		// children are one group (retro-fixes-rc3 item 7).
-		p.Groups = append(p.Groups, names)
-		if runs := piJudgeRuns(names); runs > 0 {
+		piProveCall(p, call)
+		if runs := piJudgeRuns(call.names); runs > 0 {
 			var text []string
 			for _, b := range line.Message.Content {
 				if b.Type == "text" {
 					text = append(text, b.Text)
 				}
 			}
-			p.JudgeRounds = append(p.JudgeRounds, JudgeRound{Runs: runs, Text: strings.Join(text, "\n"), Prompt: callArgs})
+			p.JudgeRounds = append(p.JudgeRounds, JudgeRound{Runs: runs, Text: strings.Join(text, "\n"), Prompt: call.args})
 		}
 	case "assistant":
 		for _, b := range line.Message.Content {
 			if b.Type != "toolCall" || b.ID == "" {
 				continue
 			}
-			if names := piCallNames(b.Name, b.Arguments); len(names) > 0 {
-				e.pending[b.ID] = names
-				if e.args == nil {
-					e.args = map[string]string{}
+			names, async := piCallNames(b.Name, b.Arguments)
+			if len(names) > 0 {
+				if e.pending == nil {
+					e.pending = map[string]piCall{}
 				}
-				e.args[b.ID] = string(b.Arguments)
+				e.pending[b.ID] = piCall{names, string(b.Arguments), async}
 			}
 		}
 	}
 }
 
-// piCallNames is what one pi toolCall would prove: the skill a read of a measured SKILL.md layout runs, or the agents
-// a `subagent` call (single or workflow) or an older `Agent`/`Task` names. Empty when the call proves nothing.
-func piCallNames(name string, args json.RawMessage) []string {
+// piCallNames identifies candidates and whether they need detached completion evidence.
+func piCallNames(name string, args json.RawMessage) ([]string, bool) {
 	switch name {
 	case "read":
 		var a struct {
 			Path string `json:"path"`
 		}
 		if json.Unmarshal(args, &a) != nil {
-			return nil
+			return nil, false
 		}
 		full, bare := piSkillName(a.Path)
 		var names []string
@@ -251,71 +266,15 @@ func piCallNames(name string, args json.RawMessage) []string {
 		if full != "" {
 			names = append(names, full)
 		}
-		return names
+		return names, false
 	case "subagent":
-		// pi-subagents' tool also manages agents (`action`: get, list, status, update…), which runs nothing, and runs
-		// asynchronously unless the call says `async:false`: an async call's own result is only "launched", so it does not
-		// show the child ran. Only a call that executes and waits proves an agent.
-		var a struct {
-			Action   string          `json:"action"`
-			Agent    string          `json:"agent"`
-			Task     string          `json:"task"`
-			Async    *bool           `json:"async"`
-			Workflow json.RawMessage `json:"workflow"`
-			Tasks    []piChild       `json:"tasks"`
-			Chain    []struct {
-				piChild
-				Parallel []piChild `json:"parallel"`
-			} `json:"chain"`
-			Args struct {
-				Tasks []struct {
-					Agent string `json:"agent"`
-					Task  string `json:"task"`
-				} `json:"tasks"`
-			} `json:"args"`
-		}
-		if json.Unmarshal(args, &a) != nil || a.Action != "" || a.Async == nil || *a.Async {
-			return nil
-		}
-		var names []string
-		add := func(cs ...piChild) {
-			for _, c := range cs {
-				if c.Agent != "" && c.Task != "" {
-					names = append(names, c.Agent)
-				}
-			}
-		}
-		add(piChild{a.Agent, a.Task})
-		add(a.Tasks...)
-		for _, st := range a.Chain {
-			add(st.piChild)
-			add(st.Parallel...)
-		}
-		// workflow:"review" is pi-subagents' named review resource, which runs the `reviewer` agent. workflow:"parallel"
-		// is the shipped parallel resource: its `args.tasks` are the children it launches, together, so a foreground call
-		// naming both judges IS both judges. Any other workflow (true, a script path, a name we do not know) runs code
-		// foreman cannot read an agent out of, so its `args` prove nothing (a stated limit: review-skip).
-		var wf string
-		if json.Unmarshal(a.Workflow, &wf) == nil && wf == "review" {
-			names = append(names, "reviewer")
-		}
-		if wf == "parallel" {
-			for _, t := range a.Args.Tasks {
-				if t.Agent != "" && t.Task != "" {
-					names = append(names, t.Agent)
-				}
-			}
-		}
-		return names
+		return piSubagentNames(args)
 	case "Agent", "Task":
 		var a struct {
 			SubagentType string `json:"subagent_type"`
 		}
-		if json.Unmarshal(args, &a) != nil {
-			return nil
-		}
-		if a.SubagentType != "" {
-			return []string{a.SubagentType}
+		if json.Unmarshal(args, &a) == nil && a.SubagentType != "" {
+			return []string{a.SubagentType}, false
 		}
 	case "agent":
 		// pstack's own runner (plugins/pstack/pi/agent-tools.ts), how a pi executor launches pstack's review agent:
@@ -325,10 +284,64 @@ func piCallNames(name string, args json.RawMessage) []string {
 			SubagentType    string `json:"subagent_type"`
 			RunInBackground *bool  `json:"run_in_background"`
 		}
-		if json.Unmarshal(args, &a) != nil || a.SubagentType == "" || (a.RunInBackground != nil && *a.RunInBackground) {
-			return nil
+		if json.Unmarshal(args, &a) == nil && a.SubagentType != "" && (a.RunInBackground == nil || !*a.RunInBackground) {
+			return []string{a.SubagentType}, false
 		}
-		return []string{a.SubagentType}
 	}
-	return nil
+	return nil, false
+}
+
+// A detached launch is only a candidate, and only the named parallel workflow for a JD pair is eligible.
+func piSubagentNames(args json.RawMessage) ([]string, bool) {
+	var a struct {
+		Action   string          `json:"action"`
+		Agent    string          `json:"agent"`
+		Task     string          `json:"task"`
+		Async    *bool           `json:"async"`
+		Workflow json.RawMessage `json:"workflow"`
+		Tasks    []piChild       `json:"tasks"`
+		Chain    []struct {
+			piChild
+			Parallel []piChild `json:"parallel"`
+		} `json:"chain"`
+		Args struct {
+			Tasks []piChild `json:"tasks"`
+		} `json:"args"`
+	}
+	if json.Unmarshal(args, &a) != nil || a.Action != "" {
+		return nil, false
+	}
+	var wf string
+	_ = json.Unmarshal(a.Workflow, &wf)
+	var names []string
+	add := func(cs ...piChild) {
+		for _, c := range cs {
+			if c.Agent != "" && c.Task != "" {
+				names = append(names, c.Agent)
+			}
+		}
+	}
+	if a.Async == nil || *a.Async {
+		if wf == "parallel" && len(a.Args.Tasks) == 2 && a.Agent == "" && len(a.Tasks) == 0 && len(a.Chain) == 0 {
+			add(a.Args.Tasks...)
+			if piJudgeRuns(names) == 2 && names[0] != names[1] {
+				return names, true
+			}
+		}
+		return nil, false
+	}
+	add(piChild{a.Agent, a.Task})
+	add(a.Tasks...)
+	for _, st := range a.Chain {
+		add(st.piChild)
+		add(st.Parallel...)
+	}
+	// These named workflows are shipped resources; other names or script paths prove no children.
+	switch wf {
+	case "review":
+		names = append(names, "reviewer")
+	case "parallel":
+		add(a.Args.Tasks...)
+	}
+	return names, false
 }

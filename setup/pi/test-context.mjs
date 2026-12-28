@@ -1,6 +1,7 @@
 // Offline Pi SDK integration: real loader and provider-facing transcript, no model or child session.
 // PI_TEST_CLI is the resolved installed CLI. Set PI_CONTEXT_ADAPTERS to compare an archived OLD setup/pi.
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -21,13 +22,18 @@ const brainerLane = process.env.PI_TEST_BRAINER_LANE || "setup";
 const lane = join(brain, role === "brainer" ? brainerLane : "alpha");
 const account = join(root, ".claude-personal");
 const index = join(account, "projects", brain.replace(/[^A-Za-z0-9]/g, "-"), "memory/MEMORY.md");
-const personalMarkers = ["RULE-PERSONAL-USER", "PREF-BRAIN-INDEX"];
+const globalMarker = "RULE-GLOBAL-USER";
 const agentDir = join(root, "agent");
 const main = join(root, "main");
 const worktree = join(main, ".worktrees", "one");
 const work = process.argv.includes("--work");
 const wrongAccount = process.argv.includes("--wrong-account");
 const foreignCwd = process.argv.includes("--foreign-cwd");
+const nestedCwd = process.argv.includes("--nested-cwd");
+const symlinkCwd = process.argv.includes("--symlink-cwd");
+const selected = symlinkCwd ? join(brain, "alias") : lane;
+const atLaneRoot = !foreignCwd && !nestedCwd;
+const scopeProbe = !atLaneRoot || symlinkCwd;
 const missingPolicy = process.argv.includes("--missing-policy");
 const brainerResume = process.argv.includes("--brainer-resume");
 const specialistCase = process.env.PI_TEST_SPECIALIST || "root";
@@ -35,7 +41,7 @@ const warnings = [];
 const explorerLaunch = process.env.PI_TEST_EXPLORER_LAUNCH;
 const childTask = "OFFLINE-CHILD-TASK";
 const parentMarkers = ["RULE-LANE-BRAINER", "OFFLINE-PARENT-LEDGER", "OFFLINE-PARENT-HISTORY"];
-const cwd = role !== "brainer" ? worktree : foreignCwd ? join(root, "checkout", brainerLane) : lane;
+const cwd = role !== "brainer" ? worktree : foreignCwd ? join(root, "checkout", brainerLane) : nestedCwd ? join(lane, "inside") : selected;
 const adapterDir = process.env.PI_CONTEXT_ADAPTERS || dirname(fileURLToPath(import.meta.url));
 const dist = pathToFileURL(realpathSync(process.env.PI_TEST_CLI));
 const sdk = new URL(dist.pathname.endsWith("/bundle/cli.js") ? "../index.js" : "./index.js", dist);
@@ -47,7 +53,7 @@ const counts = (text, terms) => terms.map(term => text.split(term).length - 1);
 const brainerSkills = Array.from({ length: 6 }, (_, i) => `shared-skill-${i + 1}`);
 
 try {
-  Object.assign(process.env, { HOME: root, HW_BRAIN_ROOT: brain, HW_BRAINER_DIR: lane, HW_PROJECT: role === "brainer" ? brainerLane : "alpha",
+  Object.assign(process.env, { HOME: root, HW_BRAIN_ROOT: brain, HW_BRAINER_DIR: selected, HW_PROJECT: role === "brainer" ? brainerLane : "alpha",
     HW_PI_PROFILE: work ? "" : "personal", HW_PI_PRODUCT_CONTEXT: "1", CLAUDE_CONFIG_DIR: wrongAccount ? join(root, ".claude") : account,
     HW_PI_BRAINER_CONTEXT: brainerLane === "unlisted" ? "0" : "1",
     PI_CODING_AGENT_DIR: agentDir, HW_WORKDIR: worktree, HW_PI_ASKED_MODEL: "openai/gpt-6-luna",
@@ -93,6 +99,7 @@ try {
     for (const n of ["jd-judge-a", "jd-judge-b", "jd-fix-agent"])
       put(join(account, "agents", `${n}.md`), `---\nname: ${n}\ndescription: Synthetic specialist\ntools: Read, Grep, mcp__engram__mem_search, Task\n---\nNOT A ROOT RULE\n`);
   }
+  if (symlinkCwd) { mkdirSync(lane, { recursive: true }); symlinkSync(lane, selected); }
   const { default: adapter } = await import(pathToFileURL(join(adapterDir, `hw-${role}.ts`)).href);
   put(join(agentDir, "AGENTS.md"), "RULE-NATIVE-USER");
   skill(join(agentDir, "skills"), "native-skill");
@@ -100,9 +107,21 @@ try {
   put(join(brain, "CLAUDE.md"), "RULE-BRAINER-ONLY");
   put(join(lane, "CLAUDE.md"), "RULE-LANE-BRAINER\n");
   if (foreignCwd) put(join(cwd, "CLAUDE.md"), "RULE-FOREIGN-NATIVE");
+  if (nestedCwd) mkdirSync(cwd, { recursive: true });
+  if (scopeProbe) put(join(lane, "ledger.md"), "## Orders in force\n\n- ORDER-PANE-LANE\n");
   put(join(brain, "CLAUDE.shared.md"), "RULE-SHARED");
+  const setOrg = org => put(join(brain, "projects.json"), JSON.stringify({ orgs: { work: ".", personal: "." },
+    lanes: { [brainerLane]: { org } } }));
+  setOrg(brainerLane === "unlisted" ? "unknown" : work ? "work" : "personal");
+  put(join(brain, "memory/personal/start.md"), "PREF-PERSONAL-SCOPE");
+  put(join(brain, "memory/work/start.md"), "PREF-WORK-SCOPE");
+  if (role === "brainer" && !explorerLaunch) {
+    mkdirSync(join(brain, "bin"), { recursive: true });
+    symlinkSync(join(adapterDir, "../../bin/ledger"), join(brain, "bin/ledger"));
+  }
   if (role === "executor") put(join(account, "CLAUDE.md"), "RULE-ACCOUNT");
-  if (!missingPolicy) put(join(root, ".claude/CLAUDE.md"), "RULE-PERSONAL-USER");
+  if (!missingPolicy) put(join(root, ".claude/CLAUDE.md"), globalMarker);
+  if (role === "brainer") put(join(account, "CLAUDE.md"), "RULE-SELECTED-ACCOUNT");
   put(index, "PREF-BRAIN-INDEX\n- [detail](detail.md)");
   put(join(dirname(index), "detail.md"), "PREF-UNEXPANDED-DETAIL");
   put(join(account, "projects", lane.replace(/[^A-Za-z0-9]/g, "-"), "memory/MEMORY.md"), "PREF-WRONG-LANE");
@@ -130,7 +149,7 @@ try {
     symlinkSync(`../../../_skills/${name}`, join(lane, ".claude/skills", name));
   }
   symlinkSync(join(root, "escape/outside-skill"), join(lane, ".claude/skills/outside-skill"));
-  const requests = [], childRequests = [];
+  const requests = [], requestContents = [], childRequests = [], scopeObservations = [];
   let attempted = false;
   if (explorerLaunch) {
     assert(subagents && role === "brainer" && brainerLane === "setup");
@@ -144,7 +163,11 @@ try {
     models: [{ id: "gpt-6-luna", name: "fixture", input: ["text"], contextWindow: 65536, maxTokens: 2048,
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }],
     streamSimple(model, context) {
-      if (!explorerLaunch) { requests.push(getCurrentSystemPrompt(context.messages)); throw new Error("offline stop"); }
+      if (!explorerLaunch) {
+        requests.push(getCurrentSystemPrompt(context.messages));
+        requestContents.push(JSON.stringify(context.messages.filter(m => m.role !== "system")));
+        throw new Error("offline stop");
+      }
       const stream = createAssistantMessageEventStream();
       const child = context.messages.some(m => m.role === "user" && JSON.stringify(m.content).includes(childTask));
       const projection = JSON.stringify(context.messages);
@@ -195,9 +218,13 @@ try {
         });
         return loadSubagents(pi);
       }] : []), adapter,
-      ...(brainerResume ? [pi => pi.on("session_before_compact", ({ preparation }) => ({
-        compaction: { summary: "Synthetic offline compaction", firstKeptEntryId: preparation.firstKeptEntryId, tokensBefore: preparation.tokensBefore },
-      }))] : [])],
+      ...(brainerResume ? [pi => pi.on("session_before_compact", ({ preparation }) => {
+        const input = JSON.stringify([preparation.messagesToSummarize, preparation.turnPrefixMessages]);
+        const leaked = input.includes("PREF-PERSONAL-SCOPE");
+        scopeObservations.push(["compactor input", [Number(leaked), 0], [0, 0]]);
+        const summary = leaked ? "Synthetic summary retained PREF-PERSONAL-SCOPE" : "Synthetic offline compaction";
+        return { compaction: { summary, firstKeptEntryId: preparation.firstKeptEntryId, tokensBefore: preparation.tokensBefore } };
+      })] : [])],
   });
   await loader.reload();
   let sessionManager = SessionManager.inMemory(cwd);
@@ -205,6 +232,10 @@ try {
     // Like a fresh hw revive process, open a previously persisted session in the selected worktree.
     const saved = SessionManager.create(cwd, join(root, "sessions"));
     saved.appendModelChange("openai", "gpt-6-luna");
+    if (brainerResume) {
+      saved.appendCustomMessageEntry("hw-ledger", "[ledger, session startup]\nPREF-PERSONAL-SCOPE", true);
+      setOrg("work");
+    }
     for (let i = 0; i < (brainerResume ? 3 : 1); i++) {
       saved.appendMessage({ role: "user", content: explorerLaunch ? parentMarkers[2] : "Saved fixture input", timestamp: Date.now() });
       saved.appendMessage({ role: "assistant", content: [{ type: "text", text: "Saved fixture answer" }],
@@ -213,20 +244,34 @@ try {
     }
     sessionManager = SessionManager.open(saved.getSessionFile());
   }
-  const { session } = await createAgentSession({ cwd, agentDir, modelRuntime, model: modelRuntime.getModel("openai", "gpt-6-luna"),
+  const create = async () => (await createAgentSession({ cwd, agentDir, modelRuntime, model: modelRuntime.getModel("openai", "gpt-6-luna"),
     resourceLoader: loader, sessionManager, excludeTools: ["mcp__engram__*"],
-    ...(brainerResume ? { settingsManager: SettingsManager.inMemory({ compaction: { enabled: false, keepRecentTokens: 4 } }) } : {}) });
+    ...(brainerResume ? { settingsManager: SettingsManager.inMemory({ compaction: { enabled: false, keepRecentTokens: 4 } }) } : {}) })).session;
+  let session = await create();
+  const bind = () => session.bindExtensions({ mode: "tui", uiContext: { notify: (message, level) => warnings.push({ message, level }),
+    getToolsExpanded: () => false, setToolsExpanded: () => {} } });
+  const shutdown = async () => {
+    await emitSessionShutdownEvent(session.extensionRunner, { type: "session_shutdown", reason: "quit" });
+    session.dispose();
+  };
+  const reopen = async () => {
+    const file = sessionManager.getSessionFile();
+    await shutdown();
+    sessionManager = SessionManager.open(file);
+    await loader.reload();
+    session = await create();
+    await bind();
+  };
   verify: try {
     if (specialistCase === "no-guard") process.env.HW_PI_SUBAGENTS_DIR = join(root, "missing-package");
-    await session.bindExtensions({ mode: "tui", uiContext: { notify: (message, level) => warnings.push({ message, level }),
-      getToolsExpanded: () => false, setToolsExpanded: () => {} } });
-    const policyWarnings = () => warnings.filter(w => w.message.includes("Personal policy NOT loaded"));
+    await bind();
+    const policyWarnings = () => warnings.filter(w => w.message.includes("Global policy NOT loaded"));
     if (missingPolicy) {
-      const eligible = role === "brainer" && !child && !work && !wrongAccount && !foreignCwd && brainerLane !== "unlisted";
+      const eligible = role === "brainer" && !child && atLaneRoot;
       assert.equal(policyWarnings().length, eligible ? 1 : 0, "missing policy diagnostic at session start");
       await session.prompt("Offline missing policy fixture");
       assert.equal(requests.length, 1);
-      assert.deepEqual(counts(requests[0], personalMarkers), [0, eligible ? 1 : 0]);
+      assert.doesNotMatch(requests[0], /RULE-GLOBAL-USER|PREF-BRAIN-INDEX/);
       assert.equal(policyWarnings().length, eligible ? 1 : 0, "the diagnostic is said once");
       for (const { message, level } of policyWarnings()) assert(level === "warning" && !message.includes(root));
       console.log(`brainer ${brainerLane} policy file absent, eligible=${eligible}: diagnostics=${policyWarnings().length}`);
@@ -254,7 +299,7 @@ try {
       const { mergeRuntimeAgents } = await import(pathToFileURL(join(subagents, "src/agents/runtime-agent-registry.js")).href);
       const list = mergeRuntimeAgents(subagentAPI, discoverAgents(cwd, "both", "openai", { projectTrusted: false }));
       const explorer = list.agents.find(a => a.name === "brain-explorer" && a.source === "runtime");
-      const expected = role === "brainer" && brainerLane === "setup" && !work && !wrongAccount && !child && !foreignCwd;
+      const expected = role === "brainer" && brainerLane === "setup" && !work && !wrongAccount && !child && atLaneRoot;
       const available = expected && ["root", "local", "no-lane-agents"].includes(specialistCase);
       console.log(`${role}/${brainerLane}/${specialistCase}: brain-explorer registered=${Boolean(explorer)}`);
       assert.equal(Boolean(explorer), available, "approved brain-explorer registration");
@@ -275,7 +320,7 @@ try {
       assert(!list.agents.some(a => ["unapproved", "impostor", "fixture:brain-explorer"].includes(a.name)));
       if (role === "brainer") {
         const judge = list.agents.find(a => a.name === "product-judge");
-        assert.equal(Boolean(judge), (!legacy || !!explorerLaunch) && !child && !work && !foreignCwd && brainerLane !== "unlisted" && !["no-guard", "no-lane-agents"].includes(specialistCase), "approved lane specialist registration");
+        assert.equal(Boolean(judge), (!legacy || !!explorerLaunch) && !child && !work && atLaneRoot && brainerLane !== "unlisted" && !["no-guard", "no-lane-agents"].includes(specialistCase), "approved lane specialist registration");
         if (judge) {
           assert.deepEqual(judge.tools, ["bash", "read", "find", "grep"]);
           assert.equal(judge.model, "openai/gpt-6.2-sol");
@@ -319,60 +364,73 @@ try {
     assert(requests.length > 0, `Pi did not reach the offline provider: ${existsSync(receipt) ? readFileSync(receipt, "utf8") : "no receipt"}`);
     const prompt = requests[0];
     if (subagents) assert.doesNotMatch(prompt, /(?:EXPLORER|SPECIALIST)-BODY/);
-    const hasPersonalContext = role === "brainer" && !child && !work && !wrongAccount && !foreignCwd && brainerLane !== "unlisted";
-    const personalCounts = counts(prompt, [...personalMarkers, "PREF-UNEXPANDED-DETAIL", "PREF-WRONG-LANE", "PREF-WRONG-ACCOUNT"]);
-    console.log(`${role} ${brainerLane} account/index, linked/lane/other account counts: ${personalCounts.join(",")}`);
-    assert.deepEqual(personalCounts, hasPersonalContext ? [1, 1, 0, 0, 0] : [0, 0, 0, 0, 0]);
+    const hasGlobalPolicy = role === "brainer" && !child && atLaneRoot;
+    const scopeMarkers = ["PREF-PERSONAL-SCOPE", "PREF-WORK-SCOPE"];
+    const scope = !hasGlobalPolicy || brainerLane === "unlisted" ? [0, 0] : work || brainerResume ? [0, 1] : [1, 0];
+    const whole = i => requests[i] + requestContents[i];
+    const initialScope = counts(whole(0), scopeMarkers);
+    if (scopeProbe && role === "brainer" && !child) {
+      const claude = execFileSync(join(brain, "bin/ledger"), ["hook", "1"], {
+        cwd, env: { ...process.env, CLAUDE_PROJECT_DIR: selected }, encoding: "utf8",
+      });
+      const markers = ["ORDER-PANE-LANE", ...scopeMarkers];
+      const piScope = counts(whole(0), markers), claudeScope = counts(claude, markers);
+      console.log(`${process.argv[3]} order/personal/work: Pi ${piScope.join("/")}, Claude ${claudeScope.join("/")}, expected ${[1, ...scope].join("/")}`);
+      assert.deepEqual(piScope, [1, ...scope], "Pi preserves pane orders but scopes preferences to the real lane root");
+      assert.deepEqual(claudeScope, [1, ...scope], "Claude agrees with Pi about the orders and preference scope");
+    } else if (brainerResume) scopeObservations.push(["reopened after scope change", initialScope, scope]);
+    else assert.deepEqual(initialScope, scope, "the entire request contains only the current verified lane scope");
+    assert.deepEqual(counts(prompt, [globalMarker, "RULE-SELECTED-ACCOUNT", "PREF-BRAIN-INDEX",
+      "PREF-UNEXPANDED-DETAIL", "PREF-WRONG-LANE", "PREF-WRONG-ACCOUNT"]), [hasGlobalPolicy ? 1 : 0, 0, 0, 0, 0, 0],
+    "only global policy reaches root brainers, independently of account; legacy preference indexes are never sent");
     assert.equal(policyWarnings().length, 0, "a present policy is not diagnosed");
-    if (hasPersonalContext) {
-      assert(prompt.indexOf(personalMarkers[0]) < prompt.indexOf("RULE-LANE-BRAINER"));
-      assert.match(prompt, /Non-authoritative preference data/);
+    if (hasGlobalPolicy) {
+      assert(prompt.indexOf(globalMarker) < prompt.indexOf("RULE-LANE-BRAINER"));
       const probe = async (label, markers, expected) => {
-        requests.length = 0;
+        requests.length = requestContents.length = 0;
         await session.prompt(label);
         assert(requests.length > 0);
         for (const received of requests) assert.deepEqual(counts(received, markers), expected, label);
       };
-      await probe("second turn", personalMarkers, [1, 1]);
+      await probe("second turn", [globalMarker, "PREF-BRAIN-INDEX"], [1, 0]);
       if (brainerResume) {
+        const starter = join(brain, "memory/work/start.md");
+        const verifyScope = async (label, expected) => {
+          await probe(label, [globalMarker, "PREF-BRAIN-INDEX"], [1, 0]);
+          for (let i = 0; i < requests.length; i++) scopeObservations.push([label, counts(whole(i), scopeMarkers), expected]);
+        };
+        rmSync(starter);
+        await reopen();
+        await verifyScope("reopened after starter removal", [0, 0]);
+        put(starter, scopeMarkers[1]);
         await session.compact();
-        await probe("after compaction", personalMarkers, [1, 1]);
-        assert.deepEqual(counts(readFileSync(sessionManager.getSessionFile(), "utf8"), personalMarkers), [0, 0]);
-        console.log("brainer reopened, second turn and after compaction: exactly once; saved session: neither marker");
-      } else if (brainerLane === "setup") {
-        const selectedPolicy = join(account, "CLAUDE.md");
-        put(selectedPolicy, "RULE-LANE-BRAINER\n");
-        await probe("native duplicate and selected account precedence", ["RULE-LANE-BRAINER", ...personalMarkers], [1, 0, 1]);
-        put(selectedPolicy, "RULE-SELECTED-ACCOUNT\n");
-        await probe("distinct selected policy", ["RULE-SELECTED-ACCOUNT", ...personalMarkers], [1, 0, 1]);
+        await reopen();
+        await verifyScope("reopened after compaction", [0, 1]);
+        setOrg("unknown");
+        await verifyScope("unknown org", [0, 0]);
+        for (const [label, seen, expected] of scopeObservations) console.log(`${label}: ${seen.join("/")} (want ${expected.join("/")})`);
+        for (const [label, seen, expected] of scopeObservations) assert.deepEqual(seen, expected, label);
+        assert.deepEqual(counts(readFileSync(sessionManager.getSessionFile(), "utf8"), [...scopeMarkers, globalMarker, "PREF-BRAIN-INDEX"]), [1, 0, 0, 0]);
+        console.log("resumed disk session: old scope excluded; current once after org change and compaction, none after removal or unknown org");
+      } else if (brainerLane === "setup" && !work && !wrongAccount) {
+        const policy = join(root, ".claude/CLAUDE.md");
+        put(policy, "RULE-LANE-BRAINER");
+        await probe("native duplicate", ["RULE-LANE-BRAINER", globalMarker], [1, 0]);
+        rmSync(policy);
+        const said = policyWarnings().length;
+        await probe("absent global policy", [globalMarker], [0]);
+        assert.equal(policyWarnings().length, said + 1, "a policy lost mid-session is diagnosed");
         const escaped = join(root, "escape.txt");
         put(escaped, "ESCAPED-CONTEXT");
-        rmSync(selectedPolicy);
-        symlinkSync(escaped, selectedPolicy);
-        await probe("unsafe selected policy is not replaced with shared policy", [...personalMarkers, "ESCAPED-CONTEXT"], [0, 1, 0]);
-        rmSync(selectedPolicy);
-        rmSync(index);
-        const sharedPolicy = join(root, ".claude/CLAUDE.md");
-        rmSync(sharedPolicy);
-        const said = policyWarnings().length;
-        await probe("absent sources", personalMarkers, [0, 0]);
-        if (!legacy) assert.equal(policyWarnings().length, said + 1, "a policy lost mid-session is diagnosed");
-        symlinkSync(escaped, sharedPolicy);
-        symlinkSync(escaped, index);
-        await probe("escaping symlink files", [...personalMarkers, "ESCAPED-CONTEXT"], [0, 0, 0]);
-        rmSync(dirname(index), { recursive: true });
-        put(join(root, "escape-memory/MEMORY.md"), "ESCAPED-CONTEXT");
-        symlinkSync(join(root, "escape-memory"), dirname(index));
-        await probe("escaping symlink parent", ["ESCAPED-CONTEXT"], [0]);
-        rmSync(sharedPolicy);
-        put(sharedPolicy, "OVERSIZED-POLICY".padEnd(32769, "x"));
-        rmSync(dirname(index));
-        put(index, "OVERSIZED-INDEX".padEnd(32769, "x"));
-        await probe("oversized sources", ["OVERSIZED-POLICY", "OVERSIZED-INDEX"], [0, 0]);
-        console.log("brainer second turn, distinct account policy and native dedup: once; absent, escaping and oversized: omitted");
+        symlinkSync(escaped, policy);
+        await probe("escaping global policy", ["ESCAPED-CONTEXT"], [0]);
+        rmSync(policy);
+        put(policy, "OVERSIZED-POLICY".padEnd(32769, "x"));
+        await probe("oversized global policy", ["OVERSIZED-POLICY"], [0]);
       }
+      console.log("root brainer: global policy once, no Claude preference index");
     }
-    if (work || wrongAccount || foreignCwd || brainerLane === "unlisted") {
+    if (work || wrongAccount || scopeProbe || brainerLane === "unlisted") {
       assert.equal(counts(prompt, [foreignCwd ? "RULE-FOREIGN-NATIVE" : "RULE-LANE-BRAINER"])[0], 1);
     } else if (child) {
       assert.deepEqual(counts(prompt, ["RULE-ACCOUNT", "RULE-SHARED", "RULE-LANE-EXECUTOR", "RULE-CHECKOUT-HIDDEN", "Visible worktree-only", ...brainerSkills.map(s => `Visible ${s}`)]), Array(11).fill(0));
@@ -421,8 +479,5 @@ try {
         console.log("executor escaped checkout rule: zero provider requests, names-only receipt");
       }
     }
-  } finally {
-    await emitSessionShutdownEvent(session.extensionRunner, { type: "session_shutdown", reason: "quit" });
-    session.dispose();
-  }
+  } finally { await shutdown(); }
 } finally { rmSync(root, { recursive: true, force: true }); }

@@ -277,7 +277,7 @@ func JudgmentDayGate(judges, summary string, proof *TranscriptProof, why string)
 	}
 	how := "the way your vendor records one"
 	if proof != nil && proof.Vendor == "pi" {
-		how = "the way pi records one: the `subagent` tool with agent that name, a task, and async:false — or, for a pstack agent, pstack's `agent` tool with subagent_type that name and no run_in_background (a management call such as action:get, an async launch, and workflow:true or a script run nothing foreman can see)"
+		how = "the way pi records one: a `subagent` call with a task and async:false, or a named parallel workflow whose two full judge results are in the transcript or retained workflow record. A missing or truncated result without that record does not prove a judge; management and script calls do not prove one either. For pstack's `agent` tool, use subagent_type and no run_in_background"
 	}
 	return "", die("%s", fmt.Sprintf("this task's closing declared Judgment Day with its judges %s, and %s. Launch each judge over `git diff \"$(hw review-range)\"..HEAD`, %s. The builtin `reviewer` is not a judge where those agents are registered — a report is not a run. If a judge cannot be launched, that is a blocker: report it with done-invoker --blocked. NOTHING was sent or marked.", strings.Join(shown, " and "), proofIs, how))
 }

@@ -124,13 +124,13 @@ type transcriptExtractor interface {
 // counts as a proof belongs to the reader, not here.
 type vendorTranscript struct {
 	files     func(*Ctx, string) []string
-	extractor func() transcriptExtractor
+	extractor func(*Ctx, string) transcriptExtractor
 }
 
 var transcriptVendors = map[string]vendorTranscript{
-	"claude": {files: (*Ctx).transcriptFiles, extractor: func() transcriptExtractor { return &claudeExtractor{} }},
-	"pi": {files: (*Ctx).piTranscriptFiles, extractor: func() transcriptExtractor {
-		return &piExtractor{pending: map[string][]string{}}
+	"claude": {files: (*Ctx).transcriptFiles, extractor: func(*Ctx, string) transcriptExtractor { return &claudeExtractor{} }},
+	"pi": {files: (*Ctx).piTranscriptFiles, extractor: func(c *Ctx, file string) transcriptExtractor {
+		return &piExtractor{asyncRoot: c.piAsyncRoot(file)}
 	}},
 }
 
@@ -177,7 +177,7 @@ func (c *Ctx) ReadTranscriptProof(receipt string, since time.Time) (*TranscriptP
 	if len(files) == 0 {
 		return nil, "no transcript file for session " + sid
 	}
-	p, err := scanTranscripts(files, since, v.extractor)
+	p, err := scanTranscripts(files, since, func(file string) transcriptExtractor { return v.extractor(c, file) })
 	if err != nil {
 		return nil, "the transcript of session " + sid + " could not be read: " + err.Error()
 	}
@@ -187,14 +187,14 @@ func (c *Ctx) ReadTranscriptProof(receipt string, since time.Time) (*TranscriptP
 
 // scanTranscripts is the one loop both vendors share: open, buffer, the `since` cut, the reader's own line, and the
 // scanner's own error, which is returned rather than read as an empty proof.
-func scanTranscripts(files []string, since time.Time, newExtractor func() transcriptExtractor) (*TranscriptProof, error) {
+func scanTranscripts(files []string, since time.Time, newExtractor func(string) transcriptExtractor) (*TranscriptProof, error) {
 	p := &TranscriptProof{Names: map[string]bool{}}
 	for _, f := range files {
 		fh, err := os.Open(f)
 		if err != nil {
 			return p, err
 		}
-		ex := newExtractor()
+		ex := newExtractor(f)
 		sc := bufio.NewScanner(fh)
 		sc.Buffer(make([]byte, 1<<20), 1<<28)
 		for sc.Scan() {

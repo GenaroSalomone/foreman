@@ -18,6 +18,36 @@ import (
 // review worktree. Separate, atomic events need no assignment lock.
 type ReservationBuild struct{ Task, Dir, Seq string }
 
+const (
+	LegacyReservations = iota
+	FullControl
+	WorkListOnly
+)
+
+// BookMode distinguishes a missing book from a broken control book: the
+// latter must not fall back to using stale legacy reservations.
+func BookMode(raw []byte) int {
+	if raw == nil {
+		return LegacyReservations
+	}
+	var header map[string]any
+	if json.Unmarshal(raw, &header) == nil && header["Format"] == float64(WorkListOnly) {
+		return WorkListOnly
+	}
+	return FullControl
+}
+
+func ReadBookMode(path string) int {
+	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
+		return LegacyReservations
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return FullControl
+	}
+	return BookMode(raw)
+}
+
 type assignmentReport struct {
 	Due    []ReservationBuild
 	Review *AssignmentReviewVerdict `json:",omitempty"`
@@ -194,7 +224,10 @@ func workReservationTargets(laneDir string, pending, builds map[ReservationBuild
 	if err != nil {
 		return err
 	}
-	if err := json.Unmarshal(raw, &b); err != nil || b.Format != 1 || b.Steps == nil || b.Attempts == nil {
+	if BookMode(raw) != FullControl {
+		return nil
+	}
+	if err := json.Unmarshal(raw, &b); err != nil || b.Format != FullControl || b.Steps == nil || b.Attempts == nil {
 		return errors.New("invalid obligation book for report proof")
 	}
 	clear(pending) // the migrated book owns current reservations
@@ -230,14 +263,13 @@ func reservationReportTargets(laneDir, lane, run, seq, approval string) ([]Reser
 		}
 	}
 	body, err := os.ReadFile(filepath.Join(laneDir, "assignments.json"))
-	if os.IsNotExist(err) {
-		return nil, nil
-	}
-	if err != nil {
+	if err != nil && !os.IsNotExist(err) {
 		return nil, err
 	}
-	if err := json.Unmarshal(body, &book); err != nil {
-		return nil, err
+	if err == nil {
+		if err := json.Unmarshal(body, &book); err != nil {
+			return nil, err
+		}
 	}
 	pending, builds := map[ReservationBuild]bool{}, map[ReservationBuild]bool{}
 	gen := func(s string) string {

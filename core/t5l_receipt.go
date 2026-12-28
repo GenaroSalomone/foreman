@@ -535,8 +535,7 @@ func (l *lch) assignmentBeforeBrief(pane string) (func() error, error) {
 }
 
 // ledgerDispatch is _ledger_dispatch for a launch (seq 1, rundir the run's): one JSONL line per real dispatch,
-// in $WORK/.hw-ledger/<lane>.jsonl. A dry run writes nothing. Never fails the dispatch. It also leaves the brainer's own lane
-// ledger (bin/ledger, a different store: laneLedgerRunning, t5l_lane_ledger.go) a `running` line for the task.
+// in $WORK/.hw-ledger/<lane>.jsonl. A dry run writes nothing. Never fails the dispatch.
 func (l *lch) ledgerDispatch(pane string, drc int) {
 	if l.dispatchDry { // # MUTATION-ANCHOR: 847-A2-21
 		return
@@ -584,10 +583,9 @@ func (l *lch) ledgerDispatch(pane string, drc int) {
 		{K: "base", V: jsonval.Jstr(base)}, {K: "subagent_model", V: jsonval.Jstr(l.lrcSubagentModelValue())},
 		{K: "pane", V: jsonval.Jstr(pane)}, {K: "rundir", V: jsonval.Jstr(rundir)}, {K: "delivered", V: delivered},
 	}}
-	if l.fs.appendTo(f, []byte(obj.ToJSON()+"\n"), 0o666) != nil {
+	if l.fs.appendTo(f, []byte("\n"+obj.ToJSON()+"\n"), 0o666) != nil {
 		l.Warn("ledger: could not append to " + f + "; this dispatch is NOT recorded")
 	}
-	l.laneLedgerRunning(pane, drc)
 }
 
 // lrcPhys is `cd "$d" && pwd -P`: the physical path, or false where the cd fails.

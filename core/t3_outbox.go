@@ -275,7 +275,13 @@ func (t *t3) outboxFlushOne(m, proj, to string, closeBy time.Time) (fails int) {
 	if revived {
 		written += ", before hw revive reopened its task"
 	}
-	msg := outboxRedelivered + "written by " + p + ":" + task + written + "; the pane it was first sent to was gone or unreachable]\n" + mkReadSub(key+".msg")
+	body := mkReadSub(key + ".msg")
+	if body != "" && t.getenv("HW_CORE_READONLY") != "1" {
+		if err := indexFindings(t.c.Brain, p, task, envelope, body); err != nil {
+			t.Warn("could not write findings for " + envelope + ": " + err.Error() + "; report settlement continues")
+		}
+	}
+	msg := outboxRedelivered + "written by " + p + ":" + task + written + "; the pane it was first sent to was gone or unreachable]\n" + body
 	rc, delivered, uncertain := 0, landed, false
 	if !landed {
 		cmd := exec.Command(t.binDir()+"/channel-send", "--report", vendor, to, "-", msg)
