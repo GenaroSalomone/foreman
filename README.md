@@ -16,17 +16,9 @@ The herdr app draws the same window three ways. Click `C D G` above the right co
 
 https://github.com/user-attachments/assets/60f93bd3-3383-4327-b81c-92f518fafdd5
 
-**C** (default): black and white, with one color for what waits on you. Pick it to see at a glance where you are needed.
-
-![layout C: spaces and agents on the left, the brainer in the middle, the cockpit on the right with one ask to answer](docs/foreman-layout-c.png)
-
-**D**: inset panels in a dark gray with softer state colors. Pick it for long sessions.
-
-![layout D: the same window with inset rounded panels](docs/foreman-layout-d.png)
-
-**G**: flush editor-style docks with a status bar across the bottom. Pick it if you live in a code editor.
-
-![layout G: the same window styled as a code editor](docs/foreman-layout-g.png)
+- **C** (default): black and white, with one color for what waits on you.
+- **D**: inset panels in a dark gray with softer state colors, for long sessions.
+- **G**: editor-style docks with a status bar across the bottom.
 
 ## What a prompt looks like
 
