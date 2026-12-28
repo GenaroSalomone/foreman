@@ -175,17 +175,17 @@ try {
       const task = { agent: " brain-explorer ", task: childTask };
       const explicit = explorerLaunch === "fresh" ? "fresh" : explorerLaunch === "implicit" ? undefined : "fork";
       const script = explorerLaunch.startsWith("opaque");
-      const call = explorerLaunch === "parallel" ? { workflow: "parallel", args: { tasks: [task] } } :
-        explorerLaunch === "tasks" ? { tasks: [task] } : explorerLaunch === "chain" ? { chain: [{ parallel: [task] }] } :
-        script ? { workflow: true } : task;
-      const options = script ? {
+      const call = script ? {
         script: `return await runs.run("probe", ${JSON.stringify({ ...task, async: false, context: explorerLaunch === "opaque-fresh" ? "fresh" : "fork" })});`,
-      } : explicit ? { context: explicit } : undefined;
+      } : {
+        ...(["parallel", "tasks"].includes(explorerLaunch) ? { tasks: [task] } :
+          explorerLaunch === "chain" ? { options: { chain: [{ parallel: [task] }] } } : task),
+        ...(explicit ? { context: explicit } : {}),
+      };
       const launch = !child && !attempted && projection.includes(parentMarkers[2]);
       if (launch) attempted = true;
       const message = { role: "assistant", timestamp: Date.now(), api: model.api, provider: model.provider, model: model.id,
-        content: launch ? [{ type: "toolCall", id: "offline-launch", name: "subagent", arguments: { ...call, async: false,
-          ...(options ? { options } : {}) } }] : [{ type: "text", text: "Offline fixture answer" }],
+        content: launch ? [{ type: "toolCall", id: "offline-launch", name: script ? "subagent_workflow" : "subagent", arguments: { ...call, async: false } }] : [{ type: "text", text: "Offline fixture answer" }],
         usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
         stopReason: launch ? "toolUse" : "stop" };
       stream.push({ type: "done", reason: message.stopReason, message });

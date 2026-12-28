@@ -1416,13 +1416,16 @@ func (w *hsWorld) cmdSave(args []string) int {
 			w.die(w.stillLocked())
 		}
 		value := typed("Value for "+spec+" (hidden; empty declines), then Enter: ", false)
+		if value != "" {
+			fmt.Fprintln(w.out, "Saving to the vault…")
+		}
 		entry.State = chanidx.StateDeclined
 		if value != "" && w.putValue(bw, spec, value, false, func() bool {
 			return strings.EqualFold(strings.TrimSpace(typed(spec+" already exists. Replace it? [y/N] ", true)), "y")
 		}) == 0 {
 			entry.State = chanidx.StateGiven
 		}
-		entry.At = w.now().Format(time.RFC3339)
+		// Keep the request's timestamp: the cockpit uses it to attach the sheet's outcome to this row.
 		if !record("pending") {
 			w.die("a new vault request replaced this one; use Give again")
 		}

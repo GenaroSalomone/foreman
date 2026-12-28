@@ -375,7 +375,11 @@ func (r *reapApplyRun) cmdReap() int {
 			totalRemoved++
 			r.wdRetAge, r.wdWhy = proc.Itoa(int(e.age)), e.why()
 			r.logRetention(proj, e.path, kb)
-			a.Ok("removed " + e.path + "  " + a.CDim + "(" + r.wdWhy + ")" + a.C0)
+			verb := "removed "
+			if e.dir && a.getenv("HW_REAP_REPORT_ARCHIVE_DIRS") == "1" {
+				verb = "pruned archive directory " // the detached worker counts successful prunes without changing manual output
+			}
+			a.Ok(verb + e.path + "  " + a.CDim + "(" + r.wdWhy + ")" + a.C0)
 		}
 
 		// ── build output: the weight `df` actually gets back ──

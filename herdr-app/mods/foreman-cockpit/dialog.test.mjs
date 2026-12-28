@@ -2,7 +2,8 @@
 // A click beside the dialog (or Escape) is what the app answers with the overlay's `close`: the guard block's `closeDialog`. Run by 1272.
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
-import { closeDialog, DIALOG_HINT, dialogLayout, endedOnOutcome, runSheet, savedText } from "./dialog.js";
+import test from "node:test";
+import { closeDialog, DIALOG_HINT, dialogLayout, runSheet, savedText } from "./dialog.js";
 
 // One terminal, `t9`. `hc` answers like the real one (measured 2026-12-10: `hc kill` ends it with exit_code null, signal 1, reason
 // killed; `hc rm` removes only a finished one; `hc wait` returns when it ended).
@@ -10,7 +11,7 @@ function world(screen = "") {
   const calls = [];
   let end;
   const ended = new Promise((r) => { end = r; });
-  const t = { done: null, removed: false };
+  const t = { done: null, removed: false, submitted: false, pausedExit: null };
   const finish = (exit_code, signal = null) => { if (t.done === null) { t.done = { exit_code, signal }; end(); } };
   const hc = async (args) => {
     calls.push(args);
@@ -18,6 +19,12 @@ function world(screen = "") {
     if (cmd === "run") return { code: 0, stdout: JSON.stringify({ address: "t9" }), stderr: "" };
     if (cmd === "wait") { await ended; return { code: 0, stdout: JSON.stringify({ ended: true, reason: "exit", ...t.done }), stderr: "" }; }
     if (cmd === "kill") { if (t.done !== null) return { code: 1, stdout: "", stderr: "already finished" }; finish(null, 1); return { code: 0, stdout: "", stderr: "" }; }
+    if (cmd === "keys") {
+      assert.deepEqual(args, ["keys", "t9", "esc"]);
+      if (t.done === null && t.pausedExit !== null) finish(t.pausedExit);
+      else if (t.done === null && !t.submitted) { screen += "\ncancelled, nothing stored"; finish(1); }
+      return { code: 0, stdout: "", stderr: "" };
+    }
     if (cmd === "read") return { code: 0, stdout: screen, stderr: "" };
     if (cmd === "rm") { if (t.done === null) return { code: 1, stdout: "", stderr: "still running" }; t.removed = true; return { code: 0, stdout: "", stderr: "" }; }
     throw new Error(`unexpected hc ${cmd}`);
@@ -26,31 +33,74 @@ function world(screen = "") {
   const openOverlay = (spec) => { overlays.push(spec); return "o1"; };
   return { hc, calls, t, finish, openOverlay, overlays };
 }
-const guardOf = (spec) => spec.layout.children.find((c) => c.content.mod === "foreman-cockpit").content.props.dialog;
+const guardOf = (spec) => spec.layout.children.find((c) => c.content.mod === "foreman-cockpit").content.props;
+const dismiss = (w) => {
+  const { dialog, save } = guardOf(w.overlays[0]);
+  return closeDialog(w.hc, dialog, save);
+};
 const ran = (w, cmd) => w.calls.filter((c) => c[0] === cmd);
-const sheet = (w, extra = {}) => runSheet({ hc: w.hc, openOverlay: w.openOverlay, argv: ["/b/hw", "secret", "save", "demo/api-key"], label: "Give", height: 0.4, ...extra });
+const sheet = (w, extra = {}) => runSheet({ hc: w.hc, openOverlay: w.openOverlay, argv: ["/b/hw", "secret", "save", "demo/api-key"], label: "Give", height: 0.4, pause: async () => {}, ...extra });
 const tick = () => new Promise((r) => setTimeout(r, 5));
 
-// ---- a click beside the dialog, or Escape on a prompt that does not catch it, ends the terminal and removes it
+// ---- an outside click before Enter delivers Escape to the prompt, even if the vault printed a note first
 {
-  const w = world();
+  const w = world("hw secret: the vault is locked: one unlock try is running\nValue for api-key (hidden; empty declines), then Enter: ");
   const p = sheet(w, { saved: savedText });
   await tick();
   const spec = w.overlays[0];
   assert.equal(spec.kind, "dialog");
   assert.notEqual(spec.modal, true, "a modal dialog ignores the click beside it");
-  assert.deepEqual(spec.layout, dialogLayout("t9"));
-  assert.equal(guardOf(spec), "t9", "the overlay carries a guard block for the terminal it hosts");
-  await closeDialog(w.hc, guardOf(spec)); // what the app does when the overlay goes: the guard's close
+  assert.deepEqual(spec.layout, dialogLayout("t9", true));
+  assert.deepEqual(guardOf(spec), { dialog: "t9", save: true });
+  await dismiss(w);
   const out = await p;
   assert.equal(out.state, "cancelled");
-  assert.equal(out.text, "Give: cancelled, nothing changed.");
-  assert.deepEqual(ran(w, "kill")[0], ["kill", "t9"], "the terminal's program was ended");
+  assert.equal(out.text, "Give: cancelled, nothing stored");
+  assert.deepEqual(ran(w, "keys")[0], ["keys", "t9", "esc"]);
+  assert.deepEqual(ran(w, "kill"), []);
   assert.deepEqual(ran(w, "rm"), [["rm", "t9"]]);
   assert.ok(w.t.removed, "the terminal was not removed");
-  assert.equal(ran(w, "read").length, 1, "a Save killed from outside reads its screen: it may already hold the outcome");
   assert.doesNotMatch(out.text, /exit|signal|failed|did not/i, "a cancel is not worded as a failure");
 }
+
+// ---- A submitted vault answer keeps running even when its overlay is dismissed.
+for (const stage of ["Saving to the vault…", "stored api-key"]) {
+  const w = world(stage);
+  const p = sheet(w, { saved: savedText });
+  await tick();
+  w.t.submitted = true;
+  await dismiss(w);
+  assert.equal(w.t.done, null, `closing during ${stage} killed the answer`);
+  assert.equal(ran(w, "read").length, 0, "the close inspected a live terminal");
+  w.finish(0);
+  await p;
+  assert.ok(w.t.removed);
+}
+
+await test("R1: a lost wait keeps ownership of a submitted save", async () => {
+  for (const bad of [new Error("wait transport lost"), { code: 1, stdout: "{}" }, { code: 0, stdout: '{"ended":false,"reason":"unknown"}' }]) {
+    const w = world("stored api-key");
+    const hc = w.hc;
+    let waits = 0;
+    w.hc = async (args) => {
+      if (args[0] !== "wait" || ++waits !== 1) return hc(args);
+      if (bad instanceof Error) throw bad;
+      return bad;
+    };
+    w.t.submitted = true;
+    const p = sheet(w, { saved: savedText });
+    await tick();
+    await dismiss(w);
+    assert.equal(waits, 2, "lost wait was not followed by a new terminal wait");
+    assert.deepEqual(ran(w, "read"), [], "the live screen was read");
+    assert.deepEqual(ran(w, "rm"), [], "the owner tried to remove a live terminal");
+    assert.deepEqual(ran(w, "kill"), [], "a submitted save was killed");
+    w.finish(0);
+    assert.deepEqual(await p, { state: "done", text: "Saved api-key to the vault." });
+    assert.deepEqual(ran(w, "rm"), [["rm", "t9"]]);
+    assert.ok(w.t.removed);
+  }
+});
 
 // ---- B1: Save printed its outcome and waits on «Enter to close:»; the click beside lands there. The row says THAT outcome
 {
@@ -58,19 +108,22 @@ const tick = () => new Promise((r) => setTimeout(r, 5));
   const w = world(stored);
   const p = sheet(w, { saved: savedText });
   await tick();
-  await closeDialog(w.hc, "t9");
-  assert.deepEqual(await p, { state: "done", text: "Saved shop-ana to the vault." }, "a Save that stored is not «cancelled, nothing changed»");
+  w.t.pausedExit = 0;
+  await dismiss(w);
+  assert.deepEqual(await p, { state: "done", text: "Saved shop-ana to the vault." });
   assert.ok(w.t.removed);
   const refused = world("hw secret: bw refused the write, so nothing was changed (is the vault still unlocked? hw secret status)\nEnter to close: ");
   const q = sheet(refused, { saved: savedText });
   await tick();
-  await closeDialog(refused.hc, "t9");
+  refused.t.pausedExit = 1;
+  await dismiss(refused);
   assert.deepEqual(await q, { state: "failed", text: "Give: bw refused the write, so nothing was changed (is the vault still unlocked? hw secret status)" });
-  const typing = world("Value for api-key (hidden; empty declines), then Enter: shop-gen"); // still at a prompt: nothing finished
-  const r = sheet(typing, { saved: savedText });
+  const notDelivered = world("stored api-key\n^[hw secret: answer recorded, but not delivered. Use Give again to retry only the notice\nEnter to close: ");
+  const delivery = sheet(notDelivered, { saved: savedText });
   await tick();
-  await closeDialog(typing.hc, "t9");
-  assert.deepEqual(await r, { state: "cancelled", text: "Give: cancelled, nothing changed." });
+  notDelivered.t.pausedExit = 1;
+  await dismiss(notDelivered);
+  assert.deepEqual(await delivery, { state: "failed", text: "Give: answer recorded, but not delivered. Use Give again to retry only the notice" });
   // Give and Look end the moment they have an outcome: a kill came before it, and Look's screen (its value) is never read
   const look = world("tr0ub4dor&3-the-value");
   const s = sheet(look, { label: "Look" });
@@ -86,7 +139,7 @@ assert.equal(DIALOG_HINT, "Click outside to close");
 // ---- the overlay cannot open: the terminal just started is not left running on a tty nobody sees
 {
   const w = world();
-  const out = await runSheet({ hc: w.hc, openOverlay: () => { throw new Error("no window"); }, argv: ["x"], label: "Give", height: 0.2 });
+  const out = await runSheet({ hc: w.hc, openOverlay: () => { throw new Error("no window"); }, argv: ["x"], label: "Give", height: 0.2, saved: savedText });
   assert.deepEqual([out.state, out.text], ["failed", "Give: no window"]);
   assert.deepEqual(ran(w, "kill"), [["kill", "t9"]]);
   assert.ok(w.t.removed);
@@ -142,7 +195,7 @@ assert.equal(DIALOG_HINT, "Click outside to close");
   assert.equal(savedText("replaced svc.token"), "Replaced svc.token in the vault.");
   assert.equal(savedText("hw secret: nothing stored"), "");
   assert.equal(savedText(undefined), "");
-  const w = world("Value for api-key (hidden; empty declines), then Enter: shop-ana\nstored shop-ana\nEnter to close: ");
+  const w = world("Value for api-key (hidden; empty declines), then Enter: \nSaving to the vault…\n^[stored shop-ana");
   const p = sheet(w, { saved: savedText });
   await tick();
   w.finish(0);
@@ -163,12 +216,9 @@ assert.equal(DIALOG_HINT, "Click outside to close");
   assert.deepEqual(ran(w, "run")[0], ["run", "--bg", "--json", "--no-notify", "--", "/b/hw", "secret", "look", "p/t", "db-pass"]);
 }
 
-// ---- the mod wires it: the guard's close ends the terminal, no overlay of any foreman mod is modal, and every sheet is a dialog
+// ---- no overlay of any foreman mod is modal, and every sheet is a dialog
 {
   const here = new URL(".", import.meta.url);
-  const main = readFileSync(new URL("main.js", here), "utf8");
-  assert.match(main, /async close\(\) \{\s*if \(this\.dialog !== null\) await closeDialog\(hc, this\.dialog\);\s*\}/, "the guard block's close does not end the terminal");
-  assert.match(main, /if \(this\.dialog !== null\) return this\.guard\(theme\(\)\);/);
   for (const mod of readdirSync(new URL("../", here)).filter((m) => m.startsWith("foreman-"))) {
     for (const f of readdirSync(new URL(`../${mod}/`, here)).filter((f) => f.endsWith(".js"))) {
       const src = readFileSync(new URL(`../${mod}/${f}`, here), "utf8");
@@ -178,51 +228,4 @@ assert.equal(DIALOG_HINT, "Click outside to close");
   const dialogSrc = readFileSync(new URL("dialog.js", here), "utf8");
   assert.match(dialogSrc, /openOverlay\(\{ kind: "dialog", modal: false, /);
 }
-// ---- N1: a note printed before a prompt (the locked-vault note) is not an outcome: closed at the prompt, Save is «cancelled»
-{
-  const note = "hw secret: the vault is locked: one unlock try (the master password comes from the Keychain)\n";
-  const screens = {
-    stored: ["Value for api-key (hidden; empty declines), then Enter: shop-ana\nValue for shop-ana (hidden), then Enter: \nstored shop-ana\nEnter to close: ", true],
-    reason: ["hw secret: bw refused the write, so nothing was changed\nEnter to close: ", true],
-    notePrompt: [`${note}Value for api-key (hidden; empty declines), then Enter: `, false],
-    prompt: ["Value for api-key (hidden; empty declines), then Enter: shop-gen", false],
-    empty: ["", false],
-  };
-  for (const [name, [screen, want]] of Object.entries(screens)) assert.equal(endedOnOutcome(screen), want, name);
-  const w = world(screens.notePrompt[0]);
-  const p = sheet(w, { saved: savedText });
-  await tick();
-  await closeDialog(w.hc, "t9");
-  assert.deepEqual(await p, { state: "cancelled", text: "Give: cancelled, nothing changed." }, "a note before a prompt is not a failure");
-  assert.ok(w.t.removed);
-}
-
-// ---- U1, as a class: a sheet closed from outside reports an outcome only when the command FINISHED (its screen ends on the «Enter to close:»
-// pause `hw secret save` prints after its result); whatever lines come before it (notes, reasons, even `stored`), without it: «cancelled»
-{
-  const unlock = "hw secret: the vault is locked: one unlock try is running (the master password comes from the Keychain)\n";
-  const closedOutside = async (screen, extra = { saved: savedText }) => {
-    const w = world(screen);
-    const p = sheet(w, extra);
-    await tick();
-    await closeDialog(w.hc, "t9");
-    const out = await p;
-    assert.ok(w.t.removed);
-    return out;
-  };
-  const cancelledOut = { state: "cancelled", text: "Give: cancelled, nothing changed." };
-  assert.deepEqual(await closedOutside(unlock), cancelledOut, "a note while the unlock try runs (no prompt yet) is not an outcome");
-  assert.deepEqual(await closedOutside("hw secret: bw refused the write, so nothing was changed\n"), cancelledOut, "a reason with no pause: the command had not finished");
-  assert.deepEqual(await closedOutside("Value for api-key (hidden; empty declines), then Enter: shop\nstored shop\n"), cancelledOut, "no pause yet");
-  assert.deepEqual(
-    await closedOutside("hw secret: bw refused the write, so nothing was changed\nEnter to close: "),
-    { state: "failed", text: "Give: bw refused the write, so nothing was changed" },
-    "a reason, then the pause: the command finished",
-  );
-  assert.equal(endedOnOutcome(unlock), false);
-  assert.equal(endedOnOutcome("stored shop\n"), false);
-  assert.equal(endedOnOutcome("hw secret: nothing stored\nEnter to close: "), true);
-  assert.deepEqual(await closedOutside(unlock, { label: "Give" }), { state: "cancelled", text: "Give: cancelled, nothing changed." }, "Give follows the same rule");
-}
-
-console.log("ok - the sheet: a click beside or Escape ends and removes its terminal, says cancelled, never a bare exit code");
+console.log("ok - closing a vault sheet cancels before Enter and preserves a submitted save and notice");

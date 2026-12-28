@@ -335,7 +335,7 @@ func closeJudgmentDayText(f *promptFacts) string {
 		// counts only a call that ran and waited (async:false), and `reviewer` is not one of the two: a measured session
 		// used it in a judge's slot. Paid for by the shorter specialist note (t6_pi_launch.go), inside the 5000 B budget.
 		if f.jdJudges == "agents" {
-			judges += ", both in ONE `subagent({workflow:\"parallel\",args:{tasks:[{agent:\"jd-judge-a\",…},{agent:\"jd-judge-b\",…}]},async:false})` call; one per turn. Plugins: async:false"
+			judges += ", both in ONE `subagent({tasks:[{agent:\"jd-judge-a\",…},{agent:\"jd-judge-b\",…}],async:false})` call; one per turn. Plugins: async:false"
 		} else if f.jdJudges != "none" {
 			// "none" just said no subagent tool is loaded: an async:false rule for one would contradict it
 			judges += ". Judge/plugin subagent calls need agent, task, async:false"

@@ -118,12 +118,16 @@ if (mode === "guard") {
   if (process.env.HW_TASK) {
     r = await tc("subagent", { agent: "scout", task: "summarise the README" });
     ok(r?.block === true && /NOT registered as a required child extension/.test(r.reason), "the subagent tool is REFUSED while the guard is not registered as a required child extension (fail closed)");
+    for (const async of [false, true]) {
+      r = await tc("subagent_workflow", { script: 'return await runs.run("one", {agent:"worker", task:"x"});', async });
+      ok(r?.block === true && /NOT registered as a required child extension/.test(r.reason), `workflow launch (async:${async}) fails closed without the required child guard`);
+    }
     globalThis[Symbol.for("hw.pi.required-child")] = { dispose() {} }; // what session_start does when pi-subagents' API is there
   }
   r = await tc("subagent", { agent: "worker", task: "write the report", output: `${B}/report.md` });
   ok(r?.block === true, "pi-subagents' subagent tool is blocked when its output file is in a product repo");
-  r = await tc("subagent", { tasks: [{ agent: "worker", task: "x", output: `${A}/out.md` }] });
-  ok(r?.block === true, "a nested subagent task whose output is in a product repo is blocked");
+  r = await tc("subagent_workflow", { script: 'return await runs.run("one", {agent:"worker", task:"x"});', options: { output: `${A}/out.md` } });
+  ok(r?.block === true, "a workflow whose options write an output in a product repo is blocked");
   r = await tc("subagent", { agent: "scout", task: `read ${A}/README.md and summarise`, cwd: A });
   ok(r === undefined, "a subagent handed a product repo to READ is not blocked: reading is never refused");
   r = await tc("web_search", { query: "pi extension api" });
@@ -1005,7 +1009,7 @@ if (mode === "guard") {
     };
     for (const [model, want] of [[ids[2], `${ids[2]}:medium`], [`${ids[2]}:low`, `${ids[2]}:low`], [ids[1], `${ids[1]}:medium`], [ids[0], `${ids[0]}:low`], [ids[6], `${ids[6]}:low`]]) {
       launches.length = 0;
-      const input = { agent: "cheap-explorer", task: "Offline launch argument fixture", model, async: false, options: { context: "fresh", artifacts: false, share: false } };
+      const input = { agent: "cheap-explorer", task: "Offline launch argument fixture", model, async: false, context: "fresh", options: { artifacts: false, share: false } };
       await call("tool_call", { toolName: "subagent", input }, ctx);
       let stopped;
       try { await tools.subagent.execute("offline-launch", input, new AbortController().signal, undefined, ctx); }
@@ -1018,16 +1022,19 @@ if (mode === "guard") {
     pi._thinking = "high";
     for (const [model, want] of [[ids[6], `${ids[6]}:low`], [`${ids[6]}:medium`, `${ids[6]}:medium`]]) {
       launches.length = 0;
-      const input = { agent: "code-reviewer", task: "Offline launch argument fixture", model, async: false, options: { context: "fresh", artifacts: false, share: false } };
+      const input = { agent: "code-reviewer", task: "Offline launch argument fixture", model, async: false, context: "fresh", options: { artifacts: false, share: false } };
       await call("tool_call", { toolName: "subagent", input }, ctx);
       try { await tools.subagent.execute("offline-launch", input, new AbortController().signal, undefined, ctx); } catch { /* the offline factory stops the launch */ }
       ok(launches.join() === want, `public dispatch of a medium-tier agent from a high parent for ${model}: child launch ${launches.join() || "not reached"}; want ${want}`);
     }
     pi._thinking = "low";
-    const chain = { chain: [{ model: ids[2] }, { parallel: [{ model: ids[0] }, { model: `${ids[2]}:low` }, {}] }] };
-    await call("tool_call", { toolName: "subagent", input: chain }, ctx);
-    ok(chain.chain[0].model === `${ids[2]}:medium` && chain.chain[1].parallel.map(x => x.model).join() === `${ids[0]}:low,${ids[2]}:low,`,
+    const chain = [{ model: ids[2] }, { parallel: [{ model: ids[0] }, { model: `${ids[2]}:low` }, {}] }];
+    await call("tool_call", { toolName: "subagent", input: { options: { chain } } }, ctx);
+    ok(chain[0].model === `${ids[2]}:medium` && chain[1].parallel.map(x => x.model).join() === `${ids[0]}:low,${ids[2]}:low,`,
       "structured steps: default known unsuffixed overrides, preserve an explicit suffix and the role default");
+    const workflow = { script: 'return 1;', options: { model: ids[2] } };
+    await call("tool_call", { toolName: "subagent_workflow", input: workflow }, ctx);
+    ok(workflow.options.model === `${ids[2]}:medium`, "workflow default model gets the same personal thinking suffix");
     // Same bare user-scope call named by the steer, under the opt-in Flash parent.
     const flashCtx = { ...ctx, model: availableModels[4], isIdle: () => false,
       modelRegistry: { ...ctx.modelRegistry, find: (provider, id) => availableModels.find(m => m.provider === provider && m.id === id), hasConfiguredAuth: () => true } };
@@ -1043,8 +1050,8 @@ if (mode === "guard") {
     let flashResult;
     answerOffline = true;
     try {
-      flashResult = await tools.subagent.execute("flash-explorer", { agent: "cheap-explorer", agentScope: "user", task: "Find a file:line", async: false,
-        options: { context: "fresh", artifacts: false, share: false } }, new AbortController().signal, undefined, flashCtx);
+      flashResult = await tools.subagent.execute("flash-explorer", { agent: "cheap-explorer", task: "Find a file:line", async: false, context: "fresh",
+        options: { agentScope: "user", artifacts: false, share: false } }, new AbortController().signal, undefined, flashCtx);
     } catch (error) { flashResult = String(error); }
     finally { answerOffline = false; }
     const diagnostic = typeof flashResult === "string" ? flashResult : flashResult?.content?.map(part => part.text).join(" ");

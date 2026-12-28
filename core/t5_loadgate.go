@@ -4,14 +4,15 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-
-	"hwcore/internal/runstate"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"hwcore/internal/jsonval"
 	"hwcore/internal/machine"
+	"hwcore/internal/proc"
+	"hwcore/internal/runstate"
 )
 
 // wait is one line of ~/.cache/hw/waits.log (HW_HEAVY_DIR/waits.log), the append-only record of every wait: setup/heavy writes one per job
@@ -68,13 +69,68 @@ func (a *app) retroLiveExecutors() int {
 			}
 		}
 	}
+	herdr := sync.OnceValue(func() map[string]bool { return a.loadGateTerminals(false) })
+	hc := sync.OnceValue(func() map[string]bool { return a.loadGateTerminals(true) })
+	mine := hcCoreID(a.getenv)
 	n := 0
-	for _, v := range live {
-		if v {
-			n++
+	for dir, candidate := range live {
+		if !candidate {
+			continue
+		}
+		n++
+		if pane, _ := runstate.Pane(dir); pane != "" {
+			list := herdr
+			if _, _, _, ok := hcRunRecord(dir); ok {
+				core, _ := hcRunCore(dir, mine)
+				if core == "" || core != mine {
+					continue // An hc address means nothing outside its own core.
+				}
+				list = hc
+			}
+			if terminals := list(); terminals != nil && !terminals[pane] {
+				n--
+			}
 		}
 	}
 	return n
+}
+
+// loadGateTerminals indexes one backend's listing. A nil map means unreadable, not empty.
+func (a *app) loadGateTerminals(hc bool) map[string]bool {
+	var rows []any
+	id := "pane_id"
+	if hc {
+		raw, ok := hcOut(hcReadTimeout, "ls", "--json")
+		var listed bool
+		if rows, listed = hcLsTerminals(raw); !ok || !listed {
+			return nil
+		}
+		id = "address"
+	} else {
+		r := proc.HerdrClient{Getenv: a.getenv, Limit: hcReadTimeout}.Read("pane", "list")
+		var why string
+		if rows, why = proc.HerdrRows(r, "panes"); r.RC != 0 || why != "" {
+			return nil
+		}
+	}
+	live := make(map[string]bool, len(rows))
+	for _, row := range rows {
+		m, _ := row.(jsonval.Jmap)
+		pane, _ := m[id].(string)
+		if pane == "" {
+			return nil
+		}
+		agent := hcStr(m, "agent")
+		if hc {
+			// hc can show the foreground program in agent, including shells and wrappers like env.
+			state := hcStr(m, "state")
+			plainShell := state == "live" && shellPrograms[agent] && hcStr(m, "status") == ""
+			live[pane] = state != "finished" && state != "ended" && !plainShell
+		} else {
+			live[pane] = agent != ""
+		}
+	}
+	return live
 }
 
 // loadGate is the preflight of a FRESH launch (brain/CLAUDE.md, One heavy run at a time): nothing is launched at >= retroBatchMaxLive

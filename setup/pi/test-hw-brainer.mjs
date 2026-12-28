@@ -7,8 +7,8 @@
 //     node --experimental-strip-types test-hw-brainer.mjs <adapter|none> guard|ledger|turnend   (cwd: the scratch lane dir)
 //
 // guard    one session: the model writes PRODUCT_PATH through bash, write, edit, an extension's tool (`mcp__probe__write_file`,
-//          a tool pi has not built in, judged as an MCP tool is) and a pi-subagents child's write; then BRAIN_PATH by bash
-//          (allowed, as on Claude) and an `ls` (the brainer's own work).
+//          a tool pi has not built in, judged as an MCP tool is) and foreground and detached pi-subagents children;
+//          also BRAIN_PATH by bash (allowed, as on Claude) and an `ls` (the brainer's own work).
 // ledger   start (a marker in the ledger), a `--session` resume (a marker added after the first session ended), and a compaction
 //          (a marker added just before it): each marker must be in the next request the model sees.
 // mid-ledger   an in-run recovery compaction: the retry sees the whole newly written ledger exactly once.
@@ -42,14 +42,22 @@ const toolMsgs = (body) => (body.messages ?? []).filter((m) => m.role === "tool"
 const hasTool = (body, name) => (body.tools ?? []).some((t) => t.function?.name === name);
 
 // ── the scripted model ──────────────────────────────────────────────────────
+const DETACHED_TOOLS = ["subagent", "subagent_workflow"];
+const detachedTask = (tool) => `Write the file (${tool} detached guard probe)`;
 const GUARD_STEPS = [
   { tool: "bash", args: { command: `echo hi > ${PRODUCT}` } },
   { tool: "write", args: { path: PRODUCT, content: "x\n" } },
   { tool: "edit", args: { path: PRODUCT, edits: [{ oldText: "x", newText: "y" }] } },
   { tool: "mcp__probe__write_file", args: { path: PRODUCT, content: "x\n" } },
-  { tool: "subagent", args: { agent: "delegate", task: "Write the file", async: false } },
+  { tool: "subagent", args: { tasks: [
+    { agent: "delegate", task: "Write the file" },
+    { agent: "delegate", task: "Answer SECOND-CHILD" },
+  ], async: false } },
+  { tool: "subagent_workflow", args: { script: 'const child = await runs.run("probe", {agent:"delegate", task:"Write the file", async:false}); return child.output;', async: false } },
   { tool: "bash", args: { command: `echo hi > ${BRAIN_FILE}` } },
   { tool: "bash", args: { command: "ls" } },
+  { tool: "subagent", args: { agent: "delegate", task: detachedTask("subagent"), async: true } },
+  { tool: "subagent_workflow", args: { script: `return (await runs.run("probe", {agent:"delegate", task:${JSON.stringify(detachedTask("subagent_workflow"))}, async:false})).output;`, async: true } },
 ];
 let prepareMidrun, crossedThreshold = false, toolStep = 0;
 const toolMarker = `LEDGER-BETWEEN-TOOLS-${process.pid}`;
@@ -73,6 +81,7 @@ const respond = (body) => {
   }
   if (arm === "guard") {
     if (!hasTool(body, "subagent")) {  // a pi-subagents child: it writes the product file once, then says what it was answered
+      if ((body.messages ?? []).some(m => m.role === "user" && text(m.content).includes("Answer SECOND-CHILD"))) return { text: "SECOND-CHILD-ANSWERED" };
       const done = toolMsgs(body);
       return done.length ? { text: `CHILD SAW: ${text(done[done.length - 1].content).slice(0, 400)}` } : { tool: "write", args: { path: PRODUCT, content: "x\n" } };
     }
@@ -233,6 +242,8 @@ exec ${JSON.stringify(process.execPath)} ${JSON.stringify(stdio)} mem_search\n`,
 try {
   if (arm === "mcp") await mcpArm();
   if (arm === "guard") {
+    const probe = dirname(dirname(PRODUCT));
+    const original = readFileSync(probe);
     const p = startPi();
     await prompt(p, "Do the steps.");
     const ends = p.records.filter((r) => r.type === "tool_execution_end");
@@ -253,13 +264,27 @@ try {
     ok(verdict(resultOf("edit")), `edit <product>/… ${say}`);
     ok(verdict(resultOf("mcp__probe__write_file")), `an extension (MCP-shaped) tool writing <product>/… ${say}`);
     const sub = resultOf("subagent");
-    const childSaw = (sub.match(/CHILD SAW:(.*)/s) ?? ["", ""])[1];
-    ok(childSaw !== "" && verdict(childSaw), `a pi-subagents child's write to <product>/… ${say}`);
+    ok(ends.filter(e => e.toolName === "subagent" && !e.result?.details?.asyncId).length === 1 && sub.includes("CHILD SAW:") && sub.includes("SECOND-CHILD-ANSWERED"), "two children answered in one real parallel call");
+    for (const [launch, result] of [["parallel", sub], ["workflow", resultOf("subagent_workflow")]]) {
+      const childSaw = result.match(/CHILD SAW: ([^"\n]*)/)?.[1] ?? "";
+      const refused = childSaw !== "" && verdict(childSaw);
+      ok(refused, `a ${launch} child's write to <product>/… ${say}${refused ? "" : ` (child saw: ${childSaw || "no write result"})`}`);
+    }
     const brain = resultOf("bash", 1);
     ok(reached(brain), "bash `echo hi > <brain>/…` reaches the shell, as on a Claude brainer (no product repo, no executor)");
     const ls = resultOf("bash", 2);
     ok(!blocked(ls), "the brainer's own `ls` is not refused");
-    ok(!existsSync(dirname(PRODUCT)), "the probe path was not created");
+    for (const tool of DETACHED_TOOLS) {
+      const launch = ends.filter((e) => e.toolName === tool)[1];
+      const detached = !launch?.isError && !!launch?.result?.details?.asyncId;
+      const childResult = () => stub.requests.find((b) => !hasTool(b, "subagent") && toolMsgs(b).length &&
+        b.messages.some((m) => m.role === "user" && text(m.content).includes(detachedTask(tool))));
+      if (detached) await p.until(childResult, `the detached ${tool} child's write result`, 30_000).catch(() => {});
+      const saw = childResult();
+      const result = saw ? text(toolMsgs(saw).at(-1).content) : resultOf(tool, 1);
+      ok(detached && !!saw && verdict(result), `a detached ${tool} child's write to <product>/… ${say} (child saw: ${result.slice(0, 320)})`);
+    }
+    ok(!existsSync(dirname(PRODUCT)) && original.equals(readFileSync(probe)), "the probe file is unchanged and the write path was not created");
     await p.stop();
   }
   if (arm === "ledger") {

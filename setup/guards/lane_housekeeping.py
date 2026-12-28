@@ -1,33 +1,7 @@
 #!/usr/bin/env python3
-"""What a brainer's SessionStart does about the lane's leftovers.
-
-TWO THINGS, both measured on 2026-10-01 (inventory: 559 worktrees kept, 30
-tasks finished and never reported):
-
-1. THE TASKS THAT FINISHED AND NEVER REPORTED, IN THE BRAINER'S CONTEXT.
-   `hw status` already listed them — under a rule that says "run `hw status`
-   when you start", which nothing runs. So the background worker runs it,
-   scoped to the lane, through `HW_STATUS_ORPHANS_JSON` (never the coloured
-   table), and every start puts the last saved queue, with its time, where the
-   brainer reads it: `additionalContext`. Not in the hook itself: `hw status`
-   took 8 to 37s, measured, and the start must not wait.
-
-2. `hw reap <lane> --apply`, IN THE BACKGROUND. The rule "hw reap after every
-   hw done" was unenforced and `hw done` cannot do it in the common path: when
-   done-invoker calls it, it dies with its own tab, and the branch is unmerged
-   at report time anyway. Measured with a herdr probe: nothing after
-   `tab close` runs. So the reap that removes a worktree after its merge runs
-   here, detached, with a time cap, and leaves ONE line saying what it removed
-   and what it kept. The next SessionStart shows that line.
-
-FAIL CLOSED. reap removes only `safe`/`archivable`, archives before removing
-and re-asks the verdict after (bin/hw `_reap_worktree`). Here: a reap that
-cannot start, exits non-zero or hits the cap is reported FAILED, the cap kills
-its whole process group so nothing more is removed, and every removal it had
-already made was individually verified by reap itself. Never two at once per
-lane (a lock). Not for an executor (HW_TASK/HW_RUN set) — hw refuses it too.
-
-Nothing here may crash the session: every failure becomes a line or silence.
+"""SessionStart shows the saved orphan queue and last reap, and refreshes status
+in the background. Only hw status can claim the daily stamp and launch the
+capped reap worker, so a hold covers both sources of automatic cleanup.
 """
 import json
 import os
@@ -78,26 +52,20 @@ def refresh_unreported(lane):
     and the session start must not wait for it."""
     state = _state_dir()
     dest = os.path.join(state, f"unreported-{lane}.json")
-    env = dict(os.environ, HW_STATUS_ORPHANS_JSON=dest + ".tmp", NO_COLOR="1")
     try:
-        os.unlink(dest + ".tmp")
-    except OSError:
-        pass
-    try:
-        subprocess.run([_hw(), "status", lane], env=env, stdout=subprocess.DEVNULL,
-                       stderr=subprocess.DEVNULL, timeout=STATUS_TIMEOUT, check=False)
-        with open(dest + ".tmp", encoding="utf-8") as f:
-            orphans = json.load(f)
-        with open(dest + ".tmp", "w", encoding="utf-8") as f:
-            json.dump({"at": time.time(), "orphans": orphans}, f)
-        os.replace(dest + ".tmp", dest)
+        os.makedirs(state, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=state) as tmp:
+            snapshot = os.path.join(tmp, "orphans.json")
+            env = dict(os.environ, HW_STATUS_ORPHANS_JSON=snapshot, NO_COLOR="1")
+            subprocess.run([_hw(), "status", lane], env=env, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=STATUS_TIMEOUT, check=False)
+            with open(snapshot, encoding="utf-8") as f:
+                orphans = json.load(f)
+            with open(snapshot, "w", encoding="utf-8") as f:
+                json.dump({"at": time.time(), "orphans": orphans}, f)
+            os.replace(snapshot, dest)
     except (OSError, ValueError, subprocess.TimeoutExpired):
-        # No fresh answer: the old snapshot is removed rather than shown as current.
-        for f in (dest, dest + ".tmp"):
-            try:
-                os.unlink(f)
-            except OSError:
-                pass
+        pass  # keep the last successful snapshot, with its original timestamp
 
 
 def unreported_context(lane):
@@ -112,8 +80,8 @@ def unreported_context(lane):
         return None
     asof = time.strftime("%d %b %H:%M", time.localtime(at)) if at else "?"
     lines = [f"## Tareas que terminaron y NUNCA reportaron ({lane}): {len(orphans)}", "",
-             f"Según `hw status {lane}` a las {asof} (lo actualiza la limpieza en segundo "
-             "plano de cada arranque). Nadie fue notificado: recuperá el reporte o cerralas "
+             f"Según `hw status {lane}` a las {asof} (se actualiza en segundo "
+             "plano en cada arranque). Nadie fue notificado: recuperá el reporte o cerralas "
              f"con `hw done {lane} <task>`.", ""]
     for o in orphans[:15]:
         when = time.strftime("%d %b %H:%M", time.localtime(o["at"])) if o.get("at") else "?"
@@ -126,10 +94,11 @@ def unreported_context(lane):
 def summarize(lane, output, rc, timed_out, timeout, log):
     """The one line. Built from reap's own output, never from its intent."""
     text = ANSI.sub("", output)
-    removed = re.findall(r"removed (\S+)", text)
-    removed = [r for r in removed if r not in ("removed,",)]
+    removed = re.findall(r"^  ✓ removed (\S+)", text, re.MULTILINE)
     deleted = re.findall(r"deleted (\S+)", text)
     archived = len(re.findall(r"archived .*→", text))
+    pruned = len(re.findall(r"^  ✓ pruned archive directory ", text, re.MULTILINE))
+    archives = f"pruned {pruned} expired archive folder(s)"
     m = re.search(r"(\d+) removed, (\d+) kept", text)
     kept = m.group(2) if m else "?"
     stamp = time.strftime("%Y-%m-%d %H:%M")
@@ -138,9 +107,9 @@ def summarize(lane, output, rc, timed_out, timeout, log):
         why = f"timed out after {timeout}s" if timed_out else (
             f"exit {rc}" if rc != 0 else "no summary line")
         return (f"hw reap {lane} --apply (background, {stamp}) FAILED ({why}): it stopped there "
-                f"and removed nothing more; before the stop it had removed: {gone}. Log: {log}")
+                f"and removed nothing more; before the stop it had removed: {gone}; {archives}. Log: {log}")
     return (f"hw reap {lane} --apply (background, {stamp}): removed {gone}"
-            f"{f'; archived {archived} worktree output(s)' if archived else ''}; kept {kept}. Log: {log}")
+            f"{f'; archived {archived} worktree output(s)' if archived else ''}; kept {kept}; {archives}. Log: {log}")
 
 
 def _start_reap(cmd, lf, env):
@@ -186,12 +155,11 @@ def run_reap(lane):
         except OSError:
             return 0
     try:
-        refresh_unreported(lane)
         timed_out = False
         with open(log, "w", encoding="utf-8") as lf:
             try:
                 p = _start_reap([_hw(), "reap", lane, "--apply"], lf,
-                                dict(os.environ, NO_COLOR="1"))
+                                dict(os.environ, NO_COLOR="1", HW_REAP_REPORT_ARCHIVE_DIRS="1"))
             except OSError as e:
                 lf.write(f"could not start: {e}\n")
                 rc = 127
@@ -217,15 +185,14 @@ def run_reap(lane):
             pass
 
 
-def start_background_reap(lane):
-    """Detach the worker and return at once; the session start never waits."""
+def start_status_refresh(lane):
     try:
-        subprocess.Popen([sys.executable, os.path.realpath(__file__), "--reap", lane],
+        subprocess.Popen([sys.executable, os.path.realpath(__file__), lane],
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                         stderr=subprocess.DEVNULL, start_new_session=True)
-        return True
+                         stderr=subprocess.DEVNULL, start_new_session=True,
+                         env=dict(os.environ, HW_STATUS_AUTO_REAP="1"))
     except OSError:
-        return False
+        pass
 
 
 def last_reap_line(lane):
@@ -251,19 +218,17 @@ def context(lane, source):
     if u:
         parts.append(u)
     prev = last_reap_line(lane)
-    started = start_background_reap(lane)
-    lines = [f"## Limpieza de la lane ({lane})", ""]
     if prev:
-        lines.append(f"Último reap en segundo plano: {prev}")
-    lines.append(f"`hw reap {lane} --apply` arrancó en segundo plano (tope {_timeout()}s)."
-                 if started else
-                 f"`hw reap {lane} --apply` NO pudo arrancar en segundo plano; no se borró nada.")
-    parts.append("\n".join(lines))
-    return "\n\n".join(parts)
+        parts.append(f"## Limpieza de la lane ({lane})\n\nÚltimo reap en segundo plano: {prev}")
+    start_status_refresh(lane)
+    return "\n\n".join(parts) or None
 
 
 if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[1] == "--reap":
         sys.exit(run_reap(sys.argv[2]))
-    print("usage: lane_housekeeping.py --reap <lane>", file=sys.stderr)
+    if len(sys.argv) == 2:
+        refresh_unreported(sys.argv[1])
+        sys.exit(0)
+    print("usage: lane_housekeeping.py [--reap] <lane>", file=sys.stderr)
     sys.exit(2)

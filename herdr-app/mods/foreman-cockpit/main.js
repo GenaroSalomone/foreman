@@ -66,7 +66,7 @@ export default class Cockpit extends View {
     this.cockpitDir = null;
     this.reading = false;
     this.held = [];
-    this.opening = false; // a dialog's terminal is starting
+    this.opening = null; // the sheet that owns the dialog slot, not necessarily the only terminal still being watched
     this.picked = null;
     this.published = "";
     this.invOf = new Map();
@@ -79,6 +79,7 @@ export default class Cockpit extends View {
     this.filter = filterId(shared("foreman.cockpit.filter")); // remembered by the app across restarts and windows
     const p = props();
     this.dialog = typeof p?.dialog === "string" ? p.dialog : null; // set only in a sheet's guard block (dialog.js)
+    this.saveDialog = p?.save === true;
     if (switchOf(p) || this.dialog !== null) return; // the switch and a dialog's guard read no state
     this.refresh(cx);
     // the app's start is the hook after a reboot and after a quit: brain restores the last brainers once per core holder (restore.js)
@@ -90,9 +91,9 @@ export default class Cockpit extends View {
   }
 
   // The app calls this when the overlay this copy sits in goes (a click beside the dialog, Escape, or its terminal's own end): a sheet's
-  // guard ends the terminal, so nothing is left waiting on a tty nobody sees. The panel's copies have no `dialog` and do nothing.
+  // guard cancels an unanswered prompt without killing a submitted vault Give. The panel's copies have no `dialog`.
   async close() {
-    if (this.dialog !== null) await closeDialog(hc, this.dialog);
+    if (this.dialog !== null) await closeDialog(hc, this.dialog, this.saveDialog);
   }
 
   refresh(cx) {
@@ -548,21 +549,25 @@ export default class Cockpit extends View {
     cx.notify();
   }
 
-  // Give / Look: the verb's argv in ONE terminal, hosted by a dialog (`runSheet`, dialog.js) that closes when the
-  // terminal ends and ends the terminal when a click beside it, or Escape, closes the dialog. How it ended is said afterwards on the
-  // row: cancelled, or the reason in words; a Save says what it saved.
+  // Give / Look: one terminal hosted by a dialog. Dismissing it can cancel a prompt but cannot kill a submitted vault write.
+  // Its outcome is said on the row afterwards: cancellation, a reason in words, or what was saved.
   sheet(r, o, inv, cx) {
     if (this.opening) return; // a double click is one dialog
     const { argv, refused } = ttyArgv(this.verbs, o.verb, o.params, this.bin);
     const say = (result, cx2) => { this.acts[r.id] = { mode: "idle", verb: o.id, result, inv, key: runKey(r) }; cx2.notify(); };
     if (refused !== undefined) return say({ state: "failed", text: refused }, cx);
     const height = { "secret-look": 0.5, "vault-put": 0.3 }[o.verb] ?? 0.2;
-    this.opening = true;
-    const open = (spec) => { this.opening = false; return openOverlay(spec); };
+    const slot = this.opening = { row: r.id };
     cx.spawn(async (cx2) => {
-      const out = await runSheet({ hc, openOverlay: open, argv, label: o.label, height, saved: o.verb === "vault-put" ? savedText : null });
-      this.opening = false;
-      if (out.text !== "") say(out, cx2);
+      let warning;
+      const release = () => { if (this.opening === slot) this.opening = null; };
+      const out = await runSheet({ hc, openOverlay, argv, label: o.label, height, saved: o.verb === "vault-put" ? savedText : null,
+        pause: () => new Promise((resolve) => cx2.timer.after(1000, resolve)),
+        onCancelFailure: (result) => { warning = result; release(); say(result, cx2); },
+      });
+      release();
+      // A failed cancellation frees the slot, but its waiter must not overwrite a newer attempt on this row.
+      if (out.text !== "" && (warning === undefined || (this.opening?.row !== r.id && this.actFor(r)?.result === warning))) say(out, cx2);
     });
   }
 
@@ -719,7 +724,7 @@ export default class Cockpit extends View {
     return v_flex().size_full().min_w(0).overflow_hidden().child(row1).child(row2);
   }
 
-  // A sheet's guard block: one dim line under the terminal saying how to leave it (its `close` ends the terminal).
+  // A sheet's guard block: one dim line under the terminal saying how to leave it.
   guard(t) {
     return h_flex().size_full().px(12).items_center().bg(t.raised).border_t(1).border_color(t.border)
       .text_size(TEXT.label).text_color(t.dim).child(DIALOG_HINT);

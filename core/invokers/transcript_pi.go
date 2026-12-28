@@ -13,6 +13,7 @@ package invokers
 import (
 	"bufio"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -152,6 +153,8 @@ type piCall struct {
 	names []string
 	args  string
 	async bool
+	tool  string
+	chain []int // 0.91: number of parallel children per step (zero for a single child)
 }
 
 type piExtractor struct {
@@ -181,7 +184,7 @@ func piProveCall(p *TranscriptProof, call piCall) {
 	for _, n := range call.names {
 		p.Names[n] = true
 	}
-	p.Groups = append(p.Groups, call.names) // one toolCall is one group, including a parallel workflow
+	p.Groups = append(p.Groups, call.names)
 }
 
 func (e *piExtractor) line(raw []byte, p *TranscriptProof) {
@@ -222,6 +225,13 @@ func (e *piExtractor) line(raw []byte, p *TranscriptProof) {
 			e.piAsyncLaunch(p, id, line.Message.Details, call)
 			return
 		}
+		if len(call.chain) > 0 {
+			piProveChain(p, call, line.Message.Details)
+			return
+		}
+		if call.tool == "subagent_workflow" && !piReviewChildRan(line.Message.Details) {
+			return
+		}
 		piProveCall(p, call)
 		if runs := piJudgeRuns(call.names); runs > 0 {
 			var text []string
@@ -237,26 +247,31 @@ func (e *piExtractor) line(raw []byte, p *TranscriptProof) {
 			if b.Type != "toolCall" || b.ID == "" {
 				continue
 			}
-			names, async := piCallNames(b.Name, b.Arguments)
-			if len(names) > 0 {
+			call := piCall{args: string(b.Arguments), tool: b.Name}
+			if b.Name == "subagent" {
+				call.names, call.async, call.chain = piSubagentCall(b.Arguments)
+			} else {
+				call.names = piCallNames(b.Name, b.Arguments)
+			}
+			if len(call.names) > 0 || len(call.chain) > 0 {
 				if e.pending == nil {
 					e.pending = map[string]piCall{}
 				}
-				e.pending[b.ID] = piCall{names, string(b.Arguments), async}
+				e.pending[b.ID] = call
 			}
 		}
 	}
 }
 
-// piCallNames identifies candidates and whether they need detached completion evidence.
-func piCallNames(name string, args json.RawMessage) ([]string, bool) {
+// piCallNames identifies candidates for tools other than subagent.
+func piCallNames(name string, args json.RawMessage) []string {
 	switch name {
 	case "read":
 		var a struct {
 			Path string `json:"path"`
 		}
 		if json.Unmarshal(args, &a) != nil {
-			return nil, false
+			return nil
 		}
 		full, bare := piSkillName(a.Path)
 		var names []string
@@ -266,15 +281,24 @@ func piCallNames(name string, args json.RawMessage) ([]string, bool) {
 		if full != "" {
 			names = append(names, full)
 		}
-		return names, false
-	case "subagent":
-		return piSubagentNames(args)
+		return names
+	case "subagent_workflow":
+		var a struct {
+			Name     string  `json:"name"`
+			Script   *string `json:"script"`
+			File     *string `json:"file"`
+			Validate bool    `json:"validate"`
+			Async    bool    `json:"async"`
+		}
+		if json.Unmarshal(args, &a) == nil && strings.TrimSpace(a.Name) == "review" && a.Script == nil && a.File == nil && !a.Validate && !a.Async {
+			return []string{"reviewer"} // candidate only; the result must contain the completed reviewer
+		}
 	case "Agent", "Task":
 		var a struct {
 			SubagentType string `json:"subagent_type"`
 		}
 		if json.Unmarshal(args, &a) == nil && a.SubagentType != "" {
-			return []string{a.SubagentType}, false
+			return []string{a.SubagentType}
 		}
 	case "agent":
 		// pstack's own runner (plugins/pstack/pi/agent-tools.ts), how a pi executor launches pstack's review agent:
@@ -285,14 +309,79 @@ func piCallNames(name string, args json.RawMessage) ([]string, bool) {
 			RunInBackground *bool  `json:"run_in_background"`
 		}
 		if json.Unmarshal(args, &a) == nil && a.SubagentType != "" && (a.RunInBackground == nil || !*a.RunInBackground) {
-			return []string{a.SubagentType}, false
+			return []string{a.SubagentType}
 		}
 	}
-	return nil, false
+	return nil
 }
 
-// A detached launch is only a candidate, and only the named parallel workflow for a JD pair is eligible.
-func piSubagentNames(args json.RawMessage) ([]string, bool) {
+type piWorkflowChild struct {
+	Agent, WorkflowKey, Error, FinalOutput   string
+	ExitCode                                 *int
+	Detached, Interrupted, Stopped, TimedOut bool
+}
+
+// A workflow tool can return successfully even when a child failed or is still running.
+func piCompletedChildren(details json.RawMessage, workflow string) []piWorkflowChild {
+	var d struct {
+		AsyncID  string `json:"asyncId"`
+		Workflow struct {
+			Resource struct{ Name string } `json:"resource"`
+		} `json:"workflow"`
+		Results []piWorkflowChild `json:"results"`
+	}
+	if json.Unmarshal(details, &d) != nil || d.AsyncID != "" || d.Workflow.Resource.Name != workflow {
+		return nil
+	}
+	return slices.DeleteFunc(d.Results, func(r piWorkflowChild) bool {
+		return r.Agent == "" || r.ExitCode == nil || *r.ExitCode != 0 ||
+			r.Error != "" || r.Detached || r.Interrupted || r.Stopped || r.TimedOut
+	})
+}
+
+func piReviewChildRan(details json.RawMessage) bool {
+	return slices.ContainsFunc(piCompletedChildren(details, "review"), func(r piWorkflowChild) bool {
+		return r.Agent == "reviewer" && r.WorkflowKey == "review"
+	})
+}
+
+// The call supplies only the shape; 0.91's results supply the completed agent at each step-N[-M] key.
+func piProveChain(p *TranscriptProof, call piCall, details json.RawMessage) {
+	children := map[string]piWorkflowChild{}
+	for _, r := range piCompletedChildren(details, "chain") {
+		children[r.WorkflowKey] = r
+	}
+	for i, width := range call.chain {
+		step := fmt.Sprintf("step-%d", i+1)
+		var names, text []string
+		for j := 0; j < max(1, width); j++ {
+			key := step
+			if width > 0 {
+				key = fmt.Sprintf("%s-%d", step, j+1)
+			}
+			if r, ok := children[key]; ok {
+				names = append(names, r.Agent)
+				if isJudgeName(r.Agent) {
+					text = append(text, r.FinalOutput)
+				}
+			}
+		}
+		if len(names) > 0 {
+			call.names = names
+			piProveCall(p, call)
+		}
+		if len(text) > 0 {
+			p.JudgeRounds = append(p.JudgeRounds, JudgeRound{Runs: len(text), Text: strings.Join(text, "\n"), Prompt: call.args})
+		}
+	}
+}
+
+// A detached launch is only a candidate. A parallel JD pair needs its own completion evidence.
+func piSubagentCall(args json.RawMessage) ([]string, bool, []int) {
+	type step struct {
+		piChild
+		Parallel []piChild `json:"parallel"`
+	}
 	var a struct {
 		Action   string          `json:"action"`
 		Agent    string          `json:"agent"`
@@ -300,16 +389,23 @@ func piSubagentNames(args json.RawMessage) ([]string, bool) {
 		Async    *bool           `json:"async"`
 		Workflow json.RawMessage `json:"workflow"`
 		Tasks    []piChild       `json:"tasks"`
-		Chain    []struct {
-			piChild
-			Parallel []piChild `json:"parallel"`
-		} `json:"chain"`
+		Chain    []step          `json:"chain"`
+		Options  struct {
+			Chain []step `json:"chain"`
+		} `json:"options"`
 		Args struct {
 			Tasks []piChild `json:"tasks"`
 		} `json:"args"`
 	}
 	if json.Unmarshal(args, &a) != nil || a.Action != "" {
-		return nil, false
+		return nil, false, nil
+	}
+	if a.Async != nil && !*a.Async && len(a.Chain) == 0 && len(a.Options.Chain) > 0 {
+		widths := make([]int, len(a.Options.Chain))
+		for i, st := range a.Options.Chain {
+			widths[i] = len(st.Parallel)
+		}
+		return nil, false, widths
 	}
 	var wf string
 	_ = json.Unmarshal(a.Workflow, &wf)
@@ -322,13 +418,18 @@ func piSubagentNames(args json.RawMessage) ([]string, bool) {
 		}
 	}
 	if a.Async == nil || *a.Async {
-		if wf == "parallel" && len(a.Args.Tasks) == 2 && a.Agent == "" && len(a.Tasks) == 0 && len(a.Chain) == 0 {
-			add(a.Args.Tasks...)
+		if a.Agent == "" && a.Task == "" && len(a.Chain) == 0 && len(a.Options.Chain) == 0 {
+			switch {
+			case len(a.Workflow) == 0 && len(a.Args.Tasks) == 0 && len(a.Tasks) == 2:
+				add(a.Tasks...) // 0.91 launch; the plugin runs this as its parallel workflow.
+			case wf == "parallel" && len(a.Tasks) == 0 && len(a.Args.Tasks) == 2:
+				add(a.Args.Tasks...) // 0.90 transcript.
+			}
 			if piJudgeRuns(names) == 2 && names[0] != names[1] {
-				return names, true
+				return names, true, nil
 			}
 		}
-		return nil, false
+		return nil, false, nil
 	}
 	add(piChild{a.Agent, a.Task})
 	add(a.Tasks...)
@@ -343,5 +444,5 @@ func piSubagentNames(args json.RawMessage) ([]string, bool) {
 	case "parallel":
 		add(a.Args.Tasks...)
 	}
-	return names, false
+	return names, false, nil
 }

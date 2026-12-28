@@ -3,6 +3,8 @@
 // exists and go to the owner's terminal from a subagent's line; then the vault request, accounts and filters. They run for real over main.js
 // copied beside stand-ins for the app's modules (gpui-kit, gpui-base, herdr) that record what is drawn. Run by setup/tests/1272.
 import assert from "node:assert/strict";
+import test from "node:test";
+import { setImmediate as turn } from "node:timers/promises";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -28,8 +30,9 @@ try {
     export const div = () => new Proxy(new El(), { get: (o, k) => (k in o ? o[k] : function () { return this; }) }), svg = (path) => Object.assign(div(), { path }); // any style call chains`,
     "gpui-base": `import { div } from "gpui-kit";
     export const h_flex = div, v_flex = div, Scrollbar = class {}, InputState = class {}, Input = class {};`,
-    herdr: `export const exec = async () => ({}), focused = () => null, hc = async () => ({}), home = () => "/h", layout = () => null, openOverlay = () => {},
-      props = () => ({}), readTextFile = async () => "", run = (...a) => globalThis.ran?.push(a), setShared = () => {}, shared = () => null, terminals = () => [], theme = () => ({});`,
+    herdr: `export const exec = async () => ({}), focused = () => null, hc = (...a) => globalThis.sheetHost.hc(...a), home = () => "/h", layout = () => null,
+      openOverlay = (spec) => globalThis.sheetHost.overlays.push(spec), props = () => globalThis.sheetHost?.props ?? {},
+      readTextFile = async () => "", run = (...a) => globalThis.ran?.push(a), setShared = () => {}, shared = () => null, terminals = () => [], theme = () => ({});`,
   };
   for (const [name, src] of Object.entries(stubs)) {
     mkdirSync(join(dir, "node_modules", name), { recursive: true });
@@ -137,6 +140,118 @@ try {
     assert.equal(sheets.length, 1, "a stale click may not open the sheet");
   }
   console.log("ok - named Give in C, D and G opens the vault sheet only while the request is current");
+
+  const liveSheet = (keyFailures, submitted = false) => {
+    const calls = [], overlays = [], tasks = [], ends = new Map();
+    const ok = (json) => ({ code: 0, stdout: typeof json === "string" ? json : JSON.stringify(json) });
+    const host = { overlays, async hc(args) {
+      calls.push(args);
+      const [cmd, id] = args;
+      if (cmd === "run") return ok({ address: `t${ends.size + 1}` });
+      if (cmd === "wait") return new Promise((resolve) => ends.set(id, resolve));
+      if (cmd === "keys") {
+        const bad = keyFailures.shift();
+        if (bad === "reject") throw new Error("fake key transport lost");
+        if (bad === "exit") return { code: 1, stdout: "" };
+        if (!submitted) finish(id, 1);
+      }
+      if (cmd === "kill") ends.get(id)?.(ok({ ended: true, exit_code: null, signal: 1 }));
+      return ok(cmd === "read" ? (submitted ? "stored deploy.token" : "cancelled, nothing stored") : "");
+    } };
+    const replyWait = (id, reply) => ends.get(id)(reply);
+    const finish = (id, exit_code) => replyWait(id, ok({ ended: true, exit_code, signal: null }));
+    globalThis.sheetHost = host;
+    const { c } = panel(row);
+    delete c.sheet;
+    delete c.canAct;
+    c.groups = () => [group];
+    const draw = () => c.entry(request, NOW, t, LOOKS.g);
+    const taskCx = { ...cx, timer: { after: (_ms, f) => queueMicrotask(f) }, spawn: (f) => tasks.push(f(taskCx)) };
+    const give = () => by(draw(), `act-${request.id}-vault-put-deploy.token`).on.click({}, taskCx);
+    const close = async () => {
+      host.props = overlays.at(-1).layout.children.find((e) => e.content.mod === "foreman-cockpit").content.props;
+      const guard = new Cockpit();
+      guard.init(host.props, {});
+      await guard.close();
+      await turn();
+    };
+    return { calls, draw, give, close, finish, replyWait, tasks, overlays };
+  };
+
+  await test("R2: retry Escape once, then show failure and unlock Give", async () => {
+    const once = liveSheet(["reject"]);
+    once.give();
+    await turn();
+    await once.close();
+    assert.equal(once.calls.filter(([cmd]) => cmd === "keys").length, 2, "failed Escape was not retried once");
+    await once.tasks[0];
+    assert.match(texts(once.draw()).join("\n"), /Give: cancelled, nothing stored/);
+
+    const twice = liveSheet(["exit", "reject"]);
+    twice.give();
+    await turn();
+    await twice.close();
+    assert.equal(twice.calls.filter(([cmd]) => cmd === "keys").length, 2);
+    assert.match(texts(twice.draw()).join("\n"), /could not send Escape.*Use Give again/i);
+    assert.deepEqual(twice.calls.filter(([cmd]) => ["kill", "read", "rm"].includes(cmd)), []);
+    twice.give();
+    await turn();
+    assert.equal(twice.overlays.length, 2, "the invisible prompt still blocks Give");
+    twice.finish("t1", 1);
+    await twice.tasks[0];
+    twice.give();
+    await turn();
+    assert.equal(twice.overlays.length, 2, "the old waiter unlocked the new sheet");
+    twice.finish("t2", 1);
+    await twice.tasks[1];
+    assert.deepEqual(twice.calls.filter(([cmd]) => cmd === "rm"), [["rm", "t1"], ["rm", "t2"]]);
+    assert.deepEqual(twice.calls.filter(([cmd]) => cmd === "kill"), []);
+  });
+
+  await test("R3: the real guard preserves a submitted Give", async () => {
+    const s = liveSheet([], true);
+    s.give();
+    await turn();
+    await s.close();
+    assert.deepEqual(s.calls.filter(([cmd]) => cmd === "kill"), [], "closing the real guard killed a submitted Give");
+    assert.deepEqual(s.calls.filter(([cmd]) => cmd === "keys"), [["keys", "t1", "esc"]]);
+    s.finish("t1", 0);
+    await s.tasks[0];
+    assert.match(texts(s.draw()).join("\n"), /Saved deploy.token to the vault/);
+  });
+
+  const lostWait = { code: 1, stdout: "", stderr: "fake wait transport lost" };
+  for (const [scenario, before, last] of [
+    ["persistent wait failure", [lostWait, lostWait], lostWait],
+    ["a healthy timeout resets the count", [lostWait, lostWait, { code: 0, stdout: '{"ended":false,"reason":"timeout"}' }, lostWait, lostWait], lostWait],
+    ["a missing terminal stops on the first reply", [], { code: 1, stdout: "", stderr: "terminal not found" }],
+  ]) {
+    await test(`R7: ${scenario}`, async () => {
+      const s = liveSheet([], true);
+      s.give();
+      await turn();
+      await s.close();
+      assert.deepEqual(s.calls.filter(([cmd]) => cmd === "keys"), [["keys", "t1", "esc"]]);
+      for (const reply of before) {
+        s.replyWait("t1", reply);
+        await turn();
+        s.give();
+        await turn();
+        assert.equal(s.overlays.length, 1, "released the slot before enough consecutive failures");
+      }
+      s.replyWait("t1", last);
+      await turn();
+      const feedback = texts(s.draw()).join("\n");
+      s.give();
+      await turn();
+      assert.deepEqual({ unknown: /result is unknown.*check whether the value arrived before giving it again/i.test(feedback), overlays: s.overlays.length },
+        { unknown: true, overlays: 2 }, "the row must report uncertainty and the next Give must open");
+      assert.doesNotMatch(feedback, /saved|replaced/i);
+      assert.deepEqual(s.calls.filter(([cmd, id]) => id === "t1" && ["kill", "read", "rm"].includes(cmd)), []);
+      s.finish("t2", 0);
+      await Promise.all(s.tasks);
+    });
+  }
 
   // item 5: the accounts' strip.
   const { parseUsage, sortAccounts } = await load("usage.js");

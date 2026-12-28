@@ -305,7 +305,7 @@ func SerialJudgesWarning(judges string, proof *TranscriptProof) string {
 	if len(names) < 2 || proof.Together(names...) {
 		return ""
 	}
-	return fmt.Sprintf("the declared Judgment Day judges (%s) were proved one call after another, not in ONE parallel call. Two blind judges must be launched in the same call — one `subagent({workflow:\"parallel\",args:{tasks:[…]}})` in pi, one assistant message with both Agent/Task tool_uses in Claude — or the second waits for the first and the minutes are paid twice (measured 2026-11-04, no-notifications: ~13 min). This is a WARNING, not a refusal: the report is delivered. Distil it into decisions.md and run the next Judgment Day in one call.", strings.Join(names, ", "))
+	return fmt.Sprintf("the declared Judgment Day judges (%s) were proved one call after another, not in ONE parallel call. Two blind judges must be launched in the same call — one `subagent({tasks:[…],async:false})` in pi, one assistant message with both Agent/Task tool_uses in Claude — or the second waits for the first and the minutes are paid twice (measured 2026-11-04, no-notifications: ~13 min). This is a WARNING, not a refusal: the report is delivered. Distil it into decisions.md and run the next Judgment Day in one call.", strings.Join(names, ", "))
 }
 
 // reviewSkipped is a `review-skip: <skill>` line naming the skill (full name or its bare skill part).

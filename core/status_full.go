@@ -123,6 +123,9 @@ func (a *app) cmdStatusFull() int {
 	if rc != 0 {
 		return rc
 	}
+	if project != "" && a.getenv("HW_STATUS_AUTO_REAP") == "1" {
+		a.autoReap(project) // An explicit SessionStart request, independent of orphan export.
+	}
 	a.orphansQuiet(orphans)
 	a.vaultQuiet()
 	for _, j := range []*heldJob{release, gate, loadWait, escalated, owed, outbox, agentTools, throughput, trains} {

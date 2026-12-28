@@ -57,7 +57,7 @@ async function failures(dir, tag) {
   await check("rule 1: the sheet is a dialog around ONE terminal started with `hc run`, and exec is not in it", () => {
     const sheet = /\n  sheet\(r, o, inv, cx\) \{[\s\S]*?\n  \}\n/.exec(main)?.[0] ?? "";
     assert.ok(sheet !== "", "main.js has no sheet()");
-    assert.match(sheet, /runSheet\(\{ hc, openOverlay: open, argv, label: o\.label, height, /);
+    assert.match(sheet, /runSheet\(\{ hc, openOverlay, argv, label: o\.label, height, /);
     assert.doesNotMatch(sheet, /\bexec\b/, "the sheet reaches exec");
     assert.match(dialogSrc, /hc\(\["run", "--bg", "--json", "--no-notify", "--", \.\.\.argv\]\)/);
     assert.match(dialogSrc, /openOverlay\(\{ kind: "dialog", modal: false, /, "a modal dialog ignores a click beside it: the person is stuck in it");
@@ -173,7 +173,7 @@ async function failures(dir, tag) {
     assert.doesNotMatch(failureText("Give", typed.join("\n")), /tr0ub4dor/, "a value above the reason is read");
     assert.doesNotMatch(failureText("Look", ["tr0ub4dor&3-the-value", "something else broke"].join("\n")), /tr0ub4dor/, "a screen without a reason is shown as is");
     assert.match(dialogSrc, /hc\(\["read", id, /, "the sheet does not read the ended terminal");
-    assert.match(dialogSrc, /failureText\(label, screen\)/, "the failure is not said by failureText in the button's words");
+    assert.match(dialogSrc, /failureText\(label, outcome\)/, "the failure is not said by failureText in the button's words");
     assert.doesNotMatch(dialogSrc, /\$\{o\.verb\}|exit_code\}/, "the sheet shows the verb's internal id or an exit code");
   });
 
@@ -205,7 +205,7 @@ const MUTANTS = [
   ["main.js", "const what = o.params.why ??", "const what = \"\" ??", "the reason is not drawn under the name"],
   ["actions.js", "for (const e of leftOf(row)) add(", "for (const e of []) add(", "a value left has no Look"],
   ["actions.js", "leftOf(row).filter((e) => e.seen !== true)", "leftOf(row)", "the Done confirm calls a seen value unseen"],
-  ["dialog.js", "const said = failureText(label, screen);", "const said = `${label} exited ${w.exit_code}`;", "the sheet shows the bare exit code"],
+  ["dialog.js", "const said = failureText(label, outcome);", "const said = `${label} exited ${w.exit_code}`;", "the sheet shows the bare exit code"],
   ["actions.js", "lines.slice(from).filter(", "lines.slice(from, from + 1).filter(", "a wrapped reason is cut at its first line"],
   ["actions.js", "/^(hw secret: |cancelled, )/.test(l)", "/./.test(l)", "the whole screen, typed answers included, is read as the reason"],
   ["dialog.js", "\"--timeout\", \"20\"", "\"--timeout\", \"120\"", "the sheet's wait outlives the app's 30 s hc cap"],

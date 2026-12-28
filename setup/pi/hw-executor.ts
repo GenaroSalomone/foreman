@@ -1157,7 +1157,7 @@ const NOT_SPECIALIST = /^(?:sdd-|speckit-|review-)/;
 // ambient extension, so the definition names the package in `extensions` (measured: a child with WebFetch fetched
 // example.com; the same file through the old adapter answered NO WEB TOOL). WebSearch stays dropped: a child given
 // `web_search` through the same `extensions` answered NO WEB TOOL (cause not found). Still dropped, each measured:
-// Task/Agent (a child of a child: `allowNestedSubagents` and `tools: subagent` both left the child with no subagent tool)
+// Task/Agent (Foreman does not grant nested delegation to translated specialists)
 // and mcp__* (pi-subagents hands a child an extension-registered MCP server, hw_engram, only when it runs in the
 // background (which pi-subagents < 0.78.0 could not start without @earendil-works/chord in the host pi: "Background children require the
 // host npm package"; see backgroundSubagentsStatus).
@@ -1907,7 +1907,7 @@ const EXPLORATION_LOOKUPS = 3, EXPLORATION_BYTES = 40_000;
 const EXPLORER_FALLBACK = "For a failed, empty or unavailable explorer, keep reading inline yourself. An explorer failure is never a reason to stop or report blocked.";
 function explorationNotice(agent: string, lookups: number, bytes: number): string {
   return `[hw] Exploration budget: ${lookups} lookups and ${bytes.toLocaleString("en-US")} bytes read inline this turn. ` +
-    `For a wide sweep you may delegate to "${agent}" with the \`subagent\` tool (agentScope: "user"); it returns file:line, not files. ` + EXPLORER_FALLBACK;
+    `You may delegate a wide sweep via \`subagent\` (agent: "${agent}", options: {agentScope: "user"}); it returns file:line, not files. ` + EXPLORER_FALLBACK;
 }
 
 function explorationForbidden(prompt: string): boolean | undefined {
@@ -2117,10 +2117,13 @@ function defaultPersonalModelThinking(input: any): void {
   if (!input || input.action) return;
   const model = typeof input.model === "string" ? /^(?:openai\/)?(gpt-6-luna|gpt-6\.1-terra|gpt-6\.2-sol|gpt-6\.3-astra)$/.exec(input.model) : null;
   if (model) input.model += model[1] === "gpt-6-luna" || model[1] === "gpt-6.3-astra" ? ":low" : ":medium";
-  for (const group of [input.tasks, input.chain, input.parallel]) {
+  for (const group of [input.tasks, input.options?.chain, input.parallel]) {
     if (Array.isArray(group)) for (const child of group) defaultPersonalModelThinking(child);
   }
 }
+
+// Fail closed across the split tool family, including workflow children and management calls that can launch or resume runs.
+export const isSubagentTool = (name: string) => /^subagents?(?:_|$)/.test(name);
 
 export const verboseTranscript = () => process.env.HW_PI_VERBOSE_TRANSCRIPT === "1";
 
@@ -2161,11 +2164,12 @@ export default function (pi: any) {
     // below). When that did not happen — the API is missing in this pi-subagents, the session had no id, the call
     // threw — the child would run with no guard at all, and a scan of the tool's arguments cannot see what a child
     // does. So the tool is refused rather than trusted: the guard fails closed.
-    if (isHwExecutor() && /^subagents?$/.test(String(event?.toolName ?? "")) && !(globalThis as any)[Symbol.for("hw.pi.required-child")]) {  // # MUTATION-ANCHOR: 988-M05
+    if (isHwExecutor() && isSubagentTool(String(event?.toolName ?? "")) && !(globalThis as any)[Symbol.for("hw.pi.required-child")]) {  // # MUTATION-ANCHOR: 988-M05
       return { block: true, reason: "Blocked: the subagent tool is refused because this executor's write guard is NOT registered as a required child extension of pi-subagents (see the pi_child_guard row of the receipt), so a child would run unguarded." };
     }
-    if (isHwExecutor() && process.env.HW_PI_PROFILE === "personal" && event?.toolName === "subagent") {
-      defaultPersonalModelThinking(event.input);
+    if (isHwExecutor() && process.env.HW_PI_PROFILE === "personal") {
+      if (event?.toolName === "subagent") defaultPersonalModelThinking(event.input);
+      if (event?.toolName === "subagent_workflow") defaultPersonalModelThinking(event.input?.options);
     }
     return undefined;
   });
@@ -2292,7 +2296,7 @@ export default function (pi: any) {
     if (!modelAdmitted) { ctx.abort(); return; }
     if (!ensureRoot(ctx)) return;
     const sections = event.systemPromptOptions?.sections;
-    if (sections) sections.hw_exploration = `For the optional read-only explorer, this hw rule overrides the pi-subagents skill's stop/retry rule: ${EXPLORER_FALLBACK}`;
+    if (sections) sections.hw_exploration = `For the optional read-only explorer, this hw rule overrides any pi-subagents retry advice: ${EXPLORER_FALLBACK}`;
     if (scopedContext) {
       if (!verifyContext(ctx, event.systemPromptOptions, true)) ctx.abort();
       return;

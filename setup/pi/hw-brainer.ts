@@ -36,7 +36,7 @@ import { type Socket } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { type BgJob, absolutePath, brainerContextLane, classifyTool, engramProxyServer, laneSkillPaths, plainText, privateSocket, registerBackgroundShell, registerClaudeSpecialists, registerJobsUi, registerTranscript, scanInput, secretVerdict, stopBackgroundJobs, verboseTranscript } from "./hw-executor.ts";
+import { type BgJob, absolutePath, brainerContextLane, classifyTool, engramProxyServer, isSubagentTool, laneSkillPaths, plainText, privateSocket, registerBackgroundShell, registerClaudeSpecialists, registerJobsUi, registerTranscript, scanInput, secretVerdict, stopBackgroundJobs, verboseTranscript } from "./hw-executor.ts";
 
 const HERE = dirname(realpathSync(fileURLToPath(import.meta.url)));
 const SELF = join(HERE, "hw-brainer.ts");
@@ -53,13 +53,10 @@ const BRAIN_EXPLORER = "brain-explorer";
 function freshExplorerLaunch(input: any) {
   const isExplorer = (step: any) => typeof step?.agent === "string" && step.agent.trim() === BRAIN_EXPLORER;
   const hasExplorer = (tasks: unknown) => Array.isArray(tasks) && tasks.some(isExplorer);
-  const inChain = Array.isArray(input.chain) && input.chain.some((step: any) => isExplorer(step) || hasExplorer(step?.parallel));
-  if (!isExplorer(input) && !hasExplorer(input.tasks) && !inChain &&
-      !(input.workflow === "parallel" && hasExplorer(input.args?.tasks))) return;
-  // pi-subagents accepts both the old flat shape and the current options bag.
-  // The installed plugin exposes one context for the whole data-only group.
-  input.context = "fresh";
-  if (input.options && typeof input.options === "object" && !Array.isArray(input.options)) delete input.options.context;
+  const chain = input.options?.chain;
+  const inChain = Array.isArray(chain) && chain.some((step: any) => isExplorer(step) || hasExplorer(step?.parallel));
+  // The direct launch and its data-only group share the top-level context.
+  if (isExplorer(input) || hasExplorer(input.tasks) || inChain) input.context = "fresh";
 }
 
 // ── 1. the guard ────────────────────────────────────────────────────────────
@@ -99,7 +96,7 @@ export function judge(toolName: string, input: any, cwd: string): string | null 
   if (/^mcp__engram__/.test(toolName)) {
     return `Blocked: ${toolName} is the raw engram server, which skips the brainer's label proxy. Use the same tool under mcp__hw_engram__.`;
   }
-  if (/^subagents?$/.test(toolName) && !(globalThis as any)[CHILD_GUARD]) {
+  if (isSubagentTool(toolName) && !(globalThis as any)[CHILD_GUARD]) {
     return "Blocked: the subagent tool is refused because the brainer's guard is NOT registered as a required child extension of pi-subagents, so a child would run unguarded.";
   }
   const secret = secretVerdict(toolName, input, cwd);
@@ -663,7 +660,7 @@ export default function (pi: any) {
       const tool = String(event?.toolName ?? "");
       const reason = judge(tool, event?.input, ctx?.cwd || process.cwd());
       if (reason) return { block: true, reason };
-      if (explorerRegistered && /^subagents?$/.test(tool)) freshExplorerLaunch(event.input);
+      if (explorerRegistered && tool === "subagent") freshExplorerLaunch(event.input);
     } catch (e: any) {
       return { block: true, reason: `Blocked: the brainer's guard crashed (${String(e?.message ?? e).slice(0, 200)}): no verdict is not an allow.` };
     }

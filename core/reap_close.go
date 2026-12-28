@@ -116,6 +116,7 @@ func closedWhy(was string) string {
 type expiredArchive struct {
 	path string
 	age  int64 // whole days since it was last written
+	dir  bool
 }
 
 func (e expiredArchive) why() string {
@@ -136,7 +137,7 @@ func archiveExpired(laneArchive string, now time.Time) []expiredArchive {
 			continue
 		}
 		if age := int64(now.Sub(info.ModTime()) / (24 * time.Hour)); age > archiveKeepDays {
-			out = append(out, expiredArchive{laneArchive + "/" + e.Name(), age})
+			out = append(out, expiredArchive{laneArchive + "/" + e.Name(), age, info.IsDir()})
 		}
 	}
 	return out

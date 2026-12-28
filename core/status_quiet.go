@@ -449,27 +449,31 @@ func (a *app) hygieneQuiet() int {
 	return 0
 }
 
-// autoReapEvery is how often a lane over its worktree threshold gets a reap started for it.
+// autoReapEvery is the shared cooldown for automatic reap requests.
 const autoReapEvery = 24 * time.Hour
 
-// autoReapStart starts `nice -n 10 <hw> reap <lane> --apply` in its own session, its output in log. A var: the unit tests answer it.
+// autoReapStart starts the capped worker in its own session. Tests replace the spawn.
 var autoReapStart = func(hw, lane, log string) error {
 	nice, err := exec.LookPath("nice")
 	if err != nil {
 		return err
 	}
+	worker := filepath.Join(filepath.Dir(hw), "..", "setup", "guards", "lane_housekeeping.py")
+	if _, err := os.Stat(worker); err != nil {
+		return err
+	}
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		return err
+	}
 	os.Remove(log) // one run's output, not a log that grows
-	_, err = realDetach(nice, []string{"-n", "10", hw, "reap", lane, "--apply"}, os.Environ(), log)
+	_, err = realDetach(nice, []string{"-n", "10", python, worker, "--reap", lane}, append(os.Environ(), "HW_HOUSEKEEPING_HW="+hw), log)
 	return err
 }
 
-// autoReap: A LANE OVER ITS WORKTREE THRESHOLD IS REAPED WITH NOBODY RUNNING A CLEANUP. It starts `hw reap <lane> --apply` in the
-// background (never waited for) at most once a day. The claim is atomic: the stamp <brain>/.hw-reap-auto-<lane> is flock'ed (not
-// waited for) across its check, its write and the start, so of two statuses at once one starts the reap and the other says one is
-// starting. The text it returns is what the `!` line adds. A status that only reads (HW_CORE_READONLY) or runs under HW_HOUSEKEEPING=0
-// (every test subject) starts nothing.
+// Both status paths claim the same stamp before spawning the worker. A future timestamp is a hold, not a past launch.
 func (a *app) autoReap(lane string) string {
-	if a.getenv("HW_CORE_READONLY") != "" || a.getenv("HW_HOUSEKEEPING") == "0" { // the switch every test exports: no background housekeeping
+	if a.callerIsExecutor() || a.getenv("HW_CORE_READONLY") != "" || a.getenv("HW_HOUSEKEEPING") == "0" { // test subjects disable background housekeeping
 		return ""
 	}
 	stamp := filepath.Join(a.c.Brain, ".hw-reap-auto-"+lane)
@@ -478,13 +482,17 @@ func (a *app) autoReap(lane string) string {
 		return ""
 	}
 	if !held {
-		return ", a reap was started 0m ago" // another status holds the claim right now
+		return ", another status is checking the reap stamp"
 	}
 	defer f.Close()
 	now := time.Now()
 	if body, ok := readText(stamp); ok {
-		if t, err := strconv.ParseInt(strings.TrimSpace(body), 10, 64); err == nil && now.Sub(time.Unix(t, 0)) < autoReapEvery {
-			return ", a reap was started " + agoOf(t, now.Unix())
+		if t, err := strconv.ParseInt(strings.TrimSpace(body), 10, 64); err == nil {
+			if t > now.Unix() {
+				return ", the background reap is on hold"
+			} else if now.Sub(time.Unix(t, 0)) < autoReapEvery {
+				return ", a reap was started " + agoOf(t, now.Unix())
+			}
 		}
 	}
 	if f.Truncate(0) != nil {

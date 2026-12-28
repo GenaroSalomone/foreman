@@ -7,6 +7,7 @@ parameter so 920 can run the same check against a mutated copy of the writer and
 Run directories, worktrees (real `git` repositories) and transcripts are built on disk in a temp dir
 by _cockpit_world.py; nothing here touches herdr or the real work root.
 """
+import datetime
 import importlib.machinery
 import importlib.util
 import json
@@ -265,8 +266,26 @@ def walk_cost():
     assert best < 1500, "a 3000-file walk took %.0f ms" % best
 
 
+def vault_request_age():
+    w = cw.World(tmpdir())
+    w.publish()
+    cache = os.path.join(w.tmp, "cache")
+    p = os.path.join(cache, "chan", "demo")
+    os.makedirs(p)
+    asked = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=1)
+    local = asked.astimezone(datetime.timezone(datetime.timedelta(hours=-3)))
+    with open(os.path.join(p, ".brainer.json"), "w") as f:
+        json.dump([dict(name="deploy-key", why="stage", state="asked", dir="to-agent", at=local.isoformat(timespec="seconds"))], f)
+    r = cw.run_writer(w, BIN, "--stdout", "--lane", "demo", HW_SECRET_DIR=cache)
+    assert r.returncode == 0, r.stderr
+    s = json.loads(r.stdout)
+    (req,) = s["vault_requests"]
+    age = s["generated_at"] - req["at"]
+    assert 59_000 <= age <= 65_000, "one-minute-old vault request with offset: age %d ms" % age
+
+
 CHECKS = {f.__name__: f for f in (times_published, dispatched_fallbacks, last_progress, threshold_is_one_constant, progress_cache,
-                                  progress_cache_is_shared_by_writers, walk_cost)}
+                                  progress_cache_is_shared_by_writers, walk_cost, vault_request_age)}
 
 if __name__ == "__main__":
     BIN = os.path.abspath(sys.argv[1])

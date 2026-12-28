@@ -1,27 +1,33 @@
 // The terminal sheet of Give / Look, without the app: `hc` and `openOverlay` are handed in, so plain node runs it
-// (dialog.test.mjs). A person may close the sheet by a click beside it or by Escape, so its terminal must not outlive it: the
-// overlay's own layout carries a small guard block (the cockpit mod in `props.dialog` mode) whose `close` the app calls when the
-// overlay goes, however it went; `closeDialog` ends the terminal there. `runSheet` then sees the terminal end, says «cancelled» (not a
-// failure) and removes it, on every path. The value is typed in the pty: nothing here reads a screen but an ended one's, and only
-// for the lines `hw secret` prints.
+// (dialog.test.mjs). The overlay's layout carries a small guard block (the cockpit mod in `props.dialog` mode) whose `close` the app calls when the
+// overlay goes. A vault Give gets Escape, not a kill: the terminal's prompt owns cancellation and a submitted answer keeps
+// running. `runSheet` reads and removes a vault terminal only after it ends.
 import { failureText } from "./actions.js";
 import { lastOf, scrub } from "./state.js";
 
 export const DIALOG_HINT = "Click outside to close"; // the verb prints its own keys (Esc, Enter); this is the one way out they do not name
 const GUARD_PX = 24;
 
-// The overlay's layout: the terminal, and under it the guard block (it draws DIALOG_HINT and ends the terminal on close).
-export const dialogLayout = (id) => ({
+// The overlay's layout: the terminal, and under it the guard block (it draws DIALOG_HINT and handles close).
+export const dialogLayout = (id, save = false) => ({
   type: "column",
   children: [
     { type: "block", content: { terminal: id } },
-    { type: "block", size: { px: GUARD_PX }, content: { mod: "foreman-cockpit", props: { dialog: id } } },
+    { type: "block", size: { px: GUARD_PX }, content: { mod: "foreman-cockpit", props: { dialog: id, save } } },
   ],
 });
 
-// What the app calls when the overlay goes (a click beside it, Escape, or the terminal's own end): end the program. A terminal that
-// has already ended refuses; that is fine.
-export const closeDialog = (hc, id) => hc(["kill", id]).catch(() => null);
+// The guard and the panel share the module, but the app can cut off work in the guard's close hook after 250 ms.
+// Wake the sheet owner and let it deliver Escape: ordered with Enter in the tty, it cannot interrupt a submitted save.
+const dismissSave = new Map();
+export const closeDialog = (hc, id, save = false) => save ? dismissSave.get(id)?.() : hc(["kill", id]).catch(() => null);
+
+async function cancelSave(hc, id, onFailure) {
+  const escape = () => hc(["keys", id, "esc"]).then((r) => r.code === 0, () => false);
+  if (!dismissSave.has(id) || await escape()) return;
+  if (!dismissSave.has(id) || await escape()) return;
+  if (dismissSave.has(id)) onFailure();
+}
 
 // Give to a vault request reports only the named outcome.
 export function savedText(screen) {
@@ -31,23 +37,14 @@ export function savedText(screen) {
   return m[1] === "stored" ? `Saved ${scrub(m[2])} to the vault.` : `Replaced ${scrub(m[2])} in the vault.`;
 }
 
-// Whether the command had finished: `hw secret save` prints its result and then waits on «Enter to close:», so a screen that ends on
-// that pause is complete, and its outcome (`stored <item>`, a reason, `cancelled, …`) can be read. Any other screen — a prompt, a note
-// before one, a note while the unlock try runs, even a reason — is a command still running: its lines are not an outcome.
-export const endedOnOutcome = (screen) => {
-  const last = String(screen ?? "").split("\n").map((l) => l.trim()).filter((l) => l !== "").pop();
-  return last !== undefined && /^Enter to close:/.test(last);
-};
-
 const cancelled = (label) => ({ state: "cancelled", text: `${label}: cancelled, nothing changed.` });
 
 // Starts the verb's argv in ONE terminal, shows it in a dialog a click beside closes, waits for it to end and says how it ended:
 //   { state: "done", text }        exit 0 (`text` is `saved(screen)` when `saved` is given, else "");
-//   { state: "cancelled", text }   the terminal was ended from outside (a click beside, Escape) before it said how it ended, or `hw`
-//                                  said «cancelled, …»; a Save killed on its «Enter to close:» pause says its outcome instead;
+//   { state: "cancelled", text }   Give/Look was ended from outside, or the verb said «cancelled, …»;
 //   { state: "failed", text }      anything else, in words and never the verb id or a bare exit code.
-// The terminal is always ended and removed before this returns.
-export async function runSheet({ hc, openOverlay, argv, label, height, saved = null }) {
+// A vault wait keeps observing after dismissal, but repeated failures leave the outcome unknown.
+export async function runSheet({ hc, openOverlay, argv, label, height, saved = null, pause, onCancelFailure }) {
   let id = null;
   let why = "";
   try {
@@ -58,29 +55,49 @@ export async function runSheet({ hc, openOverlay, argv, label, height, saved = n
     why = lastOf(e?.message ?? e, 300);
   }
   if (typeof id !== "string") return { state: "failed", text: `${label} could not open its terminal: ${why || "hc gave no reason"}.` };
+  let shown = false;
+  let w;
   try {
-    openOverlay({ kind: "dialog", modal: false, width: 0.5, height, layout: dialogLayout(id) });
-    let w;
-    // 20 s per wait: the app stops an `herdr.hc` call at 30 s (measured 2026-12-03: a Give typed after 30 s said «hc took longer
-    // than 30 s and was stopped» though the value was stored), and a person may keep the dialog open longer than that
-    do w = JSON.parse((await hc(["wait", id, "--json", "--timeout", "20"])).stdout); while (w.reason === "timeout"); // anything else ends the wait: no spin
-    if (!w.ended) return { state: "done", text: "" };
+    if (saved !== null) {
+      const dismissed = new Promise((resolve) => dismissSave.set(id, resolve));
+      void dismissed.then(() => cancelSave(hc, id, () => onCancelFailure?.({ state: "failed",
+        text: `${label}: could not send Escape. The previous save may still be open. Use Give again to retry.` })));
+    }
+    openOverlay({ kind: "dialog", modal: false, width: 0.5, height, layout: dialogLayout(id, saved !== null) });
+    shown = true;
+    // Wait below the app's 30 s cap. A healthy timeout still observes the terminal; a failed wait does not.
+    let failures = 0;
+    for (;;) {
+      try {
+        const r = await hc(["wait", id, "--json", "--timeout", "20"]);
+        if (saved !== null && r.code !== 0 && /\bterminal (?:not found|does not exist)\b/i.test(`${r.stderr}\n${r.stdout}`)) break;
+        const status = JSON.parse(r.stdout);
+        if (r.code === 0 && status?.ended === true) { w = status; break; }
+        if (r.code === 0 && status?.reason === "timeout") { failures = 0; continue; }
+        if (saved === null) return { state: "done", text: "" };
+      } catch (e) {
+        if (saved === null) throw e;
+      }
+      if (++failures === 3) break;
+      await pause(); // transport errors can return immediately; don't spin
+    }
+    if (w === undefined) return { state: "failed", text: `${label}: the result is unknown. Check whether the value arrived before giving it again.` };
+    dismissSave.delete(id);
     const outside = w.exit_code === null && w.signal != null; // ended from outside: a click beside, Escape
     // Give and Look end the moment they have an outcome (no pause), so a kill came before it; Look's screen holds its value: never read
     if (saved === null && (outside || w.exit_code === 0)) return outside ? cancelled(label) : { state: "done", text: "" };
-    // the dialog closed with the terminal, but `hc read` still prints an ended terminal's screen: it has the outcome. Save waits on
-    // «Enter to close:» after it printed one, so a click beside lands there: classify the screen first, «cancelled» when the command had not finished
+    // A successful write is not successful delivery: only exit 0 makes the stored line a successful outcome.
     const screen = await hc(["read", id, "--lines", "40"]).then((r) => r.stdout, () => "");
-    if (w.exit_code === 0) return { state: "done", text: saved(screen) };
-    if (outside && !endedOnOutcome(screen)) return cancelled(label); // no pause on screen: it had not finished, whatever lines it printed
-    const stored = outside ? saved(screen) : "";
-    if (stored !== "") return { state: "done", text: stored };
-    const said = failureText(label, screen);
+    // Between prompts the tty may echo Escape as ^[ just before the outcome on the same line.
+    const outcome = saved === null ? screen : screen.replace(/^(?:\^\[)+/gm, "");
+    if (w.exit_code === 0) return { state: "done", text: saved(outcome) };
+    const said = failureText(label, outcome);
     return /^[^:]*: cancelled, /.test(said) ? { state: "cancelled", text: said } : { state: "failed", text: said };
   } catch (e) {
     return { state: "failed", text: `${label}: ${lastOf(e?.message ?? e, 300)}` };
   } finally {
-    await closeDialog(hc, id); // no orphan waiting on /dev/tty, whichever way it ended
-    await hc(["rm", id]).catch(() => null);
+    dismissSave.delete(id);
+    if (!shown || saved === null) await closeDialog(hc, id); // an unopened sheet cannot have a submitted answer
+    if (!shown || saved === null || w !== undefined) await hc(["rm", id]).catch(() => null);
   }
 }
