@@ -12,7 +12,7 @@ foreman gives that job a structure, with one executor or many. You talk to a **b
 
 ![foreman architecture: you talk to a brainer, guarded against stray writes to your repository; hw dispatches its briefs to executors, with a worktree per build; reports come back through done-invoker and ask-invoker, builds that change code get an independent review by default, you merge the approved work, engram is optional memory, and herdr hosts every session](docs/foreman-architecture.png)
 
-**For you if** you use coding agents on real repositories, one task at a time or several. A quick edit does not need it. If you need a sandbox, read the [threat model](docs/THREAT-MODEL.md) first: agents run as your user, with permission prompts off by default. Not related to Ruby's `foreman`.
+**For you if** you use coding agents on real repositories, one task at a time or several. foreman began as its author's own tool, and some optional parts still follow that daily use. To name three: a second Claude [account](docs/CONCEPTS.md#account), [secrets](docs/HOW-TO.md#use-a-secret-in-a-task) through the Bitwarden CLI, and a [chief](docs/HOW-TO.md#add-an-org-chief) over several brainers. A quick edit does not need any of it. If you need a sandbox, read the [threat model](docs/THREAT-MODEL.md) first: agents run as your user, with permission prompts off by default. Not related to Ruby's `foreman`.
 
 ## What a prompt looks like
 
