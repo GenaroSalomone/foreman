@@ -244,7 +244,7 @@ function python(path, command, cwd, env) {
 let pass = 0, fail = 0;
 const ok = (name) => { pass++; console.log(`ok - ${name}`); };
 // DENY_GUARD_FAIL_FAST=1 STOPS AT THE FIRST `not ok`, for the mutation arm only
-// (setup/guards/mutate-deny-repo-writes.sh). A mutant is killed by a non-zero
+// (core/internal/devtools/guardmutate.go). A mutant is killed by a non-zero
 // exit AND the first `not ok -` line this driver prints — nothing after that
 // line is read — so running the other ~5500 vectors, a python3 spawn each,
 // bought nothing: 77 mutants x ~70s of CPU made that arm the longest job of

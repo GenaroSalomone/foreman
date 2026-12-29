@@ -71,7 +71,10 @@ DOUBLED_TAIL = re.compile(r"(%s)(?:\s+%s)+$" % (SUFFIX, SUFFIX))
 LOOSE = "loose"  # lines of the file that belong to no known section (a person's edit); kept, never dropped
 FOOTER = ('mem_session_summary: only evidence nothing else owns (shas, run ids, lookups) and a pointer here; '
           'never Next, findings or orders.\n'
-          'Write: `bin/ledger add order|fact "<text>"` · `bin/ledger done <n>` · findings: `bin/ledger work ready`')
+          'Write: `bin/ledger add fact "<text>"` · `bin/ledger done <n>` · findings: `bin/ledger work ready`')
+ORDER_RULE = ("Record orders that outlast this task at once, in the operator's own words: "
+              '`bin/ledger add order "<text>"` with `--expires YYYY-MM-DD` for a time limit, or no date for permanent; '
+              'ask if unclear. Do not record one-task orders.')
 
 
 def empty():
@@ -267,24 +270,32 @@ def show(sections, now):
 
 
 def hook_pages(sections, now, head, scope):
-    # Count the header, separator, footer and print's final newline in each page.
-    budget = HOOK_LIMIT - len(f"{head} (page 99 of 99)\n\n{FOOTER}\n".encode())
     blocks = [(LOOSE, 0, scope.splitlines())] + (layout(sections, now) or [(LOOSE, 0, ["(empty)"])])
-    notice = "{} more page(s); run `bin/ledger show` for the whole ledger."
 
-    def pack(whole, reserve=0):
+    def footer(number, overflow=0):
+        text = FOOTER + ("\n" + ORDER_RULE if number == 1 else "")
+        if number == 4 and overflow:
+            text += f"\n{overflow} more page(s); run `bin/ledger show` for the whole ledger."
+        return text
+
+    def budget(number, overflow=0):
+        # Count the header, separator, this page's footer and print's final newline.
+        return HOOK_LIMIT - len(f"{head} (page 99 of 99)\n\n{footer(number, overflow)}\n".encode())
+
+    def pack(whole, reserve_notice=False):
         pages, page, section = [], b"", None
         for kind, number, lines in blocks:
             heading = f"## {SECTIONS.get(kind, 'Notes')}\n".encode()
             rest, continued = ("\n".join(lines) + "\n").encode(), False
             while rest:
-                limit = budget - (reserve if len(pages) == 3 else 0)
+                number_on_page = len(pages) + 1
+                limit = budget(number_on_page, 99 if reserve_notice else 0)
                 prefix = b"" if section == kind else heading
                 if continued:
                     label = f"Entry {number}" if number else "Line"
                     prefix += f"[{label} continued]\n".encode()
                 room = limit - len(page) - len(prefix)
-                if page and whole and room < len(rest) <= budget - len(heading):
+                if page and whole and room < len(rest) <= budget(number_on_page + 1) - len(heading):
                     pages.append(page)
                     page, section = b"", None
                     continue
@@ -303,9 +314,8 @@ def hook_pages(sections, now, head, scope):
     if len(pages) > 4:
         pages = pack(whole=False)
     if len(pages) > 4:
-        pages = pack(whole=False, reserve=len(notice.format(99).encode()) + 1)
-    return [f"{head} (page {i} of {len(pages)})\n{body.decode()}\n{FOOTER}"
-            + ("\n" + notice.format(len(pages) - 4) if i == 4 and len(pages) > 4 else "")
+        pages = pack(whole=False, reserve_notice=True)
+    return [f"{head} (page {i} of {len(pages)})\n{body.decode()}\n{footer(i, max(0, len(pages) - 4))}"
             for i, body in enumerate(pages, 1)]
 
 
@@ -347,7 +357,7 @@ def hook(args):
             scope = (scoped_preferences(brain, lane) if selected and os.path.realpath(selected) == os.path.realpath(os.getcwd()) == os.path.join(brain, lane)
                      else "No scoped brainer preferences: cwd and session lane differ.")
             if not args:
-                print(head, scope, show(sections, now) or "(empty)", FOOTER, sep="\n")
+                print(head, scope, show(sections, now) or "(empty)", FOOTER, ORDER_RULE, sep="\n")
             elif len(args) == 1 and (number := int(args[0])) > 0:
                 pages = hook_pages(sections, now, head, scope)
                 if number <= len(pages):
@@ -415,7 +425,8 @@ def main(argv):
                     end += 1
                 sections[kind][index:end] = ["- %s (%s; expires: %s)" % (text, now, expiry)]
             write(path, lane, sections, now)
-            print("ledger: added to " + SECTIONS[kind])
+            term = "" if kind == "fact" else " (permanent)" if expiry == "standing" else f" (expires {expiry})"
+            print("ledger: added to " + SECTIONS[kind] + term)
     elif cmd == "done" and len(rest) == 1 and rest[0].isdigit():
         with locked(path):
             sections = load(path)

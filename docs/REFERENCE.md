@@ -187,9 +187,9 @@ BRIEF KEYS (front-matter; docs/BRIEF-TEMPLATE.md lists the ones in use, this is 
                        value refuses the dispatch; `rdd`
                        was removed (use judgment-day).
                        qa in the list: the reviewer runs the lane's qa-tester
-                       once on its own dev server, the brief's Do and
-                       Verification as cases, at 375 and 1440, captures in the
-                       PR description's Review section; a failed case blocks.
+                       once on its own dev server, with local UI cases from
+                       Do and Verification at 375 and 1440. Captures stay in
+                       $HW_ARTIFACTS/qa/. A failed case blocks.
                        The dispatch refuses qa in a lane with no qa-tester
                        among the lane's specialists (in the repo or linked
                        from the brain) or no devserver. A diff that
@@ -411,8 +411,8 @@ ADVANCED
                        recorded in the manifest and the receipt.
     --ignore-load <s>  launch although the machine is over its cap (load1 > 40,
                        10 live executors, or swap 80%+ under memory pressure,
-                       `bin/memguard`); <s> is the reason, recorded in the
-                       manifest. Without it a fresh launch is refused.
+                       `hw-core __memguard`); <s> is the reason, recorded in
+                       the manifest. Without it a fresh launch is refused.
     --wait[=MIN]       when the cap would refuse, hold instead: re-read the same
                        gate every 30 s for up to MIN minutes (default 60), launch
                        the moment it is clear. One line when it starts waiting, one
@@ -616,6 +616,8 @@ EXIT CODES, because callers branch on them:
 
 ### ledger
 
+Record orders that outlast the current task immediately in the operator’s own words with `ledger add order`; use `--expires YYYY-MM-DD` for an end date or omit it for a permanent order, ask if the term is unclear, and skip orders for a single task.
+
 <!-- BEGIN GENERATED: ledger --help -->
 ```text
     ledger [--lane L] add order|fact "<text>" [--expires YYYY-MM-DD]
@@ -714,15 +716,17 @@ A PLAIN MESSAGE NEVER WAITS: it ends delivered, stored where the receiver's own 
   - blocked on a permission, question or auth prompt: exit 1, nothing typed.
 --wait (hw next, the brief delivery, a resumed ruling), --ruling, --reply-hold, --id, --allow-turn-ended and
 --require processed keep the idle gate; --report never waits.
-Exception: the `claude` vendor to a session in a herdr pane still waits for its idle; name the pane on the herdr route.
+A plain `claude` send to a working brainer in a Herdr pane uses the Herdr prompt route. A successful prompt
+returns 5 (accepted, not confirmed); there is no receipt watcher for this shortcut. Check the receiver before
+resending. Other native `claude` sends keep the idle gate.
 
 EXIT CODES, because callers branch on them:
   0  delivered (and processed, if --require processed)
   1  NOT delivered — nothing landed, nothing was lost, retry is free
   4  delivered and provably in the receiver's session; its TURN failed.
      Do not resend and do not re-task: the receiver has the message.
-  5  ADMITTED or terminal-submitted, NOT CONFIRMED YET. A detached delivery settler watches the
-     receiver's transcript and tells the sender's terminal once: landed at HH:MM, or not landed
+  5  ADMITTED or terminal-submitted, NOT CONFIRMED YET. Except for the plain Claude shortcut above,
+     a detached delivery settler watches the receiver's transcript and tells the sender's terminal once: landed at HH:MM, or not landed
      after 30 min. Do NOT resend. A held reply keeps its hold.
 
 NOT AN EXIT CODE: 6. channel-send never exits 6 (no step of it waits on a person);
@@ -746,6 +750,8 @@ The endpoint slot is always '-', so `channel-send claude "$PANE" -` (target, the
 stdin the same way.
 ```
 <!-- END GENERATED -->
+
+A report typed to Pi without an adapter receipt stays pending: launch arguments do not prove the live conversation. A transcript receipt settles only its own report; it does not start a lane flush.
 
 ## Brief fields
 
@@ -815,7 +821,7 @@ name and `{task}` the task name.
 | `suite_lock` | string | `none` lets `hw suite` and a task's close verification run at once; `lane` serializes them. | `lane` |
 | `self` | boolean | `true` marks the lane that works on foreman itself (the retro batch, the setup-build brief warnings, the restore order). | the lane named `setup` |
 | `review_default` | list | Pieces the independent reviewer of every build in this lane runs besides its review tier and the brief's `review:`: `thermo`, `tests`, `ponytail`, `pstack`, `comment-sicko`. `judgment-day` is refused: it is a risk call made per brief. | none |
-| `review_post` | string | `pr-description`: the reviewer writes its findings into one `## Review` section of the build's PR body (never a comment); `none` posts nothing. | `none` |
+| `review_post` | string | `pr-description`: the automatic reviewer leaves a ready-to-paste PR section in `$HW_ARTIFACTS/review-section.md` and names it in the report so the brainer can post it. `none` omits the extra file. Automatic reviews never post or grant GitHub access; QA captures stay in `$HW_ARTIFACTS/qa/`. | `none` |
 | `review_model` | string | `haiku`, `sonnet` or `opus`: the model `hw review` runs the lane's reviewers on when no `--model` is given, `--auto` included. `--model` wins. | `opus` |
 | `review_seed` | string | A shell command run in a reviewer's worktree (a `kind: review` brief) right after the lane provisions its database, so the reviewer's QA finds data. Builders are never seeded; `--no-db` skips it; a failure is printed and the review goes on. Only a lane with `db.provisioned` runs it. | none |
 | `review_qa` | `staging` | For a lane whose `qa-tester` runs only on staging (refuses localhost): its reviews get no `qa` piece, and `done-invoker` never owes the `qa-tester` call; a `qa` named in a brief's `review:` list is refused. | none: the UI default applies |
@@ -945,6 +951,7 @@ The variables a person may set, for `hw`, `brain`, the invokers and the tools be
 | `HW_HEAVY_IDLE_POLL` | Seconds between idle checks. | `30` |
 | `HW_HEAVY_ACTIVE_SEC` | Seconds of activity that count as in use. | `60` |
 | `HW_HEAVY_PROC_HEADROOM` | Process-count headroom a run keeps; `0` turns the check off. | the process limit divided by 4, from 100 to 1000 |
+| `HW_HEAVY_ALLOW_KERNEL_ZONE` | On macOS, set to `1` on one `setup/heavy` invocation to let it run despite 4 million or more 1 KiB kernel-zone blocks in use. The warning still appears. | unset |
 
 ## An executor's environment
 

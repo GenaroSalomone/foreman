@@ -26,14 +26,15 @@
 #
 # WHAT THIS FILE PINS. The rule fires on the shape, stays silent on each of the
 # three guarded forms, and the allowlist works — driven against fixtures, never
-# read out of `bin/lint-shell`'s own source.
+# read out of the analyzer source.
+# gate-when: ^core/(internal/devtools/lint/|cmd/foreman-dev/cmd_devtools\.go$)
 #
 # Run alone while working on this subject:
 #     bash setup/tests/95-a-discarded-stderr-does-not-decide.sh
 . "$(dirname "${BASH_SOURCE[0]}")/_common.sh"
 
-LS="$ROOT/bin/lint-shell"
-[ -x "$LS" ] || fail "unmeasured: bin/lint-shell is missing or not executable"
+LS="$TMP/lint-shell"
+go_shim "$LS" lint-shell
 
 probe() { # <body line(s)> → "exit=<rc>|<output>"
   local f="$TMP/probe.sh" out rc

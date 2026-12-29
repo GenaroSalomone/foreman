@@ -16,7 +16,7 @@ func UnderHeavy(getenv func(string) string, root string, run []string) []string 
 	if !machine.FullTurn || !machine.FullGate(getenv) || getenv("HW_HEAVY_RUNNING") == "1" || getenv("CI") == "true" || !executable(heavy) {
 		return nil
 	}
-	return append([]string{heavy, "--tag", "suite", "--"}, run...)
+	return append([]string{"bash", heavy, "--tag", "suite", "--"}, run...)
 }
 
 // turn holds the full-suite turn of the old runners still alive in other worktrees, <work>/.locks/suite-queue/running, for

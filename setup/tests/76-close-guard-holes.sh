@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Namespace/source verification and lint-shell's real errexit shapes.
+# gate-when: ^core/(internal/devtools/lint/|cmd/foreman-dev/cmd_devtools\.go$)
 set -euo pipefail
 
 . "$(dirname "${BASH_SOURCE[0]}")/_common.sh"
@@ -175,7 +176,8 @@ case "${1:-}" in
 esac
 EOF
 set +e
-lint_out="$("$ROOT/bin/lint-shell" "$unsafe" 2>&1)"
+go_shim "$TMP/lint-shell" lint-shell
+lint_out="$("$TMP/lint-shell" "$unsafe" 2>&1)"
 lint_rc=$?
 set -e
 [ "$lint_rc" = 1 ] || fail "lint-shell: unsafe fixture exited $lint_rc: $lint_out"
@@ -217,14 +219,13 @@ case "${1:-}" in
     ;;
 esac
 EOF
-safe_out="$("$ROOT/bin/lint-shell" "$safe" 2>&1)" || fail "lint-shell: handled/context fixture was noisy: $safe_out"
-"$ROOT/bin/lint-shell" "$ROOT/bin/lint-shell" >/dev/null || fail "lint-shell: self diagnostics were treated as executing code"
+safe_out="$("$TMP/lint-shell" "$safe" 2>&1)" || fail "lint-shell: handled/context fixture was noisy: $safe_out"
 pass "lint-shell: real handlers, inactive options, conditional context, literals, regex examples, heredocs, and guarded shifts stay quiet"
 
 run_lint_hazard() {
   local fixture="$1" label="$2"
   set +e
-  probe_lint_out="$("$ROOT/bin/lint-shell" "$fixture" 2>&1)"
+  probe_lint_out="$("$TMP/lint-shell" "$fixture" 2>&1)"
   probe_lint_rc=$?
   set -e
   [ "$probe_lint_rc" = 1 ] || fail "lint-shell: $label fixture exited $probe_lint_rc: $probe_lint_out"
@@ -343,5 +344,5 @@ pass "lint-shell: a real middle-stage no-match aborts an errexit assignment befo
 # with the shim, so bin/ is clean and stays so. A link of bin/ to the binary is no script.
 bin_files=(); for f in "$ROOT/bin"/*; do [ -f "$f" ] && [ ! -L "$f" ] && bin_files+=("$f"); done  # a stray __pycache__ is not a subject
 for f in "$ROOT/lib/hw"/*.sh; do [ -f "$f" ] && bin_files+=("$f"); done
-bin_lint_out="$("$ROOT/bin/lint-shell" "${bin_files[@]}" 2>&1)" || fail "lint-shell: bin/ has a finding: $bin_lint_out"
+bin_lint_out="$("$TMP/lint-shell" "${bin_files[@]}" 2>&1)" || fail "lint-shell: bin/ has a finding: $bin_lint_out"
 pass "lint-shell: the full bin/* scan is automatic and clean"

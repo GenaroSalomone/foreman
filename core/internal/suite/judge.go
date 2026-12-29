@@ -306,8 +306,11 @@ func (r *run) child(i int) Child {
 		g := GoChild(r.self(), r.root, r.bin, j.Arg, r.env)
 		c.Argv, c.Env = g.Argv, g.Env
 	default:
-		if j.Kind == GuardNode {
+		switch j.Kind {
+		case GuardNode:
 			c.Argv[0] = "node"
+		case GuardMutate:
+			c.Argv = []string{r.self(), j.Name}
 		}
 		own := fmt.Sprintf("%s/artifacts.%d", r.dir, i)
 		os.MkdirAll(own, 0o700)
@@ -388,8 +391,10 @@ func (r *run) judge(j *job, ran Ran) outcome {
 	switch j.Kind {
 	case GoTest:
 		label = "setup/" + j.Name
-	case GuardNode, GuardMutate:
+	case GuardNode:
 		label = "setup/guards/" + name
+	case GuardMutate:
+		label = j.Name
 	}
 	red := func(why string, code int, line, format string, a ...any) outcome {
 		return outcome{why: why, code: code, line: line, said: fmt.Sprintf("\nnot ok - "+format+"\n", a...)}
@@ -418,7 +423,7 @@ func (r *run) judge(j *job, ran Ran) outcome {
 		out.quiet = true
 		return out
 	}
-	cov, err := r.tool(r.sub("mutation/mutation-coverage"), j.Path, ran.Out)
+	cov, err := r.tool("bash", r.sub("mutation/mutation-coverage"), j.Path, ran.Out)
 	if err != nil {
 		code := proc.DoneExit(err)
 		return red("hard", 1, fmt.Sprintf("%s failed mutation coverage (exit %d)", label, code),
@@ -600,7 +605,7 @@ func (r *run) named() int {
 		if own > 0 && own < time.Minute {
 			args = []string{"--short", "--", "bash", j.Path}
 		}
-		ran, sig := unless(Child{Argv: append([]string{r.sub("heavy")}, args...), Env: r.env, Dir: r.root, Merge: true}, r.host, r.dir+"/"+j.Name, r.Stop)
+		ran, sig := unless(Child{Argv: append([]string{"bash", r.sub("heavy")}, args...), Env: r.env, Dir: r.root, Merge: true}, r.host, r.dir+"/"+j.Name, r.Stop)
 		if sig != nil {
 			return r.signalled(sig)
 		}

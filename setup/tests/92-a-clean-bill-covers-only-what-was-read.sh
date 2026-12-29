@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# `bin/lint-shell` printed a clean verdict for files it never opened.
+# `lint-shell` printed a clean verdict for files it never opened.
+# gate-when: ^core/(internal/devtools/lint/|cmd/foreman-dev/cmd_devtools\.go$)
 #
 # The loop is `[ -f "$f" ] || continue` and the summary counted `$#` — the ARGV
 # count, not the files read. Measured 2026-09-07:
@@ -27,8 +28,8 @@
 #     bash setup/tests/92-a-clean-bill-covers-only-what-was-read.sh
 . "$(dirname "${BASH_SOURCE[0]}")/_common.sh"
 
-LS="$ROOT/bin/lint-shell"
-[ -x "$LS" ] || fail "clean-bill: bin/lint-shell is missing or not executable"
+LS="$TMP/lint-shell"
+go_shim "$LS" lint-shell
 
 # A file with no hazards, and one with a known hazard, so "clean" and "flagged"
 # are both real rather than assumed.
@@ -56,6 +57,22 @@ case "$r" in
   exit=1*) pass "a file with a real hazard is still flagged, exit 1" ;;
   *) fail "clean-bill: the hazard fixture is not flagged, so the flagged/unread distinction below proves nothing: $r" ;;
 esac
+
+# Decode the actual CLI stdout strictly, with a multibyte 88th character.
+python3 - "$LS" "$TMP/unicode.sh" <<'PY' || fail "lint-shell: finding excerpt was not 88 complete characters"
+from pathlib import Path
+import subprocess
+import sys
+
+cli, fixture = sys.argv[1:]
+prefix = 'x="$(grep nope /dev/null '
+excerpt = prefix.ljust(87, 'a') + 'é'
+Path(fixture).write_text('#!/bin/bash\nset -euo pipefail\n' + excerpt + ')"\n', encoding='utf-8')
+result = subprocess.run([cli, fixture], capture_output=True)
+assert result.returncode == 1, result
+assert result.stdout.decode('utf-8').splitlines()[1] == '    ' + excerpt, result.stdout
+print('ok - the CLI finding excerpt ends with a complete 88th character')
+PY
 
 # ── 2. AN UNREADABLE ARGUMENT IS NOT A CLEAN FILE ──────────────────────────
 r="$(lint "$TMP/does-not-exist-1.sh" "$TMP/does-not-exist-2.sh")"

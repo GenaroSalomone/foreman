@@ -4,7 +4,7 @@ import { exec, focused, hc, home, layout, openOverlay, props, readTextFile, run,
 import * as fs from "fs/promises";
 import {
   attentionParts, brainerLane, classify, cut, dur, metaDetail, metaText, noProgressAfterMs, parseState, progressText,
-  attentionQueue, ctxLevel, filterId, FILTERS, READ_SAYS, folderError, inTab, keeps, lastOf, leftOf, modelsByPane, onlyLeft, queueFold, queueGroups, queueTier, queueTitleParts, reviewLabel, shortShas, summaryText, scrub, statusText, subagentParts, tabOrg, terminalFor, waitWord, plural
+  attentionQueue, ctxLevel, filterId, FILTERS, READ_SAYS, folderError, inTab, keeps, lastOf, leftOf, modelsByPane, onlyLeft, queueFold, queueGroups, queueTier, queueTitleParts, reviewLabel, shortShas, summaryText, scrub, statusText, subagentParts, tabOrg, terminalFor, vaultNoticeLabel, waitWord, plural
 } from "./state.js";
 import { activeChild, LOOK_LAYOUTS, shownLook, SWITCH_ROW2, switchOf } from "./switcher.js";
 import { ageText, lineOf, parseUsage, sortAccounts, stripOf } from "./usage.js";
@@ -510,7 +510,9 @@ export default class Cockpit extends View {
     const idle = (this.actFor(r)?.mode ?? "idle") === "idle";
     const values = offered.filter(named);
     const lines = [];
-    if (values.length === 0 || !(onlyLeft(r) || r.ask?.kind === "secret")) {
+    if (r.vault) {
+      lines.push(this.valueRow(r, idle ? values[0] : undefined, t, look, inv, now, stop));
+    } else if (values.length === 0 || !(onlyLeft(r) || r.ask?.kind === "secret")) {
       lines.push(this.clickable(h_flex().id(`q-${r.id}`).w_full().min_w(0).h(20).gap(8).items_center(), r)
         .child(mark(look, kind, t, 12))
         .child(div().flex_1().min_w(0).truncate().text_size(c ? 12.5 : 13).font_weight(stop ? 600 : 400).text_color(nested && !stop ? t.muted : t.foreground).child(nested && r.review_of ? reviewLabel(r) : r.task))
@@ -522,7 +524,7 @@ export default class Cockpit extends View {
       if (detail !== "") lines.push(div().w_full().min_w(0).pl(22).text_size(TEXT.label).line_height(1.5).text_color(stop && kind === "blocked" ? t.foreground : t.muted).child(cut(shortShas(detail), 110)));
       if (buttons.length > 0) lines.push(h_flex().w_full().min_w(0).gap(8).pl(22).pt(2).children(buttons));
     }
-    if (idle) for (const o of values) lines.push(this.valueRow(r, o, t, look, inv, now, stop));
+    if (!r.vault && idle) for (const o of values) lines.push(this.valueRow(r, o, t, look, inv, now, stop));
     lines.push(...this.pending(r, offered, t, look, 22));
     const el = v_flex().id(`qrow-${r.id}`).w_full().min_w(0).flex_none().gap(3).py(nested ? 8 : 6).children(lines);
     if (!c) return el;
@@ -618,20 +620,24 @@ export default class Cockpit extends View {
   // <age>`. A secret asked with `--read` says the agent will see it (it enters its transcript); the value itself is never here, only
   // its name.
   valueRow(r, o, t, look, inv, now, stop) {
-    const left = leftOf(r).find((e) => e.name === o.params.name);
-    const what = o.params.why ?? left?.what ?? ""; // what the value is for, as the agent said it
+    const name = o?.params.name ?? r.ask.secret.name;
+    const left = leftOf(r).find((e) => e.name === name);
+    const what = o?.params.why ?? (r.vault ? r.ask.secret.why : left?.what) ?? "";
     const target = r.vault ? r.project : `${r.project}/${r.task}`;
     const at = Date.parse(left?.at ?? "");
-    const busy = o.verb === "vault-put" && this.busySaves.has(runKey(r));
+    const busy = r.vault && this.busySaves.has(runKey(r));
+    const notice = vaultNoticeLabel(r);
     return v_flex().w_full().min_w(0).gap(1)
       .child(h_flex().w_full().min_w(0).gap(8).items_center()
         .child(div().flex_none().w(14).text_center().text_size(12).child("🔑"))
         .child(div().flex_1().min_w(0).truncate().text_size(look.id === "c" ? 12.5 : 13).font_weight(stop ? 600 : 400).text_color(t.foreground)
-          .child(cut(what || o.params.name, 160)))
-        .when(!busy, (e) => e.child(action(`act-${r.id}-${o.id}-${o.params.name}`, o.label, t, look)
+          .child(cut(what || name, 160)))
+        .when(o !== undefined && !busy, (e) => e.child(action(`act-${r.id}-${o.id}-${name}`, o.label, t, look)
           .on_click((_e, cx) => { if (this.canAct(r, o)) this.sheet(r, o, inv, cx); }))))
-      .child(this.line(`${scrub(o.params.name)} · ${target} · ${Number.isFinite(at) ? ago(now - at) : age(r, now)}`, t.dim).pl(22))
-      .when(o.params.multiline === true, (e) => e.child(this.line(READ_SAYS, t.done, true).pl(22).font_semibold()));
+      .child(this.line(`${scrub(name)} · ${target} · ${Number.isFinite(at) ? ago(now - at) : age(r, now)}`, t.dim).pl(22))
+      .when(notice !== undefined, (e) => e.child(this.line(r.ask.secret.notice === "uncertain"
+        ? `${notice}. Check the brainer; do not resend.` : notice, t.muted).pl(22)))
+      .when(o?.params.multiline === true, (e) => e.child(this.line(READ_SAYS, t.done, true).pl(22).font_semibold()));
   }
 
   // What a pressed button opened, for a verb of `offered`: the field, the question, the wait, and the outcome of the last press.

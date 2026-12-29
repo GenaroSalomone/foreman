@@ -212,6 +212,9 @@ func ReviewTaskName(task, short string) string {
 // runs for it) or `dispatch` (a reviewer is owed). core's `hw review` prints it with this constant.
 const ReviewAutoMarker = "review-auto: "
 
+// ReviewLocalOnlyMarker carries the manual command when the build's remote branch is missing.
+const ReviewLocalOnlyMarker = ReviewAutoMarker + "local-only "
+
 // reviewAutoProbe asks `hw review <lane> <task> --auto --dry-run` whether a reviewer is owed again: a diff with no code, an approval that
 // carries, and a fix round after an approve owe none (review-agility; the table is core/t6_review_auto.go's). It runs before the report is
 // composed, so the report says what will happen, and before the review is started. Any failure leaves the
@@ -329,7 +332,7 @@ func (c *Ctx) reviewOutcome(hwBin string, env []string, workdir, lane, task, rev
 	}
 	read := func() (string, bool) {
 		raw, _ := os.ReadFile(state)
-		first, _, _ := strings.Cut(string(raw), "\n")
+		first, command, _ := strings.Cut(string(raw), "\n")
 		kind, rest, _ := strings.Cut(first, "\t")
 		switch kind {
 		case "ok":
@@ -340,6 +343,8 @@ func (c *Ctx) reviewOutcome(hwBin string, env []string, workdir, lane, task, rev
 				who = "reviewer " + strings.Replace(name, " pane ", " in pane ", 1)
 			}
 			return "dispatched — " + who + " is running; do not run hw review", true
+		case "refused":
+			return "NOT running — the dispatch was refused (" + strings.Replace(rest, "\t", ": ", 1) + "). done-invoker will not retry; `hw status` lists it as owed. For a local review, run `" + strings.TrimSpace(command) + "`", true
 		case "failed":
 			return "NOT running — the dispatch failed (" + strings.Replace(rest, "\t", ": ", 1) + "). done-invoker retries it every " + reviewRetryPause + " s and sends you one line when it starts or gives up; `hw status` lists it as owed. Once the cause is fixed you may run `" + review + "`", false
 		}
@@ -394,9 +399,21 @@ while :; do
   why=$(grep -F '✗' "$log" | head -n 1 | sed 's/^.*✗[^ ]* *//')
   [ -n "$why" ] || why=$(grep -v '^[[:space:]]*$' "$log" | tail -n 1)
   why=$(printf '%s' "${why:-no output}" | cut -c1-300)
-  put "failed${tab}hw review exit $rc${tab}$why"
+  local_review=$(sed -n 's/^` + ReviewLocalOnlyMarker + `//p' "$log" | head -n 1)
+  kind=failed; attempts="$n tries"
+  if [ -n "$local_review" ]; then
+    review="$local_review"; kind=refused; tries=1; attempts="$n try; no retry"
+  fi
+  put "$kind${tab}hw review exit $rc${tab}$why"
   if [ "$n" -ge "$tries" ]; then
-    if ! say "the independent review was NOT dispatched (hw review exit $rc, $n tries: $why): run $bt$review$bt"; then
+    if ! say "the independent review was NOT dispatched (hw review exit $rc, $attempts: $why): run $bt$review$bt"; then
+      # The frame is already JSON; escape the command before filling its report.
+      quoted=${review//\\/\\\\}; quoted=${quoted//\"/\\\"}
+      for ((i=1; i<32; i++)); do
+        printf -v hex '%02x' "$i"; printf -v char '%b' "\\x$hex"
+        quoted=${quoted//"$char"/"\\u00$hex"}
+      done
+      frame=${frame/"Dispatch the independent review: REVIEW_COMMAND"/"Dispatch the independent review: $quoted"}
       ` + appendDetachedFinding + `
     fi
     exit 0
@@ -418,7 +435,7 @@ func (c *Ctx) reviewDetached(hwBin string, env []string, lane, task, review, sta
 	}
 	var journal, frame string
 	if c.DeferFinding != nil && c.get("HW_CORE_READONLY") != "1" {
-		journal, frame = c.DeferFinding(c.brainRoot(), lane, task, c.envelopePrefix()+":review-dispatch", "Findings: Dispatch the independent review: "+review)
+		journal, frame = c.DeferFinding(c.brainRoot(), lane, task, c.envelopePrefix()+":review-dispatch", "Findings: Dispatch the independent review: REVIEW_COMMAND")
 	}
 	argv := append([]string{"-c", reviewScript, "_", hwBin, c.channelSend(), lane, task, review, c.route(), c.get("HW_INVOKER_PANE"), state, log, told, reviewRetryPause, reviewTries, journal, frame}, args...)
 	cmd := exec.Command(bash, argv...)

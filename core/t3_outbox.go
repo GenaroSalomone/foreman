@@ -170,7 +170,19 @@ func (t *t3) outboxFlush() int {
 // outboxFlushOne redelivers one queued report and says 1 when it could not. The report is claimed first: an exclusive flock on its
 // .msg, held until it is delivered or left, so two flush loops (the lane-wide one done-invoker starts per queued report, `brain <lane>`'s
 // own) never both send it. The loser leaves it to the holder; what the holder removed, the claim finds gone.
-func (t *t3) outboxFlushOne(m, proj, to string, closeBy time.Time) (fails int) {
+func (t *t3) outboxFlushOne(m, proj, to string, closeBy time.Time) int {
+	send := func(vendor, msg string) (int, bool, bool) {
+		cmd := exec.Command(t.binDir()+"/channel-send", "--report", vendor, to, "-", msg)
+		cmd.Env = append(os.Environ(), deliveryOfferEnv+"="+strings.TrimSuffix(m, ".meta")+".offer", csSettleMeta+"="+m)
+		rc := proc.ExitStatus(cmd.Run())
+		delivered, uncertain := mux.DeliveredRC(vendor, rc)
+		return rc, delivered, uncertain
+	}
+	return t.outboxProcessOne(m, proj, to, closeBy, "", send)
+}
+
+// A transcript watcher supplies an exact envelope and no send capability.
+func (t *t3) outboxProcessOne(m, proj, to string, closeBy time.Time, witness string, send func(string, string) (int, bool, bool)) (fails int) {
 	key := strings.TrimSuffix(m, ".meta")
 	claim, held, err := lockFile(key+".msg", os.O_RDONLY)
 	if err != nil {
@@ -184,12 +196,6 @@ func (t *t3) outboxFlushOne(m, proj, to string, closeBy time.Time) (fails int) {
 	if !isFile(key + ".msg") { // the flush that held the claim before this one delivered it
 		return 0
 	}
-	st, p, task := t3OutboxField(m, "state"), t3OutboxField(m, "project"), t3OutboxField(m, "task")
-	status, envelope := t3OutboxField(m, "status"), t3OutboxField(m, "envelope")
-	if why := t.outboxForeign(m, proj); why != "" { // another lane's, another run's or another core's report is not this brainer's to be told
-		t.Printf("  %s:%s  skipped — %s; left where it is\n", p, task, why)
-		return
-	}
 	state := filepath.Dir(filepath.Dir(key))
 	// The task directory's inode is stable across marker renames. A ruling takes the same lock
 	// from claim through rollback or generation advance, so it cannot race these writes.
@@ -202,6 +208,15 @@ func (t *t3) outboxFlushOne(m, proj, to string, closeBy time.Time) (fails int) {
 		return 0
 	}
 	defer unlock()
+	st, p, task := t3OutboxField(m, "state"), t3OutboxField(m, "project"), t3OutboxField(m, "task")
+	status, envelope := t3OutboxField(m, "status"), t3OutboxField(m, "envelope")
+	if send == nil && (witness == "" || envelope != witness || t3OutboxField(m, "landed") == "" || !outboxCurrent(state, witness)) {
+		return 0
+	}
+	if why := t.outboxForeign(m, proj); why != "" { // not this brainer's report
+		t.Printf("  %s:%s  skipped — %s; left where it is\n", p, task, why)
+		return 0
+	}
 	receipt := key + ".close"
 	closeOnly := st == "close-pending"
 	if (st == "landed" || closeOnly) && (outboxCloseComplete(receipt) || closeOnly && isFile(state+"/reopened")) {
@@ -227,7 +242,7 @@ func (t *t3) outboxFlushOne(m, proj, to string, closeBy time.Time) (fails int) {
 	}
 	run, seq, approval, reservationReport := t.outboxAssignmentReport(state, m, p, status)
 	confirmed := reservationReport && invokers.HasAssignmentReport(t.c.Brain, p, envelope)
-	landed := st == "landed" || closeOnly || st == "confirmed" || confirmed
+	landed := send == nil || st == "landed" || closeOnly || st == "confirmed" || confirmed
 	lost := false
 	offer := key + ".offer"
 	pid, _ := strconv.Atoi(t3OutboxField(m, "pid"))
@@ -284,10 +299,7 @@ func (t *t3) outboxFlushOne(m, proj, to string, closeBy time.Time) (fails int) {
 	msg := outboxRedelivered + "written by " + p + ":" + task + written + "; the pane it was first sent to was gone or unreachable]\n" + body
 	rc, delivered, uncertain := 0, landed, false
 	if !landed {
-		cmd := exec.Command(t.binDir()+"/channel-send", "--report", vendor, to, "-", msg)
-		cmd.Env = append(os.Environ(), deliveryOfferEnv+"="+offer, csSettleMeta+"="+m)
-		rc = proc.ExitStatus(cmd.Run())
-		delivered, uncertain = mux.DeliveredRC(vendor, rc)
+		rc, delivered, uncertain = send(vendor, msg)
 	}
 	turn := "" // the executor adapter's line, carried as it came: whose turn the report was does not change because it landed late
 	if v := t3OutboxField(m, "pi_report_turn"); v != "" {
@@ -295,6 +307,9 @@ func (t *t3) outboxFlushOne(m, proj, to string, closeBy time.Time) (fails int) {
 	}
 	switch {
 	case delivered:
+		if !closeOnly && !outboxAudited(state, envelope) {
+			t.transcriptAppend(state, "REPORT", envelope, msg)
+		}
 		if !outboxCurrent(state, envelope) { // the task may have advanced while the transport waited
 			// Recorded before the retirement drops the offer: a crash inside it must not leave a pending entry to send again.
 			if err := t.outboxLanded(m, st); err != nil {
@@ -331,9 +346,6 @@ func (t *t3) outboxFlushOne(m, proj, to string, closeBy time.Time) (fails int) {
 			if err := t.outboxSettleLocal(state, status, envelope, p, task, turn, m); err != nil {
 				t.Warn("receipt for " + envelope + " is safe, but local settlement failed: " + err.Error() + "; left in the outbox")
 				return 1
-			}
-			if !outboxAudited(state, envelope) {
-				t.transcriptAppend(state, "REPORT", envelope, msg)
 			}
 			if vendor == "hc" {
 				t.hcMarkDelivered(p, task, to)
@@ -540,7 +552,7 @@ func (t *t3) outboxResolve(meta, vendor, to string) (verdict, why string) {
 	// offered to a pi adapter: its own entry is the receipt, and the same id may be offered again (channel-send, handToPi)
 	o := readPiOffer(strings.TrimSuffix(meta, ".meta") + ".offer")
 	if o.typedPi {
-		return "held", "a typed send to Pi or an unclassified receiver has no causal receipt"
+		return "held", "the typed Pi offer has no bound receiver receipt"
 	}
 	if o.session != "" {
 		if o.landed() {
@@ -631,7 +643,8 @@ func (t *t3) outboxClose(state, receipt, status, proj, task string, by time.Time
 		return false, err
 	}
 	cmd := exec.Command(t.binDir()+"/hw", "done", proj, task)
-	cmd.Env = append(os.Environ(), "HW_OUTBOX_CLOSE_STATE="+state, outboxCloseReceiptEnv+"="+receipt)
+	cmd.Env = append(envWithout(os.Environ(), func(n string) bool { return n == "HW_TASK" || n == "HW_RUN" || isSettleVar(n) }),
+		"HW_BRAIN_ROOT="+t.c.Brain, "HW_OUTBOX_CLOSE_STATE="+state, outboxCloseReceiptEnv+"="+receipt)
 	cmd.ExtraFiles = []*os.File{claim} // fd 3: the child keeps the envelope locked across a flusher exit/timeout
 	cmd.Stdout, cmd.Stderr = logf, logf
 	t3Detach(cmd)

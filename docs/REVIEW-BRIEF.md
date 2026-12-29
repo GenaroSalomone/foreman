@@ -10,7 +10,7 @@ asked: {{asked}}
 # Independent review of {{lane}}:{{task}} @ {{head}}
 
 This file is the template `hw review` fills (core/t6_review.go): `{{slot}}` words are its slots. You are a fresh session, not
-the builder's. Judge the bytes at `{{head}}`; change nothing and post nothing to GitHub.
+the builder's. Judge the bytes at `{{head}}` without changing the checkout. {{write_scope}}
 
 ## What you review
 
@@ -19,7 +19,7 @@ the builder's. Judge the bytes at `{{head}}`; change nothing and post nothing to
   here, because this worktree is cut at the reviewed SHA: use the range above.
 - Intent: the build's brief, {{build_brief}}. Read it for what was asked, never for what was done: each line of its `## Done when`
   is graded at the head (see «What you leave»).
-- The builder's `checks.md`, PR body and test results are **claims, not evidence**. Re-derive what you rely on: run the
+- The builder's `checks.md` and reported test results are **claims, not evidence**. Re-derive what you rely on: run the
   tests yourself when one decides a finding, and read the files outside the diff that the diff depends on.
 - Read `git diff {{base}}..{{head}}` once, then whatever else of the tree you need. Not the builder's transcript.
 {{tests}}

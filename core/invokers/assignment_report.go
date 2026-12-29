@@ -90,6 +90,32 @@ func assignmentReportPath(brain, lane, envelope string) string {
 	return filepath.Join(assignmentReports(brain, lane), hex.EncodeToString(sum[:])+".json")
 }
 
+// preserveReportFindings keeps the checked bytes alongside the durable report
+// journal. A retry with different bytes must not change an already-sent link.
+func preserveReportFindings(brain, lane, envelope string, body []byte) (string, error) {
+	if !assignmentReportID.MatchString(lane) {
+		return "", errors.New("invalid assignment report lane")
+	}
+	dir := assignmentReports(brain, lane)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return "", err
+	}
+	base := strings.TrimSuffix(assignmentReportPath(brain, lane, envelope), ".json")
+	sum := sha256.Sum256(body)
+	path := base + "." + hex.EncodeToString(sum[:]) + ".findings.md"
+	f, err := os.CreateTemp(dir, ".report-")
+	if err != nil {
+		return "", err
+	}
+	defer os.Remove(f.Name())
+	_, err = f.Write(body)
+	closeErr := f.Close()
+	if err != nil || closeErr != nil {
+		return "", errors.Join(err, closeErr)
+	}
+	return path, os.Rename(f.Name(), path)
+}
+
 // HasAssignmentReport is also the outbox's proof that a local finalization
 // retry must not send. An event can have no due reservations (already linked,
 // revoked, or this report belongs to a different generation).

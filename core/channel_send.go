@@ -64,6 +64,7 @@ const (
 	csNotSent  = 0
 	csSent     = 1
 	csInflight = 2
+	csAccepted = 3 // Herdr accepted the prompt but exposes no receipt witness
 )
 
 type chanSend struct {
@@ -217,6 +218,7 @@ func (c *chanSend) exitGuard(rc int) {
 		return
 	}
 	c.spoken = true
+	accepted := c.sent == csAccepted
 	c.mu.Unlock()
 	if rc == 0 {
 		return
@@ -225,6 +227,9 @@ func (c *chanSend) exitGuard(rc int) {
 		return
 	}
 	n, meaning := strconv.Itoa(rc), csExitMeaning(rc)
+	if rc == 5 && accepted {
+		meaning = "ACCEPTED, NOT CONFIRMED — check the receiver before resending"
+	}
 	if c.assignmentDirect && rc == mux.ReportProjectionPending {
 		meaning = "DELIVERED, NOT RECORDED — the work book has no report from this run; it can be sent again" // no outbox retries this route
 	}
@@ -262,6 +267,9 @@ func (c *chanSend) onSignal(sig string) {
 	case csSent:
 		c.printf("channel-send: SIG%s after %ds, but %s ALREADY HAS THIS MESSAGE — it was sent before the signal arrived. Do NOT resend and do not fall back to another route; that is how one ruling gets delivered twice. Exiting 0 because the delivery happened.\n", sig, elapsed, target)
 		rc = 0
+	case csAccepted:
+		c.printf("channel-send: SIG%s after Herdr accepted the prompt to %s; receipt is not confirmed. Check the receiver before resending.\n", sig, target)
+		rc = 5
 	case csInflight:
 		c.printf("channel-send: SIG%s after %ds WHILE THE SEND WAS IN FLIGHT to %s. The delivery had been issued and its result had not come back: not confirmed yet, and %s.\n", sig, elapsed, target, c.settleNote())
 		rc = 5
@@ -337,6 +345,7 @@ func (c *chanSend) body(args []string) {
 		c.exit(0)
 	}
 	c.required = "admitted"
+	plain := len(args) > 0 && !strings.HasPrefix(args[0], "--")
 parse:
 	for {
 		first := ""
@@ -476,7 +485,7 @@ parse:
 	if c.queue {
 		c.checkQueueFlag()
 	}
-	c.route()
+	c.route(plain)
 	c.clearReplyHold()
 }
 
@@ -680,12 +689,12 @@ func (c *chanSend) sanitizeProbe() {
 }
 
 // route is the `case "$VENDOR"` switch.
-func (c *chanSend) route() {
+func (c *chanSend) route(plain bool) {
 	switch c.vendor {
 	case "claude":
-		c.routeClaude()
+		c.routeClaude(plain)
 	case "herdr":
-		c.routeHerdr()
+		c.routeHerdr("")
 	case "hc":
 		c.routeHC()
 	default:

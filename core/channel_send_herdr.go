@@ -56,8 +56,7 @@ func (c *chanSend) turnHasEnded(t string) (string, bool) {
 }
 
 // awaitingChildWarning is _awaiting_child_warning: "<turn_state>\t<children_running>\t<turn_ended_at>", or not.
-func (c *chanSend) awaitingChildWarning(t string) (string, bool) {
-	info, _ := c.agentGet(t)
+func awaitingChildWarning(info string) (string, bool) {
 	if info == "" {
 		return "", false
 	}
@@ -82,8 +81,8 @@ func (c *chanSend) awaitingChildWarning(t string) (string, bool) {
 }
 
 // awaitingChildShorten is _awaiting_child_shorten: the warning to cite when the wait is to be cut to a probe.
-func (c *chanSend) awaitingChildShorten(t string, full string) (string, bool) {
-	w, ok := c.awaitingChildWarning(t)
+func (c *chanSend) awaitingChildShorten(t, full, info string) (string, bool) {
+	w, ok := awaitingChildWarning(info)
 	if !ok {
 		return "", false
 	}
@@ -327,7 +326,7 @@ func (c *chanSend) takeLock(budgetS int64) {
 
 var agentBlockedRE = regexp.MustCompile(`"code"[[:space:]]*:[[:space:]]*"agent_blocked"`)
 
-func (c *chanSend) routeHerdr() {
+func (c *chanSend) routeHerdr(claudeSession string) {
 	if c.deliveryKey != "" {
 		c.die("herdr does not expose idempotent caller-supplied delivery ids")
 	}
@@ -373,7 +372,8 @@ func (c *chanSend) routeHerdr() {
 	uwWarning := ""
 	uwFullMS := waitMS
 	if !skipWait && !direct { // # MUTATION-ANCHOR: 111-G06
-		if w, ok := c.awaitingChildShorten(c.tgt, waitS); ok { // # MUTATION-ANCHOR: 111-G01
+		info, _ := c.agentGet(c.tgt)
+		if w, ok := c.awaitingChildShorten(c.tgt, waitS, info); ok { // # MUTATION-ANCHOR: 111-G01
 			uwWarning = w
 			waitMS, waitOK = c.probeMS, true
 			c.setBudget(waitMS)
@@ -389,7 +389,9 @@ func (c *chanSend) routeHerdr() {
 		budgetS = uwFullMS/1000 + 5 // # MUTATION-ANCHOR: 111-G08
 	}
 	c.takeLock(budgetS)
-	if direct {
+	if claudeSession != "" {
+		skipWait = true // the session-bound gate immediately before the prompt is authoritative
+	} else if direct {
 		if c.skipsGate() {
 			skipWait = true
 		} else {
@@ -398,7 +400,10 @@ func (c *chanSend) routeHerdr() {
 		}
 	}
 
-	preStatus := c.preStatus(c.tgt)
+	preStatus := ""
+	if claudeSession == "" {
+		preStatus = c.preStatus(c.tgt)
+	}
 
 	waitRC := 0
 	if !skipWait {
@@ -417,7 +422,18 @@ func (c *chanSend) routeHerdr() {
 		}
 		c.die(fmt.Sprintf("%s was still working after %ds, so NOTHING was sent. A prompt delivered mid-turn IS acted on — it is not dropped — but not necessarily where you meant it: it lands wherever the receiver's loop is, which may be after the work you were trying to change. This gate is what keeps that from happening silently. Nothing was lost; retry, or give it a longer budget with a matching Bash timeout: HW_INVOKER_WAIT_MS=540000 channel-send …", c.tgt, waitMS/1000))
 	}
+	if claudeSession != "" {
+		info, live := c.agentGet(c.tgt)
+		if !live || jqRawOr(info, "", "result", "agent", "agent_session", "value") != claudeSession { // # MUTATION-ANCHOR: cs-claude-locked-session
+			c.die(fmt.Sprintf("%s no longer hosts Claude session %s (or its live identity could not be read). NOTHING was sent.", c.tgt, claudeSession))
+		}
+		preStatus = jqRawOr(info, "", "result", "agent", "agent_status")
+		if csIsExecutor(info) || (preStatus != "working" && preStatus != "idle" && preStatus != "done") {
+			c.die(fmt.Sprintf("%s is no longer an eligible Claude brainer (status %q). NOTHING was sent.", c.tgt, preStatus))
+		}
+	}
 	c.setSent(csInflight) // # MUTATION-ANCHOR: 42-G04
+	// Herdr addresses the pane, not its session: replacement after the final read can still take this prompt.
 	prOut, promptRC := c.herdr().Capture("agent", "prompt", c.tgt, c.message)
 	promptOut := bashSub(prOut)
 	if promptRC != 0 {
@@ -486,6 +502,11 @@ func (c *chanSend) routeHerdr() {
 			c.die(fmt.Sprintf("herdr agent prompt failed before delivery to %s. NOTHING was sent.", c.tgt))
 		}
 	} else {
+		if claudeSession != "" {
+			c.setSent(csAccepted)
+			c.printf("channel-send: Herdr accepted the prompt to %s, but receipt is not confirmed. Check the receiver before resending.\n", c.tgt)
+			c.exit(5)
+		}
 		c.setSent(csSent)
 	}
 	c.releaseLock()

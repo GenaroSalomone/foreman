@@ -280,7 +280,6 @@ type reviewPlan struct {
 	briefPath                               string
 	functions                               []string
 	buildBrief, requestedBy                 string
-	pr                                      string // what the reviewer passes `gh pr view`: the PR number the head was pushed to, else the base's or the branch's name
 	buildRunDir                             string
 	dirty                                   string
 	at                                      bool         // --at: a past head; the build's receipt is not touched
@@ -533,7 +532,8 @@ func (a *app) cmdReview() int {
 	// No --keep-pane: a reviewer closes at its report like any non-build task. Of 133 re-checks in 14 days (setup/pane-lifecycle-advisor)
 	// 94 went to a fresh reviewer and only 14% of reviewers were ever re-tasked; the re-task cost 732k token units against 318k, and the
 	// kept pane held a dev server and a database for 4 h. reviewRoute still re-tasks a reviewer whose lease is live (one a person kept).
-	args := []string{p.lane, p.rtask, "--agent", p.agent, "--model", p.model, "--effort", p.effort, "--base", p.rbase, "--brief", path, "--fresh"}
+	// Pass the verified commit, not a short PR branch name that dispatch could resolve differently.
+	args := []string{p.lane, p.rtask, "--agent", p.agent, "--model", p.model, "--effort", p.effort, "--base", p.head, "--brief", path, "--fresh"}
 	if account != "" { // the dispatch parses it, verifies parity (or refuses) and prints the manifest's account line
 		args = append(args, "--account", account)
 	}
@@ -726,14 +726,18 @@ func (a *app) reviewPlanOf(laneArg, task, at string, full bool) *reviewPlan {
 	p.wt = a.workTree(lane, task)
 	prefix := a.c.T.Get(lane, "base_ref_prefix")
 	p.buildBrief = a.reviewBuildBrief(lane, task)
+	own := p.branch
 	var pushed *pushedRun
+	var remotes map[string]string
 	if at == "" {
-		pushed = a.pushedElsewhere(lane, p.wt, p.branch)
-		p.roundBase, p.roundHead = reviewRoundBaseRef(checkout, p.buildBrief, task, prefix)
+		remotes = reviewRemoteHeads(checkout, prefix)
+		pushed = a.pushedElsewhere(lane, p.wt, p.branch, remotes)
+		p.roundBase, p.roundHead = reviewRoundBaseRef(remotes, p.buildBrief, task)
 	}
 	// the head: the branch tip, which is what the worktree holds when the build committed; under --at, the commit asked for
 	if pushed != nil { // the run's work is on another branch than its task's: that head is the build
 		p.head, p.branch = pushed.head, orDefaultStr(pushed.branch, orDefaultStr(pushed.remote, "HEAD"))
+		own = orDefaultStr(pushed.branch, own)
 		if a.reviewAutoCall() { // said before anything below can die: done-invoker dispatches a re-task's review on this line
 			fmt.Fprintln(a.Out, invokers.ReviewAutoMarker+"pushed "+p.branch)
 		}
@@ -759,47 +763,8 @@ func (a *app) reviewPlanOf(laneArg, task, at string, full bool) *reviewPlan {
 		}
 	}
 	p.rbase = p.head
-	if prefix != "" && !p.at { // C3: the reviewer is cut from the PR branch, so the PR branch must BE the head being stamped
-		// a fix round pushes to the PR branch of the task it fixes, not to a branch of its own: any branch of its round chain may be it
-		shown := ""
-		looked := []string{}
-		if pushed != nil && pushed.remote != "" {
-			p.rbase = pushed.remote
-		} else {
-			for i, t := range a.reviewChainOf(lane, task) {
-				looked = append(looked, prefix+"task/"+t)
-				r, ok := gitRun(checkout, nil, "rev-parse", "--verify", "--quiet", prefix+"task/"+t+"^{commit}")
-				remote := strings.TrimSpace(string(r))
-				if ok && remote == p.head {
-					p.rbase = "task/" + t
-					break
-				}
-				if i == 0 {
-					shown = "missing"
-					if ok {
-						shown = remote
-					}
-				}
-			}
-		}
-		if p.rbase == p.head && p.roundHead != "" && roundLocalIsOnBase(checkout, p.head, p.roundHead) { // the round pushed to its base branch, not to a branch of its own: that tip is the head
-			p.head, p.rbase = p.roundHead, p.roundBase
-		}
-		if p.rbase == p.head {
-			again := ""
-			if bref := nextFmValue("base", p.buildBrief); shown == "missing" && bref != "" && nextFmValue("round_of", p.buildBrief) != "" {
-				looked = append(looked, prefix+bref)
-				again = " (nor does " + prefix + bref + " exist: the round's base branch, where a fix round pushes)"
-			}
-			if pushed != nil && !slices.Contains(looked, prefix+p.branch) {
-				looked = append([]string{prefix + p.branch}, looked...)
-			}
-			tried := "looked for " + strings.Join(looked, ", ") + ", and every " + prefix + "* ref at that commit"
-			if pushed != nil {
-				a.Die("hw review: the worktree " + p.wt + " is on " + p.branch + " at " + p.head + ", and that commit is on no branch of the remote (" + tried + "). Push the branch, or fetch it, so the reviewer can be cut from it.")
-			}
-			a.Die("hw review: " + prefix + "task/" + task + again + " is " + shown + " but the local head of " + p.branch + " is " + p.head + ". The reviewer is cut from " + prefix + "task/" + task + " (the PR branch), so push the branch, or fetch it, until they agree: a review stamped with a SHA the reviewer's tree is not at is not a review of that SHA (" + tried + ").")
-		}
+	if prefix != "" && !p.at { // C3: the PR branch must hold the head being stamped
+		a.resolveReviewRemote(p, checkout, prefix, own, remotes, pushed)
 	}
 	if nextFmValue("review_of", p.buildBrief) != "" {
 		a.Die("hw review: " + task + " is itself a review run (its brief declares review_of): a review is not reviewed, and its branch is never offered for merge")
@@ -872,24 +837,79 @@ func (a *app) reviewPlanOf(laneArg, task, at string, full bool) *reviewPlan {
 	return p
 }
 
+// resolveReviewRemote matches the resolved head before classifying a refusal. A re-task's original
+// branch can hold the review head, but a stale original is not a push target for the new branch.
+func (a *app) resolveReviewRemote(p *reviewPlan, checkout, prefix, own string, remotes map[string]string, pushed *pushedRun) {
+	branches := []string{own}
+	chain := a.reviewChainOf(p.lane, p.task)
+	for _, t := range chain {
+		if b := "task/" + t; !slices.Contains(branches, b) {
+			branches = append(branches, b)
+		}
+	}
+	base := ""
+	if nextFmValue("round_of", p.buildBrief) != "" {
+		base = nextFmValue("base", p.buildBrief)
+		if base != "" && !slices.Contains(branches, base) {
+			branches = append(branches, base)
+		}
+	}
+
+	match := ""
+	if pushed != nil {
+		match = pushed.remote
+	}
+	if match == "" {
+		for _, b := range branches {
+			if remotes[b] == p.head {
+				match = b
+				break
+			}
+		}
+	}
+	if match == "" && p.roundHead != "" && roundLocalIsOnBase(checkout, p.head, p.roundHead) {
+		p.head, match = p.roundHead, p.roundBase
+	}
+	if match != "" {
+		p.rbase = match
+		return
+	}
+
+	target := own
+	if remotes[target] == "" {
+		if base != "" {
+			if remotes[base] != "" {
+				target = base
+			}
+		} else if len(chain) > 1 && remotes["task/"+chain[1]] != "" {
+			target = "task/" + chain[1]
+		}
+	}
+	looked := make([]string, 0, len(branches))
+	for _, b := range branches {
+		looked = append(looked, prefix+b)
+	}
+	tried := "looked for " + strings.Join(looked, ", ") + ", and every " + prefix + "* ref at that commit"
+	ref := prefix + target
+	if stale := remotes[target]; stale != "" {
+		a.Die("hw review: " + ref + " is " + stale + " but the local head of " + p.branch + " is " + p.head + ". The reviewer is cut from " + ref + ", so push the branch, or fetch it, until they agree: a review stamped with a SHA the reviewer's tree is not at is not a review of that SHA (" + tried + ").")
+	} else {
+		local := "hw review " + reviveQuote(p.lane) + " " + reviveQuote(p.task) + " --at " + p.head
+		if a.reviewAutoCall() {
+			fmt.Fprintln(a.Out, invokers.ReviewLocalOnlyMarker+local)
+		}
+		a.Die("hw review: " + ref + " is missing; the local head is " + p.head + " (" + tried + ").\nFor a local review, run `" + local + "`. This does not record an approval on the build.")
+	}
+}
+
 // reviewRoundBaseRef is the branch a fix round pushed to when it has none on origin of its own: its brief's `base:` (with `round_of:`)
 // on origin. head is that tip and base its name; both "" when the round has its own origin ref, no such brief, or no such ref.
-func reviewRoundBaseRef(checkout, brief, task, prefix string) (base, head string) {
-	if prefix == "" {
-		return "", ""
-	}
+func reviewRoundBaseRef(remotes map[string]string, brief, task string) (base, head string) {
 	base = nextFmValue("base", brief)
-	if base == "" || nextFmValue("round_of", brief) == "" {
-		return "", ""
+	if nextFmValue("round_of", brief) != "" && remotes["task/"+task] == "" && remotes[base] != "" {
+		return base, remotes[base]
 	}
-	if _, own := gitRun(checkout, nil, "rev-parse", "--verify", "--quiet", prefix+"task/"+task+"^{commit}"); own {
-		return "", ""
-	}
-	out, ok := gitRun(checkout, nil, "rev-parse", "--verify", "--quiet", prefix+base+"^{commit}")
-	if !ok {
-		return "", ""
-	}
-	return base, strings.TrimSpace(string(out))
+	return "", ""
 }
 
 // reviewBaseOf is the base a branch's diff is measured from: the merge-base with the lane's base NOW (a branch that merged main in
@@ -928,8 +948,8 @@ func (a *app) reviewLaneMergeBase(checkout, lane, head, fallback string) string 
 	return fallback
 }
 
-// reviewMergeBaseOf is `git merge-base head ref` for the first of prefix+lb and lb that has one, and that ref; "" when neither does.
-// origin/lb wins over it when its merge-base is newer: a lane with no prefix whose local base is pinned behind origin measured the PRs
+// reviewMergeBaseOf is `git merge-base head ref` for the first of the lane's exact tracking ref and lb that has one, and that ref.
+// The exact origin ref wins over it when its merge-base is newer: a lane with no prefix whose local base is pinned behind origin measured the PRs
 // merged there as the build's own (2026-12-22). Not when that merge-base is head (a round pushed to its base branch).
 func reviewMergeBaseOf(checkout, head, prefix, lb string) (mb, ref string) {
 	of := func(r string) string {
@@ -939,15 +959,17 @@ func reviewMergeBaseOf(checkout, head, prefix, lb string) (mb, ref string) {
 		}
 		return strings.TrimSpace(string(m))
 	}
-	for _, r := range []string{prefix + lb, lb} {
+	// prefix+lb after it: the prefix may name a local or fully qualified ref (refs/heads/release/), not only a remote.
+	for _, r := range []string{"refs/remotes/" + prefix + lb, prefix + lb, lb} {
 		if mb = of(r); mb != "" {
 			ref = r
 			break
 		}
 	}
-	if o := of("origin/" + lb); o != "" && o != head && o != mb {
+	origin := "refs/remotes/origin/" + lb
+	if o := of(origin); o != "" && o != head && o != mb {
 		if _, newer := gitRun(checkout, nil, "merge-base", "--is-ancestor", mb, o); mb == "" || newer {
-			return o, "origin/" + lb
+			return o, origin
 		}
 	}
 	return mb, ref
@@ -1052,14 +1074,13 @@ func (a *app) reviewPrint(p *reviewPlan, dry bool) {
 		a.Printf("  + qa         added by the UI default: the diff touches UI (%s, by %s's ui_paths) and the lane has qa-tester and a dev server: the reviewer looks at the screen\n", p.uiFiles[0], p.lane)
 	}
 	if p.post == reviewPostPR {
-		a.Printf("  + post       %s's review_post: the reviewer writes its findings into the PR body's `## Review` section\n", p.lane)
+		a.Printf("  + post       %s's review_post: the reviewer leaves a ready-to-paste PR section in $HW_ARTIFACTS/review-section.md\n", p.lane)
 	}
-	a.Printf("  reviewer     task %s on %s, cut from %s (the %s)\n", p.rtask, p.rbranch, p.rbase, func() string {
-		if p.rbase == p.head {
-			return "reviewed SHA"
-		}
-		return "PR branch, which is the reviewed SHA"
-	}())
+	cut := "reviewed SHA"
+	if p.rbase != p.head {
+		cut += " on " + a.c.T.Get(p.lane, "base_ref_prefix") + p.rbase
+	}
+	a.Printf("  reviewer     task %s on %s, cut from %s (%s)\n", p.rtask, p.rbranch, p.head, cut)
 	a.Printf("  brief        %s\n", p.briefPath)
 	a.Printf("  functions    %d changed function(s) listed into the reviewer's $HW_ARTIFACTS/functions.txt\n", len(p.functions))
 }
@@ -1254,36 +1275,25 @@ func (a *app) reviewBriefText(p *reviewPlan) (string, error) {
 	if p.jd {
 		jd = "This build is declared high risk (its brief lists `judgment-day`: money, mail or live data). After the pieces above, run Judgment Day over the same range with the `judgment-day` skill, once, and fold its confirmed findings into `review.md`. Then write ONE line in `review.md`, with no `|` in it: `jd: confirmed=<n> suspects=<n> exclusive=<n>` (confirmed: findings both judges agreed on; suspects: findings one judge raised that you could not confirm; exclusive: findings only Judgment Day found, that no other piece of this review did). `done-invoker` refuses a review that ran Judgment Day without it."
 	}
-	// a slot's value is not rescanned by the replacer below, so the two clauses take their own slots here
-	if p.pr == "" { // the PR the head was pushed to: only the brief reads it, so the probe and a skip never pay the `gh` calls
-		p.pr = resolvePRRef(a.getenv, a.c.Checkout(p.lane), p.head, nextFmValue("base", p.buildBrief), p.branch)
-	}
 	commentAgent := "the Agent tool, its `subagent_type` that full name. Foreground or background both prove it, but a background agent proves only once it **completes**: wait for its completion notice (the task-notification) before you write `review.md` and close, since done-invoker refuses one that never completed."
 	qaAgent := "the Agent tool, `subagent_type` `qa-tester`, **once**, in the foreground (a background one proves only once it completes: wait for its notice)."
 	if p.agent == "pi" {
 		commentAgent = "`subagent` (`agent: pstack:comment-sicko`, a task, `async: false`). Wait for its successful foreground result before writing `review.md`."
 		qaAgent = "`subagent` (`agent: qa-tester`, a task, `async: false`) **once** and wait for its successful foreground result."
 	}
-	own := strings.NewReplacer("{{base}}", p.from, "{{head}}", p.head, "{{pr}}", p.pr, "{{comment_agent}}", commentAgent, "{{qa_agent}}", qaAgent)
-	agents, post, qa, postWhy := "", "", "", ""
-	if lanes.Has(p.pieces, reviewerOnlyItems[lanes.ReviewerOnlyItem].piece) { // the agents clause is comment-sicko's report-only contract; qa has its own
-		agents = own.Replace(reviewAgentsPrompt)
+	agents, post, qa := "", "", ""
+	if lanes.Has(p.pieces, reviewerOnlyItems[lanes.ReviewerOnlyItem].piece) {
+		agents = strings.NewReplacer("{{base}}", p.from, "{{head}}", p.head, "{{comment_agent}}", commentAgent).Replace(reviewAgentsPrompt)
 	}
-	switch {
-	case p.post == reviewPostPR:
-		postWhy = "This lane sets `review_post: pr-description`"
-	case lanes.Has(p.list, reviewQAItem):
-		postWhy = "This review runs `qa`"
-	}
-	if postWhy != "" {
-		post = own.Replace(strings.Replace(reviewPostPrompt, "{{post_why}}", postWhy, 1))
+	if p.post == reviewPostPR {
+		post = reviewPostPrompt
 	}
 	if lanes.Has(p.list, reviewQAItem) {
-		cases := briefSections(p.buildBrief, "Do", "Verification")
+		cases := briefSections(p.buildBrief, "Do")
 		if cases == "" {
-			cases = "(the build brief has no `## Do` or `## Verification` section: take the cases from what it asks for, and say so in `review.md`)"
+			cases = "(no `## Do` section: take the cases from what the build brief asks for, and say so in `review.md`)"
 		}
-		qa = strings.NewReplacer("{{brain}}", a.c.Brain, "{{qa_cases}}", cases).Replace(own.Replace(reviewQAPrompt))
+		qa = strings.NewReplacer("{{head}}", p.head, "{{qa_agent}}", qaAgent, "{{brain}}", a.c.Brain, "{{qa_cases}}", cases).Replace(reviewQAPrompt)
 	}
 	guards := a.reviewGuardsSlot(p)
 	tests := strings.NewReplacer("{{base}}", p.from).Replace(a.reviewTestsSlot(p))
@@ -1304,7 +1314,9 @@ func (a *app) reviewBriefText(p *reviewPlan) (string, error) {
 		"{{tier}}", reviewTierLabel(p.tier, p.jd), "{{code_lines}}", strconv.Itoa(p.code),
 		"{{build_brief}}", orDefaultStr(p.buildBrief, "(the build had no brief on disk)"),
 		"{{skills}}", strings.TrimRight(skills, "\n"), "{{jd}}", jd, "{{agents}}", agents, "{{qa}}", qa, "{{guards}}", guards, "{{tests}}", tests, "{{post_exception}}", post, "{{functions}}", fns,
-		"{{requested_by}}", strings.ReplaceAll(rb, `"`, `'`), "{{asked}}", asked, "{{agent_line}}", runtime, "{{model}}", orDefaultStr(p.retaskModel, p.model), "{{effort_line}}", effortLine, "{{skill_how}}", skillHow,
+		"{{requested_by}}", strings.ReplaceAll(rb, `"`, `'`), "{{asked}}", asked,
+		"{{write_scope}}", "Write only in `$HW_ARTIFACTS` unless this brief carries a GitHub `authorizes:` for the specific write; without that grant, report the local delivery without asking.",
+		"{{agent_line}}", runtime, "{{model}}", orDefaultStr(p.retaskModel, p.model), "{{effort_line}}", effortLine, "{{skill_how}}", skillHow,
 		"{{delta_from}}", p.from, "{{delta_how}}", prior.tHow, "{{prior_head}}", prior.v, "{{prior_verdict}}", prior.verdict, "{{prior_review}}", prior.priorPath(),
 	)
 	return r.Replace(string(tpl)), nil
@@ -1320,9 +1332,9 @@ const reviewTestsSelf = "- **Tests: one command, in the background.** `git diff 
 	"  … s budget`, exit 75), run the focused test of the change instead, from the repo root and in the background: `setup/heavy --tag <t> -- sh -c 'cd core && go test -count=1 -timeout 400s -run <T> .'`."
 
 const reviewTestsLane = "- **Tests: the lane's own command, in the background.** `git diff --name-only {{base}} > \"$HW_ARTIFACTS/changed\"`, then run the\n" +
-	"  test command of this repo for what the diff touches — the build brief's `## Verification` below names it — with `run_in_background: true`\n" +
-	"  and wait for its completion notice: a long foreground run is refused by `deny-executor-sleep-poll`, and so is a `sleep` poll. This repo has none of\n" +
-	"  brain's `setup/` scripts: a test outside what the command runs is yours to name, not to assume.\n\n{{verification}}"
+	"  local test command of this repo for what the diff touches with `run_in_background: true` and wait for its completion notice.\n" +
+	"  This repo has none of brain's `setup/` scripts: a test outside what the command runs is yours to name, not to assume.\n\n" +
+	"Builder's Verification (quoted): run only the local checks; skip any step that writes to GitHub or another remote, note it in `review.md`, and never block on it.\n\n{{verification}}"
 
 // reviewTestsSlot is {{tests}}: the self lane keeps brain's runner, any other lane gets its build brief's Verification.
 func (a *app) reviewTestsSlot(p *reviewPlan) string {
@@ -1433,7 +1445,7 @@ func (a *app) reviewGuardsSlot(p *reviewPlan) string {
 	return strings.TrimSpace(string(b))
 }
 
-// reviewPostPR is the lane's `review_post` that has the reviewer write its findings into the PR.
+// reviewPostPR is the lane's preference for a ready-to-paste PR section.
 const reviewPostPR = "pr-description"
 
 // reviewAgentsPrompt fills {{agents}}: how a reviewer runs an agent piece (comment-sicko). The agent's own definition edits comments, and
@@ -1450,34 +1462,11 @@ const reviewAgentsPrompt = `The pieces above that name an agent (` + "`pstack:co
         a MUST KILL flag on a symbol this diff added     should
         a kill or flag on a line that was already there  follow-up`
 
-// reviewPostPrompt fills {{post_exception}} when the lane's review_post is pr-description: the one thing a reviewer writes outside its
-// artifacts. One section of the PR body, replaced in place or appended: never a comment, never a review, never an approval. The skeleton
-// is the whole text it posts, so it names no skill, plugin or agent (2026-11-19: reviews live only in the PR description).
-const reviewPostPrompt = `## The one thing you write outside ` + "`$HW_ARTIFACTS`" + `
+const reviewPostPrompt = `## What you leave for the brainer
 
-{{post_why}}: it overrides the opening line's "post nothing to GitHub" for this one edit. After ` + "`review.md`" + ` is written, put your findings in the build's pull request **body**, in ONE section titled ` + "`## Review`" + `, replacing that section if the body has it (and dropping any later ` + "`## Review`" + ` section) and appending it if not. Never a comment, never a submitted review, never an approval, and no other part of the body changes.
+This lane sets ` + "`review_post: pr-description`" + `: leave one ready-to-paste ` + "`## Review`" + ` section for the PR body in ` + "`$HW_ARTIFACTS/review-section.md`" + ` and name that path in your done-invoker report so the brainer can post it.
 
-Write the section as the person who opened the PR would: findings and what was done about them, plain sentences, ` + "`file:line`" + ` for each. It names no skill, plugin, agent or tool, carries no AI attribution and no memory ids. Write it to ` + "`$HW_ARTIFACTS/review-section.md`" + `:
-
-        ## Review
-
-        Verdict: approved | changes needed (head <short sha>).
-
-        - ` + "`file:line`" + ` — what is wrong and what it breaks. Fixed in <commit> | Open.
-
-Then replace it in the body (if ` + "`gh pr view`" + ` fails (no pull request found, a network error), the block stops before any edit: say so in ` + "`review.md`" + ` and post nothing):
-
-` + "```sh" + `
-gh pr view {{pr}} --json body -q .body > "$HW_ARTIFACTS/pr-body-old.md" || exit 1
-awk -v sec="$HW_ARTIFACTS/review-section.md" '
-  { sub(/\r$/, "") }
-  function put(  l) { while ((getline l < sec) > 0) print l; close(sec); done = 1 }
-  /^## Review[ \t]*$/ { if (!done) { put(); gap = 1 } skip = 1; next }
-  skip && /^## / { skip = 0; if (gap) print ""; gap = 0 }
-  !skip { print }
-  END { if (!done) { print ""; put() } }' "$HW_ARTIFACTS/pr-body-old.md" > "$HW_ARTIFACTS/pr-body.md" || exit 1
-gh pr edit {{pr}} --body-file "$HW_ARTIFACTS/pr-body.md"
-` + "```"
+Include the verdict and reviewed SHA, then the findings and what was done about them, in plain sentences with ` + "`file:line`" + ` for each. No skill, plugin, agent or tool names, AI attribution or memory ids.`
 
 // roundLocalIsOnBase: the local round head holds nothing the base branch lacks — it is an ancestor of the base tip, or every
 // commit is patch-equivalent there (a rebased copy). An unpushed fix is neither, so it keeps the "push the branch" refusal.

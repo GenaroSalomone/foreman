@@ -86,9 +86,9 @@ BRIEF KEYS (front-matter; docs/BRIEF-TEMPLATE.md lists the ones in use, this is 
                        value refuses the dispatch; `rdd`
                        was removed (use judgment-day).
                        qa in the list: the reviewer runs the lane's qa-tester
-                       once on its own dev server, the brief's Do and
-                       Verification as cases, at 375 and 1440, captures in the
-                       PR description's Review section; a failed case blocks.
+                       once on its own dev server, with local UI cases from
+                       Do and Verification at 375 and 1440. Captures stay in
+                       $HW_ARTIFACTS/qa/. A failed case blocks.
                        The dispatch refuses qa in a lane with no qa-tester
                        among the lane's specialists (in the repo or linked
                        from the brain) or no devserver. A diff that

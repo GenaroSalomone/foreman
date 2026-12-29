@@ -239,11 +239,10 @@ type suiteRun struct {
 	pending os.Signal
 }
 
-// gatedRun is _suite_gated_run: one slot of the machine-wide gate around the command (bin/hw sources
-// bin/suite-gate when it is readable; absent, nothing gates), and the command's own status. A signal trapped while
+// gatedRun takes a machine-wide suite slot around the command and returns its status. A signal trapped while
 // the command ran comes back as the second value, with the gate still held for the caller's exit path to release.
 func (s *suiteRun) gatedRun(label string, argv []string) (int, os.Signal) {
-	if readableFile(s.d.binDir+"/suite-gate") && !(machine.FullTurn && machine.IsFull(s.d.app.getenv, argv)) { // a full run waits on its heavy ticket
+	if !(machine.FullTurn && machine.IsFull(s.d.app.getenv, argv)) { // a full run waits on its heavy ticket
 		if marker, _, _ := s.gate.Take(os.Getpid(), label, ""); marker != "" {
 			s.extra["HW_SUITE_GATE_HELD"] = marker
 		}

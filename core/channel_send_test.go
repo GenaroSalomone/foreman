@@ -10,6 +10,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"hwcore/internal/warmexec"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -87,12 +90,16 @@ exit 0
 
 func (w *csWorld) set(k, v string) { w.t.Setenv(k, v) }
 
-func (w *csWorld) agent(status string, tokens map[string]string) {
+func (w *csWorld) agent(status string, tokens map[string]string, session ...string) {
 	tk := map[string]string{}
 	for k, v := range tokens {
 		tk[k] = v
 	}
-	b, _ := json.Marshal(map[string]any{"result": map[string]any{"agent": map[string]any{"agent_status": status, "tokens": tk}}})
+	a := map[string]any{"agent_status": status, "tokens": tk}
+	if len(session) != 0 {
+		a["agent_session"] = map[string]string{"value": session[0]}
+	}
+	b, _ := json.Marshal(map[string]any{"result": map[string]any{"agent": a}})
 	os.WriteFile(w.stub+"/agent-get.json", b, 0o644)
 }
 
@@ -731,7 +738,7 @@ func TestChannelSendClaudeRoute(t *testing.T) {
 	// the awaiting-child warning is read from the BARE pane, never the display string
 	w.agent("working", map[string]string{"turn_state": "ended_awaiting_child", "children_running": "2 shell"})
 	w.set("HW_INVOKER_WAIT_MS", "540000")
-	ac := w.cs("claude", "ses-1", "-", "m")
+	ac := w.cs("--wait", "claude", "ses-1", "-", "m")
 	ac.rcIs(t, 1)
 	ac.has(t, "wC:p4 has WARNED that idle may be far off", "REFUSED AFTER A BOUNDED PROBE, and NOTHING was sent: wC:p4 (claude session ses-1) did not reach idle in 30s",
 		"THERE IS NO SEND-NOW TRADE ON THIS ROUTE", "send it over the herdr route against pane wC:p4, where a mid-turn delivery is at least acted on.", "herdr agent get wC:p4 | jq")
@@ -743,6 +750,185 @@ func TestChannelSendClaudeRoute(t *testing.T) {
 	nl := w.cs("claude", "ses-1", "-", "m")
 	nl.rcIs(t, 1)
 	nl.has(t, "claude session lookup returned 0 matches\n", "channel-send: claude session lookup failed\n")
+}
+
+func TestChannelSendClaudeBusyBrainerUsesHerdr(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		flags      []string
+		tokens     map[string]string
+		promptRC   string
+		wantRC     int
+		wantPrompt bool
+	}{
+		{name: "brainer", wantRC: 5, wantPrompt: true},
+		{name: "prompt rejected", promptRC: "3", wantRC: 1, wantPrompt: true},
+		{name: "explicit wait", flags: []string{"--wait"}, wantRC: 1},
+		{name: "explicit receipt", flags: []string{"--require", "admitted"}, wantRC: 1},
+		{name: "executor", tokens: map[string]string{"hw_task": "build"}, wantRC: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newCSWorld(t)
+			if err := os.WriteFile(w.stub+"/agent-list.json", []byte(`{"result":{"agents":[{"agent":"claude","agent_session":{"value":"ses-1"},"pane_id":"wC:p4"}]}}`), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			w.agent("working", tc.tokens, "ses-1")
+			w.set("STUB_RPC_RC", "2") // the brainer stays working past any idle budget
+			w.set("HW_INVOKER_WAIT_MS", "1000")
+			w.set("STUB_PROMPT_RC", tc.promptRC)
+			r := w.cs(append(tc.flags, "claude", "ses-1", "-", "the message")...)
+			r.rcIs(t, tc.wantRC)
+			calls := w.calls()
+			if tc.wantPrompt {
+				if strings.Count(calls, "agent prompt wC:p4 the message\n") != 1 || strings.Contains(calls, "wait-agent") {
+					t.Fatalf("want exactly one Herdr prompt and no idle wait:\n%s", calls)
+				}
+				if tc.wantRC == 5 {
+					r.has(t, "accepted the prompt", "receipt is not confirmed")
+				} else {
+					r.has(t, "agent prompt failed before delivery", "NOTHING was sent")
+				}
+			} else {
+				r.has(t, "NOTHING was sent", "Retry")
+				if strings.Contains(calls, "agent prompt") || !strings.Contains(calls, "wait-agent wC:p4") {
+					t.Fatalf("native ordered route changed:\n%s", calls)
+				}
+			}
+		})
+	}
+}
+
+func TestChannelSendClaudeLockedIdentity(t *testing.T) {
+	w := newCSWorld(t)
+	os.WriteFile(w.stub+"/agent-list.json", []byte(`{"result":{"agents":[{"agent":"claude","agent_session":{"value":"ses-1"},"pane_id":"wC:p4"}]}}`), 0o644)
+	// The first status read still sees the resolved session. Further reads,
+	// including at the delivery lock, see the replacement in the same pane.
+	w.agent("working", nil, "ses-2")
+	original, err := os.ReadFile(w.bin + "/herdr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stub := strings.Replace(string(original), `"agent get")`, `"agent get") if mkdir "$STUB_DIR/first-get" 2>/dev/null; then
+	printf '%s\n' '{"result":{"agent":{"agent_status":"working","agent_session":{"value":"ses-1"}}}}'; exit 0
+fi;`, 1)
+	if err := warmexec.WriteFile(w.bin+"/herdr", []byte(stub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r := w.cs("claude", "ses-1", "-", "keep it in ses-1")
+	r.rcIs(t, 1)
+	r.has(t, "no longer hosts Claude session ses-1", "NOTHING was sent")
+	if strings.Contains(w.calls(), "agent prompt") {
+		t.Fatalf("prompt reached the replacement session:\n%s", w.calls())
+	}
+}
+
+func TestChannelSendClaudeBusyReceiverReadsOnce(t *testing.T) {
+	const message = "one retained message\nwith its exact body"
+	for _, tc := range []struct {
+		name string
+		drop bool
+		want int
+	}{{"retained", false, 1}, {"accepted but dropped", true, 0}} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newCSWorld(t)
+			if err := os.WriteFile(w.stub+"/agent-list.json", []byte(`{"result":{"agents":[{"agent":"claude","agent_session":{"value":"ses-1"},"pane_id":"wC:p4"}]}}`), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			w.agent("working", nil, "ses-1")
+			w.set("HW_INVOKER_WAIT_MS", "25")
+			w.set("STUB_RPC_RC", "2")
+			// The stub only relays the RPC. The receiver owns admission, its queue, and what gets processed.
+			var queue []string
+			receiver := httptest.NewServer(http.HandlerFunc(func(res http.ResponseWriter, req *http.Request) {
+				body, err := io.ReadAll(req.Body)
+				if err != nil {
+					http.Error(res, err.Error(), http.StatusBadRequest)
+					return
+				}
+				if !tc.drop {
+					queue = append(queue, string(body))
+				}
+				res.WriteHeader(http.StatusNoContent)
+			}))
+			defer receiver.Close()
+			w.set("CS_RECEIVER", receiver.URL)
+			original, err := os.ReadFile(w.bin + "/herdr")
+			if err != nil {
+				t.Fatal(err)
+			}
+			stub := strings.Replace(string(original), `"agent prompt")`, `"agent prompt") exec curl --noproxy '*' -fsS --max-time 5 --data-binary "$4" "$CS_RECEIVER";`, 1)
+			if err := warmexec.WriteFile(w.bin+"/herdr", []byte(stub), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			turnEnded, processed := make(chan struct{}), make(chan []string, 1)
+			go func() {
+				<-turnEnded
+				receiver.Close() // join the admission handler before draining the queue
+				var seen []string
+				for _, input := range queue {
+					seen = append(seen, input)
+				}
+				processed <- seen
+			}()
+			spawns := 0
+			csSettleSpawn = func(*exec.Cmd) error { spawns++; return nil }
+			t.Cleanup(func() { csSettleSpawn = nil })
+			r := w.cs("claude", "ses-1", "-", message)
+			close(turnEnded)
+			seen := <-processed
+			r.rcIs(t, 5)
+			r.has(t, "accepted the prompt", "receipt is not confirmed")
+			r.lacks(t, "it was acted on")
+			if spawns != 0 {
+				t.Errorf("accepted Claude prompt started %d delivery watcher(s), want 0", spawns)
+			}
+			if len(seen) != tc.want || tc.want == 1 && seen[0] != message {
+				t.Errorf("receiver processed %q after the turn, want %d copies of %q", seen, tc.want, message)
+			}
+			if calls := w.calls(); strings.Count(calls, "agent prompt wC:p4 ") != 1 || strings.Contains(calls, "wait-agent") {
+				t.Fatalf("want exactly one prompt without an idle wait:\n%s", calls)
+			}
+		})
+	}
+}
+
+func TestChannelSendLaunchOnlyPiOutboxStaysPending(t *testing.T) {
+	w := newCSWorld(t)
+	w.set("HOME", w.dir)
+	w.set("PI_CODING_AGENT_DIR", w.dir+"/.pi/agent")
+	const id = "11111111-2222-4333-8444-555555555555"
+	const other = "11111111-2222-4333-8444-555555555556"
+	const message = "report\nEnvelope: run:done.\nExact body"
+	dir := w.dir + "/.pi/agent/sessions/lane"
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stamp := time.Now().UTC()
+	meta := w.dir + "/e.meta"
+	if err := os.WriteFile(w.dir+"/e.offer", []byte(fmt.Sprintf("typed_pi=true\ntyped_session=%s\ntyped_at=%d\ntyped_digest=%s\n", id, stamp.UnixMilli(), assignmentDigest(message))), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, session, text, verdict string
+		at                           time.Time
+	}{
+		{"matching payload in another session", other, message, "held", stamp},
+		{"old matching payload", id, message, "held", stamp.Add(-time.Second)},
+		{"near match after send", id, message + " (edited)", "held", stamp},
+		{"exact wrapped payload in stale launch session", id, `<hc from="t2 sender">` + message + `</hc>`, "held", stamp},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			line := fmt.Sprintf(`{"type":"message","timestamp":%q,"message":{"role":"user","content":[{"type":"text","text":%q}]}}`+"\n", tc.at.Format(time.RFC3339Nano), tc.text)
+			if err := os.WriteFile(dir+"/date_"+tc.session+".jsonl", []byte(line), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			tt := &t3{app: &app{getenv: os.Getenv}}
+			if got, why := tt.outboxResolve(meta, "hc", "reopened-terminal"); got != tc.verdict {
+				t.Fatalf("launch-only typed Pi offer: got %s, want %s (%s)", got, tc.verdict, why)
+			}
+			t.Logf("launch-only typed Pi offer: %s (%s)", tc.verdict, tc.name)
+		})
+	}
 }
 
 // OLD: the claude route read a failed `--mark` as an empty watermark ("none"), so an EARLIER send of the same bytes in the
@@ -1127,16 +1313,17 @@ exit 0
 			t.Errorf("%s: the message did not go through hc send; calls:\n%s", target, w.calls())
 		}
 	}
-	// a session in a herdr pane stays on the claude route even when an hc terminal carries the same name (R4: pane precedence)
+	// The Herdr pane wins over a same-name HC terminal; its busy brainer uses the pane prompt.
 	os.WriteFile(w.stub+"/agent-list.json", []byte(`{"result":{"agents":[{"agent":"claude","agent_session":{"value":"brain-setup"},"pane_id":"wC:p4"}]}}`), 0o644)
 	os.WriteFile(w.stub+"/calls", nil, 0o644)
-	w.agent("working", nil)
+	w.agent("working", nil, "brain-setup")
 	w.set("STUB_RPC_RC", "2")
 	w.set("HW_INVOKER_WAIT_MS", "5000")
 	pr := w.cs("claude", "brain-setup", "-", "the message")
-	pr.has(t, "wC:p4 (claude session brain-setup) was still working")
-	if strings.Contains(w.calls(), "hc send") || strings.Contains(pr.out+pr.err, "routed via hc") {
-		t.Errorf("a herdr-pane session was rerouted to hc; calls:\n%s", w.calls())
+	pr.rcIs(t, 5)
+	pr.has(t, "Herdr accepted the prompt", "receipt is not confirmed")
+	if calls := w.calls(); !strings.Contains(calls, "agent prompt wC:p4 the message\n") || strings.Contains(calls, "hc send") {
+		t.Errorf("the Herdr pane did not take precedence over HC; calls:\n%s", calls)
 	}
 	os.Remove(w.stub + "/agent-list.json")
 	w.set("STUB_RPC_RC", "0")

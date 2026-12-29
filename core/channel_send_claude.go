@@ -278,7 +278,7 @@ func (c *chanSend) claudeToHC() {
 	}
 }
 
-func (c *chanSend) routeClaude() {
+func (c *chanSend) routeClaude(plain bool) {
 	if c.deliveryKey != "" {
 		c.die("claude does not yet expose idempotent caller-supplied delivery ids")
 	}
@@ -299,13 +299,23 @@ func (c *chanSend) routeClaude() {
 	if c.isReport {
 		c.printf("channel-send: --report has NO effect on the claude route and the gate below still applies. On herdr a mid-turn delivery is acted on; a mid-turn SendMessage is admitted and displayed while no turn opens on it, so skipping the wait here would report a delivery that never becomes an action. If this is a report that must not be refused, send it over the herdr route against the receiver pane id.\n")
 	}
+	info, _ := c.agentGet(pane)
+	if plain && jqRawOr(info, "", "result", "agent", "agent_status") == "working" && !csIsExecutor(info) { // # MUTATION-ANCHOR: cs-claude-plain-brainer
+		// Native SendMessage cannot open a turn here. Carry the original session
+		// into Herdr's prompt path; the pane address alone is not its identity.
+		session := c.tgt
+		c.vendor, c.tgt = "herdr", pane
+		c.setTarget(pane)
+		c.routeHerdr(session)
+		return
+	}
 	waitS := c.waitBudgetFor(pane)
 	waitMS, waitOK := csMS(waitS)
 	c.setBudgetText(waitS)
 	c.setTarget(desc)
 	fullMS := waitMS
 	warning := ""
-	if w, ok := c.awaitingChildShorten(pane, waitS); ok { // # MUTATION-ANCHOR: 111-G07
+	if w, ok := c.awaitingChildShorten(pane, waitS, info); ok { // # MUTATION-ANCHOR: 111-G07
 		warning = w
 		waitMS, waitOK = c.probeMS, true
 		c.setBudget(waitMS)

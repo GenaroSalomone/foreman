@@ -150,7 +150,7 @@ func (c *Ctx) ask(args []string) error {
 		return err
 	}
 	if secret != "" && c.get("HW_RUN") == "" && c.get("HW_TASK") == "" && c.get("HW_INVOKER_PANE") == "" && c.selfAddress() != "" {
-		if lane := c.secretLane(); lane != "" {
+		if lane := c.SecretLane(); lane != "" {
 			return c.askVault(lane, secret, question, secretRead)
 		}
 	}
@@ -373,8 +373,8 @@ func (c *Ctx) ask(args []string) error {
 	return nil
 }
 
-// secretLane recognises a brainer by its lane directory, not the vendor or Engram label.
-func (c *Ctx) secretLane() string {
+// SecretLane recognises a brainer by its lane directory, not the vendor or Engram label.
+func (c *Ctx) SecretLane() string {
 	cwd, err := filepath.EvalSymlinks(c.Cwd)
 	root, rootErr := filepath.EvalSymlinks(c.brainRoot())
 	if err != nil || rootErr != nil {

@@ -73,7 +73,7 @@ async function failures(dir, tag) {
     assert.equal(offers(secretAsk(false), table)[0].params.multiline, false);
     const tag = main.indexOf("this.line(READ_SAYS");
     assert.ok(tag > 0, "the READ warning is not drawn in the queue");
-    assert.match(main.slice(tag - 120, tag), /o\.params\.multiline === true/, "the warning is not tied to a read ask");
+    assert.match(main.slice(tag - 120, tag), /o\?\.params\.multiline === true/, "the warning is not tied to a read ask");
     const card = (r) => attentionParts(r, 0, Infinity, ).join(" · ");
     const row = (read) => ({ ...secretAsk(read), rulings_pending: { count: 0 }, report: null });
     assert.match(card(row(true)), /will READ it: enters its transcript/, "the card does not say it");
@@ -82,7 +82,7 @@ async function failures(dir, tag) {
   await check("rule 2: the reason the agent gave is drawn under the name; a request without one still parses and offers Give", () => {
     assert.equal(offers(secretAsk(false, "token de servidor, solo envío"), table)[0].params.why, "token de servidor, solo envío");
     assert.equal(offers(secretAsk(false), table)[0].params.why, "", "no reason: an empty line, not 'undefined'");
-    assert.match(main, /const what = o\.params\.why \?\?/, "the queue does not draw the reason of a Give");
+    assert.match(main, /const what = o\?\.params\.why \?\?/, "the queue does not draw the reason of a Give");
     const doc = structuredClone(fixture);
     assert.ok(doc.rows.some((r) => typeof r.ask?.secret?.why === "string"), "the fixture carries a reason");
     assert.ok(parseState(JSON.stringify(doc)) !== null);
@@ -148,6 +148,23 @@ async function failures(dir, tag) {
     assert.deepEqual(attentionQueue([{ ...group, state: { ...state, vault_requests: [] } }]), []);
   });
 
+  await check("answered vault rows count and offer only the outstanding notice", () => {
+    const state = parseState(JSON.stringify({ ...fixture, lane: "setup", rows: [], vault_requests: [
+      { name: "asked", why: "first key", at: 7 },
+      { name: "saved", why: "other key", at: 8, state: "given", notice: "pending" },
+      { name: "uncertain", why: "third key", at: 9, state: "given", notice: "uncertain" },
+    ] }));
+    assert.ok(state);
+    const rows = attentionQueue([{ cls: "fresh", state, rows: [] }]);
+    assert.equal(queueTitle(rows), "1 secret asked · 1 notice pending · 1 notice uncertain");
+    assert.deepEqual(queueOffers(rows[0], table).map((o) => o.label), ["Give"]);
+    const [retry] = queueOffers(rows[1], table);
+    assert.equal(retry.label, "Retry notice");
+    assert.equal(retry.params.why, "other key");
+    assert.deepEqual(ttyArgv(table, retry.verb, retry.params, "/b").argv, ["/b/hw", "secret", "save", "setup/saved", "--notice"]);
+    assert.deepEqual(queueOffers(rows[2], table), [], "do not resend an uncertain notice");
+  });
+
   await check("rule 6: a failed sheet says the reason `hw secret` printed, in the button's words, never the verb id and never a value", () => {
     const core = readFileSync(new URL("../../../core/hw_secret.go", import.meta.url), "utf8");
     // the messages below are the ones the verb prints: if hw_secret.go stops printing them, this test says the stubs drifted
@@ -201,8 +218,8 @@ const MUTANTS = [
   ["actions.js", "row.attention === \"ask\" && ask?.kind === \"ask\" && hold !== null", "row.attention === \"ask\" && ask?.kind !== \"challenge\" && hold !== null", "a secret ask offers Reply"],
   ["actions.js", "multiline: ask.secret.read === true", "multiline: false", "a read ask is not marked"],
   ["actions.js", "!(o.verb === \"ruling\" && onlyLeft(row))", "true", "a value left also offers Rule"],
-  ["actions.js", "why: ask.secret.why ?? \"\", ", "", "the reason of a secret ask is not carried to the row"],
-  ["main.js", "const what = o.params.why ??", "const what = \"\" ??", "the reason is not drawn under the name"],
+  ["actions.js", 'why: ask.secret.why ?? ""', 'why: ""', "the reason of a secret ask is not carried to the row"],
+  ["main.js", "const what = o?.params.why ??", "const what = \"\" ??", "the reason is not drawn under the name"],
   ["actions.js", "for (const e of leftOf(row)) add(", "for (const e of []) add(", "a value left has no Look"],
   ["actions.js", "leftOf(row).filter((e) => e.seen !== true)", "leftOf(row)", "the Done confirm calls a seen value unseen"],
   ["dialog.js", "const said = failureText(label, outcome);", "const said = `${label} exited ${w.exit_code}`;", "the sheet shows the bare exit code"],
@@ -219,7 +236,10 @@ const MUTANTS = [
   ["state.js", "n((r) => r.attention === \"ask\" && r.ask?.kind !== \"secret\")", "n((r) => r.attention === \"ask\")", "the queue counts a secret as an ask"],
   ["state.js", "waits(r) || leftOf(r).length > 0", "waits(r)", "a value left does not reach the queue"],
   ["state.js", "...vaultRows(g.state)", "...[]", "the brainer's request never reaches the queue"],
-  ["actions.js", "if (table[verb]?.tty) add(", "if (table[verb]) add(", "Give offered for a vault verb that is not a terminal's"],
+  ["actions.js", "if (table[verb]?.tty &&", "if (table[verb] &&", "Give offered for a vault verb that is not a terminal's"],
+  ["state.js", ' && vaultNotice(r) === undefined), (k) =>', '), (k) =>', "a saved key is still counted as asked"],
+  ["actions.js", ' && notice !== "uncertain"', '', "an uncertain notice offers a second send"],
+  ["actions.js", 'notice: notice === "pending"', 'notice: false', "a notice retry launches Give"],
   ["state.js", "const rows = s.rows.filter((r) => !(", "const rows = s.rows.filter((r) => (", "the reader keeps the row with an unknown ask kind"],
 ];
 

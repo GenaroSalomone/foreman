@@ -91,6 +91,7 @@ pollute() { # pollute <command...>
       HW_ARTIFACTS=/nonexistent/pollution/artifacts \
       HW_NEXT_WAIT_MS=1 \
       HW_INVOKER_WAIT_MS=1 \
+      WORK="$TMP/ambient-work" \
       ENGRAM_PROJECT=pollution \
       AGENT_BROWSER_NAMESPACE=hw-pollution \
       "$@"
@@ -102,7 +103,7 @@ clean() { # clean <command...>
       -u HW_CHAINING_FUTURE_KNOB -u HW_DONE_KEEP_PANE -u HW_INVOKER_PANE \
       -u HW_WORKDIR -u HW_RUN -u HW_PROJECT -u HW_TASK -u HW_ARTIFACTS \
       -u HW_NEXT_WAIT_MS -u HW_INVOKER_WAIT_MS \
-      -u ENGRAM_PROJECT -u AGENT_BROWSER_NAMESPACE \
+      -u WORK -u ENGRAM_PROJECT -u AGENT_BROWSER_NAMESPACE \
       "$@"
 }
 
@@ -117,7 +118,7 @@ cat > "$TMP/probe.sh" <<PROBE
 for n in HW_CHAINING_ENABLED HW_CHAINING_LEASE_SECONDS HW_CHAINING_LEASE_REASON \\
          HW_CHAINING_LEASE_HOLDER HW_CHAINING_FUTURE_KNOB HW_DONE_KEEP_PANE \\
          HW_INVOKER_PANE HW_WORKDIR HW_RUN HW_PROJECT HW_TASK HW_ARTIFACTS \\
-         ENGRAM_PROJECT AGENT_BROWSER_NAMESPACE; do
+         WORK ENGRAM_PROJECT AGENT_BROWSER_NAMESPACE; do
   eval "v=\\\${\$n:-<swept>}"
   printf '%s=%s\n' "\$n" "\$v"
 done
@@ -132,7 +133,7 @@ PROBE_OUT="$(pollute HW_UNSTICK_BIN=/keep/unstick HW_SOURCE=/keep/source \
               bash "$TMP/probe.sh" 2>&1)"
 survivors="$(printf '%s\n' "$PROBE_OUT" | grep -v '=<swept>$' | grep -v '^KEPT_' || true)"
 [ -z "$survivors" ] || fail "C01: pane state survived _common.sh: $(printf '%s' "$survivors" | tr '\n' ' ')"
-claim "C01 every HW_* the pane exported is swept, including an invented HW_CHAINING_FUTURE_KNOB"
+claim "C01 caller state is swept, including WORK and an invented HW_CHAINING_FUTURE_KNOB"
 
 # ── C02. and the sweep does NOT eat the harness's own inputs ────────────────
 #

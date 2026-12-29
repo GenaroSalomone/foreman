@@ -1,13 +1,18 @@
 package machine
 
 import (
+	"context"
 	"fmt"
+	"io"
+	"math"
 	"os"
+	"os/exec"
 	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Readings is what the machine says of itself; "" or -1 (0 for a count) is "cannot say".
@@ -84,21 +89,16 @@ func (h *Host) Stretch() float64 {
 	return max(1, min(most, load/float64(runtime.NumCPU()))) // never under 1: a ceiling is not made shorter
 }
 
-// read takes every reading; HW_SWAP_PCT and HW_VM_PRESSURE pin theirs.
-func read(getenv func(string) string) Readings {
-	r := Readings{Free: -1, Pressure: getenv("HW_VM_PRESSURE")}
-	mi := file("/proc/meminfo")
-	load := loadavg()
-	if len(load) > 0 {
-		r.Load1 = load[0]
-	}
-	miTotal, miUsed, free := memory(mi)
-	var total, used float64 // kB
-	if pin := getenv("HW_SWAP_PCT"); pin != "" {
+func swapReading(pin, mi string) (pct, usedGB, totalGB string) {
+	if pin != "" {
 		if digits(pin) {
-			r.Swap, r.SwapUsedGB, r.SwapTotGB = pin, "-", "-"
+			return pin, "-", "-"
 		}
-	} else if mi != "" {
+		return "", "", ""
+	}
+	var total, used float64 // kB
+	if mi != "" {
+		miTotal, miUsed, _ := memory(mi)
 		total, used = miTotal, miUsed
 	} else {
 		usage := output("sysctl", "-n", "vm.swapusage") // `total = 4096.00M  used = 1024.00M  free = …`
@@ -106,18 +106,70 @@ func read(getenv func(string) string) Readings {
 		total, used = mb("total")*1024, mb("used")*1024
 	}
 	if total > 0 {
-		r.Swap = strconv.Itoa(int(used * 100 / total))
-		r.SwapUsedGB, r.SwapTotGB = fmt.Sprintf("%.1f", used/1048576), fmt.Sprintf("%.1f", total/1048576)
+		return strconv.Itoa(int(used * 100 / total)), fmt.Sprintf("%.1f", used/1048576), fmt.Sprintf("%.1f", total/1048576)
 	}
-	if r.Pressure == "" {
-		r.Pressure = strings.TrimSpace(output("sysctl", "-n", "kern.memorystatus_vm_pressure_level"))
+	return "", "", ""
+}
+
+func pressureLevel(pin string) string {
+	if pin != "" {
+		return pin
 	}
+	return strings.TrimSpace(output("sysctl", "-n", "kern.memorystatus_vm_pressure_level"))
+}
+
+func cpuCount() int {
+	n, _ := strconv.Atoi(strings.TrimSpace(output("sysctl", "-n", "hw.ncpu")))
+	return n
+}
+
+// read takes every reading; HW_SWAP_PCT and HW_VM_PRESSURE pin theirs.
+func read(getenv func(string) string) Readings {
+	r := Readings{Free: -1}
+	mi := file("/proc/meminfo")
+	if load := loadavg(); len(load) > 0 {
+		r.Load1 = load[0]
+	}
+	r.Swap, r.SwapUsedGB, r.SwapTotGB = swapReading(getenv("HW_SWAP_PCT"), mi)
+	r.Pressure = pressureLevel(getenv("HW_VM_PRESSURE"))
+	_, _, free := memory(mi)
 	if free >= 0 {
 		r.Free = free
 	} else if v, ok := number(strings.TrimSuffix(word(output("memory_pressure"), "percentage:", 1), "%")); ok {
 		r.Free = int(v)
 	}
-	r.CPUs, _ = strconv.Atoi(strings.TrimSpace(output("sysctl", "-n", "hw.ncpu")))
+	r.CPUs = cpuCount()
+	return r
+}
+
+func (r Readings) swapAtLeast(cap int) bool {
+	pct, _ := strconv.Atoi(r.Swap)
+	return r.Swap != "" && pct >= cap
+}
+
+// fullRead takes only the inputs Full can use. Free memory is a separate reading.
+func fullRead(getenv func(string) string, cap int) (r Readings) {
+	pin, mi := getenv("HW_SWAP_PCT"), ""
+	if pin == "" {
+		mi = file("/proc/meminfo")
+	}
+	r.Swap, r.SwapUsedGB, r.SwapTotGB = swapReading(pin, mi)
+	if !r.swapAtLeast(cap) {
+		return r
+	}
+	p := getenv("HW_VM_PRESSURE")
+	r.Pressure = pressureLevel(p)
+	if r.Pressure == "2" {
+		load := getenv("HW_MEMGUARD_LOAD1")
+		if load == "" && p == "" {
+			if avg := loadavg(); len(avg) > 0 {
+				r.Load1, load = avg[0], avg[0]
+			}
+		}
+		if load != "" && getenv("HW_MEMGUARD_WARN_LOAD") == "" {
+			r.CPUs = cpuCount()
+		}
+	}
 	return r
 }
 
@@ -142,17 +194,112 @@ func top(getenv func(string) string) string {
 
 var memSize = regexp.MustCompile(`^[0-9.]+[MG]$`)
 
-// Full is bin/memguard's answer, its one line when the machine is out of memory and "" when it is clear or cannot say: swap at
+const (
+	swapCap            = "80"
+	kernelZoneWarn     = 2_000_000 // 1 KiB blocks in use, across both zones
+	kernelZoneStop     = 4_000_000
+	kernelZoneOverride = "HW_HEAVY_ALLOW_KERNEL_ZONE"
+)
+
+// kernelZoneBlocks is zero when zprint cannot give a reliable reading.
+func kernelZoneBlocks() int64 {
+	if runtime.GOOS != "darwin" {
+		return 0
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	// Bound reading the pipe as well as the process, even if something else still holds its stdout.
+	stdout, writer, err := os.Pipe()
+	if err != nil {
+		return 0
+	}
+	defer stdout.Close()
+	defer writer.Close()
+	deadline, _ := ctx.Deadline()
+	if stdout.SetReadDeadline(deadline) != nil {
+		return 0
+	}
+	cmd := exec.CommandContext(ctx, "zprint")
+	cmd.Stdout = writer
+	if cmd.Start() != nil {
+		return 0
+	}
+	writer.Close()
+	out, err := io.ReadAll(stdout)
+	if cmd.Wait() != nil || err != nil || ctx.Err() != nil {
+		return 0
+	}
+	return parseKernelZoneBlocks(string(out))
+}
+
+func parseKernelZoneBlocks(out string) int64 {
+	var total int64
+	var seen uint8
+	columns := 0
+	for _, line := range strings.Split(out, "\n") {
+		f := strings.Fields(line)
+		if len(f) == 0 {
+			continue
+		}
+		var bit uint8
+		switch f[0] {
+		case "zone":
+			if strings.Join(f, " ") != "zone name size size size #elts #elts inuse size count" {
+				return 0
+			}
+			columns = len(f) - 1 // "zone name" is a single column
+		case "data.kalloc.1024":
+			bit = 1
+		case "data_shared.kalloc.1024":
+			bit = 2
+		}
+		if bit == 0 {
+			continue
+		}
+		if len(f) != columns || seen&bit != 0 || f[1] != "1024" || !digits(f[6]) {
+			return 0
+		}
+		n, err := strconv.ParseInt(f[6], 10, 64)
+		if err != nil || n > math.MaxInt64-total {
+			return 0
+		}
+		seen |= bit
+		total += n
+	}
+	if seen != 3 {
+		return 0
+	}
+	return total
+}
+
+func kernelZoneWarning(blocks int64) string {
+	return fmt.Sprintf("macOS kernel zone leak holds %d blocks (%.2f GiB)", blocks, float64(blocks)/(1<<20))
+}
+
+// KernelZoneWarning is the operator's read-only status line, empty below the warning or if unknown.
+func KernelZoneWarning() string {
+	if blocks := kernelZoneBlocks(); blocks >= kernelZoneWarn {
+		return kernelZoneWarning(blocks)
+	}
+	return ""
+}
+
+// Full is the memory guard's one line when the machine is out of memory and "" when it is clear or cannot say: swap at
 // or over HW_SWAP_MAX_PCT (80) AND pressure warn or worse; a warn holds only a machine whose load1 reaches HW_MEMGUARD_WARN_LOAD
-// (the core count); with no pressure level swap alone decides. The measurements behind each rule are in bin/memguard.
+// (the core count); with no pressure level swap alone decides.
 func (h *Host) Full() string {
 	limit := h.Getenv("HW_SWAP_MAX_PCT")
 	if !digits(limit) {
-		limit = "80"
+		limit = swapCap
 	}
-	r := h.Read()
-	pct, _ := strconv.Atoi(r.Swap)
-	if c, _ := strconv.Atoi(limit); r.Swap == "" || pct < c {
+	cap, _ := strconv.Atoi(limit)
+	var r Readings
+	if h.fullRead != nil {
+		r = h.fullRead(cap)
+	} else {
+		r = h.Read()
+	}
+	if !r.swapAtLeast(cap) {
 		return ""
 	}
 	why := ""

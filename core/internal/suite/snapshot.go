@@ -20,7 +20,7 @@ func Snapshot(root string, cmd []string) error {
 	}
 	// a sparse review worktree is made whole before the copy: inside it there is no .git to widen from
 	if widen := filepath.Join(root, "setup/sparse-widen"); executable(widen) {
-		c := exec.Command(widen, root)
+		c := exec.Command("bash", widen, root)
 		c.Stderr = os.Stderr
 		c.Run() // it never fails
 	}
@@ -40,7 +40,11 @@ func Start(o Options, self []string) (int, error) {
 		if o.Root != "" {
 			under = append(under, o.Root)
 		}
-		err = syscall.Exec(under[0], under, os.Environ())
+		bash, lookupErr := exec.LookPath(under[0])
+		if lookupErr != nil {
+			return 1, lookupErr
+		}
+		err = syscall.Exec(bash, under, os.Environ())
 	} else if !wholeFastInTask(os.Getenv) { // a refused run is answered before the copy, which takes a minute
 		err = Snapshot(root, self)
 	}

@@ -34,6 +34,7 @@
 # touches no parser of it; it carries only the four-column verbs and test 802 compares those.
 # `vault-put` is Give on a brainer's named request: the sheet takes only the hidden value (empty declines) and stores it
 # in the lane's Bitwarden folder as `hw secret put` does; an existing value is replaced only on `y`.
+# Retry notice keeps the same terminal verb but adds --notice: only an answered, still-pending notice may be sent.
 #
 # `confirm=yes` verbs ask the person first ($.ui.ask); a dismissed question runs
 # nothing. Every verb's non-zero exit is shown verbatim and the card stays.
@@ -45,4 +46,4 @@ receipt | hw receipt <project> <task> | confirm=no | stdin=no
 preflight | hw preflight --json -- <argv...> | confirm=no | stdin=no
 secret-give | hw secret give <project>/<task> <name> [--multiline] | confirm=no | stdin=no | tty=yes
 secret-look | hw secret look <project>/<task> <name> | confirm=no | stdin=no | tty=yes
-vault-put | hw secret save <project>/<name> | confirm=no | stdin=no | tty=yes
+vault-put | hw secret save <project>/<name> [--notice] | confirm=no | stdin=no | tty=yes

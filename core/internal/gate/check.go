@@ -142,7 +142,7 @@ func syntax(c Change, es []entry) error {
 		switch {
 		case strings.HasSuffix(e.path, ".py") || header && strings.Contains(first, "python"):
 			argv = []string{"python3", "-I", "-c", "import ast,sys; ast.parse(sys.stdin.buffer.read())"} // parsed, never imported
-		case strings.HasSuffix(e.path, ".sh") || header && slices.ContainsFunc(shellHeader, func(s string) bool { return strings.Contains(first, s) }):
+		case isShell(e.path, first):
 			argv = []string{"bash", "-n"}
 		default:
 			continue
@@ -401,19 +401,20 @@ func suiteBudget(c Change, es []entry) error {
 }
 
 func shellLint(c Change, es []entry) error {
-	const lint = "setup/shell-lint"
-	ok, err := c.ask(es, lint, func(e entry) bool { return e.status != "D" })
-	if !ok || err != nil {
-		return err
-	}
-	args := []string{c.Parent, c.Tree}
+	var files []string
 	for _, e := range es {
-		if e.status != "D" {
-			args = append(args, e.path)
+		if e.status != "D" && e.mode != "160000" { // a submodule points to a commit, not a file
+			files = append(files, e.path)
 		}
 	}
-	out, err := c.tool("shell-lint", nil, filepath.Join(c.Repo.Dir, lint), args...)
-	fmt.Fprint(c.Out, out) // a clean run still says which check did not run
+	if len(files) == 0 { // no files to lint in a deletion-only commit
+		return nil
+	}
+	err := LintShell(c, files)
+	var finding *Refusal
+	if errors.As(err, &finding) {
+		return refusal(finding.Question, "shell-lint refuses this commit:\n%s", indent(finding.Msg))
+	}
 	return err
 }
 

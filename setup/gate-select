@@ -45,8 +45,8 @@ tests/_common.sh, which every subject sources, plus the bodies of the
 _common.sh helpers it calls — names a changed path or anything that reaches it.
 
 "ANYTHING THAT REACHES IT" is a closure over the code: a changed
-`bin/suite-gate` is reached by every script whose text names
-`suite-gate`, and a subject that runs any of those is selected. Names
+`setup/e2e-cheap-executors` is reached by every script whose text names
+`e2e-cheap-executors`, and a subject that runs any of those is selected. Names
 match as bare words (`hw status` counts, not only `bin/hw`), comments
 excluded. Every imprecision in that rule over-selects, which costs seconds;
 none of it under-selects a subject whose text names what it runs.
@@ -75,7 +75,7 @@ SUBJECT = re.compile(r"^setup/tests/[0-9][0-9]*-[^/]*\.sh$")
 RUNNER = re.compile(
     r"^setup/(test-hw|test-hw-snapshot\.py|fast-gate-budget\.sh"
     r"|mutation/mutation-coverage|gate-select|suite-data/retired-subjects\.txt|go-test-core\.sh)$|^setup/tests/(?!contract-hw/golden)"
-    r"|^core/(internal/(deps|devtools|gate|jsonval|lanes|machine|proc|release|runstate|suite|verdict)|cmd/foreman-dev)/|^setup/runner-shim\.sh$")
+    r"|^core/(internal/(claudecfg|deps|devtools|engramhealth|gate|jsonval|lanes|machine|proc|release|runstate|setup|suite|verdict)|cmd/foreman-dev)/|^setup/runner-shim\.sh$")
 GUARD = re.compile(
     r"^setup/guards/|^([^/]+/)?\.claude/hooks/deny-repo-writes\.py$")
 # Where the code a subject can run lives: the closure is taken over these.
@@ -197,7 +197,7 @@ def closure(start, code):
 
     Only loading counts. A script that RUNS another (`"$BIN_DIR/hw" status`)
     is not in the closure: bin/ calls itself in a ring (hw, done-invoker,
-    ask-invoker, brain, lint-shell, ...), and following those calls selected
+    ask-invoker, brain, ...), and following those calls selected
     86 of 104 subjects for ANY path in bin/ — the gate of today, paid through a
     slower door. A caller's subject that exercises a callee without naming it
     is left to the full suite, the push floor, exactly as the 129 slow

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="foreman-source" content="docs/REVIEW-DELTA-BRIEF.md sha256:b675c95adc00874d5a5a994d216a3582336f5089caa2c6d86c5bae408d52f8b4">
+<meta name="foreman-source" content="docs/REVIEW-DELTA-BRIEF.md sha256:52ed1e6c0523de0b87f12d8d918121a8493ade191a91d5863dfa258264e20921">
 <title>REVIEW-DELTA-BRIEF — foreman</title>
 <link rel="canonical" href="https://foremanhq.genarosalomone.workers.dev/docs/review-delta-brief.html">
 <link rel="icon" href="../favicon.svg" type="image/svg+xml">
@@ -36,7 +36,7 @@ asked: {{asked}}
 
 This file is the template `hw review` fills for a build that was reviewed before (core/t6_review_delta.go): `{{slot}}` words are
 its slots. The last review judged `{{prior_head}}` and said **{{prior_verdict}}**. You judge what changed since: the builder's fix
-round. Judge the bytes at `{{head}}`; change nothing and post nothing to GitHub.
+round. Judge the bytes at `{{head}}` without changing the checkout. {{write_scope}}
 
 ## What you review
 
@@ -57,7 +57,7 @@ round. Judge the bytes at `{{head}}`; change nothing and post nothing to GitHub.
   `## Backlog` heading in `review.md` go only defects a user would meet, outside the delta or below a blocker: at most 3 lines, with
   no `|` in them, never a row (this narrows «What you leave» below). Read the files the delta touches, not only its hunks.
 - Intent: the build's brief, {{build_brief}}. Read it for what was asked, never for what was done.
-- The builder's `checks.md`, PR body and test results are **claims, not evidence**. Re-derive what you rely on: run the tests
+- The builder's `checks.md` and reported test results are **claims, not evidence**. Re-derive what you rely on: run the tests
   yourself when one decides a finding.
 
 {{common}}

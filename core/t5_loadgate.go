@@ -41,7 +41,7 @@ var (
 // defaultWaitMin is --wait with no =MIN.
 const defaultWaitMin = 60
 
-// memGuard is the machine's memory reading (machine.Full, bin/memguard's answer): its one line when the machine is FULL, ""
+// memGuard is the machine's memory reading (machine.Full): its one line when the machine is FULL, ""
 // when it is clear or cannot say. A var: unit tests answer it.
 var memGuard = func(getenv func(string) string) string { return machine.New(getenv).Full() }
 

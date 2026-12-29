@@ -2,9 +2,8 @@ package main
 
 // `hw status`: the table half (cmd_status and the Python it feeds, lib/hw/status.sh).
 // bin/hw still prints the rest of `hw status` — the quiet checks after the table —
-// and calls this in place of cmd_status. The Python is the spec: each Go function
-// below carries the name of the Python function it ports, in the same order, and
-// the output is the same bytes (setup/tests/contract-hw/cases-status).
+// and calls this in place of cmd_status. The task table keeps the layout of its Python predecessor
+// (setup/tests/contract-hw/cases-status).
 
 import (
 	"bufio"
@@ -20,6 +19,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"hwcore/internal/machine"
 	"hwcore/internal/runstate"
 
 	"hwcore/internal/jsonval"
@@ -149,7 +149,9 @@ func (a *app) statusTable(project string, all bool) (int, []orphanLine) {
 	h := proc.HerdrClient{Getenv: a.getenv, Limit: hcReadTimeout}
 	d := &statusData{hcUnreadBy: map[string]string{}}
 	// what does not depend on herdr's lists starts now and is joined where it is used: the process holding
-	// the socket (its start time), and the two read-only audits printed after the table
+	// the socket (its start time), the kernel zone and the two read-only audits printed after the table
+	zoneCh := make(chan string, 1)
+	go func() { zoneCh <- machine.KernelZoneWarning() }()
 	startedCh := make(chan string, 1)
 	go func() { startedCh <- a.herdrServerStarted() }()
 	auditCh := a.startAudits()
@@ -242,6 +244,9 @@ func (a *app) statusTable(project string, all bool) (int, []orphanLine) {
 		s.writeOrphansJSON(p, orphans)
 	}
 	s.reportCaveats(out, limits)
+	if line := <-zoneCh; line != "" {
+		out.WriteString(line + "\n")
+	}
 	out.Flush()
 	for _, o := range auditCh() {
 		a.Term.Out.Write(o)

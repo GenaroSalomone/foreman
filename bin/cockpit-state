@@ -789,7 +789,7 @@ def commits_of(root, base, now):
 
 @once_per_beat
 def slot_owners(work):
-    """The live holders of the suite gate's slots (bin/suite-gate): [{task, cmd, at}], liveness by pid AND start
+    """The live holders of the machine-wide suite slots: [{task, cmd, at}], liveness by pid AND start
     time, as cut_state reads them."""
     out = []
     if not work:
@@ -924,9 +924,20 @@ def vault_requests(lane):
     if not lane or not re.fullmatch(r"[a-z][a-z0-9-]*", lane):
         return []
     try:
-        return [{"name": e["name"], "why": e["why"], "at": iso_ms(e.get("at")) or 0}
-                for e in channel_entries(lane, ".brainer") if (e.get("state") == "asked" or e.get("notice")) and e.get("dir") == "to-agent"
-                and isinstance(e.get("name"), str) and isinstance(e.get("why"), str)][:MAX_ROWS]
+        rows = []
+        for e in channel_entries(lane, ".brainer"):
+            if e.get("dir") != "to-agent" or not isinstance(e.get("name"), str) or not isinstance(e.get("why"), str):
+                continue
+            row = {"name": e["name"], "why": e["why"], "at": iso_ms(e.get("at")) or 0}
+            state, notice = e.get("state"), e.get("notice")
+            if state in ("given", "declined") and notice in ("pending", "uncertain"):
+                row.update(state=state, notice=notice)
+            elif state != "asked":
+                continue
+            rows.append(row)
+            if len(rows) == MAX_ROWS:
+                break
+        return rows
     except (OSError, ValueError, TypeError, AttributeError):
         return []
 

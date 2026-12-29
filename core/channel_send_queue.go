@@ -27,6 +27,10 @@ func (c *chanSend) checkQueueFlag() {
 	}
 }
 
+func csIsExecutor(info string) bool {
+	return jqRawOr(info, "", "result", "agent", "tokens", "hw_task") != ""
+}
+
 // skipsGate reads the receiver once, under the delivery lock. true: send now. false: its state cannot be read, so the gate
 // below says why. A blocked receiver ends here, and so does a queued message.
 func (c *chanSend) skipsGate() bool {
@@ -37,7 +41,7 @@ func (c *chanSend) skipsGate() bool {
 	case "blocked":
 		c.die(fmt.Sprintf("%s is BLOCKED on a person (a permission, question or auth prompt). NOTHING was sent. Answer it on that terminal (or have %s answer it), then re-run this identical command.", c.tgt, c.operator()))
 	case "working":
-		if jqRawOr(info, "", "result", "agent", "tokens", "hw_task") == "" {
+		if !csIsExecutor(info) {
 			c.atOnce = true
 			c.printf("channel-send: %s is mid-turn and is not an hw executor: sending now, as --report does. It reads between steps.\n", c.tgt)
 			return true // # MUTATION-ANCHOR: cs-brainer-at-once

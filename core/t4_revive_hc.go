@@ -153,16 +153,19 @@ func (a *app) reviveOnHC(st *reviveRunState, sid, vendor, cmdArgs string, envSho
 	}
 	args = append(args, envShown...)
 	args = append(args, hcPathWord(a.reviveBinDir(), a.getenv("PATH")))
-	exe := vendorExe(vendor)
-	if vendor == "pi" { // the terminal's PATH (and the free roster's wrapper) lacks npm's directory: hand pi by the path hw found
-		if exe = piExe(a.getenv("PATH"), a.getenv("HOME")); exe == "" {
+	if vendor == "pi" {
+		exe := piExe(a.getenv("PATH"), a.getenv("HOME"))
+		if exe == "" {
 			a.reviveDie(piExeMissing)
 		}
+		var keys [][2]string
 		if nextReceiptValue(rundir+"/receipt.jsonl", "pi_roster") != lanes.PiPersonalProfile {
-			args = append(args, piKeyWords(piKeyItems(a.c.T, vendor))...)
+			keys = piKeyItems(a.c.T, vendor)
 		}
+		args = append(args, piLaunchWords(exe, a.reviveBinDir(), keys)...)
+	} else {
+		args = append(args, vendorExe(vendor))
 	}
-	args = append(args, exe)
 	if st.explorerArm { // an hc terminal has no shell to type the launch function into: the JSON is a word of the argv
 		if json := a.explorerFor(proj).claudeJSON(); json != "" {
 			args = append(args, "--agents", json)
@@ -312,6 +315,9 @@ func hcSessionProcess(m jsonval.Jmap, addr string) (verdict, what string) {
 	}
 	arg0, _ := argv[0].(string)
 	prog := filepath.Base(strings.TrimPrefix(arg0, "-"))
+	if piNodeArgv(argv) {
+		prog = "pi"
+	}
 	pid := ""
 	if p := bjRaw(fg["pid"]); p != "" && p != "null" {
 		pid = " pid " + p

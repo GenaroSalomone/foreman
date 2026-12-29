@@ -69,11 +69,15 @@
           }
         },
         "vault_requests": {
-          "description": "Pending Bitwarden requests from this lane's brainer: names and reasons, never values.",
+          "description": "Unanswered Bitwarden requests and answers whose notice is outstanding: never values.",
           "type": "array",
           "items": {
             "type": "object", "additionalProperties": false, "required": ["name", "why", "at"],
-            "properties": { "name": { "type": "string" }, "why": { "type": "string" }, "at": { "$ref": "#/$defs/ms" } }
+            "properties": {
+              "name": { "type": "string" }, "why": { "type": "string" }, "at": { "$ref": "#/$defs/ms" },
+              "state": { "enum": ["given", "declined"] }, "notice": { "enum": ["pending", "uncertain"] }
+            },
+            "dependentRequired": { "state": ["notice"], "notice": ["state"] }
           }
         },
         "escalations": {
@@ -139,7 +143,7 @@
               }
             }
           ],
-          "description": "The suite or gate running for this task: a live suite-gate slot (bin/suite-gate, pid and start time) whose owner.task is the task or whose owner.cmd is `hw done verification of <task>`; else a running `setup/test-hw` process whose cwd is inside the task's worktree (one `ps` and one `lsof`, cached 15 s). null when none."
+          "description": "The suite or gate running for this task: a live suite-gate slot (pid and start time) whose owner.task is the task or whose owner.cmd is `hw done verification of <task>`; else a running `setup/test-hw` process whose cwd is inside the task's worktree (one `ps` and one `lsof`, cached 15 s). null when none."
         },
         "vendor": { "type": "string", "minLength": 1, "description": "The harness as hw recorded it (claude, pi, …): text as it is, not a closed list; `unknown` when the run recorded none." },
         "model": { "type": ["string", "null"] },

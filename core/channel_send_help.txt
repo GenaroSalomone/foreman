@@ -12,15 +12,17 @@ A PLAIN MESSAGE NEVER WAITS: it ends delivered, stored where the receiver's own 
   - blocked on a permission, question or auth prompt: exit 1, nothing typed.
 --wait (hw next, the brief delivery, a resumed ruling), --ruling, --reply-hold, --id, --allow-turn-ended and
 --require processed keep the idle gate; --report never waits.
-Exception: the `claude` vendor to a session in a herdr pane still waits for its idle; name the pane on the herdr route.
+A plain `claude` send to a working brainer in a Herdr pane uses the Herdr prompt route. A successful prompt
+returns 5 (accepted, not confirmed); there is no receipt watcher for this shortcut. Check the receiver before
+resending. Other native `claude` sends keep the idle gate.
 
 EXIT CODES, because callers branch on them:
   0  delivered (and processed, if --require processed)
   1  NOT delivered — nothing landed, nothing was lost, retry is free
   4  delivered and provably in the receiver's session; its TURN failed.
      Do not resend and do not re-task: the receiver has the message.
-  5  ADMITTED or terminal-submitted, NOT CONFIRMED YET. A detached delivery settler watches the
-     receiver's transcript and tells the sender's terminal once: landed at HH:MM, or not landed
+  5  ADMITTED or terminal-submitted, NOT CONFIRMED YET. Except for the plain Claude shortcut above,
+     a detached delivery settler watches the receiver's transcript and tells the sender's terminal once: landed at HH:MM, or not landed
      after 30 min. Do NOT resend. A held reply keeps its hold.
 
 NOT AN EXIT CODE: 6. channel-send never exits 6 (no step of it waits on a person);

@@ -186,12 +186,12 @@ func (l *lch) hcRunArgs(cwd string) []string {
 	}
 	args = append(args, l.hcEnvWords(cwd)...)
 	args = append(args, hcPathWord(l.binDir(), l.env("PATH")))
-	exe := vendorExe(l.agent)
-	if l.agent == "pi" { // the terminal's PATH (and the free roster's wrapper) lacks npm's directory: hand pi by the path hw found
-		args = append(args, piKeyWords(l.piExecutorKeys())...)
-		exe = piExe(l.env("PATH"), l.env("HOME")) // hcRefusal refused an unresolved pi before this
+	if l.agent == "pi" {
+		exe := piExe(l.env("PATH"), l.env("HOME")) // hcRefusal refused an unresolved pi before this
+		args = append(args, piLaunchWords(exe, l.binDir(), l.piExecutorKeys())...)
+	} else {
+		args = append(args, vendorExe(l.agent))
 	}
-	args = append(args, exe)
 	l.settingsArm()
 	if l.agent == "claude" && l.explorerArm { // an hc terminal has no shell to type a function into: the JSON is a word of the argv
 		if json := l.explorer().claudeJSON(); json != "" {

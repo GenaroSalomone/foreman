@@ -95,12 +95,14 @@ func names(c Cfg, uuid string) (map[string]string, error) {
 	return set, nil
 }
 
+var deploymentID = regexp.MustCompile(`^(?:[0-9]+|[0-9]{8}T[0-9]{6})$`)
+
 // Container resolves backend-<uuid>-<suffix> from a `docker ps` name list: exactly one match, or a refusal naming the candidates.
 func Container(psOut, uuid string) (string, error) {
 	var m []string
 	for _, l := range strings.Fields(psOut) {
-		// the suffix is the deployment id (digits); a preview deployment (-pr-N) is not the app's env. Measured live 2026-11-09.
-		if suf, ok := strings.CutPrefix(l, "backend-"+uuid+"-"); ok && suf != "" && strings.Trim(suf, "0123456789") == "" {
+		// The deployment ID is numeric or YYYYMMDDTHHMMSS, not a preview deployment (-pr-N).
+		if suf, ok := strings.CutPrefix(l, "backend-"+uuid+"-"); ok && deploymentID.MatchString(suf) {
 			m = append(m, l)
 		}
 	}

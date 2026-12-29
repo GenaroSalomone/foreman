@@ -23,6 +23,14 @@ func (r Repo) Git(args ...string) (string, error) { return r.Pipe("", args...) }
 
 // Pipe is Git with an input.
 func (r Repo) Pipe(stdin string, args ...string) (string, error) {
+	out, err := r.pipe(stdin, args...)
+	return strings.TrimSuffix(out, "\n"), err
+}
+
+// GitRaw preserves object bytes, including a file's final newline.
+func (r Repo) GitRaw(args ...string) (string, error) { return r.pipe("", args...) }
+
+func (r Repo) pipe(stdin string, args ...string) (string, error) {
 	c := exec.Command("git", append([]string{"-c", "core.quotePath=false"}, args...)...)
 	c.Dir = r.Dir
 	c.Env = append(os.Environ(), r.Env...)
@@ -39,7 +47,7 @@ func (r Repo) Pipe(stdin string, args ...string) (string, error) {
 		named, _, _ := strings.Cut(strings.Join(args, " "), " -- ") // hundreds of paths would bury what git said
 		return "", fmt.Errorf("git %s: %w: %s", named, err, strings.TrimSpace(errs.String()))
 	}
-	return strings.TrimSuffix(string(out), "\n"), nil
+	return string(out), nil
 }
 
 // CommonDir is the git directory every worktree shares, absolute.

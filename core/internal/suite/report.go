@@ -86,7 +86,11 @@ func (r *run) count(j *job) {
 		}
 	}
 	r.tally += n
-	name := fmt.Sprintf("\n      %s  (%d ok)", filepath.Base(j.Path), n)
+	label := filepath.Base(j.Path)
+	if j.Kind == GuardMutate {
+		label = j.Name
+	}
+	name := fmt.Sprintf("\n      %s  (%d ok)", label, n)
 	switch r.holds(j) {
 	case "tracked":
 		r.tracked += n

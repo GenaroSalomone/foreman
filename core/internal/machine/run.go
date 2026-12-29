@@ -268,6 +268,19 @@ func (r *runner) queue(p *place) {
 	})
 }
 
+// checkKernelZone refuses this new run, not any holder. Only say the warning once, just before starting.
+func (r *runner) checkKernelZone(starting bool) {
+	blocks := kernelZoneBlocks()
+	if blocks >= kernelZoneStop && r.h.Getenv(kernelZoneOverride) != "1" {
+		r.say("refusing to start %s (exit 75): %s. Only restarting the Mac frees it. The operator can allow one run with %s=1.",
+			r.j.Tag, kernelZoneWarning(blocks), kernelZoneOverride)
+		panic(stopped{75})
+	}
+	if starting && blocks >= kernelZoneWarn {
+		r.say("%s", kernelZoneWarning(blocks))
+	}
+}
+
 // once is one queue, take and run; capped says the short cap ended it.
 func (r *runner) once() (rc int, capped bool) {
 	p := &place{why: "none", holder: "-"}
@@ -284,6 +297,7 @@ func (r *runner) once() (rc int, capped bool) {
 			rc, capped = s.code, false
 		}
 	}()
+	r.checkKernelZone(false)
 	r.waitIdle()
 	p.queued = r.h.Now()
 	r.queue(p)
@@ -300,6 +314,7 @@ func (r *runner) once() (rc int, capped bool) {
 			return 75, false
 		}
 	}
+	r.checkKernelZone(true) // after every wait, including the short lane's queue
 	return r.run(p)
 }
 

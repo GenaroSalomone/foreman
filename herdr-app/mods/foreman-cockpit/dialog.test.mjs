@@ -118,12 +118,12 @@ await test("R1: a lost wait keeps ownership of a submitted save", async () => {
   refused.t.pausedExit = 1;
   await dismiss(refused);
   assert.deepEqual(await q, { state: "failed", text: "Give: bw refused the write, so nothing was changed (is the vault still unlocked? hw secret status)" });
-  const notDelivered = world("stored api-key\n^[hw secret: answer recorded, but not delivered. Use Give again to retry only the notice\nEnter to close: ");
+  const notDelivered = world("stored api-key\n^[hw secret: Key saved. No need to type it again. channel-send not found. Use Retry notice once the problem is resolved.\nEnter to close: ");
   const delivery = sheet(notDelivered, { saved: savedText });
   await tick();
   notDelivered.t.pausedExit = 1;
   await dismiss(notDelivered);
-  assert.deepEqual(await delivery, { state: "failed", text: "Give: answer recorded, but not delivered. Use Give again to retry only the notice" });
+  assert.deepEqual(await delivery, { state: "failed", text: "Give: Key saved. No need to type it again. channel-send not found. Use Retry notice once the problem is resolved." });
   // Give and Look end the moment they have an outcome: a kill came before it, and Look's screen (its value) is never read
   const look = world("tr0ub4dor&3-the-value");
   const s = sheet(look, { label: "Look" });

@@ -69,6 +69,11 @@ case "\$1" in
       *) exit 1 ;;
     esac | python3 -I -c 'import json, sys
 doc = json.load(sys.stdin)
+try:
+    with open(sys.argv[1].removesuffix(".labels") + ".argv") as f:
+        doc["argv"] = json.load(f)
+except FileNotFoundError:
+    pass
 try: kept = open(sys.argv[1]).read().splitlines()
 except OSError: kept = []
 for k, v in map(json.loads, kept):
@@ -104,7 +109,7 @@ STUB
     HW_QUEUED_FLUSH_EVERY_S=1 HW_FLUSH_CLOSE_WAIT_MS="$close_wait" HW_DONE_TURN_POLL=0.1 HW_INVOKER_WAIT_MS=20000 \
     timeout -k 5 240 node --experimental-strip-types --no-warnings "$DRIVER" "$s") > "$TMP/$s.out" 2>&1
 }
-scenarios="${RC_SCENARIOS:-backgroundWake stallLivePi executorReceipt executorReceiptLate executorReceiptHoldAtBoundary executorReceiptLateReplaced executorReceiptLateReused executorReceiptDuringSettle executorReceiptMiss executorReceiptDropThenClose executorReceiptFresh busy socketSwept brainerDirectorySwept claudeSender ruling rulingLater rulingQueued continued silent late senderDies reportWhileRulingInFlight reportWhileUncertainRulingInFlight reportThenSettlerNotice rulingBeatsFlush settlementWriteFails flusherDies closeChildDies closeChildDiesEarly protectedCloseIsFinal staleGeneration brainerDies laterInput quotedLater quotedBrief queuedNotice recoveredLaterInput recoveredDraft queuedInput noAdapter identityLookupFails}"
+scenarios="${RC_SCENARIOS:-backgroundWake stallLivePi executorReceipt executorReceiptLate executorReceiptHoldAtBoundary executorReceiptLateReplaced executorReceiptLateReused executorReceiptDuringSettle executorReceiptMiss executorReceiptDropThenClose executorReceiptFresh busy socketSwept brainerDirectorySwept claudeSender ruling rulingLater rulingQueued continued silent late senderDies reportWhileRulingInFlight reportWhileUncertainRulingInFlight reportThenSettlerNotice rulingBeatsFlush settlementWriteFails flusherDies closeChildDies closeChildDiesEarly protectedCloseIsFinal staleGeneration brainerDies laterInput quotedLater quotedBrief queuedNotice recoveredLaterInput recoveredDraft queuedInput noAdapter typedWatcher identityLookupFails}"
 pids=()
 i=0
 for s in $scenarios; do

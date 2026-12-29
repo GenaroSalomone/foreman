@@ -34,9 +34,10 @@ func (c *Ctx) engramGet(url string) engramhealth.Result {
 	return engramhealth.Get(url, engramhealth.Budget(c.get("HW_ENGRAM_HEALTH_TIMEOUT")))
 }
 
-// engramVerdict is engram_serve_verdict: one line, and 0 this store, 2 another
-// store's serve, 3 unverifiable.
-func (c *Ctx) engramVerdict(url string) (string, int) {
+// engramVerdict returns 0 for this store, 2 for another store, and 3 when
+// unverifiable. Only a failed health request counts as unanswered; a serve
+// that answered but cannot be identified must not authorize a fallback.
+func (c *Ctx) engramVerdict(url string) (verdict string, rc int, unanswered bool) {
 	dir := c.engramStoreDir()
 	want := ""
 	if b, err := os.ReadFile(dir + "/.instance-id"); err == nil {
@@ -44,7 +45,7 @@ func (c *Ctx) engramVerdict(url string) (string, int) {
 	}
 	probe := c.engramGet(url + "/health")
 	if !probe.OK {
-		return engramhealth.Refusal(url, probe), 3
+		return engramhealth.Refusal(url, probe), 3, true
 	}
 	health := probe.Body
 	got := ""
@@ -56,13 +57,13 @@ func (c *Ctx) engramVerdict(url string) (string, int) {
 	}
 	switch {
 	case want == "":
-		return "cannot prove the serve at " + url + " is this store: " + dir + "/.instance-id is missing", 3
+		return "cannot prove the serve at " + url + " is this store: " + dir + "/.instance-id is missing", 3, false
 	case got == "":
-		return "cannot prove the serve at " + url + " is this store: its /health names no instance_id", 3
+		return "cannot prove the serve at " + url + " is this store: its /health names no instance_id", 3, false
 	case got != want:
-		return "FOREIGN engram serve at " + url + ": instance " + got + ", but this store (" + dir + ") is instance " + want + " — a serve started under another HOME or ENGRAM_DATA_DIR holds the port", 2
+		return "FOREIGN engram serve at " + url + ": instance " + got + ", but this store (" + dir + ") is instance " + want + " — a serve started under another HOME or ENGRAM_DATA_DIR holds the port", 2, false
 	}
-	return "engram serve at " + url + " is this store (" + dir + ", instance " + got + ")", 0
+	return "engram serve at " + url + " is this store (" + dir + ", instance " + got + ")", 0, false
 }
 
 // engramObservationProject is engram_observation_project: the project of a live

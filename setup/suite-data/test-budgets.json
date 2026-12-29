@@ -73,10 +73,6 @@
       "exit": 0,
       "seconds": 50.0
     },
-    "152-la-atribucion-muere-en-commit-msg.sh": {
-      "exit": 0,
-      "seconds": 7.75
-    },
     "168-un-hijo-no-cierra-la-tarea-del-padre.sh": {
       "exit": 0,
       "seconds": 0.44

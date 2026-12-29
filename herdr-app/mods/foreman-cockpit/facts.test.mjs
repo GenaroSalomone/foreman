@@ -141,6 +141,23 @@ try {
   }
   console.log("ok - named Give in C, D and G opens the vault sheet only while the request is current");
 
+  await test("an uncertain vault answer draws its reason without a resend button", () => {
+    const uncertainGroup = { ...group, state: { ...group.state, vault_requests: [
+      { ...group.state.vault_requests[0], state: "given", notice: "uncertain" },
+    ] } };
+    const [uncertain] = attentionQueue([uncertainGroup]);
+    for (const look of ["c", "d", "g"]) {
+      const { c } = panel(row);
+      const entry = c.entry(uncertain, NOW, t, LOOKS[look]);
+      const text = texts(entry).join("\n");
+      assert.match(text, /Deploy to staging/);
+      assert.match(text, /deploy\.token · setup/);
+      assert.match(text, /Saved, notice uncertain\. Check the brainer; do not resend\./);
+      assert.equal(nodes(entry).some((n) => n.cid?.startsWith("act-")), false);
+      if (look === "c") console.log(text);
+    }
+  });
+
   const otherGroup = { ...group, state: { ...group.state, vault_requests: [
     ...group.state.vault_requests, { name: "other.token", why: "Another request", at: NOW - 1000 },
   ] } };

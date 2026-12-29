@@ -36,6 +36,7 @@ func TestReviewFollowsThePushedBranch(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			f, head := retasked(t, c.local)
 			envGit(t, f.repo, "update-ref", "refs/remotes/origin/"+c.remote, head)
+			envGit(t, f.repo, "tag", "origin/"+c.remote, "main") // the short name resolves to the wrong commit
 			if rc := f.review(t, "x", "--auto", "--dry-run"); rc != 0 || !strings.Contains(f.h.out.String(), "review-auto: dispatch") {
 				t.Fatalf("rc %d: %s%s", rc, f.h.out.String(), f.h.err.String())
 			}
@@ -48,8 +49,8 @@ func TestReviewFollowsThePushedBranch(t *testing.T) {
 			if r := rvReceipt(f, "x"); !strings.Contains(r, `"review_head","value":"`+head) || !strings.Contains(r, `"review_tier"`) {
 				t.Errorf("the run's receipt lacks review_head=%s / review_tier:\n%s", head, r)
 			}
-			if args, _ := os.ReadFile(f.h.dir + "/hw.args"); !strings.Contains(string(args), "--base\n"+c.remote+"\n") {
-				t.Errorf("the reviewer is not cut from %s:\n%s", c.remote, args)
+			if args, _ := os.ReadFile(f.h.dir + "/hw.args"); !strings.Contains(string(args), "--base\n"+head+"\n") {
+				t.Errorf("dispatch did not pin the commit from refs/remotes/origin/%s (%s):\n%s", c.remote, head, args)
 			}
 		})
 	}
@@ -69,6 +70,97 @@ func TestReviewNamesEveryRefWhenNoBranchHoldsTheWork(t *testing.T) {
 				t.Errorf("%s: the refusal does not name %q: %s", local, w, f.h.err.String())
 			}
 		}
+	}
+}
+
+func TestReviewNamesTheLocalCommandWhenOriginBranchIsMissing(t *testing.T) {
+	for _, branch := range []string{"task/x", "task/x2"} {
+		t.Run(branch, func(t *testing.T) {
+			f, head := retasked(t, branch)
+			envGit(t, f.repo, "update-ref", "-d", "refs/remotes/origin/"+branch)
+			want := "hw review alpha x --at " + head
+			rc := f.review(t, "x", "--auto", "--dry-run")
+			t.Logf("hw review rc=%d: %s%s", rc, f.h.out.String(), f.h.err.String())
+			if rc != 1 || !strings.Contains(f.h.err.String(), "origin/"+branch+" is missing") || !strings.Contains(f.h.err.String(), "`"+want+"`") {
+				t.Errorf("missing origin branch must refuse with the exact local command %q", want)
+			}
+			if !strings.Contains(f.h.out.String(), "review-auto: local-only "+want+"\n") {
+				t.Error("the auto dispatch was not given the local command")
+			}
+			if rc := f.review(t, "x", "--at", head, "--dry-run"); rc != 0 || !strings.Contains(f.h.out.String(), "cut from "+head) {
+				t.Errorf("the suggested command did not plan a review at the local SHA (rc %d): %s%s", rc, f.h.out.String(), f.h.err.String())
+			}
+		})
+	}
+}
+
+func TestReviewOriginRefDecision(t *testing.T) {
+	const own, other = "task/x2", "task/x"
+	for _, c := range []struct {
+		name                       string
+		fixRound                   bool
+		ownState, otherState, fake string
+		want, staleRef             string
+	}{
+		{"own at head", false, "head", "stale", "", "dispatch", ""},
+		{"own stale", false, "stale", "stale", "", "retry", own},
+		{"stale own, parent at head", true, "stale", "head", "", "dispatch", ""},
+		{"missing own, original at head", false, "missing", "head", "", "dispatch", ""},
+		{"fix round, stale parent", true, "missing", "stale", "", "retry", other},
+		{"fix round, both missing", true, "missing", "missing", "", "local-only", ""},
+		{"re-task, stale original", false, "missing", "stale", "", "local-only", ""},
+		{"re-task, both missing", false, "missing", "missing", "", "local-only", ""},
+		{"tag only", false, "missing", "missing", "tag", "local-only", ""},
+		{"branch only", false, "missing", "missing", "branch", "local-only", ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f, head := retasked(t, own)
+			stale := strings.TrimSpace(gitT(t, f.repo, "rev-parse", other))
+			task := "x"
+			if c.fixRound {
+				task = "x2"
+				vdWrite(t, f.brain+"/alpha/briefs/x2.md", "---\nkind: build\nbase: task/x\nround_of: x\n---\n", 0o644)
+				vdWrite(t, f.work+"/alpha/x2/.hw/run1/receipt.jsonl", `{"key":"review_base","value":"`+stale+`"}`+"\n", 0o644)
+			}
+			setRef := func(branch, state string) {
+				ref := "refs/remotes/origin/" + branch
+				switch state {
+				case "head":
+					envGit(t, f.repo, "update-ref", ref, head)
+				case "stale":
+					envGit(t, f.repo, "update-ref", ref, stale)
+				default:
+					envGit(t, f.repo, "update-ref", "-d", ref)
+				}
+			}
+			setRef(own, c.ownState)
+			setRef(other, c.otherState)
+			if c.fake != "" {
+				envGit(t, f.repo, c.fake, "origin/"+own, head)
+			}
+
+			rc := f.review(t, task, "--auto", "--dry-run")
+			out, err := f.h.out.String(), f.h.err.String()
+			dispatch := strings.Contains(out, "review-auto: dispatch")
+			localOnly := strings.Contains(out, "review-auto: local-only ")
+			t.Logf("hw review rc=%d: %s%s", rc, out, err)
+			switch c.want {
+			case "dispatch":
+				if rc != 0 || !dispatch || localOnly {
+					t.Error("expected automatic dispatch")
+				}
+			case "retry":
+				if rc != 1 || dispatch || localOnly || !strings.Contains(err, "origin/"+c.staleRef+" is "+stale+" but the local head") {
+					t.Error("expected a retryable refusal naming the stale push target")
+				}
+			case "local-only":
+				want := "hw review alpha " + task + " --at " + head
+				if rc != 1 || dispatch || !strings.Contains(err, "origin/"+own+" is missing") || !strings.Contains(err, "`"+want+"`") ||
+					!strings.Contains(out, "review-auto: local-only "+want+"\n") {
+					t.Errorf("expected permanent refusal and %q", want)
+				}
+			}
+		})
 	}
 }
 

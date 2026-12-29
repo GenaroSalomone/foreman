@@ -16,13 +16,14 @@ import (
 	"syscall"
 	"time"
 
+	"hwcore/internal/devtools"
 	"hwcore/internal/proc"
 )
 
 // Planned is a Job with what a part that runs it needs beside.
 type Planned struct {
 	Job
-	Path      string // the file that runs
+	Path      string // the job's source (also a cache input)
 	Arg       string // a go-test job's partition, `+a,b` for several at once
 	Exclusive bool
 }
@@ -633,7 +634,7 @@ var guardJobs = []struct {
 }{
 	{"test-deny-repo-writes.mjs", GuardNode, 75 * time.Second},
 	{"test-deny-repo-writes-filesystem.mjs", GuardNode, 5 * time.Second},
-	{"mutate-deny-repo-writes.sh", GuardMutate, 270 * time.Second},
+	{devtools.GuardMutateJob, GuardMutate, 270 * time.Second},
 }
 
 // table expands subjects, partitions and guards into the jobs, narrows them by HW_TEST_ONLY and orders them.
@@ -671,7 +672,11 @@ func (p *planner) table(files, picked []string, nested bool) error {
 			if g.kind == GuardMutate && p.gate != "full" {
 				continue
 			}
-			add(Planned{Job: Job{Name: g.name, Kind: g.kind, Expect: g.expect, NoRetry: g.kind == GuardMutate}, Path: filepath.Join(p.setup, "guards", g.name)})
+			path := filepath.Join(p.setup, "guards", g.name)
+			if g.kind == GuardMutate {
+				path = filepath.Join(p.root, devtools.GuardMutateSource)
+			}
+			add(Planned{Job: Job{Name: g.name, Kind: g.kind, Expect: g.expect, NoRetry: g.kind == GuardMutate}, Path: path})
 		}
 	}
 	if err := p.narrow(); err != nil {
@@ -701,7 +706,10 @@ func (p *planner) narrow() error {
 	}
 	kept := map[string]bool{}
 	p.plan.Jobs = slices.DeleteFunc(p.plan.Jobs, func(j Planned) bool {
-		base := filepath.Base(j.Path)
+		base := j.Name
+		if j.Kind == GoTest {
+			base = filepath.Base(j.Path)
+		}
 		if j.Kind != GoTest && !slices.Contains(p.only, base) {
 			return true
 		}
@@ -721,7 +729,7 @@ func (p *planner) narrow() error {
 
 // facts fills what costs a process: whether git tracks the file, and whether a subject parses.
 func (p *planner) facts() {
-	out, err := p.git("ls-files", "-z", "--", "setup")
+	out, err := p.git("ls-files", "-z", "--", "setup", devtools.GuardMutateSource)
 	tracked := map[string]bool{}
 	for _, f := range strings.Split(out, "\x00") {
 		tracked[filepath.Join(p.root, f)] = err == nil

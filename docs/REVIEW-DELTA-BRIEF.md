@@ -11,7 +11,7 @@ asked: {{asked}}
 
 This file is the template `hw review` fills for a build that was reviewed before (core/t6_review_delta.go): `{{slot}}` words are
 its slots. The last review judged `{{prior_head}}` and said **{{prior_verdict}}**. You judge what changed since: the builder's fix
-round. Judge the bytes at `{{head}}`; change nothing and post nothing to GitHub.
+round. Judge the bytes at `{{head}}` without changing the checkout. {{write_scope}}
 
 ## What you review
 
@@ -32,7 +32,7 @@ round. Judge the bytes at `{{head}}`; change nothing and post nothing to GitHub.
   `## Backlog` heading in `review.md` go only defects a user would meet, outside the delta or below a blocker: at most 3 lines, with
   no `|` in them, never a row (this narrows «What you leave» below). Read the files the delta touches, not only its hunks.
 - Intent: the build's brief, {{build_brief}}. Read it for what was asked, never for what was done.
-- The builder's `checks.md`, PR body and test results are **claims, not evidence**. Re-derive what you rely on: run the tests
+- The builder's `checks.md` and reported test results are **claims, not evidence**. Re-derive what you rely on: run the tests
   yourself when one decides a finding.
 
 {{common}}

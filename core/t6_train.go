@@ -1310,7 +1310,7 @@ func (r *trainRun) runSuite(w, base string) int {
 // underHeavy is args run through w's setup/heavy, unless this process already holds a slot or w has none.
 func (r *trainRun) underHeavy(w string, args []string) []string {
 	if heavy := w + "/setup/heavy"; os.Getenv("HW_HEAVY_RUNNING") != "1" && isExecutable(heavy) {
-		return append([]string{heavy, "--tag", r.proj + "-train", "--"}, args...)
+		return append([]string{"bash", heavy, "--tag", r.proj + "-train", "--"}, args...)
 	}
 	return args
 }

@@ -337,7 +337,7 @@ func (d *doneRun) inUseGuard(proj, task, rundir string) *piCloseCheck {
 		post = ""
 	}
 	if marker := doneMarker(rundir); pi && doneFirstKey(marker, "state") == "uncertain" && !a.branchActedOn(proj, task) {
-		d.refuseClose("nothing was closed: the delivery of " + proj + ":" + task + "'s report is UNCONFIRMED. `hw outbox flush " + proj + " --to <brainer-pane>` settles it when the brainer's own session can prove it; a report typed into a pi has no such proof, and closes once its branch is merged or with --force")
+		d.refuseClose("nothing was closed: the delivery of " + proj + ":" + task + "'s report is UNCONFIRMED. `hw outbox flush " + proj + " --to <brainer-pane>` settles it when the brainer's own session can prove it; without proof it closes only once its branch is merged or with --force")
 	}
 	var recheck func()
 	if pi {

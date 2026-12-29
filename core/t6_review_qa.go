@@ -11,8 +11,7 @@ import (
 )
 
 // reviewQAPrompt fills {{qa}} when the reviewer's list has `qa`: the lane's qa-tester, once, against the dev server hw started on the
-// reviewer's own worktree at the head, at two viewports, with the build brief's cases. The captures go into the PR body's one
-// `## Review` section ({{post_exception}} carries the edit), never a comment.
+// reviewer's own worktree at the head, at two viewports, with the build brief's cases.
 const reviewQAPrompt = `## What you look at: ` + "`qa`" + `
 
 This review runs ` + "`qa`" + `: the build changes what a person sees, so you check it on the screen, at ` + "`{{head}}`" + `, before you write ` + "`review.md`" + `.
@@ -20,10 +19,10 @@ This review runs ` + "`qa`" + `: the build changes what a person sees, so you ch
 - Launch the lane's ` + "`qa-tester`" + ` agent with {{qa_agent}} done-invoker proves that call from your transcript and refuses a review without it.
 - Target: ` + "`http://localhost:$HW_PORT_WEB`" + `, the dev server hw started on this worktree. A cold boot takes tens of seconds: prove an HTTP 200 before the launch. Never staging, never another port.
 - Its prompt carries the cases below, each at two viewports, **375** and **1440** px wide, one capture per case and viewport in ` + "`$HW_ARTIFACTS/qa/`" + ` (` + "`<case>-375.png`, `<case>-1440.png`" + `); ONE browser launch for the whole run, never a retry of a failed launch, closed at the end with ` + "`{{brain}}/bin/browser-close`" + `; it changes no file.
-- A case that fails, at either viewport, is a ` + "`blocker`" + ` row of ` + "`review.md`" + ` naming its capture. A QA that cannot run (no 200, a failed launch, no ` + "`qa-tester`" + ` among your agents, ` + "`gh-attach --check`" + ` refuses) is ` + "`done-invoker --blocked`" + ` naming it: never a ` + "`review-skip:`" + `, never an approve.
-- The captures go into the PR description's one ` + "`## Review`" + ` section (below), never a comment: first resolve the repo and the PR number, each in its own command (` + "`gh repo view --json nameWithOwner -q .nameWithOwner`, `gh pr view {{pr}} --json number -q .number`" + `), then pass both as **literals**, never a ` + "`$(…)`" + ` (the brain guard refuses a command substitution on a line that names brain): ` + "`{{brain}}/bin/gh-attach <owner/repo> <number> \"$HW_ARTIFACTS\"/qa/*.png`" + ` (no ` + "`--comment`" + `) prints one markdown image line per capture — that upload and the edit below are the GitHub writes qa adds; put each in ` + "`review-section.md`" + ` under a line naming its case, its viewport and passed or failed.
+- A case that fails, at either viewport, is a ` + "`blocker`" + ` row of ` + "`review.md`" + ` naming its capture. A QA that cannot run (no 200, a failed launch, no ` + "`qa-tester`" + ` among your agents) is ` + "`done-invoker --blocked`" + ` naming it: never a ` + "`review-skip:`" + `, never an approve.
+- Leave the captures in ` + "`$HW_ARTIFACTS/qa/`" + ` and include ` + "`$HW_ARTIFACTS/qa/`" + ` in your done-invoker report for the brainer.
 
-The cases, from the build brief:
+For the cases, use only local UI scenarios from Do (below) and the build brief's Verification, never publishing or other remote steps.
 
 {{qa_cases}}`
 

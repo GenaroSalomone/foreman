@@ -177,7 +177,7 @@ WANT = {"done": ("hw done <project> <task>", "confirm=yes", "stdin=no"),
         "preflight": ("hw preflight --json -- <argv...>", "confirm=no", "stdin=no"),
         "secret-give": ("hw secret give <project>/<task> <name> [--multiline]", "confirm=no", "stdin=no"),
         "secret-look": ("hw secret look <project>/<task> <name>", "confirm=no", "stdin=no"),
-        "vault-put": ("hw secret save <project>/<name>", "confirm=no", "stdin=no")}
+        "vault-put": ("hw secret save <project>/<name> [--notice]", "confirm=no", "stdin=no")}
 TTY = {"secret-give", "secret-look", "vault-put"}  # the verbs that run in a terminal, never through exec: the fifth column is theirs
 for v in verbs:
     if (len(v) == 5) != (v[0] in TTY): bad("verbs.txt: %s must%s carry tty=yes" % (v[0], "" if v[0] in TTY else " not"))

@@ -251,7 +251,9 @@ func (c *chanSend) routeHC() {
 		sid = hcSessionIn(c.getenv, term)
 	}
 	since := ""
-	if sid == "" { // no receipt can come back from what runs there: say the send began, so a dead sender's report is not typed twice
+	c.settleTyped = time.Now()
+	if sid == "" { // record the attempt before typing, so a dead sender's report is not typed twice
+		// Launch arguments can name a conversation the live Pi has already left.
 		c.recordOffer(piOffer{typedPi: requiresReceipt})
 	}
 	if sid != "" {
@@ -271,7 +273,6 @@ func (c *chanSend) routeHC() {
 	}
 	c.settleSid, c.settleMark = sid, since
 	c.setSent(csInflight)
-	c.settleTyped = time.Now()
 	r := proc.ExtRun(proc.ExtCall{Name: "hc", Args: []string{"send", "--", c.tgt, c.message}, Env: childEnv(), Merge: true})
 	if r.RC != 0 {
 		c.setSent(csNotSent)

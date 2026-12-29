@@ -34,6 +34,8 @@ type Host struct {
 	Idle   func() int    // seconds since the last keyboard or mouse event; -1 cannot say
 	Getenv func(string) string
 	Err    io.Writer
+
+	fullRead func(int) Readings // targeted swap/pressure reading; synthetic hosts can use Read
 }
 
 // New is the Host of the real machine, under the caller's environment.
@@ -44,6 +46,7 @@ func New(getenv func(string) string) *Host {
 		return parseProcs(output("ps", "-axo", "pid=,ppid=,stat=,etime="), now)
 	}
 	h.Read = func() Readings { return read(getenv) }
+	h.fullRead = func(cap int) Readings { return fullRead(getenv, cap) }
 	h.Top = func() string { return top(getenv) }
 	h.Sample = func() string { return output("ps", "-Aww", "-o", "pid=,ppid=,stat=,time=,args=") }
 	h.Mine = func() string { return output("ps", "-U", strconv.Itoa(os.Getuid()), "-o", "pid=") }

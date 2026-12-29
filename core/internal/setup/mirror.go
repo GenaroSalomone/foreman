@@ -57,7 +57,8 @@ func Mechanism(o *Brain, log *Log) error {
 	}
 
 	// The reviewer's brief templates (`hw review` fills them from <brain>/docs), then the guards.
-	var files []string
+	// The brainer launchers look beside bin/ for these adapters; Pi also imports hw-executor.ts.
+	files := []string{"setup/guards/agy_hook.py", "setup/pi/hw-brainer.ts", "setup/pi/hw-executor.ts"}
 	for _, f := range []string{"docs/REVIEW-BRIEF.md", "docs/REVIEW-DELTA-BRIEF.md"} {
 		if jsonval.PyIsFile(o.Source + "/" + f) {
 			files = append(files, f)

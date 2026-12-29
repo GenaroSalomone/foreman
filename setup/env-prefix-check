@@ -25,7 +25,7 @@ SH_READ = re.compile(r'\$\{([A-Z][A-Z0-9_]*)(?::?[-=+?])')
 PY_READ = re.compile(r'os\.(?:environ\.get|getenv)\(\s*["\']([A-Z][A-Z0-9_]*)["\']|os\.environ\[\s*["\']([A-Z][A-Z0-9_]*)["\']\s*\]')
 SWEEP_EXPANSION = re.compile(r'\$\{!([A-Z][A-Z0-9]*)_?@\}')
 SKIP_DIRS = {".git", "node_modules", "vendor", "testdata"}
-# ELF and Mach-O (thin/fat, 32/64-bit, either byte order), as in bin/lint-shell.
+# ELF and Mach-O (thin/fat, 32/64-bit, either byte order), as in core/internal/devtools/lint/hazards.py.
 COMPILED_MAGIC = {
     b"\x7fELF",
     b"\xfe\xed\xfa\xce", b"\xce\xfa\xed\xfe",

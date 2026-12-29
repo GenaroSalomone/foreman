@@ -69,7 +69,9 @@ export function offers(row, table) {
   // A value is given or looked at in a terminal, by name: the name is all the row carries.
   if (row.attention === "ask" && ask?.kind === "secret" && ask.secret) {
     const verb = row.vault ? "vault-put" : "secret-give";
-    if (table[verb]?.tty) add("Give", verb, { project: row.project, task: row.task, name: ask.secret.name, why: ask.secret.why ?? "", multiline: ask.secret.read === true });
+    const notice = row.vault ? ask.secret.notice : undefined;
+    if (table[verb]?.tty && notice !== "uncertain") add(notice === "pending" ? "Retry notice" : "Give", verb,
+      { project: row.project, task: row.task, name: ask.secret.name, why: ask.secret.why ?? "", multiline: ask.secret.read === true, notice: notice === "pending" });
   }
   for (const e of leftOf(row)) add("Look", "secret-look", { project: row.project, task: row.task, name: e.name }); // `c` in its terminal copies
   return out;

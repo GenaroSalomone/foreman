@@ -207,7 +207,7 @@ func (d *doneRun) run(proj, task string) int {
 	if a.c.T.Known(proj) {
 		branch = a.c.LanePath(proj, "branch", task) // # MUTATION-ANCHOR: 861-G05
 	}
-	if p := a.pushedElsewhere(proj, wt, branch); p != nil && p.branch != "" {
+	if p := a.pushedElsewhere(proj, wt, branch, nil); p != nil && p.branch != "" {
 		a.Info("the run's work is on " + p.branch + ", not " + branch + ": closing against it")
 		branch = p.branch
 	}

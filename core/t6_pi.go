@@ -18,7 +18,9 @@ package main
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"io"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -155,6 +157,40 @@ func piExe(path, home string) string {
 }
 
 // piExeMissing is the loud refusal for a pi that hw cannot find, on any roster.
+// piLaunchWords keeps the absolute pi entry on argv for terminal identification
+// and lets Node resolve its npm symlink. Running the entry by path would mark
+// the Pi process (and every descendant) as a script lineage on macOS.
+func piLaunchWords(exe, bin string, keys [][2]string) []string {
+	words := piKeyWords(keys)
+	f, err := os.Open(exe)
+	if err != nil {
+		return append(words, exe)
+	}
+	defer f.Close()
+	var buf [256]byte
+	n, _ := io.ReadFull(f, buf[:])
+	first, _, _ := strings.Cut(string(buf[:n]), "\n")
+	if line, ok := strings.CutPrefix(first, "#!"); ok {
+		fields := strings.Fields(line)
+		node := ""
+		switch {
+		case len(fields) == 2 && fields[0] == "/usr/bin/env" && fields[1] == "node":
+			node = "node"
+		case len(fields) == 1 && filepath.IsAbs(fields[0]) && filepath.Base(fields[0]) == "node":
+			node = fields[0]
+		}
+		if node != "" {
+			if len(words) != 0 {
+				// The secret wrapper execs its command; entering bin/hw by
+				// path would put the same mark back on the clean launch.
+				words = append([]string{"bash", filepath.Join(bin, "hw")}, words[1:]...)
+			}
+			return append(words, node, exe)
+		}
+	}
+	return append(words, exe)
+}
+
 const piExeMissing = "pi is started by absolute path (under `hw secret run` on the free roster), and `pi` is neither on the PATH hw runs with nor at ~/.npm-global/bin/pi. Install it (npm -g) or put its directory on PATH. NOTHING was built."
 
 var piRosters = map[string]piRoster{

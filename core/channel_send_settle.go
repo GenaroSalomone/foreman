@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"hwcore/internal/lanes"
 	"hwcore/internal/mux"
 	"hwcore/invokers"
 
@@ -107,6 +108,13 @@ func isSettleVar(n string) bool { return n == csSettleEnv || n == csSettleMeta }
 
 // startSettler is run on every way out with exit 5.
 func (c *chanSend) startSettler() {
+	c.mu.Lock()
+	accepted := c.sent == csAccepted
+	c.mu.Unlock()
+	// The Herdr shortcut has no transcript witness to watch.
+	if accepted { // # MUTATION-ANCHOR: cs-accepted-no-settler
+		return
+	}
 	if testing.Testing() && csSettleSpawn == nil {
 		return
 	}
@@ -244,8 +252,7 @@ func (c *chanSend) settle(raw string) {
 		return // Pi observes the receipt on its existing idle tick, not through another prompt
 	}
 	c.settleTell(job, line, landed)
-	// Text in a Pi session is not adapter proof (channel_send_pi.go): a sighting is a verdict line and settles nothing.
-	if job.Pi == nil && seen.IsZero() { // Pi outboxes already resolve against the original offer, never a legacy landed stamp.
+	if job.Pi == nil {
 		c.settleOutbox(job, envelope, landed)
 	}
 }
@@ -259,8 +266,7 @@ func csPiSession(target string) string {
 	return offer.session
 }
 
-// piTypedSeen: a user message of exactly the sent text, bare or in hc's wrapper, recorded in session at or after sent (unix ms).
-func piTypedSeen(session, message string, sent int64) (time.Time, bool) {
+func piTypedSeen(session, message string, sentMS int64) (time.Time, bool) {
 	f, err := os.Open(session)
 	if err != nil {
 		return time.Time{}, false
@@ -276,7 +282,7 @@ func piTypedSeen(session, message string, sent int64) (time.Time, bool) {
 				Content []struct{ Type, Text string }
 			}
 		}
-		if json.Unmarshal(line, &e) == nil && e.Type == "message" && e.Message.Role == "user" && e.Timestamp.UnixMilli() >= sent {
+		if json.Unmarshal(line, &e) == nil && e.Type == "message" && e.Message.Role == "user" && e.Timestamp.UnixMilli() >= sentMS {
 			text := ""
 			for _, block := range e.Message.Content {
 				if block.Type == "text" {
@@ -326,9 +332,7 @@ func (c *chanSend) settleTell(job csSettleJob, line string, landed bool) {
 	}
 }
 
-// settleOutbox closes the loop for a report the send left in an outbox as `uncertain`. Landed: the flush does what an
-// admitted report does (marker, labels, close). Not landed: the entry stays `uncertain`, so every later flush still reads the
-// receiver's transcript (outboxResolve) before it sends anything: a report that lands after the bound is never sent twice.
+// settleOutbox records the receipt and finalizes only its envelope. Without proof, leave the report pending.
 func (c *chanSend) settleOutbox(job csSettleJob, envelope string, landed bool) {
 	if !landed {
 		return
@@ -371,20 +375,28 @@ func (c *chanSend) settleOutbox(job csSettleJob, envelope string, landed bool) {
 		}
 		c.sleep(0.1)
 	}
-	cmd := exec.Command(c.binDir+"/hw", "outbox", "flush", project, "--to", job.Target)
-	cmd.Stdout, cmd.Stderr = c.err, c.err
-	// `outbox` is a brainer verb: bin/hw refuses it in an executor's environment (core/invokers/done_flush.go)
-	cmd.Env = append(envWithout(os.Environ(), func(n string) bool { return n == "HW_TASK" || n == "HW_RUN" || isSettleVar(n) }),
-		"HW_BRAIN_ROOT="+filepath.Dir(filepath.Clean(c.binDir)))
-	if err := cmd.Run(); err != nil {
-		c.printf("channel-send: hw outbox flush %s: %v; the next `brain %s` settles the entry\n", project, err, project)
+	brain := filepath.Dir(filepath.Clean(c.binDir))
+	file := c.getenv("HW_PROJECTS_JSON")
+	if file == "" {
+		file = filepath.Join(brain, "projects.json")
 	}
+	tab, errs := lanes.LoadTable(file, c.getenv("HOME"))
+	if tab == nil {
+		c.printf("channel-send: could not load the lane table: %v; receipt kept\n", errs)
+		return
+	}
+	a := &app{Term: proc.NewTerm(c.out, c.err, false), getenv: c.getenv}
+	a.c = &lanes.Ctx{T: tab, Brain: brain, Work: nextOr(c.getenv("WORK"), tab.Work), Home: c.getenv("HOME"), Getenv: c.getenv}
+	t := &t3{app: a, fs: newFsx(c.getenv)}
+	defer t.fs.flush()
+	by := time.Now().Add(time.Duration(t3AtoiOr(c.getenv("HW_FLUSH_CLOSE_WAIT_MS"), 5000)) * time.Millisecond)
+	t.outboxProcessOne(meta, project, job.Target, by, envelope, nil)
 }
 
 // The transcript settler only writes legacy Claude evidence. Claim the message
 // before locking the task, as flush does, so the previous flush has finished
-// before we kick another. Re-read under the task lock: an exit-5 watcher can
-// outlive a report generation and never has authority over a Pi offer.
+// before projecting the receipt. Re-read under the task lock: an exit-5 watcher can
+// outlive a report generation.
 func (c *chanSend) markSettlerLanded(meta, envelope string) string {
 	if envelope == "" || filepath.Base(filepath.Dir(meta)) != "outbox" {
 		return ""

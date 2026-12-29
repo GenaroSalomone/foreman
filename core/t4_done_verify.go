@@ -1,7 +1,7 @@
 package main
 
 // The verification `hw done` runs itself (_verify_at_close and its shortcuts, lib/hw/done.sh), behind the lane's
-// suite lock (_suite_lock_take, bin/hw) and one slot of the machine-wide gate (sg_take, bin/suite-gate), and the
+// suite lock (_suite_lock_take, bin/hw) and one slot of the machine-wide suite gate, and the
 // brain-leak scan before anything closes (_brain_leak_at_close, bin/hw). The pinned command runs as bash runs it:
 // `(cd <dir> && timeout <secs> bash -c "<cmd>")`, its output hashed into the receipt.
 
@@ -424,7 +424,7 @@ func (d *doneRun) verifyAtClose(rundir, workdir, vproj, vtask, branch string) {
 	if vtaskName == "" {
 		vtaskName = "<unnamed task>"
 	}
-	a.Info(fmt.Sprintf("hw done is now running this task's verification — the slow step; NOTHING is closed until it ends. Ceiling %ss per command, plus up to %ds first if another run holds the lane's suite lock, plus up to %sms for a machine suite slot (bin/suite-gate; never a failure, it runs without one past that).", secs, vwait/1000, gateWait))
+	a.Info(fmt.Sprintf("hw done is now running this task's verification — the slow step; NOTHING is closed until it ends. Ceiling %ss per command, plus up to %ds first if another run holds the lane's suite lock, plus up to %sms for the machine's suite slot (never a failure; it runs without one past that).", secs, vwait/1000, gateWait))
 	vlock := ""
 	switch {
 	case d.x.get(vproj, "suite_lock") == "none": // # MUTATION-ANCHOR: 861-G27
@@ -493,7 +493,7 @@ func (d *doneRun) verifyAtClose(rundir, workdir, vproj, vtask, branch string) {
 	defer gate.Release(os.Getpid())
 	data, _ := os.ReadFile(pin)
 	full := machine.FullTurn && slices.ContainsFunc(doneLinesOf(string(data)), func(l string) bool { return doneFullRun(a.getenv, l) })
-	if !full && readableFile(d.binDir+"/suite-gate") { // bin/hw sources it when it is there; absent, nothing gates
+	if !full {
 		if marker, _, _ := gate.Take(os.Getpid(), "hw done verification of "+vtaskName, ""); marker != "" {
 			extraEnv["HW_SUITE_GATE_HELD"] = marker
 		}

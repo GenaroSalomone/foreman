@@ -3,7 +3,7 @@ package main
 // The quiet checks `hw status` prints after its table: ports of bin/hw's _release_quiet, _gate_quiet, _outbox_quiet,
 // _tabs_quiet, _hygiene_quiet, _rules_quiet, _decisions_quiet, _orphans_quiet (bin/hw:12889-13340) and lib/hw/status.sh's
 // _agent_tools_quiet. Each prints exactly what its bash function printed, on the same stream, and ends with the
-// status the function ended with (all of them 0). The helpers they ask — release-check, decisions, suite-gate,
+// status the function ended with (all of them 0). The helpers they ask — release-check, decisions,
 // agent-tools-check — are programs of bin/, found where the shim says (HW_CORE_BIN_DIR), run through extRun.
 
 import (
@@ -45,13 +45,8 @@ func (a *app) releaseQuiet() int {
 
 // ── _gate_quiet ─────────────────────────────────────────────────────────────
 
-// gateQuiet: ONE LINE, the heavy-run slots in use and who waits (bin/suite-gate's sg_status_line). A brain without the
-// library prints nothing, as the bash did when `declare -F sg_status_line` found nothing. The line is read in Go (internal/machine).
+// gateQuiet: one line for the machine-wide suite slots and waiters.
 func (a *app) gateQuiet() int {
-	lib := filepath.Join(a.binDir(), "suite-gate")
-	if !lanes.Readable(lib) {
-		return 0
-	}
 	g := machine.NewGate(a.getenv, a.c.Work)
 	g.Err = a.Err
 	a.Info(g.StatusLine()) // what sg_slots says of a bad HW_SUITE_SLOTS comes first, on stderr, as it did in the held job
@@ -99,7 +94,7 @@ func (a *app) reviewOwedQuiet(project string) int {
 			continue
 		}
 		why := "being dispatched"
-		if kind == "failed" {
+		if kind == "failed" || kind == "refused" {
 			why = "the dispatch failed (" + strings.Replace(rest, "\t", ": ", 1) + ")"
 		}
 		a.Warn("review owed, not running: " + lane + ":" + task + " — " + why + ". `" + review + "`")

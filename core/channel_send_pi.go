@@ -5,8 +5,7 @@ package main
 // PID-named socket. A brainer proves admission with its durable inbox entry; an executor proves landing
 // with the custom message Pi committed to the session. Both bind that evidence to the offer ID.
 //
-// `<outbox>/<envelope>.offer` is the sender's half, written before anything leaves: `id=` with `session=`/`pid=` of the adapter it
-// was offered to, or no session when it was typed into a program that keeps no receipt. A sender that dies leaves it behind, so the next pass knows the send began, and to whom.
+// The outbox's .offer records the attempt before sending: adapter id/session/pid, or a typed send.
 
 import (
 	"bufio"
@@ -15,6 +14,8 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -34,7 +35,8 @@ type piOffer struct {
 
 // readPiOffer is the recorded offer, empty when there is none (or it names no adapter).
 func readPiOffer(path string) piOffer {
-	return piOffer{doneFirstKey(path, "id"), doneFirstKey(path, "session"), doneFirstKey(path, "pid"), doneFirstKey(path, "typed_pi") == "true"}
+	return piOffer{id: doneFirstKey(path, "id"), session: doneFirstKey(path, "session"), pid: doneFirstKey(path, "pid"),
+		typedPi: doneFirstKey(path, "typed_pi") == "true"}
 }
 
 // landed is the receipt read from the receiver's own session file: the entry its adapter wrote for this id.
@@ -86,7 +88,40 @@ func (o piOffer) received(matches func(string) bool) bool {
 func hcRunsPi(m jsonval.Jmap) bool {
 	argv, _ := m["argv"].([]any)
 	app, _ := proc.BjGet(m, "status", "app").(string)
-	return app == "pi" || piArgvSession(argv) != ""
+	fg, _ := proc.BjGet(m, "foreground", "argv").([]any)
+	return app == "pi" || piNodeArgv(fg) || piRecordedArgv(argv)
+}
+
+// piRecordedArgv follows only the command prefixes Foreman gives hc. Once
+// at the program, Pi must be the executable or Node's entry, not a later argument.
+func piRecordedArgv(argv []any) bool {
+	arg := func(i int) string {
+		if i >= len(argv) {
+			return ""
+		}
+		s, _ := argv[i].(string)
+		return s
+	}
+	if filepath.Base(arg(0)) == "env" {
+		argv = argv[1:]
+		for len(argv) >= 2 && arg(0) == "-u" {
+			argv = argv[2:]
+		}
+		for strings.Contains(arg(0), "=") {
+			argv = argv[1:]
+		}
+	}
+	if filepath.Base(arg(0)) == "bash" && filepath.IsAbs(arg(1)) && filepath.Base(arg(1)) == "hw" {
+		argv = argv[1:]
+	}
+	if filepath.Base(arg(0)) == "hw" && arg(1) == "secret" && arg(2) == "run" {
+		end := slices.Index(argv[3:], "--")
+		if end < 0 {
+			return false
+		}
+		argv = argv[3+end+1:]
+	}
+	return filepath.Base(arg(0)) == "pi" || piNodeArgv(argv)
 }
 
 // piAdapter dials the adapter of terminal m (as hc reports it) and checks who answers: the socket is named by the pid hc reports for the terminal, in

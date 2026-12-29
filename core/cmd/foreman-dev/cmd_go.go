@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"runtime"
@@ -137,7 +138,11 @@ func goTests(args []string) int {
 				return usage("-run takes <TestName> [<subpkg>] (see --help)")
 			} else if heavy := filepath.Join(g.Root, "setup/heavy"); os.Getenv("HW_HEAVY_RUNNING") != "1" {
 				if _, err := os.Stat(heavy); err == nil { // the short lane: it does not queue behind a full suite
-					return fail(1, syscall.Exec(heavy, append([]string{heavy, "--short", "--", "bash", filepath.Join(g.Root, "setup/go-test-core.sh")}, args...), os.Environ()))
+					bash, err := exec.LookPath("bash")
+					if err != nil {
+						return fail(1, err)
+					}
+					return fail(1, syscall.Exec(bash, append([]string{bash, heavy, "--short", "--", "bash", filepath.Join(g.Root, "setup/go-test-core.sh")}, args...), os.Environ()))
 				}
 			}
 			if pkg == "" {

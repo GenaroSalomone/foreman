@@ -79,7 +79,7 @@ func TestPlanFull(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "01-a.sh 02-b.sh 03-slow.sh go-test-core.sh:t4 go-test-core.sh:rest-1 go-test-core.sh:rest " + guards + " mutate-deny-repo-writes.sh"
+	want := "01-a.sh 02-b.sh 03-slow.sh go-test-core.sh:t4 go-test-core.sh:rest-1 go-test-core.sh:rest " + guards + " mutate-deny-repo-writes"
 	if names(p) != want {
 		t.Errorf("jobs:\n%s\nwant\n%s", names(p), want)
 	}

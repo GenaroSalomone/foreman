@@ -210,7 +210,7 @@ func (g *GoTests) Run(tokens []string, batch bool) (int, error) {
 	}
 	// after the budget: a refused run widens nothing; a review worktree is cut sparse and the partitions read the goldens
 	if w := filepath.Join(g.Root, "setup/sparse-widen"); executable(w) {
-		g.run(0, g.Root, nil, w, g.Root)
+		g.run(0, g.Root, nil, "bash", w, g.Root)
 	}
 	if batch {
 		t0 := g.Host.Now()
@@ -774,7 +774,7 @@ func (g *GoTests) focusRun(names []string) int {
 	fmt.Fprintf(g.Err, "go-test-core: running the focused tests instead: %d Test* (-run '%s', -timeout 400s)\n", len(names), rx)
 	argv := []string{"sh", "-c", `cd core && go test -count=1 -timeout 400s -run "$1" . $([ ! -d internal ] || echo ./internal/...)`, "_", rx}
 	if heavy := filepath.Join(g.Root, "setup/heavy"); g.Env("HW_HEAVY_RUNNING") != "1" && executable(heavy) {
-		argv = append([]string{heavy, "--tag", "gtc-focus", "--"}, argv...)
+		argv = append([]string{"bash", heavy, "--tag", "gtc-focus", "--"}, argv...)
 	}
 	done, err := g.Prepare()
 	if err != nil {

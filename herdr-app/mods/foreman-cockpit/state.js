@@ -137,7 +137,9 @@ export function parseState(text) {
   if (!isObj(r) || !(r.no_progress_after_ms === undefined || isMs(r.no_progress_after_ms))) return null;
   if (!isObj(r.cut) || typeof r.cut.running !== "boolean" || !orNull(isStr)(r.cut.holder)) return null;
   if (s.vault_requests !== undefined && (!isStr(s.lane) || !Array.isArray(s.vault_requests) ||
-    !s.vault_requests.every((x) => isObj(x) && isStr(x.name) && isStr(x.why) && isMs(x.at)))) return null;
+    !s.vault_requests.every((x) => isObj(x) && isStr(x.name) && isStr(x.why) && isMs(x.at) &&
+      ((x.notice === undefined && x.state === undefined) ||
+        (["pending", "uncertain"].includes(x.notice) && ["given", "declined"].includes(x.state)))))) return null;
   const e = s.escalations;
   if (e !== undefined && (!isObj(e) || !orNull(isStr)(e.error) || !Array.isArray(e.items) ||
     !e.items.every((x) => isObj(x) && isStr(x.id) && isStr(x.ref) && isMs(x.at)))) return null;
@@ -313,7 +315,13 @@ export const waitsOnPerson = (r) => waits(r) || leftOf(r).length > 0;
 // The word beside a queue entry's project: what it waits for. A row that only has something left for the person says `left`.
 // A row that is in the queue only for that (the executor is still working or idle) is `onlyLeft`.
 export const onlyLeft = (r) => !waits(r) && leftOf(r).length > 0;
-export const waitWord = (r) => (r.ask?.kind === "secret" ? "secret" : waits(r) ? (r.attention === "report" ? "reported" : r.attention) : "left");
+const vaultNotice = (r) => r.vault ? r.ask?.secret?.notice : undefined;
+export const vaultNoticeLabel = (r) => {
+  const notice = vaultNotice(r);
+  if (notice !== undefined) return `${r.ask.secret.state === "given" ? "Saved" : "Declined"}, notice ${notice}`;
+};
+export const waitWord = (r) => vaultNoticeLabel(r) ??
+  (r.ask?.kind === "secret" ? "secret" : waits(r) ? (r.attention === "report" ? "reported" : r.attention) : "left");
 
 // Since when a row has held its state; null when nothing says.
 export const heldSince = (r) => (r.attention === "working" ? r.dispatched_at : r.report?.at ?? r.attention_since ?? r.dispatched_at);
@@ -346,7 +354,9 @@ export function queueTitleParts(rows) {
   return [
     [n((r) => r.attention === "report" && waits(r)), (k) => `${k} report${s(k)} to read`],
     [n((r) => r.attention === "ask" && r.ask?.kind !== "secret"), (k) => `${k} ask${s(k)} to answer`],
-    [n((r) => r.ask?.kind === "secret"), (k) => `${k} secret${s(k)} asked`],
+    [n((r) => r.ask?.kind === "secret" && vaultNotice(r) === undefined), (k) => `${k} secret${s(k)} asked`],
+    [n((r) => vaultNotice(r) === "pending"), (k) => `${k} notice${s(k)} pending`],
+    [n((r) => vaultNotice(r) === "uncertain"), (k) => `${k} notice${s(k)} uncertain`],
     [n((r) => r.attention === "challenge"), (k) => `${k} challenge${s(k)} to rule`],
     [n((r) => r.attention === "blocked"), (k) => `${k} blocked`],
     [n((r) => r.attention === "escalated"), (k) => `${k} escalated`],

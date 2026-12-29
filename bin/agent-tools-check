@@ -47,7 +47,8 @@ import time
 
 BROKEN = ("desconocida", "plugin apagado", "MCP ausente")
 WARN = ("MCP no conectado", "inerte")
-CACHE_TTL = 900
+CACHE_TTL = 7 * 86400  # the key carries what a probe reads, so only a change asks again; a week catches what no file shows
+BROKEN_TTL = 900  # a broken agent is asked again soon: its repair (a server back up) may touch none of those files
 
 
 def frontmatter(path):
@@ -127,7 +128,7 @@ class Oracle:
         return self.mcp
 
     def _cached(self, parts, run):
-        # key: sha1(agent or "session", probe dir (the agent file for a staged one), config dir, the agent file's mtime:size, mtime:size of the settings and .mcp.json the probe reads); TTL 900 s
+        # key: sha1(agent or "session", probe dir (the agent file for a staged one), config dir, the agent file's mtime:size, mtime:size of the settings and .mcp.json the probe reads); TTL CACHE_TTL
         key = hashlib.sha1("\0".join(parts).encode()).hexdigest()
         hit = self.cache.get(key)
         if hit and time.time() - hit["t"] < CACHE_TTL:
@@ -199,9 +200,13 @@ class Oracle:
             self.sessions[k] = r or {"tools": [], "servers": []}
         return self.sessions[k]
 
-    def save(self):
+    def save(self, broken):
+        """broken: the ids of the answers that showed a broken agent, kept BROKEN_TTL only"""
         if not self.cached:
             return
+        for e in self.cache.values():
+            if id(e["r"]) in broken:
+                e["t"] = min(e["t"], time.time() - CACHE_TTL + BROKEN_TTL)
         try:
             os.makedirs(os.path.dirname(self.cache_file), exist_ok=True)
             tmp = self.cache_file + ".%d" % os.getpid()
@@ -335,10 +340,10 @@ def main():
         t["res"] = oracle.probe(fm[0], cwd, cd, st, where_of(t, cwd))
         t["plugins"] = enabled_plugins(cd)
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:  # `hw status` runs this on a working Mac: eight sessions at once made it stutter
         list(ex.map(work, targets))
 
-    rows, unreadable = [], []
+    rows, unreadable, bad = [], [], set()
     for t in targets:
         fm = t["fm"]
         if fm is None:
@@ -354,10 +359,12 @@ def main():
             miss = tool.startswith("mcp__") and re.sub(r"\(.*\)$", "", tool) not in actual
             sess = oracle.session(staged_cwd(t), cfg[t["account"]], where_of(t, staged_cwd(t))) if miss else {"tools": []}
             cls = classify(tool, tools, actual, servers or sess.get("servers", []), t["plugins"], sess["tools"])
+            if cls in BROKEN:
+                bad |= {id(t["res"]), id(sess)}
             if cls:
                 rows.append({"lane": t["lane"], "path": t["file"], "line": tline, "agent": name, "tool": tool,
                              "class": cls, "account": t["account"]})
-    oracle.save()
+    oracle.save(bad)
     shutil.rmtree(oracle.tmp, ignore_errors=True)
 
     uniq, out = set(), []

@@ -14,6 +14,7 @@ import { randomBytes } from "node:crypto";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const [scenario, role = "executor"] = process.argv.slice(2), driver = process.ppid;
+const noPiAdapter = scenario === "noAdapter" || scenario === "typedWatcher";
 const root = process.env.RC_ROOT, at = (name) => join(root, name);
 const read = (f) => { try { return readFileSync(f, "utf8"); } catch { return ""; } };
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -109,8 +110,9 @@ async function openPi({ adapter, cwd, file, next, term }) {
     });
   }] });
   await loader.reload();
+  const sessionDir = term === "t1" && noPiAdapter ? join(process.env.HOME, ".pi/agent/sessions/fixture") : at(`sessions-${role}`);
   const { session } = await createAgentSession({ cwd, agentDir, modelRuntime: runtime, model: runtime.getModel("openai", "offline"), resourceLoader: loader,
-    sessionManager: file ? SessionManager.open(file) : SessionManager.create(cwd, at(`sessions-${role}`)),
+    sessionManager: file ? SessionManager.open(file) : SessionManager.create(cwd, sessionDir),
     settingsManager: SettingsManager.inMemory({ compaction: { enabled: false }, retry: { enabled: false } }) });
   state("idle");
   let draft = "";
@@ -165,6 +167,7 @@ if (role === "brainer") {
   writeFileSync(at("t1.pid"), String(process.pid));
   const { session } = await openPi({ adapter: "hw-brainer.ts", cwd: at("brain/setup"), file: process.env.RC_SESSION, term: "t1",
     next: () => existsSync(at("brainer-busy")) ? { hold: at("brainer-go") } : { text: "ok" } });
+  if (noPiAdapter) writeFileSync(at("t1.argv"), JSON.stringify(["pi", "--session-id", session.sessionManager.getSessionId()]));
   writeFileSync(at("t1.session"), session.sessionManager.getSessionFile());
   if (!process.env.RC_SESSION) void session.prompt("a person opens the conversation");
   setInterval(() => {
@@ -184,7 +187,7 @@ const startBrainer = (session = "") => {
   rmSync(at("t1.session"), { force: true });
   const env = { ...process.env, HC_TERMINAL_ID: "t1", RC_SESSION: session, HW_BRAINER_DIR: at("brain/setup") };
   for (const k of ["HW_TASK", "HW_RUN", "HW_WORKDIR", "HW_INVOKER_PANE", "HW_PI_REPORT_TURN"]) delete env[k];
-  if (scenario === "noAdapter" || scenario === "identityLookupFails") delete env.HC_TERMINAL_ID; // a pi nobody can address opens no socket, as one from before this
+  if (noPiAdapter || scenario === "identityLookupFails") delete env.HC_TERMINAL_ID; // a pi nobody can address opens no socket, as one from before this
   brainer = spawn(process.execPath, [...process.execArgv, fileURLToPath(import.meta.url), scenario, "brainer"], { env, stdio: ["ignore", "inherit", "inherit"] });
   return until("the brainer", () => existsSync(at("t1.session")) && read(at("t1.state")) === "idle" && read(read(at("t1.session"))).includes("a person opens"));
 };
@@ -716,7 +719,33 @@ exec "${real}" "$@"`);
     assert.match(confirmed.out, /delivery PROVEN/);
     assert(read(sessionFile).includes("the executor's first report"));
   },
+  async typedWatcher() {
+    process.env.HW_SETTLE_BOUND_S = "0";
+    // The live Pi is in B. HC still says it was launched with A, whose prior transcript exists.
+    const file = read(at("t1.session"));
+    const [, , active] = JSON.parse(read(at("t1.argv")));
+    const stale = "11111111-2222-4333-8444-555555555555";
+    assert.notEqual(active, stale);
+    writeFileSync(file.replace(active, stale), read(file));
+    writeFileSync(at("t1.argv"), JSON.stringify(["pi", "--session-id", stale]));
+    await tell("the brief", report(), { text: "reported" });
+    assert.equal(rc(), "5", "typed input without a receipt must be held" + explain());
+    await until("the actual Pi session receives the report", () => copies() === 1);
+    const log = /Its log: (.+)/.exec(read(at("done.out")))?.[1];
+    assert(log, "the typed send did not start a watcher" + explain());
+    await until("the watcher ends without settling", () => read(log).includes("NOT confirmed"));
+    const offer = read(pending("offer"));
+    assert.match(offer, /^typed_pi=true$/m);
+    assert.doesNotMatch(offer, /^typed_session=|^session=.+/m, "stale launch arguments bound the typed offer");
+    const typed = read(at("t1.typed"));
+    assert.equal(typed.trim().split("\n").length, 1);
+    const held = await flush();
+    assert.match(held.out, /NOT redelivered/);
+    assert.match(read(pending("meta")), /state=uncertain/);
+    assert(!killed() && read(at("t1.typed")) === typed, "the watcher or replay closed or retyped an unbound report");
+  },
   async noAdapter() {
+    process.env.HW_SETTLE_BOUND_S = "0"; // exercise the later flush, not an already-settled report
     await busy();
     writeFileSync(at("hold-typed"), "");
     const turn = tell("the brief", report(), { text: "reported" });
@@ -726,10 +755,11 @@ exec "${real}" "$@"`);
     assert.equal(copies(), 0);
     await turn;
     assert.equal(rc(), "5", "unrelated Pi turn movement was counted as receipt" + explain());
-    rmSync(at("hold-typed"));
+    const lines = read(at("t1.typed")).trimEnd().split("\n"), typed = lines.pop();
     const msg = read(pending());
-    assert(msg.includes(`Envelope: ${run}:done`));
-    appendFileSync(at("t1.typed"), JSON.stringify(`<hc from="t2">${msg}</hc>`) + "\n");
+    assert(msg.includes(`Envelope: ${run}:done`) && typed.includes(`Envelope: ${run}:done`));
+    writeFileSync(at("t1.typed"), [...lines, JSON.stringify(`<hc from="t2">${msg.trimEnd()} almost</hc>`)].join("\n") + "\n");
+    rmSync(at("hold-typed"));
     const sid = "11111111-2222-4333-8444-555555555555", home = process.env.HOME;
     mkdirSync(join(home, ".claude/sessions"), { recursive: true });
     mkdirSync(join(home, ".claude/projects/p"), { recursive: true });
@@ -737,13 +767,27 @@ exec "${real}" "$@"`);
     writeFileSync(join(home, `.claude/projects/p/${sid}.jsonl`), JSON.stringify({ type: "user", message: { content: msg } }) + "\n");
     writeFileSync(at("t1.fg"), "4242");
     writeFileSync(at("brainer-go"), "");
-    await until("the paste", () => copies() >= 2);
-    const typed = read(at("t1.typed"));
-    const flush = await brainerCli("outbox", "flush", "setup", "--to", "t1");
-    assert(existsSync(join(rd, "outbox", `${run}_done.msg`)) && /NOT redelivered/.test(flush.out), flush.out);
-    assert.equal(read(at("t1.typed")), typed, "the report was typed again");
-    const close = await brainerCli("done", "setup", task);
-    assert(close.rc === 1 && !killed() && /UNCONFIRMED/.test(close.out), close.out);
+    await until("the near match", () => copies() === 1);
+    const miss = await flush();
+    assert(existsSync(pending()) && !killed() && /NOT redelivered/.test(miss.out), miss.out);
+    assert(!read(at("t1.typed")).includes(typed), "the report was typed again");
+    appendFileSync(at("t1.typed"), typed + "\n");
+    const exact = () => entries().filter(e => e.type === "message" && e.message.role === "user" &&
+      e.message.content.some(b => b.type === "text" && b.text === JSON.parse(typed))).length;
+    await until("the exact typed report in the original session", () => exact() === 1);
+    assert(!killed() && existsSync(pending()), "the test needs settlement after relaunch");
+    const file = read(at("t1.session")), ended = once(brainer, "exit");
+    brainer.kill("SIGKILL");
+    await ended;
+    rmSync(at("brainer-busy"));
+    writeFileSync(at("t1.typed"), "");
+    await startBrainer(file);
+    const held = await flush();
+    assert.equal(held.rc, 0, held.out);
+    assert.match(held.out, /NOT redelivered/);
+    assert(existsSync(pending()) && !killed(), "matching launch arguments on relaunch are still not proof");
+    assert.equal(exact(), 1, "typed report was duplicated across relaunch");
+    assert.equal(read(at("t1.typed")), "", "flush retyped the report");
   },
 };
 async function readyForReport() {

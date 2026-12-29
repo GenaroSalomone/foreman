@@ -14,6 +14,14 @@ import (
 	"hwcore/internal/jsonval"
 )
 
+// DispatcherGuards is the installed Python dispatcher followed by the guards it runs.
+// Status and the maintainer installer use the same list.
+var DispatcherGuards = [...]string{
+	"guard-dispatcher.py", "deny-blind-process-kill.py", "deny-sd-shell-var.py",
+	"deny-bitwarden-secrets.py", "deny-executor-sleep-poll.py", "deny-pr-attribution.py",
+	"deny-headless-chrome-keychain.py", "deny-prose-rules.py",
+}
+
 // Found is what planning an edit saw in the file.
 type Found int
 

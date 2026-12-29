@@ -25,6 +25,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -757,12 +758,26 @@ func (w *hsWorld) cmdUnlock(args []string) int {
 // hsFolder is one Bitwarden folder an item resolves in.
 type hsFolder struct{ name, id string }
 
-// folders: where an item resolves, in order. `agents/<lane>` (the lane is the run's HW_PROJECT) when that folder exists, then
+func (w *hsWorld) lookupLane() string {
+	if lane := w.getenv("HW_PROJECT"); lane != "" {
+		return lane
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return ""
+	}
+	c := invokers.Ctx{Cwd: cwd, BinDir: w.getenv("HW_CORE_BIN_DIR"), Env: map[string]string{
+		"HW_BRAIN_ROOT": w.getenv("HW_BRAIN_ROOT"), "HW_PROJECTS_JSON": w.getenv("HW_PROJECTS_JSON"),
+	}}
+	return c.SecretLane()
+}
+
+// folders: where an item resolves, in order. `agents/<lane>` when that folder exists, then
 // `agents`; each matched by its exact name, so no other lane's folder is ever in the list. The search for `agents` returns the
 // subfolders too: the exact name is what keeps `agents` from being a subfolder's id, and a subfolder from being `agents`.
-func (w *hsWorld) folders(bw string) []hsFolder {
+func (w *hsWorld) folders(bw, lane string) []hsFolder {
 	out, _ := w.bw(bw, w.env, "list", "folders", "--search", hsAgentsFolder)
-	return hsFoldersOf(out, w.getenv("HW_PROJECT"))
+	return hsFoldersOf(out, lane)
 }
 
 // hsFoldersOf is folders for the lane, from the folder listing `bw` printed.
@@ -795,8 +810,8 @@ func hsNames(fs []hsFolder) string {
 // itemID: the id of the item NAME in the folders; 0 found, 1 absent, 3 ambiguous (two items in one folder, or the name in two
 // folders), in then naming the folder that holds it (or the one holding two, or both folders holding one). The folders searched
 // come back too, for the ABSENT line.
-func (w *hsWorld) itemID(bw, name string) (id string, rc int, in []string, fs []hsFolder) {
-	return w.itemIn(bw, name, w.folders(bw))
+func (w *hsWorld) itemID(bw, name, lane string) (id string, rc int, in []string, fs []hsFolder) {
+	return w.itemIn(bw, name, w.folders(bw, lane))
 }
 
 // itemIn is itemID over the folders fs.
@@ -840,17 +855,17 @@ type hsRes struct {
 }
 
 // resolve: the whole spec is tried as an item name first; failing that, the text after its LAST dot is the field.
-func (w *hsWorld) resolve(bw, spec string) (hsRes, int) {
+func (w *hsWorld) resolve(bw, spec, lane string) (hsRes, int) {
 	r := hsRes{field: "password", name: spec}
 	var rc int
-	r.id, rc, r.in, r.fs = w.itemID(bw, spec)
+	r.id, rc, r.in, r.fs = w.itemID(bw, spec, lane)
 	if rc == 1 && strings.Contains(spec, ".") {
 		i := strings.LastIndex(spec, ".")
 		r.name, r.field = spec[:i], spec[i+1:]
 		if r.name == "" || r.field == "" {
 			return r, 1
 		}
-		r.id, rc, r.in, r.fs = w.itemID(bw, r.name)
+		r.id, rc, r.in, r.fs = w.itemID(bw, r.name, lane)
 	}
 	return r, rc
 }
@@ -890,12 +905,12 @@ func (w *hsWorld) cmdCheck(args []string) int {
 		w.note("the vault is LOCKED, so nothing can be checked: run secret-unlock in a terminal")
 		return 2
 	}
-	rc := 0
+	rc, lane := 0, w.lookupLane()
 	for _, spec := range args {
 		if !hsValidSpec(spec) {
 			w.die("not an item name: " + spec)
 		}
-		res, r := w.resolve(bw, spec)
+		res, r := w.resolve(bw, spec, lane)
 		switch r {
 		case 0:
 			// presence of the item AND of the field
@@ -1088,12 +1103,13 @@ func (w *hsWorld) cmdRun(args []string) int {
 			}
 		}
 	}
+	lane := w.lookupLane()
 	for i, spec := range specs {
 		if given[i] != "" {
 			values = append(values, given[i])
 			continue
 		}
-		res, rc := w.resolve(bw, spec)
+		res, rc := w.resolve(bw, spec, lane)
 		switch rc {
 		case 0:
 		case 3:
@@ -1241,12 +1257,13 @@ func (w *hsWorld) putValueLocked(bw, spec, value string, replace, saving bool) i
 	}
 	defer w.hold()() // bw edit replaces the whole item, not just this field
 	// a new item goes to `agents/<lane>`, which put creates when it is missing; with no lane, to `agents`
-	fs := w.folders(bw)
+	lane := w.getenv("HW_PROJECT")
+	fs := w.folders(bw, lane)
 	if len(fs) == 0 {
 		w.die("there is no Bitwarden folder " + hsAgentsFolder + ": a person creates it once in the vault")
 	}
 	id, name, field := "", spec, "password"
-	res, rc := w.resolve(bw, spec)
+	res, rc := w.resolve(bw, spec, lane)
 	switch rc {
 	case 0:
 		id, name, field = res.id, res.name, res.field
@@ -1260,7 +1277,7 @@ func (w *hsWorld) putValueLocked(bw, spec, value string, replace, saving bool) i
 				w.die("not an item name: " + spec)
 			}
 		}
-		id, rc, res.in, _ = w.itemID(bw, name)
+		id, rc, res.in, _ = w.itemID(bw, name, lane)
 		if rc == 3 {
 			w.die("AMBIGUOUS: " + hsAmbiguous(res.in, name, false))
 		}
@@ -1306,7 +1323,7 @@ func (w *hsWorld) putValueLocked(bw, spec, value string, replace, saving bool) i
 	var out map[string]any
 	if id == "" {
 		folder := fs[0].id
-		if lane := w.getenv("HW_PROJECT"); lane != "" && fs[0].name == hsAgentsFolder {
+		if lane != "" && fs[0].name == hsAgentsFolder {
 			folder = w.createLaneFolder(bw, lane, "so nothing was stored")
 		}
 		out = map[string]any{
@@ -1360,10 +1377,11 @@ func (w *hsWorld) putValueLocked(bw, spec, value string, replace, saving bool) i
 	return 0
 }
 
-const hsSaveUsage = "usage: hw secret save <lane>/<item>[.<field>]   (a person's verb: Give on a brainer's cockpit request)"
+const hsSaveUsage = "usage: hw secret save <lane>/<item>[.<field>] [--notice]   (a person's verb: Give on a brainer's cockpit request)"
 
 func (w *hsWorld) cmdSave(args []string) int {
-	if len(args) != 1 {
+	noticeOnly := len(args) == 2 && args[1] == "--notice"
+	if len(args) != 1 && !noticeOnly {
 		w.die(hsSaveUsage)
 	}
 	lane, spec, _ := strings.Cut(args[0], "/")
@@ -1371,6 +1389,10 @@ func (w *hsWorld) cmdSave(args []string) int {
 		w.die(hsSaveUsage)
 	}
 	entry, ok := chanidx.Find(w.chanLoad(lane, chanidx.BrainerTask), spec)
+	if noticeOnly && (!ok || entry.Dir != chanidx.DirToAgent || entry.Notice != "pending" ||
+		(entry.State != chanidx.StateGiven && entry.State != chanidx.StateDeclined)) {
+		w.die("no pending notice for " + args[0] + "; refresh the cockpit")
+	}
 	if !ok || entry.Dir != chanidx.DirToAgent || (entry.State != chanidx.StateAsked && entry.Notice == "") {
 		w.die("no pending vault request for " + args[0])
 	}
@@ -1430,51 +1452,72 @@ func (w *hsWorld) cmdSave(args []string) int {
 			w.die("a new vault request replaced this one; use Give again")
 		}
 	}
-	if entry.Notice == "uncertain" {
-		w.die("answer recorded; delivery is uncertain. Check the brainer before sending it again")
-	}
+	answer := "Key saved. No need to type it again."
 	msg := spec + " is ready: HW_PROJECT=" + lane + " hw secret run " + spec + " --as … -- <cmd>"
 	if entry.State == chanidx.StateDeclined {
+		answer = "Decline recorded."
 		msg = spec + " was declined"
 		fmt.Fprintln(w.out, msg)
 	}
-	delivered, uncertain := w.wakeVault(lane, entry.Route, msg)
+	const check = "Delivery is uncertain. Check the brainer; do not resend."
+	if entry.Notice == "uncertain" {
+		w.die(answer + " " + check)
+	}
+	failure, uncertain := w.wakeVault(lane, entry.Route, msg)
 	if uncertain {
 		record("uncertain")
-		w.die("answer recorded; delivery is uncertain. Check the brainer before sending it again")
+		w.die(answer + " " + failure + " " + check)
 	}
-	if !delivered {
-		w.die("answer recorded, but not delivered. Use Give again to retry only the notice")
+	if failure != "" {
+		w.die(answer + " " + failure + " Use Retry notice once the problem is resolved.")
 	}
 	record("")
 	paused = false // a successful Give closes after the paste (and y, if replacing).
 	return 0
 }
 
-func (w *hsWorld) wakeVault(lane, route, msg string) (delivered, uncertain bool) {
-	pane := ""
+func (w *hsWorld) wakeVault(lane, route, msg string) (failure string, uncertain bool) {
+	var pane string
 	switch route {
-	case "hc":
-		if root := w.getenv("HW_BRAIN_ROOT"); root != "" {
-			hits, _ := invokers.LaneBrainers(func(args ...string) (string, bool) {
-				return hcOut(5*time.Second, args...)
-			}, root+"/"+lane, "")
-			if len(hits) == 1 {
-				pane = hits[0]
-			}
+	case mux.HC:
+		root := w.getenv("HW_BRAIN_ROOT")
+		if root == "" {
+			return "Cannot locate the brainer: HW_BRAIN_ROOT is unset.", false
 		}
+		hits, listed := invokers.LaneBrainers(func(args ...string) (string, bool) {
+			return hcOut(5*time.Second, args...)
+		}, filepath.Join(root, lane), "")
+		if !listed {
+			return "Could not list live hc brainers.", false
+		}
+		if len(hits) != 1 {
+			return fmt.Sprintf("Expected one live hc brainer for %s; found %d.", lane, len(hits)), false
+		}
+		pane = hits[0]
 	case mux.Herdr:
 		pane = w.brainerPane(lane)
+	default:
+		return "The request has no supported notice route.", false
 	}
 	if pane == "" {
-		return false, false
+		return "Could not identify a single live brainer for " + lane + ".", false
 	}
 	found, err := w.sendReport([]string{route, pane, "-", "-"}, msg, io.Discard)
+	if !found {
+		return "channel-send not found.", false
+	}
+	if err == nil {
+		return "", false
+	}
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
-		return mux.DeliveredRC(route, exit.ExitCode())
+		delivered, uncertain := mux.DeliveredRC(route, exit.ExitCode())
+		if delivered {
+			return "", false
+		}
+		return fmt.Sprintf("channel-send failed (exit %d).", exit.ExitCode()), uncertain || exit.ExitCode() < 0
 	}
-	return found && err == nil, false
+	return "Could not start channel-send.", false
 }
 
 // pause holds the sheet open until Enter (or Esc), where there is a terminal; elsewhere it does nothing.
@@ -1592,7 +1635,7 @@ func (w *hsWorld) cmdMove(args []string) int {
 const hsTrashUsage = "usage: hw secret trash <item>   (sends an item of `agents` or `agents/<lane>` to the Bitwarden trash: restorable for 30 days)"
 
 // cmdTrash sends one item to the Bitwarden trash with `bw delete item <id>` (never --permanent). The item is found by exact
-// name in `agents` and its `agents/<lane>` subfolders only, like move. One line on stdout, never a value: trashed, absent or AMBIGUOUS.
+// name in the selected lane and shared folders; with no lane, in all agents folders. It never prints a value.
 func (w *hsWorld) cmdTrash(args []string) int {
 	if len(args) != 1 {
 		w.die(hsTrashUsage)
@@ -1606,19 +1649,22 @@ func (w *hsWorld) cmdTrash(args []string) int {
 		w.die(w.stillLocked() + "; report this blocked")
 	}
 	defer w.hold()()
+	lane := w.lookupLane()
 	listing, _ := w.bw(bw, w.env, "list", "folders", "--search", hsAgentsFolder)
-	root := hsFirstID(listing, hsAgentsFolder)
-	if root == "" {
+	fs := hsFoldersOf(listing, lane)
+	if len(fs) == 0 {
 		w.die("there is no Bitwarden folder " + hsAgentsFolder + ": a person creates it once in the vault")
 	}
-	fs := append([]hsFolder{{hsAgentsFolder, root}}, hsSubfolders(listing)...)
+	if lane == "" {
+		fs = append(fs, hsSubfolders(listing)...)
+	}
 	id, rc, in, _ := w.itemIn(bw, spec, fs)
 	switch rc {
 	case 3:
 		fmt.Fprintf(w.out, "AMBIGUOUS: %s\n", hsAmbiguous(in, spec, false))
 		return 1
 	case 1:
-		fmt.Fprintf(w.out, "absent: %s is not in the Bitwarden folder %s\n", spec, hsAgentsFolder)
+		fmt.Fprintf(w.out, "absent: %s is not in the Bitwarden folder %s\n", spec, hsNames(fs))
 		return 1
 	}
 	if _, c := w.bw(bw, w.env, "delete", "item", id); c != 0 {
@@ -1674,7 +1720,7 @@ func runHwSecret(args []string, w *hsWorld) (rc int) {
 	case "unlock":
 		return w.cmdUnlock(args)
 	case "", "-h", "--help", "help":
-		fmt.Fprint(w.out, "usage: hw secret run <item>[.<field>] --as VAR [--item … --as …] -- <cmd…>\n       <cmd that prints a value> | hw secret put <item>[.<field>] [--replace]\n       hw secret check <item>[.<field>]…\n       hw secret trash <item>\n       hw secret status | ensure\n       secret-unlock [--hours N | --lock]   (a person, in a terminal, once a day)\n")
+		fmt.Fprint(w.out, "usage: hw secret run <item>[.<field>] --as VAR [--item … --as …] -- <cmd…>\n       <cmd that prints a value> | hw secret put <item>[.<field>] [--replace]\n       hw secret check <item>[.<field>]…\n       hw secret trash <item>\n       hw secret status | ensure\n       secret-unlock [--hours N | --lock]   (a person, in a terminal, once a day)\n\nIn a lane, check, run and trash look in agents/<lane> then agents; HW_PROJECT wins, otherwise the brainer's directory selects the lane.\n")
 		return 0
 	}
 	w.die("unknown verb: " + verb + " (run, put, trash, check, status, ensure)")
@@ -1783,7 +1829,16 @@ func (w *hsWorld) vaultAlert(rc int) {
 func (w *hsWorld) sendReport(args []string, stdin string, out io.Writer) (found bool, err error) {
 	cs := w.getenv("HW_CHANNEL_SEND")
 	if cs == "" {
-		cs = hsLookPath("channel-send", w.env)
+		bin := w.getenv("HW_CORE_BIN_DIR") // the cockpit starts hw by absolute path, without this directory on PATH
+		if bin == "" && w.getenv("HW_CORE_ROOT") != "" {
+			bin = filepath.Join(w.getenv("HW_CORE_ROOT"), "bin")
+		}
+		if filepath.IsAbs(bin) {
+			cs = hsLookPath(filepath.Join(bin, "channel-send"), w.env)
+		}
+		if cs == "" {
+			cs = hsLookPath("channel-send", w.env)
+		}
 	}
 	if cs == "" {
 		return false, nil

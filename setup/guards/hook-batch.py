@@ -3,7 +3,7 @@
 
 The conformance suite (`test-deny-repo-writes.mjs`) used to spawn `python3 <hook>`
 once per vector, ~2000 interpreters per run, and the mutation arm
-(`mutate-deny-repo-writes.sh`) repeated that for each of 77 mutants. This file is
+(`mutate-deny-repo-writes`) used to repeat that for each of 77 mutants. This file is
 the same hook, minus the interpreter start-up.
 
 THERE IS NO SECOND IMPLEMENTATION HERE. Each request names a hook FILE — a lane

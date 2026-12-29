@@ -64,9 +64,9 @@ TABLE = "setup/suite-data/go-test-partitions.txt"
 DEPS_GO = "setup/suite-data/go-test-deps.txt"
 DEPS_SUBJECT = "setup/suite-data/subject-deps.txt"
 # The runner and what it loads, as data: verdict-incremental reads it here, never from the runner's text (the entry points are shims).
-RUNNER_GO = tuple("core/" + d for d in "cmd/foreman-dev internal/devtools internal/jsonval internal/lanes internal/machine internal/proc internal/runstate internal/suite internal/verdict internal/gate internal/deps internal/release".split())
+RUNNER_GO = tuple("core/" + d for d in "cmd/foreman-dev internal/devtools internal/jsonval internal/lanes internal/machine internal/proc internal/runstate internal/suite internal/verdict internal/gate internal/deps internal/release internal/setup internal/claudecfg internal/engramhealth".split())
 RUNNER_FILES = [d + "/*" for d in RUNNER_GO] + """
-    bin/suite-gate core/go.mod setup/runner-shim.sh projects.json setup/fast-gate-budget.sh setup/first-exec-count setup/gate-receipt.sh setup/gate-select
+    core/go.mod setup/runner-shim.sh projects.json setup/fast-gate-budget.sh setup/first-exec-count setup/gate-receipt.sh setup/gate-select
     setup/go-test-core.sh setup/gocache.sh setup/heavy setup/hooks/suite-trigger-pattern.sh setup/hw-test-prune
     setup/mutation/mutation-coverage setup/sparse-widen setup/suite-data/retired-subjects.txt setup/suite-data/test-budget-ceilings.tsv
     setup/suite-data/test-budgets.json setup/suite-data/test-number-dups.txt setup/test-budget-gate setup/test-hw
@@ -879,10 +879,12 @@ def rel_of(path):
 
 
 def job_from_name(name):
-    """`176-x.sh`, `mutate-deny-repo-writes.sh`, `go-test-core.sh:t4-1`, `go-test-core.sh:+a,b` -> (kind, rel, arg)"""
+    """`176-x.sh`, `mutate-deny-repo-writes`, `go-test-core.sh:t4-1` -> (kind, rel, arg)"""
     base, _, arg = name.partition(":")
     if base == "go-test-core.sh":
         return "go-test", GO_CORE, arg
+    if name == "mutate-deny-repo-writes":
+        return "guard-mutate", "core/internal/devtools/guardmutate.go", ""
     for cand in ("setup/tests/" + base, "setup/guards/" + base):
         if os.path.isfile(os.path.join(ROOT, cand)):
             return ("subject" if cand.startswith("setup/tests/") else "guard"), cand, ""

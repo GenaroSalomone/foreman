@@ -12,7 +12,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	"hwcore/internal/mux"
@@ -109,32 +108,17 @@ func notClosed(format string, a ...any) *Die {
 }
 
 var engramIDRe = regexp.MustCompile(`#[0-9]+`)
-var engramWriteTimeoutRe = regexp.MustCompile(`^Engram write missing: (?:mem_save|mem_update|mem_session_summary) (.+) \(MCP request timed out after [1-9][0-9]*ms\)$`)
 
-var summaryFenceRe = regexp.MustCompile("^ {0,3}(`{3,}|~{3,})(.*)$")
-
-// Set the declaration aside so Findings normalization cannot change what the gate and the brainer see.
-func splitEngramWriteTimeout(summary string) (body, declaration string) {
-	lines := strings.Split(summary, "\n")
-	var fence string
-	for i, line := range lines {
-		if mark := summaryFenceRe.FindStringSubmatch(line); mark != nil {
-			if fence == "" {
-				fence = mark[1]
-			} else if strings.HasPrefix(mark[1], fence) && strings.TrimSpace(mark[2]) == "" {
-				fence = ""
-			}
-			continue
-		}
-		if fence != "" {
-			continue
-		}
-		line = strings.TrimRightFunc(line, unicode.IsSpace)
-		if match := engramWriteTimeoutRe.FindStringSubmatch(line); match != nil && strings.TrimSpace(match[1]) != "" {
-			return strings.Join(append(lines[:i], lines[i+1:]...), "\n"), line
-		}
+func readReportFindings(path string) []byte {
+	st, err := os.Lstat(path)
+	if err != nil || !st.Mode().IsRegular() {
+		return nil
 	}
-	return summary, ""
+	body, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	return body
 }
 
 func hasNonSpace(s string) bool {
@@ -286,15 +270,25 @@ loop:
 
 	receipt := c.runDir() + "/receipt.jsonl"
 	refuse(c.draftPRGate(receipt, status, project, workdir, &preflight)) // C4: a build owing the review closes with a draft PR
-	// A Pi MCP timeout can leave an otherwise finished task without its memory write. The executor names the
-	// missing write and quotes the timeout in the delivered summary; this does not waive any other gate.
-	reportSummary, missingWrite := summary, ""
-	if status == "done" && (c.get("HW_EXECUTOR_VENDOR") == "pi" || receiptValue(receipt, "session_vendor") == "pi") {
-		reportSummary, missingWrite = splitEngramWriteTimeout(summary)
+	var findings []byte
+	var memoryFallback string
+	unansweredMemory := func(why string) error {
+		seq := runstate.Task(c.runDir())
+		if retask {
+			seq++
+		}
+		path := filepath.Join(c.or("HW_ARTIFACTS", "$HW_ARTIFACTS"), "findings-"+c.or("HW_RUN", "norun")+"-t"+itoa(seq)+".md")
+		if c.get("HW_ARTIFACTS") != "" {
+			findings = readReportFindings(path)
+		}
+		if strings.TrimSpace(string(findings)) == "" {
+			return die("engram was not checked: %s. Write nonempty findings for this task to %s and re-run done-invoker. NOTHING was sent or marked.", why, path)
+		}
+		memoryFallback = " — engram was not checked: " + why + "."
+		preflight = append(preflight, "Report: "+path+memoryFallback)
+		return nil
 	}
-	if missingWrite != "" {
-		preflight = append(preflight, "engram: missing write reported with an MCP timeout; report will be sent without memory verification")
-	} else if status == "done" {
+	if status == "done" {
 		refuse(func() error {
 			if sess := receiptValue(receipt, "engram_session"); strings.HasPrefix(sess, "hw-") {
 				label := c.get("ENGRAM_PROJECT")
@@ -314,21 +308,24 @@ loop:
 					}
 				}
 				url := c.engramServeURL()
+				verdict, vrc, unanswered := c.engramVerdict(url)
+				if unanswered {
+					return unansweredMemory(verdict)
+				}
+				if vrc != 0 {
+					return die("cannot verify the observations you named: %s. A report whose engram ids cannot be checked is not accepted as done — report it with --blocked, naming this line. NOTHING was sent or marked.", verdict)
+				}
 				saved := false
 				if len(ids) == 0 { // findings saved under the briefed topic_key count as named
 					var unread string
 					ids, unread = c.engramSavedIDs(url, label, project, task)
 					saved = len(ids) > 0
 					if !saved && unread != "" {
-						return die("the summary names no engram observation, and whether one is saved under %s/%s could not be read: %s. Name it as #<id>, or run this again when engram answers. NOTHING was sent or marked.", project, task, unread)
+						return unansweredMemory(sprintf("could not search for observations saved under %s/%s: %s", project, task, unread))
 					}
 				}
 				if len(ids) == 0 {
 					return die("the summary names no engram observation. Name each one as #<id> (the id mem_save returned, saved with project: %s and session_id: %s). If every save was refused, that is a blocker: report it with --blocked and quote the refusal. NOTHING was sent or marked.", label, sess)
-				}
-				verdict, vrc := c.engramVerdict(url)
-				if vrc != 0 {
-					return die("cannot verify the observations you named: %s. A report whose engram ids cannot be checked is not accepted as done — report it with --blocked, naming this line. NOTHING was sent or marked.", verdict)
 				}
 				ok := false
 				seenNote, unread := "", ""
@@ -347,7 +344,7 @@ loop:
 					seenNote += " #" + id + "=" + proj
 				}
 				if !ok && unread != "" {
-					return die("could not read the observations you named (project %s:%s): %s. That is not the same as missing: do not save them again, run this again when engram answers. NOTHING was sent or marked.", label, seenNote, unread)
+					return unansweredMemory(sprintf("could not read the observations you named (project %s:%s): %s", label, seenNote, unread))
 				}
 				if !ok {
 					return die("none of the observations you named exists under project %s:%s. A save that landed elsewhere (manual-save-*, another project) is not this lane's report. Save again with project: %s and session_id: %s, name the returned id as #<id>, and re-run. NOTHING was sent or marked.", label, seenNote, label, sess)
@@ -358,7 +355,6 @@ loop:
 				}
 				if saved {
 					summary += "\n\nengram (saved under the briefed topic_key):" + shown
-					reportSummary = summary
 				}
 				preflight = append(preflight, sprintf("engram:%s exists under project %s", shown, label))
 			} else {
@@ -379,10 +375,7 @@ loop:
 		}
 	}
 	reviewOf := receiptValue(receipt, "review_of_t"+c.taskSeq()) // an independent reviewer: <lane>:<task>@<sha>
-	content, findingNote := reportFindings(reportSummary, reviewOf, artifacts)
-	if missingWrite != "" {
-		content = strings.TrimRight(content, "\n") + "\n" + missingWrite
-	}
+	content, findingNote := reportFindings(summary, reviewOf, artifacts)
 	if findingNote != "" {
 		preflight = append(preflight, findingNote)
 	}
@@ -611,6 +604,14 @@ loop:
 		engramLabel = project
 	}
 
+	envelope := c.envelopePrefix() + ":done"
+	if n := len(runstate.Resumes(stateDir)); n > 0 {
+		envelope += ":r" + itoa(n)
+	}
+	if c.outboxConfirmed(envelope) || turnClose && HasAssignmentReport(c.brainRoot(), project, envelope) {
+		return die("this report was already delivered. Do not send it again; ask the brainer to run hw outbox flush to finish local bookkeeping.")
+	}
+
 	var head, tail string
 	nfiles := itoa(files)
 	switch {
@@ -619,8 +620,12 @@ loop:
 		memoryNote := "Report: in engram under project `" + engramLabel + "` — search it, or\n" +
 			"mem_get_observation the ids named above.\n"
 		distilNote := "Distil what is decision-grade into decisions.md; the raw report stays in engram.\n"
-		if missingWrite != "" {
-			memoryNote = "Report: use the summary above; engram was not verified after the reported MCP timeout.\n"
+		if memoryFallback != "" {
+			path, err := preserveReportFindings(c.brainRoot(), project, envelope, findings)
+			if err != nil {
+				return die("could not preserve this report's findings before delivery: %v. Nothing was sent.", err)
+			}
+			memoryNote = "Report: " + path + memoryFallback + "\n"
 			distilNote = ""
 		}
 		tail = memoryNote + "Artifacts: " + nfiles + " file(s) in " + artifacts + filesNote + checksNote + "\n\n" +
@@ -647,14 +652,7 @@ loop:
 			"done-invoker. `hw done " + project + " " + task + " --blocked` closes it now; " + expiry
 	}
 
-	envelope := c.envelopePrefix() + ":done"
-	if n := len(runstate.Resumes(stateDir)); n > 0 {
-		envelope += ":r" + itoa(n)
-	}
 	reservationReport := turnClose && status == "done" && (approval != "" || reviewOf == "" && NoReviewReceipt(receipt, seq))
-	if c.outboxConfirmed(envelope) || turnClose && HasAssignmentReport(c.brainRoot(), project, envelope) {
-		return die("this report was already delivered. Do not send it again; ask the brainer to run hw outbox flush to finish local bookkeeping.")
-	}
 	msg := head + "\nEnvelope: " + envelope + ". Process this envelope even if your inbox coalesced it\nwith other messages.\n\n" +
 		retaskNote + content + "\n\n" + tail
 	c.reviewAutoProbe(hwBin, receipt, status, project, task)
@@ -826,13 +824,13 @@ loop:
 			return die("the brainer was told, but reservation evidence could not be written: %v. Do NOT re-run done-invoker; ask the brainer to finalize via hw outbox flush.", err)
 		}
 	}
+	c.transcriptAppend(stateDir, "REPORT", envelope, summary)
 	if err := os.WriteFile(stateDir+"/done", []byte(c.piReportTurn), 0o666); err != nil {
 		return die("the brainer was told, but %s/done could not be written, so a second report would not be refused. Do NOT re-run done-invoker; tell %s in this pane.", stateDir, c.operator())
 	}
 	os.Remove(stateDir + "/delivery-uncertain")
 	os.Remove(stateDir + "/reopened")
 	os.Remove(stateDir + "/queued") // a direct delivery after the reopen supersedes the queued one
-	c.transcriptAppend(stateDir, "REPORT", envelope, summary)
 	publishDone("delivered")
 	if status != "blocked" { // this done replaced an older blocked report
 		if err := os.Remove(stateDir + "/blocked-waiting"); err != nil && !errors.Is(err, os.ErrNotExist) {

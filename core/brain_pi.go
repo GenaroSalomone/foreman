@@ -51,6 +51,17 @@ func piArgvSession(argv []any) string {
 	return ""
 }
 
+// piNodeArgv recognizes the foreground argv, not a random "pi" word later
+// in a command's arguments.
+func piNodeArgv(argv []any) bool {
+	if len(argv) < 2 {
+		return false
+	}
+	node, _ := argv[0].(string)
+	pi, _ := argv[1].(string)
+	return filepath.Base(node) == "node" && filepath.IsAbs(pi) && filepath.Base(pi) == "pi"
+}
+
 func newPiSessionID() string {
 	var u [16]byte
 	rand.Read(u[:])
@@ -100,7 +111,7 @@ func (b *brainRun) piBrainerArgs() ([]string, int) {
 		b.errf("brain: pi is neither on PATH nor at ~/.npm-global/bin/pi. Install it (npm -g). Nothing was started.\n")
 		return nil, 1
 	}
-	b.piProgram = append(piKeyWords(piKeyItems(b.tab, "pi")), exe)
+	b.piProgram = piLaunchWords(exe, b.binDir, piKeyItems(b.tab, "pi"))
 	args := []string{"--", "-ne", "-na", "-e", "builtin:mcp", "-e", "builtin:codemode", "-e", "builtin:tool-search"}
 	if ext := b.piAgentDir() + "/extensions/herdr-agent-state.ts"; brFileExists(ext) {
 		args = append(args, "-e", ext)

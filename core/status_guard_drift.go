@@ -5,10 +5,10 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 
 	"hwcore/internal/gate"
+	"hwcore/internal/setup"
 	"hwcore/internal/verdict"
 )
 
@@ -29,7 +29,7 @@ func guardDriftLines(root, home string) []string {
 		n := e.Name()
 		installed, err := os.ReadFile(filepath.Join(hooksDir, n))
 		if os.IsNotExist(err) {
-			if hint, managed := guardInstallHint(root, n); managed {
+			if hint, managed := guardInstallHint(n); managed {
 				missing = append(missing, n)
 				if !slices.Contains(hints, hint) {
 					hints = append(hints, hint)
@@ -43,7 +43,7 @@ func guardDriftLines(root, home string) []string {
 		if err != nil || bytes.Equal(installed, tree) {
 			continue
 		}
-		hint, _ := guardInstallHint(root, n)
+		hint, _ := guardInstallHint(n)
 		out = append(out, "guards: ~/.claude/hooks/"+n+" differs from setup/guards/"+n+" — Claude executors run the INSTALLED copy, not the tree's; "+hint)
 	}
 	if len(missing) != 0 {
@@ -53,16 +53,11 @@ func guardDriftLines(root, home string) []string {
 }
 
 // guardInstallHint gives the installer and whether the tree declares one for this guard.
-func guardInstallHint(root, n string) (string, bool) {
-	dir := filepath.Join(root, "setup", "install")
-	scripts, _ := filepath.Glob(filepath.Join(dir, "*.sh"))
-	sort.Strings(scripts)
-	for _, s := range scripts {
-		if b, err := os.ReadFile(s); err == nil && bytes.Contains(b, []byte(n)) {
-			return "run `bash setup/install/" + filepath.Base(s) + "` (the brainer's step; an executor never writes ~/.claude*)", true
-		}
+func guardInstallHint(n string) (string, bool) {
+	if slices.Contains(setup.DispatcherGuards[:], n) {
+		return "run `core/dist/dev/foreman-dev install-guard-dispatcher` from the main checkout (build: `go -C core build -o dist/dev/foreman-dev ./cmd/foreman-dev`) (the brainer's step; an executor never writes ~/.claude*)", true
 	}
-	return "no installer under setup/install/ names it: copy it by hand (the brainer's step; an executor never writes ~/.claude*)", false
+	return "no maintainer installer manages it: copy it by hand (the brainer's step; an executor never writes ~/.claude*)", false
 }
 
 // hookLines are what `hooks check` finds in a brain that has the gate; git itself says nothing about a hook it does not run.

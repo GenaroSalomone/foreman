@@ -533,7 +533,7 @@ export HW_LOAD1=0
 # A STUB DOCKER NEVER HANGS, so no subject bounds `docker ps` by the production 5 s: on a loaded machine starting the stub
 # outlasted it and golden 492 printed "the docker daemon does not answer" (1.7.0, a train ejected).
 export HW_DOCKER_LIST_TIMEOUT=10m
-# NOR BY THE MACHINE'S MEMORY (bin/memguard, read by setup/heavy and the same gate): swap 80%+ with pressure refuses a
+# NOR BY THE MACHINE'S MEMORY (machine.Full, used by setup/heavy and the dispatch gate): swap 80%+ with pressure refuses a
 # launch and holds a heavy slot. The subjects that test it pin their own HW_SWAP_PCT/HW_VM_PRESSURE.
 export HW_SWAP_PCT=0
 # NO SUBJECT RUNS bin/agent-tools-check FROM hw status/dispatch: it launches `claude --agent`
@@ -564,6 +564,8 @@ export HW_TEST_TMPROOT="${HW_TEST_TMPROOT:-${XDG_CACHE_HOME:-$HOME/.cache}/hw-te
 # alone must not do it again from inside a test (R1 of the 2026-11-19 review). A subject that WANTS the prune names a root of its own and clears this (1401).
 export HW_TEST_PRUNE_DONE=1
 export HOME="$TMP/home"
+# WORK overrides the HOME-derived work root, including the dispatch ledger counted by the load gate.
+unset WORK
 mkdir -p "$HOME"
 # A git identity of its own: CI's Linux runner has none to derive (empty gecos), so a subject that commits went red only there.
 printf '[user]\n\tname = hw-test\n\temail = hw-test@example.invalid\n' > "$HOME/.gitconfig"

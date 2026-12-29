@@ -9,6 +9,5 @@ FOREMAN	FOREMAN_NO_UPDATE_CHECK (bin/release-check opt-out) and FOREMAN_COCKPIT 
 LC	LC_ALL / LC_CTYPE: the suite itself sets LC_ALL where a subject depends on it
 NO	NO_COLOR only switches colour off, and the suite's assertions read uncoloured text
 PI	PI_CODING_AGENT_DIR is pi's agent directory; transcript_archive reads it and the subjects that archive a transcript set it themselves
-SG	SG_WORK is a local of bin/suite-gate, assigned from WORK inside the script
 TEST	TEST_HW_NESTED is the runner's own mark on the jobs it starts, not HW_* on purpose: it must survive _common.sh's sweep to reach a runner a subject starts
 WITNESS	WITNESS_* are tuning knobs of `hw wait` (poll interval, read lines); a leak only changes how often it polls

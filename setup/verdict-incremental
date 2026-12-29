@@ -124,7 +124,7 @@ VC = load_cache(os.path.join(os.path.dirname(os.path.realpath(__file__)), "verdi
 SUBJECT_PATH, COMMON_SH, shell_lex, trim, split_common, uncommented = (
     VC.SUBJECT_PATH, VC.COMMON_SH, VC.shell_lex, VC.trim, VC.split_common, VC.uncommented)
 GUARD_JOBS = ("test-deny-repo-writes.mjs", "test-deny-repo-writes-filesystem.mjs",
-              "mutate-deny-repo-writes.sh")
+              "mutate-deny-repo-writes")
 # Named by the brief, in case the runner's own text stops naming them. NOT setup/release/cut: the runner
 # only mentions it in comments and one message, loads none of it, and subject-deps maps the subjects that
 # read it (2026-11-30: a cut-only change paid the whole suite).
@@ -143,7 +143,6 @@ DATA_DIR = re.compile(r"^setup/tests/(?:(?:fixtures|contract-hw)/)?([^/]+)/")  #
 # setup/heavy change paid a 654-job full run). A change to one reruns what reads it; gate-select is asked for it as for any path.
 VERDICT_NEUTRAL = (
     "setup/heavy",                        # test-hw does not read it; a full gate's jobs run in test-hw's own pool
-    "bin/suite-gate",                     # the machine turnstile: scheduling only
     "setup/gate-receipt.sh",              # writes the executor's receipt row after the run
     "setup/first-exec-count",             # the fast gate only
     "setup/hw-test-prune",                # temp-dir pruning
@@ -851,6 +850,8 @@ def select_jobs(root, base, tree, changed, tests, shared, rows):
             add(f[1], "gate-select touched <- %s" % f[-1])
     for name, why in anchored_subjects(root, set(changed), tests).items():
         add(name, why)
+    if "core/internal/devtools/guardmutate.go" in changed or GUARD_JOBS[-1] not in rows:
+        add(GUARD_JOBS[-1], "the guard mutation job changed or has no recorded result")
     if guards_changed or any(p == "guards.json" or is_guard_path(root, p) for p in changed):
         for g in GUARD_JOBS:
             add(g, "a guard changed")
