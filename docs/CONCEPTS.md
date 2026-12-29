@@ -12,7 +12,7 @@ because the [2.x promise](REFERENCE.md#what-2x-promises) covers it.
 **The six words**
 
 ### brainer
-The long-lived agent session that plans one lane. It reads your code and writes briefs, and a guard stops it from writing to your repository.
+The long-lived agent session that plans one lane. It reads your code and writes briefs, and a guard refuses its careless writes to your repository.
 
 ### executor
 An agent session that `hw` launches for one task. It works from one brief, in a worktree of its own, and reports back to its brainer.
@@ -27,7 +27,7 @@ The git worktree that `hw` creates for one task, on its own branch, in the work 
 The independent check of a build. `hw review` starts a fresh reviewer (Opus at medium by default on Claude lanes) on the branch tip, and the reviewer writes `review.md`, whose first line is the [verdict](#verdict).
 
 ### merge
-Your step, never foreman's: `hw done` closes the task and offers the merge, and you merge it, or `hw train` merges a batch.
+Your step, never foreman's: `hw done` closes the task and offers the merge, and you merge it.
 
 **Places and names**
 
@@ -102,10 +102,10 @@ Reports written to disk that never reached a brainer. `hw outbox` lists them, `h
 What `hw receipt <lane> <task>` prints: what the run measured (model, account, review tier and more) next to what was dispatched.
 
 ### train
-The branch `train-<lane>`. `hw train add` merges reported tasks into it, and `hw train push` lands them one at a time: each runs the tests its own diff reaches, on the base plus that task, and a red sends back only that task.
+The branch `train-<lane>`, only for a lane whose checkout is the brain itself, where an approved build lands without you. `hw train add` merges reported tasks into it, and `hw train push` lands them one at a time: each runs the tests its own diff reaches, on the base plus that task, and a red sends back only that task.
 
 ### reap
-Removing what a merged task left behind (worktree, branch, database), and only when that is provably safe: `hw reap`.
+Removing what a lane's finished tasks left behind: `hw reap` previews it and `--apply` does it. A merged, clean task loses its worktree, branch and database; a dirty or unmerged worktree is archived and removed a day after its task reported, and its branch stays.
 
 ### sweep
 Closing the tabs of runs that have reported: `hw sweep`. It removes no files.
@@ -208,10 +208,10 @@ These are not concepts. They are listed so that a name in a message can be looke
 
 The brainer writes a brief; `hw` creates a worktree and branch outside your checkout, opens a herdr tab and starts the agent.
 The executor commits on its branch, asks with `ask-invoker` if it needs a decision, and ends with `done-invoker`, whose report
-reaches the brainer without polling. `hw done` runs the brief's verification and closes the tab; merging is up to you, and
-`hw reap` then removes what is left.
+reaches the brainer without polling. `hw done` checks the review and verification and closes the tab; merging is up to you, and
+`hw reap` then cleans up the lane.
 
-![foreman architecture: you talk to a brainer that cannot write to your repository; hw dispatches its briefs to executors in their own worktrees, reports come back through done-invoker and ask-invoker, a fresh reviewer checks each branch, approved work leaves through hw train once its tests pass, engram keeps the memory, and herdr hosts every session](foreman-architecture.png)
+![foreman architecture: you talk to a brainer, guarded against stray writes to your repository; hw dispatches its briefs to executors, with a worktree per build; reports come back through done-invoker and ask-invoker, builds that change code get an independent review by default, you merge the approved work, engram is optional memory, and herdr hosts every session](foreman-architecture.png)
 
 You do the planning and the merge, and nothing else is yours. Everything in between is a command you can read: [HOW-TO.md](HOW-TO.md) walks it goal by goal.
 
@@ -225,7 +225,7 @@ The guards read the tool call they are shown, so they stop the careless write an
 
 Two choices are separate. [Placement](#placement) is where the agent sits: the lane's tab, a legacy space, or `here`, which splits your pane. [Isolation](#isolation) is what the task gets of its own.
 
-By default a task gets all of it. The worktree is `<work>/<lane>/<task>`, outside your checkout and outside the brain. Its branch is `task/<task>`, cut from the lane's [base](#base). A lane that provisions databases gives it a database of its own, so two tasks never share state. Read-only work, such as a browser audit or a review, needs none of it: `--worktree none --no-db` gives a full tab with no branch, no dependency install and no database. `hw reap` removes a merged task's worktree, branch and database, and only when that is provably safe.
+By default a task gets all of it. The worktree is `<work>/<lane>/<task>`, outside your checkout and outside the brain. Its branch is `task/<task>`, cut from the lane's [base](#base). A lane that provisions databases gives it a database of its own, so two tasks never share state. Read-only work, such as a browser audit or a review, needs none of it: `--worktree none --no-db` gives a full tab with no branch, no dependency install and no database. [Reap](#reap) says what `hw reap` removes afterwards, and when.
 
 ## How reports arrive
 
@@ -239,7 +239,7 @@ There is no polling, because nothing waits. A report is text that arrives in the
 
 ## Why every build is reviewed
 
-A builder checks its own work against its own understanding, and that is the check most likely to miss. So when a `kind: build` task reports done, `hw review <lane> <task>` starts a fresh [review](#review) on the branch tip: a new session that has read nothing the builder said (by default, Opus at medium on Claude lanes). Its first line is the [verdict](#verdict): `approve` or `changes-needed`. `hw done` offers the merge only for an approved review at the branch head, an opt-out, or a brainer's `--accept-review "<why>"`.
+A builder checks its own work against its own understanding, and that is the check most likely to miss. So by default, when a `kind: build` task that changes code reports done, `hw review <lane> <task>` starts a fresh [review](#review) on the branch tip: a new session that has read nothing the builder said (by default, Opus at medium on Claude lanes). Its first line is the [verdict](#verdict): `approve` or `changes-needed`. `hw done` offers the merge only for an approved review at the branch head, an opt-out, or a brainer's `--accept-review "<why>"`. An approval carries over to a later head that changes no code. The gate holds back the merge instructions, not git.
 
 The size of the review follows the size of the change. The [review tier](#review-tier) counts code-only lines (docs, decisions, briefs and changelog fragments do not count). Review tier `0` is no review, `S` runs `thermo` and `tests`, and `L` adds `ponytail` and two `pstack` principles. The brief's `review:` key and the lane's `review_default` add [review pieces](#review-piece) on top, and `review: judgment-day` has the reviewer run [Judgment Day](#judgment-day), a blind review by two judges. The one opt-out is `review: none` with a `review-skip: <why>` line.
 

@@ -3,21 +3,22 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>foreman — plan with one agent, build with many</title>
-<meta name="description" content="foreman runs coding agents in two roles: a brainer that plans and cannot write to your repository, and executors that each build one brief in a git worktree of their own.">
+<title>foreman — plan with one agent, build with many, merge reviewed branches</title>
+<meta name="description" content="Running several coding agents makes you their foreman. Hand over that job: one agent plans, others build in their own worktrees, a fresh one reviews code by default, and you merge. For macOS and Linux.">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="foreman">
-<meta property="og:title" content="foreman — plan with one agent, build with many">
-<meta property="og:description" content="A brainer that plans and cannot write to your repository; executors that each build one brief in a worktree of their own.">
+<meta property="og:title" content="foreman — plan with one agent, build with many, merge reviewed branches">
+<meta property="og:description" content="Running several coding agents makes you their foreman. Hand over that job: one agent plans, others build in their own worktrees, a fresh one reviews code by default, and you merge.">
 <meta property="og:url" content="https://foremanhq.genarosalomone.workers.dev/">
 <meta property="og:image" content="https://foremanhq.genarosalomone.workers.dev/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="Plan with one agent. Build with many. A git graph: main, a task branch built, reviewed and merged back.">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="foreman — plan with one agent, build with many">
-<meta name="twitter:description" content="A brainer that plans and cannot write to your repository; executors that each build one brief in a worktree of their own.">
+<meta name="twitter:title" content="foreman — plan with one agent, build with many, merge reviewed branches">
+<meta name="twitter:description" content="Running several coding agents makes you their foreman. Hand over that job: one agent plans, others build in their own worktrees, a fresh one reviews code by default, and you merge.">
 <meta name="twitter:image" content="https://foremanhq.genarosalomone.workers.dev/og.png">
+<meta name="twitter:image:alt" content="Plan with one agent. Build with many. A git graph: main, a task branch built, reviewed and merged back.">
 <link rel="canonical" href="https://foremanhq.genarosalomone.workers.dev/">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -41,16 +42,17 @@
     <div>
       <h1 id="h-hero"><span>Plan with one agent.</span><span>Build with many.</span></h1>
       <p class="lead">Keep your repository out of the planner&rsquo;s hands.</p>
+      <p class="sub">foreman coordinates your coding agents. One plans, and a guard refuses its careless writes to your repository. Others build in worktrees of their own. By default a fresh one reviews builds that change code, and you merge.</p>
       <div class="install">
         <code class="cmd" id="install-cmd" tabindex="0">brew install GenaroSalomone/tap/foreman</code>
         <button class="copy" type="button" data-copy="brew install GenaroSalomone/tap/foreman" data-target="install-cmd" aria-label="Copy the install command"><span aria-live="polite">Copy</span></button>
       </div>
-      <p class="meta">macOS &middot; Claude Code, pi and the Antigravity CLI &middot; MIT</p>
+      <p class="meta">macOS and Linux &middot; Claude Code, pi or the Antigravity CLI &middot; MIT</p>
     </div>
 
     <svg class="map" viewBox="0 0 520 232" role="img" aria-labelledby="map-t map-d">
       <title id="map-t">How foreman works</title>
-      <desc id="map-d">On main, the brainer plans. A task forks into a branch of its own, where an executor builds it; the branch is reviewed, then merged back into main. Another task, task-05, is already running on its own branch beside it.</desc>
+      <desc id="map-d">The brainer plans in your brain. A task forks from main into a branch of its own, where an executor builds it; the branch is reviewed, then you merge it back into main. Another task, task-05, is already running on its own branch beside it.</desc>
       <line class="m" x1="8" y1="170" x2="470" y2="170"/>
       <line class="b2" x1="8" y1="44" x2="330" y2="44"/>
       <path class="b1" d="M150 170 C190 170 190 107 230 107 L390 107 C430 107 430 170 470 170"/>
@@ -71,19 +73,35 @@
     </svg>
   </section>
 
-  <section class="tour" aria-label="A 29-second tour">
-    <video controls playsinline preload="metadata" poster="tour.jpg" width="1600" height="900" aria-label="A 29-second narrated tour of foreman in the herdr app: one brainer per project, the cockpit, an agent's question, and layouts C, D and G"><source src="https://github.com/GenaroSalomone/foreman/releases/download/v2.0.0/foreman-2.0.mp4" type="video/mp4"></video>
+  <section class="close" aria-labelledby="h-why">
+    <div class="start">
+      <h2 id="h-why">Run more than one coding agent, and you become their foreman.</h2>
+      <p>You remember what was decided, check who touched what, read every diff and decide what is safe to merge. A worktree per agent keeps their files apart. The rest of that work is still yours.</p>
+      <p>foreman gives it a structure: roles that stay apart, and a written brief for every task.</p>
+    </div>
+    <ul class="rows" aria-label="What foreman takes over, and what stays yours">
+      <li><span class="t">Decisions</span><span class="x">Plans, briefs and decisions are files in your brain, a directory separate from your project checkout. They outlast the session that wrote them.</span></li>
+      <li><span class="t">Who writes</span><span class="x">The planner reads your code, and a guard refuses its careless writes to your repository. Each build gets a worktree and branch of its own.</span></li>
+      <li><span class="t">Who is done</span><span class="x">Reports and questions arrive in the planner&rsquo;s session. You do not poll terminals.</span></li>
+      <li><span class="t">First review</span><span class="x">By default, a fresh agent reviews builds that change code.</span></li>
+      <li><span class="t hollow">Still yours</span><span class="x">What to build, and the merge.</span></li>
+    </ul>
   </section>
+
+  <header class="path">
+    <h2>From one line to a reviewed branch.</h2>
+    <p>One bug, followed from the request to the merge.</p>
+  </header>
 
   <div class="graph">
     <section class="step" aria-labelledby="h-1">
       <div class="rail" aria-hidden="true"><i class="m from-node"></i><i class="b2 in"></i><span class="node on-m hollow"></span></div>
       <div class="content two">
         <div class="text">
-          <p class="ref"><b>Brainer</b>main</p>
-          <h2 id="h-1">You say one line.</h2>
+          <p class="ref"><b>Brainer</b>~/brain/myapp</p>
+          <h3 id="h-1">You say one line.</h3>
           <p class="said">Logging in with a capitalised email returns a 500. Fix it.</p>
-          <p>The brainer reads your code and writes the brief.</p>
+          <p>You talk to the brainer, the agent that plans. It reads your code and writes the brief: the goal, the limits, and what must be true when the work is done.</p>
         </div>
         <figure class="mat">
           <figcaption>~/brain/myapp/briefs/fix-login.md</figcaption>
@@ -122,11 +140,12 @@ npm test -- login
       <div class="content two">
         <div class="text">
           <p class="ref"><b>Executor</b>task/fix-login</p>
-          <h2 id="h-2">One task, one worktree, one tab.</h2>
-          <p><code>hw</code> gives each executor a worktree and a branch outside your checkout. Its report comes back without polling.</p>
+          <h3 id="h-2">One task, one worktree, one tab.</h3>
+          <p><code>hw</code> starts an executor, the agent that builds, from that brief. It gets a worktree and a branch outside your checkout, so several tasks can run at once.</p>
+          <p>Claude Code is the default. pi and the Antigravity CLI (experimental) can build too.</p>
         </div>
         <figure class="mat" data-demo>
-          <figcaption><span>real hw output</span><button class="replay" type="button" hidden>Replay</button></figcaption>
+          <figcaption><span>real hw output, shortened</span><button class="replay" type="button" hidden>Replay</button></figcaption>
 <pre tabindex="0" aria-label="Output of hw dry run"><code><span class="ln cmd">hw myapp fix-login \</span><span class="ln cmd cont">  --brief ~/brain/myapp/briefs/fix-login.md \</span><span class="ln cmd cont">  --model sonnet --effort high --dry-run</span><span class="ln"> </span><span class="ln">  dispatch myapp:fix-login  <span class="d">run=20261125-113547-70713</span></span><span class="ln">    agent       claude  <span class="d">(lane default for myapp)</span></span><span class="ln">    model=sonnet  <span class="d">(chosen)</span></span><span class="ln">    effort=high  <span class="d">(chosen)</span></span><span class="ln">    account     default  <span class="d">(lane default for myapp)</span></span><span class="ln">    worktree    ~/work/myapp/fix-login  <span class="d">(new, own branch off main)</span></span><span class="ln">    base        main  <span class="d">(lane default)</span></span><span class="ln">    verify      npm test -- login</span><span class="ln end">  &#10003; dry run &mdash; nothing created, no agent started</span></code></pre>
         </figure>
       </div>
@@ -142,8 +161,9 @@ npm test -- login
       <div class="content two">
         <div class="text">
           <p class="ref"><b>Cockpit</b>task/task-05</p>
-          <h2 id="h-3">See which one needs you.</h2>
-          <p>A card per executor, and a band that names the one waiting on you.</p>
+          <h3 id="h-3">See which one needs you.</h3>
+          <p>An executor that needs a decision asks the brainer and waits for the answer. When it finishes, its report arrives there too.</p>
+          <p>In a Claude Code brainer, the cockpit shows a card per executor and names the one waiting on you.</p>
         </div>
         <div class="mat" role="group" aria-label="A cockpit card">
           <div class="cap">/cockpit</div>
@@ -166,8 +186,9 @@ npm test -- login
       <div class="content two">
         <div class="text">
           <p class="ref"><b>Review</b>the branch tip</p>
-          <h2 id="h-4">A review you did not have to ask for.</h2>
-          <p>A fresh reviewer reads every build. <code>hw done</code> offers the merge only once it approves.</p>
+          <h3 id="h-4">A review you did not have to ask for.</h3>
+          <p>By default, when a build that changes code reports done, foreman requests a review from a session that did not build it. Its verdict is <code>approve</code> or <code>changes-needed</code>.</p>
+          <p>You can opt a task out, with a written reason.</p>
         </div>
         <ul class="rows" aria-label="What a review row can be">
           <li><span class="t">blocker</span><span class="x">Caused by this diff, with a file, a line and a failure scenario.</span></li>
@@ -185,26 +206,43 @@ npm test -- login
       <div class="content">
         <div class="text">
           <p class="ref"><b>Merge</b>main</p>
-          <h2 id="h-5">The merge is yours.</h2>
-          <p><code>hw done</code> runs the brief&rsquo;s verification and closes the tab. <code>hw reap</code> removes only what is merged and clean.</p>
+          <h3 id="h-5">The merge is yours.</h3>
+          <p>For an approved branch, <code>hw done</code> closes the task and prints the merge commands. You run them. </p>
+          <p><code>hw reap</code> cleans up the whole lane, not only this task, so run <code>hw reap myapp</code> to preview before you add <code>--apply</code>. A day after a task reports, it can archive and remove its worktree even if dirty or unmerged; the branch stays.</p>
         </div>
       </div>
     </section>
   </div>
 
+  <section class="tour" aria-label="A 29-second tour">
+    <video controls playsinline preload="metadata" poster="tour.jpg" width="1600" height="900" aria-label="A 29-second narrated tour of foreman in the herdr app: one brainer per project, the cockpit, an agent's question, and layouts C, D and G"><source src="https://github.com/GenaroSalomone/foreman/releases/download/v2.0.0/foreman-2.0.mp4" type="video/mp4"></video>
+  </section>
+
+  <section class="close" aria-labelledby="h-fit">
+    <div class="start">
+      <h2 id="h-fit">Is it for you?</h2>
+      <p>foreman is for a developer who already uses coding agents on real repositories, on macOS or Linux, and wants more than one task moving.</p>
+    </div>
+    <ul class="rows" aria-label="When foreman is not the tool">
+      <li><span class="t hollow">One quick edit</span><span class="x">A brief, a worktree and a review are more than it needs. One agent in your checkout will do.</span></li>
+      <li><span class="t hollow">A sandbox</span><span class="x">The guards are a tripwire, not a security boundary: they refuse a careless write and do not contain an agent that works around them. Agents run as your user, by default without permission prompts. <a href="faq.html#guard">What the guards stop</a></span></li>
+    </ul>
+  </section>
+
   <section class="close" aria-labelledby="h-i">
     <div class="start">
-      <h2 id="h-i">Two requirements. Two commands.</h2>
+      <h2 id="h-i">Start with a demo task.</h2>
       <ul class="rows">
-        <li><span class="t">git</span><span class="x">With your name and email set.</span></li>
-        <li><span class="t"><a href="https://herdr.dev">herdr</a></span><span class="x">Running.</span></li>
-        <li><span class="t">Your agent</span><span class="x">One supported agent of your choice: <a href="https://claude.com/claude-code">Claude Code</a>, <a href="https://github.com/earendil-works/pi">pi</a> or the Antigravity CLI. The brainer runs on Claude Code today.</span></li>
+        <li><span class="t">git</span><span class="x">With your name and email set, and <code>python3</code>.</span></li>
+        <li><span class="t"><a href="https://herdr.dev">herdr</a></span><span class="x">The terminal multiplexer every agent runs in. Homebrew installs it with foreman; have it running.</span></li>
+        <li><span class="t">An agent</span><span class="x"><a href="https://claude.com/claude-code">Claude Code</a> is the default for the brainer and the executors, and what this quick start uses. Executors can also run on <a href="https://github.com/earendil-works/pi">pi</a> or the Antigravity CLI (experimental).</span></li>
       </ul>
       <div class="install">
         <code class="cmd" id="install-cmd-2" tabindex="0">brew install GenaroSalomone/tap/foreman</code>
         <button class="copy" type="button" data-copy="brew install GenaroSalomone/tap/foreman" data-target="install-cmd-2" aria-label="Copy the install command"><span aria-live="polite">Copy</span></button>
       </div>
-      <p>Then <code>foreman-setup init</code> builds a brain with a demo lane and ends with a dry-run dispatch. <a href="docs.html#start">Getting started</a></p>
+      <p>Then <code>foreman-setup init</code> builds a brain with a demo lane over a toy repository, ends with a dry run and names the steps left to you, such as Claude Code&rsquo;s first run. <a href="docs.html#first-dispatch">Launch the first task</a></p>
+      <p>On Linux, <a href="docs.html#from-a-clone">install from a clone</a>. engram, which keeps memory across sessions, is recommended and optional.</p>
     </div>
     <figure class="mat" data-demo>
       <figcaption><span>real foreman-setup init output</span><button class="replay" type="button" hidden>Replay</button></figcaption>

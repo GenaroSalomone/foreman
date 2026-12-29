@@ -227,7 +227,7 @@ A task reported and you have read the report.
 hw done myapp first-task
 ```
 
-`hw done` runs the brief's verification and closes the pane. It refuses a task that never reported, a pane that is still working, or one where turns ended after the report; `--force` is the only exit. It waits up to 60 seconds (`HW_DONE_TURN_WAIT`) for the report's own turn to end. A merged, clean task is then reaped as `hw reap --apply` would, with its outputs archived and its database dumped first.
+`hw done` closes the pane, and says whether it ran the brief's verification, reused an earlier result or skipped it: a clean, approved head stands in for it. It refuses a task that never reported, a pane that is still working, or one where turns ended after the report; `--force` is the only exit. It waits up to 60 seconds (`HW_DONE_TURN_WAIT`) for the report's own turn to end. A merged, clean task is then reaped as `hw reap --apply` would, with its outputs archived and its database dumped first.
 
 - `--drop-db` drops the task's database.
 
@@ -235,27 +235,27 @@ Merging is yours. When `hw done` prints «Merge it», merge the branch the way y
 
 ## Merge a batch with the train
 
-Several tasks reported and you want them merged and tested together.
+Several tasks reported and you want them merged and tested together. The train serves only a lane whose checkout is the brain itself; in any other repository, merge each branch yourself or open a pull request.
 
 ```sh
-hw train add myapp parse-csv
-hw train add myapp add-schema
-hw train status myapp
-hw train push myapp
+hw train add mybrain parse-csv
+hw train add mybrain add-schema
+hw train status mybrain
+hw train push mybrain
 ```
 
-`add` merges a reported task's branch into `train-myapp`. Only a `setup/suite-data/test-budgets.json` conflict is resolved; any other is named with the task that should resolve it. `push` takes the tasks on the [train](CONCEPTS.md#train) one at a time: it runs the tests that task's diff reaches on your base plus the task, then moves the base to it, keeping uncommitted edits in your checkout. It pushes nothing to a remote. A red sends back only its own task, with its red jobs, and the rest land; `hw train status myapp` lists the ones sent back until `hw train add` puts one back ([REFERENCE](REFERENCE.md)).
+`add` merges a reported task's branch into `train-mybrain`. Only a `setup/suite-data/test-budgets.json` conflict is resolved; any other is named with the task that should resolve it. `push` takes the tasks on the [train](CONCEPTS.md#train) one at a time: it runs the tests that task's diff reaches on your base plus the task, then moves the base to it, keeping uncommitted edits in your checkout. It pushes nothing to a remote. A red sends back only its own task, with its red jobs, and the rest land; `hw train status mybrain` lists the ones sent back until `hw train add` puts one back ([REFERENCE](REFERENCE.md)).
 
 ## Clean up after merging (`hw reap`)
 
 Merged tasks left worktrees, branches and databases behind.
 
 ```sh
-hw reap myapp            # lists what is safe to remove
+hw reap myapp            # previews the whole lane
 hw reap myapp --apply    # removes it
 ```
 
-[Reaping](CONCEPTS.md#reap) removes only what is provably safe: merged, clean and unoccupied. It archives `.artifacts` and `qa-report` to `archive/<lane>/<task>/` beside the work directory, and dumps a provisioned database, before it removes anything. Occupied work, and dirty or unmerged work of a task that has not reported, is never removed.
+For a merged task, [reaping](CONCEPTS.md#reap) removes only what is provably safe: clean and unoccupied. It also removes the dirty or unmerged worktree of a task that reported over 24 hours ago: its uncommitted work is archived first, and its branch stays. Archives over 30 days old are deleted, so read the preview before `--apply`. It archives `.artifacts` and `qa-report` to `archive/<lane>/<task>/` beside the work directory, and dumps a provisioned database, before it removes anything. Occupied work, and dirty or unmerged work of a task that has not reported, is never removed.
 
 - `hw sweep [--apply]` closes the tabs of runs that reported. It removes no files.
 - `hw status` names worktrees outside their repository's canonical root; move one with `git worktree move`.

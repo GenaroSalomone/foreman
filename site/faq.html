@@ -4,16 +4,16 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>FAQ — foreman</title>
-<meta name="description" content="What foreman needs, which agents it runs, what it costs, what it never does on its own, where it runs, and how it differs from running agents by hand.">
+<meta name="description" content="Who foreman is for, what it needs, which agents plan and build, what stays yours, and how it differs from running agents in worktrees by hand.">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="foreman">
 <meta property="og:title" content="FAQ — foreman">
-<meta property="og:description" content="What foreman needs, which agents it runs, and what it never does on its own.">
+<meta property="og:description" content="Who foreman is for, what it needs, which agents plan and build, what stays yours, and how it differs from running agents in worktrees by hand.">
 <meta property="og:url" content="https://foremanhq.genarosalomone.workers.dev/faq.html">
 <meta property="og:image" content="https://foremanhq.genarosalomone.workers.dev/og.png">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="FAQ — foreman">
-<meta name="twitter:description" content="What foreman needs, which agents it runs, and what it never does on its own.">
+<meta name="twitter:description" content="Who foreman is for, what it needs, which agents plan and build, what stays yours, and how it differs from running agents in worktrees by hand.">
 <meta name="twitter:image" content="https://foremanhq.genarosalomone.workers.dev/og.png">
 <link rel="canonical" href="https://foremanhq.genarosalomone.workers.dev/faq.html">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
@@ -36,7 +36,7 @@
 <main id="top" class="wrap page">
   <header>
     <h1>Questions</h1>
-    <p>Each answer links to the line of the shipped docs it rests on.</p>
+    <p>Each answer links to the section of the shipped docs it rests on.</p>
   </header>
 
   <ul class="toc" aria-label="Questions">
@@ -53,60 +53,60 @@
 
   <section class="part qa" id="needs" aria-labelledby="q-needs">
     <h2 id="q-needs">What does it need?</h2>
-    <p><code>git</code> with your name and email set, <a href="https://herdr.dev">herdr</a>, and one agent: <a href="https://claude.com/claude-code">Claude Code</a>, pi or the Antigravity CLI. The brainer needs Claude Code.</p>
+    <p><code>git</code> with your name and email set, <code>python3</code>, <a href="https://herdr.dev">herdr</a> running, and an agent. The default setup uses <a href="https://claude.com/claude-code">Claude Code</a> for the brainer and the executors.</p>
     <p class="src">Source: <a href="docs/install.html#prerequisites" data-quote="`git` with `user.name` and `user.email` set">INSTALL.md:22</a> &middot; <a href="docs/known-limitations.html#l3-foreman-needs-herdr-and-claude-code-and-inherits-their-behaviour" data-quote="herdr running and its Claude integration installed, `hw` dispatches nothing">KNOWN-LIMITATIONS.md:29</a></p>
   </section>
 
   <section class="part qa" id="agents" aria-labelledby="q-agents">
     <h2 id="q-agents">Which agents?</h2>
-    <p>Claude Code, pi and the Antigravity CLI run executors; the brainer runs only on Claude Code. Antigravity has limits: KNOWN-LIMITATIONS L4.</p>
-    <p class="src">Source: <a href="docs/readme.html#requirements" data-quote="or the Antigravity CLI (the brainer runs on Claude Code)">README.md:102</a> &middot; <a href="docs/known-limitations.html#l4-an-antigravity-cli-executor-is-not-at-full-parity" data-quote="An Antigravity CLI executor is not at full parity">KNOWN-LIMITATIONS.md:35</a> &middot; <a href="docs/reference.html#tools-foreman-works-with" data-quote="Runs executors with `--agent pi`, through foreman's own extension.">REFERENCE.md:1079</a> &middot; <a href="docs/reference.html#what-2x-promises" data-quote="Claude Code and pi are the agents the promise is made for.">REFERENCE.md:1108</a></p>
+    <p>Claude Code is the default. pi and the Antigravity CLI can also build and, in the herdr app, plan. The Antigravity CLI is experimental and needs the app; its limits are in KNOWN-LIMITATIONS L4. Reviews run on Claude Code, or on pi in a lane set to the personal pi profile.</p>
+    <p class="src">Source: <a href="docs/readme.html#requirements" data-quote="or the Antigravity CLI (the brainer runs on Claude Code by default)">README.md:89</a> &middot; <a href="docs/known-limitations.html#l4-an-antigravity-cli-executor-is-not-at-full-parity" data-quote="An Antigravity CLI executor is not at full parity">KNOWN-LIMITATIONS.md:35</a> &middot; <a href="docs/known-limitations.html#l3-foreman-needs-herdr-and-claude-code-and-inherits-their-behaviour" data-quote="Claude Code is the default and Pi is optional">KNOWN-LIMITATIONS.md:28</a> &middot; <a href="docs/reference.html#tools-foreman-works-with" data-quote="Runs executors with `--agent pi`, through foreman's own extension.">REFERENCE.md:1060</a> &middot; <a href="docs/reference.html#what-2x-promises" data-quote="Claude Code and pi are the agents the promise is made for.">REFERENCE.md:1090</a></p>
   </section>
 
   <section class="part qa" id="cost" aria-labelledby="q-cost">
     <h2 id="q-cost">What does it cost?</h2>
     <p>foreman is MIT-licensed. The agents run under your own accounts; what they cost is between you and their vendors.</p>
-    <p class="src">Source: <a href="docs/readme.html#license" data-quote="MIT.">README.md:148</a> &middot; <a href="docs/install.html#claude-codes-first-run-is-yours" data-quote="Claude Code's first run is yours">INSTALL.md:120</a> &middot; <a href="docs/reference.html#customizing-a-lane-projectsjson" data-quote="The Claude Code account the lane's sessions run under: `default`, or `personal`, the second account.">REFERENCE.md:796</a> &middot; <a href="docs/reference.html#customizing-a-lane-projectsjson" data-quote="`go` (opencode-go, paid;">REFERENCE.md:795</a></p>
+    <p class="src">Source: <a href="docs/readme.html#license" data-quote="MIT.">README.md:135</a> &middot; <a href="docs/install.html#claude-codes-first-run-is-yours" data-quote="Claude Code's first run is yours">INSTALL.md:120</a> &middot; <a href="docs/reference.html#customizing-a-lane-projectsjson" data-quote="The Claude Code account the lane's sessions run under: `default`, or `personal`, the second account.">REFERENCE.md:809</a> &middot; <a href="docs/reference.html#customizing-a-lane-projectsjson" data-quote="`go` (opencode-go, paid;">REFERENCE.md:808</a></p>
   </section>
 
   <section class="part qa" id="never" aria-labelledby="q-never">
     <h2 id="q-never">What does it never do on its own?</h2>
     <ul class="rows" aria-label="What foreman never does on its own">
-      <li><span class="t">merge</span><span class="x"><code>hw done</code> verifies and closes the tab; you merge. <span class="src"><a href="docs/concepts.html#how-a-task-flows" data-quote="merging is up to you">CONCEPTS.md:209</a></span></span></li>
-      <li><span class="t">push</span><span class="x"><code>hw train push</code> moves your local main and pushes nothing. <span class="src"><a href="docs/reference.html#hw-commands" data-quote="prints the remote pushes, does not run them">REFERENCE.md:255</a></span></span></li>
-      <li><span class="t">write your repo</span><span class="x">A guard refuses the brainer&rsquo;s writes; the installer never writes inside your repository. <span class="src"><a href="docs/install.html#the-command" data-quote="The installer never writes inside your repositories and never reads a credential.">INSTALL.md:168</a></span></span></li>
-      <li><span class="t">delete work</span><span class="x"><code>hw reap</code> never removes occupied work, nor dirty or unmerged work of a task that has not reported. <span class="src"><a href="docs/reference.html#hw-recovery" data-quote="and dirty or unmerged work of a task that has not reported, is never removed">REFERENCE.md:316</a></span></span></li>
+      <li><span class="t">merge</span><span class="x"><code>hw done</code> prints the merge commands and you run them. The exception is a lane whose checkout is the brain itself: approved work there can land on its local base through the train. <span class="src"><a href="docs/concepts.html#how-a-task-flows" data-quote="merging is up to you">CONCEPTS.md:211</a></span></span></li>
+      <li><span class="t">push</span><span class="x"><code>hw train push</code> moves that lane&rsquo;s local base after its checks and pushes nothing to a remote. <span class="src"><a href="docs/reference.html#hw-commands" data-quote="prints the remote pushes, does not run them">REFERENCE.md:267</a></span></span></li>
+      <li><span class="t">write your repo</span><span class="x">A guard refuses the brainer&rsquo;s careless writes, as a <a href="#guard">tripwire</a>; executors write in worktrees of their own. The installer never writes inside your repository. <span class="src"><a href="docs/install.html#the-command" data-quote="The installer never writes inside your repositories and never reads a credential.">INSTALL.md:168</a></span></span></li>
+      <li><span class="t">delete work</span><span class="x"><code>hw reap</code> never removes occupied work, nor dirty or unmerged work of a task that has not reported. A day after a task reports, it can archive and remove its worktree; the branch stays and the archive is pruned after 30 days. <span class="src"><a href="docs/reference.html#hw-recovery" data-quote="and dirty or unmerged work of a task that has not reported, is never removed">REFERENCE.md:335</a></span></span></li>
       <li><span class="t">sign you in</span><span class="x">Claude Code&rsquo;s login prompts are yours to answer. <span class="src"><a href="docs/install.html#claude-codes-first-run-is-yours" data-quote="the installer never answers them">INSTALL.md:125</a></span></span></li>
     </ul>
   </section>
 
   <section class="part qa" id="platforms" aria-labelledby="q-platforms">
     <h2 id="q-platforms">Which platforms?</h2>
-    <p>macOS. Linux is tested in a container; Windows is not supported.</p>
+    <p>macOS and Linux. It is developed and tested on macOS; on Linux the test suite runs in a Debian container, without a live herdr and agent. Windows is not supported.</p>
     <p class="src">Source: <a href="docs/known-limitations.html#l1-macos-and-linux-only" data-quote="Windows (native, Git Bash) is not supported; WSL2 is a Linux and may work, untested.">KNOWN-LIMITATIONS.md:7</a> &middot; <a href="docs/known-limitations.html#l1-macos-and-linux-only" data-quote="Linux is checked in a Debian container">KNOWN-LIMITATIONS.md:8</a></p>
   </section>
 
   <section class="part qa" id="by-hand" aria-labelledby="q-by-hand">
-    <h2 id="q-by-hand">Versus running agents by hand?</h2>
-    <p>Each task gets its own worktree, the planner cannot write to your repository, and every build gets a review. <a href="docs/concepts.html#how-it-compares">CONCEPTS.md</a> compares it with similar tools.</p>
-    <p class="src">Source: <a href="docs/readme.html#four-problems-it-solves" data-quote="Reports and questions arrive in the brainer's session, through `done-invoker` and `ask-invoker`.">README.md:95</a> &middot; <a href="docs/concepts.html#how-it-compares" data-quote="worktree and branch per task">CONCEPTS.md:313</a></p>
+    <h2 id="q-by-hand">How is it different from agents in worktrees by hand?</h2>
+    <p>By hand, a worktree keeps files apart and you carry the rest. foreman also keeps the planner from building, writes a brief for each task, brings reports and questions back to the planner&rsquo;s session, and by default has a fresh agent review builds that change code. For a single quick edit, one agent in your checkout is enough. <a href="docs/concepts.html#how-it-compares">CONCEPTS.md</a> compares it with similar tools.</p>
+    <p class="src">Source: <a href="docs/readme.html#four-problems-it-solves" data-quote="Reports and questions arrive in the brainer's session, through `done-invoker` and `ask-invoker`.">README.md:80</a> &middot; <a href="docs/concepts.html#how-it-compares" data-quote="worktree and branch per task">CONCEPTS.md:315</a></p>
   </section>
 
   <section class="part qa" id="guard" aria-labelledby="q-guard">
     <h2 id="q-guard">Is the guard a boundary?</h2>
-    <p>No. It stops the careless tool call, not a process trying to get around it.</p>
+    <p>No. It is a tripwire: it stops the careless tool call, not a process trying to get around it. Every agent runs as your user. For a hard boundary, use an account or a mount that cannot write.</p>
     <p class="src">Source: <a href="docs/known-limitations.html#l2-the-guards-are-a-tripwire-not-a-boundary" data-quote="The guards are a tripwire, not a boundary">KNOWN-LIMITATIONS.md:12</a> &middot; <a href="docs/threat-model.html">THREAT-MODEL.md</a></p>
   </section>
 
   <section class="part qa" id="permissions" aria-labelledby="q-permissions">
     <h2 id="q-permissions">Are permission prompts off?</h2>
-    <p>By default, so executors run unattended. <code>--permissions ask</code> keeps them.</p>
+    <p>Yes, by default, so executors run unattended. With <code>--permissions ask</code>, a Claude Code executor&rsquo;s prompts are refused, while a Claude Code brainer&rsquo;s and an Antigravity executor&rsquo;s wait for you. pi has no permission prompts and does not accept <code>ask</code>.</p>
     <p class="src">Source: <a href="docs/install.html#permissions-skip-recommended-or-ask" data-quote="an executor runs unattended, and it is a choice, not a requirement">INSTALL.md:209</a></p>
   </section>
 
   <section class="part qa" id="memory" aria-labelledby="q-memory">
     <h2 id="q-memory">Does it need engram?</h2>
-    <p>No. Without it nothing is saved to memory.</p>
+    <p>No, it is recommended. Without it nothing is saved to memory; briefs, decisions and the brainer&rsquo;s ledger are still files in your brain.</p>
     <p class="src">Source: <a href="docs/install.html#memory-engram" data-quote="engram is recommended, not required">INSTALL.md:243</a> &middot; <a href="docs/install.html#memory-engram" data-quote="report still reaches the brainer's session, but nothing is saved to memory:">INSTALL.md:248</a></p>
   </section>
 </main>

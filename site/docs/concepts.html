@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="foreman-source" content="docs/CONCEPTS.md sha256:c780cdb1f10d04d16877a44d9ce924a400dfcdd0bf7a852981b0784f007edd19">
+<meta name="foreman-source" content="docs/CONCEPTS.md sha256:70ab9b525cfa0b3615915fc7f15bb55d6f2d4ed27f63c068ecfdfc554b00d98b">
 <title>Concepts — foreman</title>
 <link rel="canonical" href="https://foremanhq.genarosalomone.workers.dev/docs/concepts.html">
 <link rel="icon" href="../favicon.svg" type="image/svg+xml">
@@ -31,7 +31,7 @@ entries instead of defining a word again. To do something, go to <a href="how-to
 because the <a href="reference.html#what-2x-promises">2.x promise</a> covers it.</p>
 <p><strong>The six words</strong></p>
 <h3 id="brainer">brainer</h3>
-<p>The long-lived agent session that plans one lane. It reads your code and writes briefs, and a guard stops it from writing to your repository.</p>
+<p>The long-lived agent session that plans one lane. It reads your code and writes briefs, and a guard refuses its careless writes to your repository.</p>
 <h3 id="executor">executor</h3>
 <p>An agent session that <code>hw</code> launches for one task. It works from one brief, in a worktree of its own, and reports back to its brainer.</p>
 <h3 id="brief">brief</h3>
@@ -41,7 +41,7 @@ because the <a href="reference.html#what-2x-promises">2.x promise</a> covers it.
 <h3 id="review">review</h3>
 <p>The independent check of a build. <code>hw review</code> starts a fresh reviewer (Opus at medium by default on Claude lanes) on the branch tip, and the reviewer writes <code>review.md</code>, whose first line is the <a href="#verdict">verdict</a>.</p>
 <h3 id="merge">merge</h3>
-<p>Your step, never foreman's: <code>hw done</code> closes the task and offers the merge, and you merge it, or <code>hw train</code> merges a batch.</p>
+<p>Your step, never foreman's: <code>hw done</code> closes the task and offers the merge, and you merge it.</p>
 <p><strong>Places and names</strong></p>
 <h3 id="brain">brain</h3>
 <p>The directory that holds your lanes' briefs and memory files and foreman's copy of its own tools, usually <code>~/brain</code>, outside every repository. <code>brain</code> in backticks is the command that opens a brainer in it.</p>
@@ -90,9 +90,9 @@ because the <a href="reference.html#what-2x-promises">2.x promise</a> covers it.
 <h3 id="receipt">receipt</h3>
 <p>What <code>hw receipt &lt;lane&gt; &lt;task&gt;</code> prints: what the run measured (model, account, review tier and more) next to what was dispatched.</p>
 <h3 id="train">train</h3>
-<p>The branch <code>train-&lt;lane&gt;</code>. <code>hw train add</code> merges reported tasks into it, and <code>hw train push</code> lands them one at a time: each runs the tests its own diff reaches, on the base plus that task, and a red sends back only that task.</p>
+<p>The branch <code>train-&lt;lane&gt;</code>, only for a lane whose checkout is the brain itself, where an approved build lands without you. <code>hw train add</code> merges reported tasks into it, and <code>hw train push</code> lands them one at a time: each runs the tests its own diff reaches, on the base plus that task, and a red sends back only that task.</p>
 <h3 id="reap">reap</h3>
-<p>Removing what a merged task left behind (worktree, branch, database), and only when that is provably safe: <code>hw reap</code>.</p>
+<p>Removing what a lane's finished tasks left behind: <code>hw reap</code> previews it and <code>--apply</code> does it. A merged, clean task loses its worktree, branch and database; a dirty or unmerged worktree is archived and removed a day after its task reported, and its branch stays.</p>
 <h3 id="sweep">sweep</h3>
 <p>Closing the tabs of runs that have reported: <code>hw sweep</code>. It removes no files.</p>
 <p><strong>Review</strong></p>
@@ -148,23 +148,23 @@ because the <a href="reference.html#what-2x-promises">2.x promise</a> covers it.
 <h2 id="how-a-task-flows">How a task flows</h2>
 <p>The brainer writes a brief; <code>hw</code> creates a worktree and branch outside your checkout, opens a herdr tab and starts the agent.
 The executor commits on its branch, asks with <code>ask-invoker</code> if it needs a decision, and ends with <code>done-invoker</code>, whose report
-reaches the brainer without polling. <code>hw done</code> runs the brief's verification and closes the tab; merging is up to you, and
-<code>hw reap</code> then removes what is left.</p>
-<p><img alt="foreman architecture: you talk to a brainer that cannot write to your repository; hw dispatches its briefs to executors in their own worktrees, reports come back through done-invoker and ask-invoker, a fresh reviewer checks each branch, approved work leaves through hw train once its tests pass, engram keeps the memory, and herdr hosts every session" src="../files/docs/foreman-architecture.png"></p>
+reaches the brainer without polling. <code>hw done</code> checks the review and verification and closes the tab; merging is up to you, and
+<code>hw reap</code> then cleans up the lane.</p>
+<p><img alt="foreman architecture: you talk to a brainer, guarded against stray writes to your repository; hw dispatches its briefs to executors, with a worktree per build; reports come back through done-invoker and ask-invoker, builds that change code get an independent review by default, you merge the approved work, engram is optional memory, and herdr hosts every session" src="../files/docs/foreman-architecture.png"></p>
 <p>You do the planning and the merge, and nothing else is yours. Everything in between is a command you can read: <a href="how-to.html">HOW-TO.md</a> walks it goal by goal.</p>
 <h2 id="why-the-brainer-cannot-write">Why the brainer cannot write</h2>
 <p>A brainer that could edit your repository would plan and build in one context, with no brief between the idea and the change. foreman splits the two roles: the <a href="#brainer">brainer</a> reads and plans, and an <a href="#executor">executor</a> builds in a <a href="#worktree">worktree</a>. A <a href="#guard">guard</a> enforces the split. It refuses the brainer's writes and git mutations inside a protected repository, and it refuses a product executor's writes into the brain.</p>
 <p>The guards read the tool call they are shown, so they stop the careless write and not a process that works to get around them. They are a tripwire, not a boundary (<a href="known-limitations.html#l2-the-guards-are-a-tripwire-not-a-boundary">L2</a>). <a href="threat-model.html">THREAT-MODEL.md</a> says what they stop, what they do not, and the one way an executor's report can carry hostile text back to the brainer. For a hard boundary, give the agent an account or a mount that cannot write.</p>
 <h2 id="isolation-and-placement">Isolation and placement</h2>
 <p>Two choices are separate. <a href="#placement">Placement</a> is where the agent sits: the lane's tab, a legacy space, or <code>here</code>, which splits your pane. <a href="#isolation">Isolation</a> is what the task gets of its own.</p>
-<p>By default a task gets all of it. The worktree is <code>&lt;work&gt;/&lt;lane&gt;/&lt;task&gt;</code>, outside your checkout and outside the brain. Its branch is <code>task/&lt;task&gt;</code>, cut from the lane's <a href="#base">base</a>. A lane that provisions databases gives it a database of its own, so two tasks never share state. Read-only work, such as a browser audit or a review, needs none of it: <code>--worktree none --no-db</code> gives a full tab with no branch, no dependency install and no database. <code>hw reap</code> removes a merged task's worktree, branch and database, and only when that is provably safe.</p>
+<p>By default a task gets all of it. The worktree is <code>&lt;work&gt;/&lt;lane&gt;/&lt;task&gt;</code>, outside your checkout and outside the brain. Its branch is <code>task/&lt;task&gt;</code>, cut from the lane's <a href="#base">base</a>. A lane that provisions databases gives it a database of its own, so two tasks never share state. Read-only work, such as a browser audit or a review, needs none of it: <code>--worktree none --no-db</code> gives a full tab with no branch, no dependency install and no database. <a href="#reap">Reap</a> says what <code>hw reap</code> removes afterwards, and when.</p>
 <h2 id="how-reports-arrive">How reports arrive</h2>
 <p>An executor reaches its brainer with two commands, the <a href="#invoker">invokers</a>. <code>done-invoker</code> sends the <a href="#report">report</a>. <code>ask-invoker</code> sends an <a href="#ask">ask</a> or a <a href="#challenge">challenge</a>, and the executor ends its turn until the answer arrives. Both deliver through <code>channel-send</code>, which writes into the brainer's pane and proves the delivery in the receiver's own transcript.</p>
 <p>There is no polling, because nothing waits. A report is text that arrives in the brainer's session as its next prompt, and the brainer does other work until then. One that cannot be delivered is written to disk, and <code>hw outbox</code> lists it. <code>hw outbox flush --to &lt;pane&gt;</code> redelivers it, and <code>brain &lt;lane&gt;</code> does that when it opens. A report is capped at 900 characters and carries no code fences, which limits what a hostile report can smuggle in but does not stop it (<a href="threat-model.html#injection-content-that-carries-instructions">THREAT-MODEL.md</a>).</p>
 <p><code>hw</code> has exactly one failure code. Every refusal exits 1, so a script can branch on the status alone. Exit 0 means the thing was done, and the two usage exits (2 and 64) are not refusals.</p>
 <p><code>channel-send</code> says more, because its callers branch on it. Exit 0 is delivered. Exit 1 is not delivered, with nothing landed and nothing lost, so a retry is free. Exit 4 is delivered and provably in the receiver's session while its turn failed, so do not resend. Exit 5 is unconfirmed: the receiver may yet have the message, so do not retry blindly.</p>
 <h2 id="why-every-build-is-reviewed">Why every build is reviewed</h2>
-<p>A builder checks its own work against its own understanding, and that is the check most likely to miss. So when a <code>kind: build</code> task reports done, <code>hw review &lt;lane&gt; &lt;task&gt;</code> starts a fresh <a href="#review">review</a> on the branch tip: a new session that has read nothing the builder said (by default, Opus at medium on Claude lanes). Its first line is the <a href="#verdict">verdict</a>: <code>approve</code> or <code>changes-needed</code>. <code>hw done</code> offers the merge only for an approved review at the branch head, an opt-out, or a brainer's <code>--accept-review &quot;&lt;why&gt;&quot;</code>.</p>
+<p>A builder checks its own work against its own understanding, and that is the check most likely to miss. So by default, when a <code>kind: build</code> task that changes code reports done, <code>hw review &lt;lane&gt; &lt;task&gt;</code> starts a fresh <a href="#review">review</a> on the branch tip: a new session that has read nothing the builder said (by default, Opus at medium on Claude lanes). Its first line is the <a href="#verdict">verdict</a>: <code>approve</code> or <code>changes-needed</code>. <code>hw done</code> offers the merge only for an approved review at the branch head, an opt-out, or a brainer's <code>--accept-review &quot;&lt;why&gt;&quot;</code>. An approval carries over to a later head that changes no code. The gate holds back the merge instructions, not git.</p>
 <p>The size of the review follows the size of the change. The <a href="#review-tier">review tier</a> counts code-only lines (docs, decisions, briefs and changelog fragments do not count). Review tier <code>0</code> is no review, <code>S</code> runs <code>thermo</code> and <code>tests</code>, and <code>L</code> adds <code>ponytail</code> and two <code>pstack</code> principles. The brief's <code>review:</code> key and the lane's <code>review_default</code> add <a href="#review-piece">review pieces</a> on top, and <code>review: judgment-day</code> has the reviewer run <a href="#judgment-day">Judgment Day</a>, a blind review by two judges. The one opt-out is <code>review: none</code> with a <code>review-skip: &lt;why&gt;</code> line.</p>
 <p>The builder runs none of this itself. It closes with its own tests and, on Claude Code, <code>/simplify</code>. A review that the builder could run on its own work would be the builder's judgment again.</p>
 <h2 id="models-and-delegation">Models and delegation</h2>

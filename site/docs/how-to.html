@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="foreman-source" content="docs/HOW-TO.md sha256:2d96d40d9efdb47ee1c63ff5444dcc9f97ccb3d408b636c5fd5df48277e31168">
+<meta name="foreman-source" content="docs/HOW-TO.md sha256:9ae83cca420b9872bbacf14dad0b965b4b7c2b0ddff089b52c70d657970c34d2">
 <title>How-to guides — foreman</title>
 <link rel="canonical" href="https://foremanhq.genarosalomone.workers.dev/docs/how-to.html">
 <link rel="icon" href="../favicon.svg" type="image/svg+xml">
@@ -115,21 +115,21 @@ hw review myapp first-task</code></pre>
 <h2 id="close-a-task">Close a task</h2>
 <p>A task reported and you have read the report.</p>
 <pre><code class="language-sh">hw done myapp first-task</code></pre>
-<p><code>hw done</code> runs the brief's verification and closes the pane. It refuses a task that never reported, a pane that is still working, or one where turns ended after the report; <code>--force</code> is the only exit. It waits up to 60 seconds (<code>HW_DONE_TURN_WAIT</code>) for the report's own turn to end. A merged, clean task is then reaped as <code>hw reap --apply</code> would, with its outputs archived and its database dumped first.</p>
+<p><code>hw done</code> closes the pane, and says whether it ran the brief's verification, reused an earlier result or skipped it: a clean, approved head stands in for it. It refuses a task that never reported, a pane that is still working, or one where turns ended after the report; <code>--force</code> is the only exit. It waits up to 60 seconds (<code>HW_DONE_TURN_WAIT</code>) for the report's own turn to end. A merged, clean task is then reaped as <code>hw reap --apply</code> would, with its outputs archived and its database dumped first.</p>
 <ul><li><code>--drop-db</code> drops the task's database.</li></ul>
 <p>Merging is yours. When <code>hw done</code> prints «Merge it», merge the branch the way you merge anything.</p>
 <h2 id="merge-a-batch-with-the-train">Merge a batch with the train</h2>
-<p>Several tasks reported and you want them merged and tested together.</p>
-<pre><code class="language-sh">hw train add myapp parse-csv
-hw train add myapp add-schema
-hw train status myapp
-hw train push myapp</code></pre>
-<p><code>add</code> merges a reported task's branch into <code>train-myapp</code>. Only a <code>setup/suite-data/test-budgets.json</code> conflict is resolved; any other is named with the task that should resolve it. <code>push</code> takes the tasks on the <a href="concepts.html#train">train</a> one at a time: it runs the tests that task's diff reaches on your base plus the task, then moves the base to it, keeping uncommitted edits in your checkout. It pushes nothing to a remote. A red sends back only its own task, with its red jobs, and the rest land; <code>hw train status myapp</code> lists the ones sent back until <code>hw train add</code> puts one back (<a href="reference.html">REFERENCE</a>).</p>
+<p>Several tasks reported and you want them merged and tested together. The train serves only a lane whose checkout is the brain itself; in any other repository, merge each branch yourself or open a pull request.</p>
+<pre><code class="language-sh">hw train add mybrain parse-csv
+hw train add mybrain add-schema
+hw train status mybrain
+hw train push mybrain</code></pre>
+<p><code>add</code> merges a reported task's branch into <code>train-mybrain</code>. Only a <code>setup/suite-data/test-budgets.json</code> conflict is resolved; any other is named with the task that should resolve it. <code>push</code> takes the tasks on the <a href="concepts.html#train">train</a> one at a time: it runs the tests that task's diff reaches on your base plus the task, then moves the base to it, keeping uncommitted edits in your checkout. It pushes nothing to a remote. A red sends back only its own task, with its red jobs, and the rest land; <code>hw train status mybrain</code> lists the ones sent back until <code>hw train add</code> puts one back (<a href="reference.html">REFERENCE</a>).</p>
 <h2 id="clean-up-after-merging-hw-reap">Clean up after merging (<code>hw reap</code>)</h2>
 <p>Merged tasks left worktrees, branches and databases behind.</p>
-<pre><code class="language-sh">hw reap myapp            # lists what is safe to remove
+<pre><code class="language-sh">hw reap myapp            # previews the whole lane
 hw reap myapp --apply    # removes it</code></pre>
-<p><a href="concepts.html#reap">Reaping</a> removes only what is provably safe: merged, clean and unoccupied. It archives <code>.artifacts</code> and <code>qa-report</code> to <code>archive/&lt;lane&gt;/&lt;task&gt;/</code> beside the work directory, and dumps a provisioned database, before it removes anything. Occupied work, and dirty or unmerged work of a task that has not reported, is never removed.</p>
+<p>For a merged task, <a href="concepts.html#reap">reaping</a> removes only what is provably safe: clean and unoccupied. It also removes the dirty or unmerged worktree of a task that reported over 24 hours ago: its uncommitted work is archived first, and its branch stays. Archives over 30 days old are deleted, so read the preview before <code>--apply</code>. It archives <code>.artifacts</code> and <code>qa-report</code> to <code>archive/&lt;lane&gt;/&lt;task&gt;/</code> beside the work directory, and dumps a provisioned database, before it removes anything. Occupied work, and dirty or unmerged work of a task that has not reported, is never removed.</p>
 <ul><li><code>hw sweep [--apply]</code> closes the tabs of runs that reported. It removes no files.</li><li><code>hw status</code> names worktrees outside their repository's canonical root; move one with <code>git worktree move</code>.</li><li>To archive a finished brief, <code>mv</code> it (<code>git mv</code> if your brain is a repository) to <code>briefs/archive/&lt;yyyy-mm&gt;/</code>. An archived task does not launch; move it back to restore it.</li><li><code>hw status</code> starts a reap in the background, once a day, for a lane over its worktree threshold.</li></ul>
 <h2 id="reopen-brainers">Reopen brainers</h2>
 <p>A Claude Code brainer is open without the cockpit, or the machine rebooted. For Pi, see <a href="#use-continuity-in-a-personal-pi-brainer">personal Pi continuity</a>.</p>
