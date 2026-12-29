@@ -63,7 +63,7 @@ figure, pre, h1, h2, p, ul { margin: 0; }
 .mast .out:hover, .mast .out[aria-current] { color: var(--ink); }
 
 /* hero: the pitch, and the whole product as one small graph */
-.hero { display: grid; gap: 3rem; align-items: center; padding-block: clamp(2.5rem, 7vw, 5.5rem) clamp(3rem, 7vw, 5.5rem); }
+.hero { display: grid; gap: 3rem; align-items: center; padding-block: clamp(2rem, 4vw, 3.5rem) clamp(2.5rem, 4vw, 3.5rem); }
 .hero > * { min-width: 0; }
 @media (min-width: 62rem) { .hero { grid-template-columns: minmax(0, 6fr) minmax(0, 5fr); gap: 4rem; } }
 .hero h1 { font: 600 clamp(2rem, 8.6vw, 4rem)/1.02 var(--sans); letter-spacing: -0.045em; text-wrap: balance; }

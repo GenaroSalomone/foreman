@@ -1,22 +1,22 @@
 # foreman
 
-**Plan with one agent. Build with many. Keep your repository out of the planner's hands.**
+**One agent plans. Another builds. You merge.**
 
 [![CI](https://github.com/GenaroSalomone/foreman/actions/workflows/ci.yml/badge.svg)](https://github.com/GenaroSalomone/foreman/actions/workflows/ci.yml)
 
 **Website:** [foremanhq.genarosalomone.workers.dev](https://foremanhq.genarosalomone.workers.dev)
 
-Once you run more than one coding agent, you become their foreman. You remember what was decided, check who touched what, read every diff and decide what is safe to merge.
+A coding agent can lose what you decided when its session ends. It also judges its own work. Run several, and you become their foreman: you remember, check and decide for all of them.
 
-foreman splits that job between agents with separate roles. You talk to a **brainer**, which plans, and a guard refuses its careless writes to your repository. It hands each build to an **executor**, in a git worktree of its own. By default, a build that changes code then gets an independent review, and you get back a branch with a verdict. In your repository, the merge is yours.
+foreman gives that job a structure, with one executor or many. You talk to a **brainer**, which plans and records orders and decisions in files that outlast its session. An **executor** builds each task in a git worktree of its own, and asks the brainer when it needs a decision. By default, an independent agent reviews builds that change code. In your repository, the merge is yours.
 
 ![foreman architecture: you talk to a brainer, guarded against stray writes to your repository; hw dispatches its briefs to executors, with a worktree per build; reports come back through done-invoker and ask-invoker, builds that change code get an independent review by default, you merge the approved work, engram is optional memory, and herdr hosts every session](docs/foreman-architecture.png)
 
-**For you if** you already use coding agents on real repositories and want more than one task moving. For a single quick edit, one agent is enough. If you need a sandbox, read the [threat model](docs/THREAT-MODEL.md) first: agents run as your user, with permission prompts off by default. Not related to Ruby's `foreman`.
+**For you if** you use coding agents on real repositories, one task at a time or several. A quick edit does not need it. If you need a sandbox, read the [threat model](docs/THREAT-MODEL.md) first: agents run as your user, with permission prompts off by default. Not related to Ruby's `foreman`.
 
 ## Three layouts
 
-foreman runs on [herdr](https://herdr.dev), where every agent has a terminal you can open. The herdr app draws the same window three ways: **C** (default, black and white), **D** (dark gray panels) and **G** (editor-style docks). Click `C D G` above the right column to switch ([REFERENCE.md](docs/REFERENCE.md#the-cockpit)).
+foreman runs on [herdr](https://herdr.dev), where every agent has a terminal you can open. The herdr app draws the same window in three layouts ([REFERENCE.md](docs/REFERENCE.md#the-cockpit)).
 
 https://github.com/user-attachments/assets/60f93bd3-3383-4327-b81c-92f518fafdd5
 
@@ -73,12 +73,12 @@ Read that preview before you add `--apply`. Cleanup covers every task in the lan
 
 ## Four problems it solves
 
-Worktrees keep two agents' files apart, and foreman creates one per build. If you run them by hand, the rest of the job stays with you:
+You have all four with a single executor, and more of each with every one you add:
 
-- **The plan lives in a chat.** Briefs, decisions and standing orders are files in your **brain** (`~/brain`), separate from your repository. Standing orders reload when the brainer's session starts, resumes or compacts.
-- **The planning agent edits your code.** A guard refuses the brainer's careless writes to your repository. It is a tripwire ([L2](docs/KNOWN-LIMITATIONS.md#l2-the-guards-are-a-tripwire-not-a-boundary)).
-- **You poll terminals to learn who finished.** Reports and questions arrive in the brainer's session, through `done-invoker` and `ask-invoker`.
+- **What you decided goes with the session.** Orders, decisions and briefs are files in your **brain** (`~/brain`), separate from your repository. Recorded orders reload when the brainer's session starts, resumes or compacts.
 - **The author reviews its own work.** By default, a `kind: build` task that changes code owes an independent review, sized by the diff. When one is owed, `hw done` offers the merge after an approval, or when the brainer records why it accepts the branch without one.
+- **An agent guesses, or waits where nobody looks.** Reports and questions arrive in the brainer's session, through `done-invoker` and `ask-invoker`. After three reviews, foreman refuses a fourth until the brainer rules.
+- **The planning agent edits your code.** A guard refuses the writes to your repository that the brainer attempts with its tools. It is a tripwire, not a sandbox ([L2](docs/KNOWN-LIMITATIONS.md#l2-the-guards-are-a-tripwire-not-a-boundary)).
 
 [How it compares](docs/CONCEPTS.md#how-it-compares) with other tools that run agents in parallel.
 

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="foreman-source" content="docs/HOW-TO.md sha256:9ae83cca420b9872bbacf14dad0b965b4b7c2b0ddff089b52c70d657970c34d2">
+<meta name="foreman-source" content="docs/HOW-TO.md sha256:632706f4f869b83fe475bcd3d30b54197895806c0f39585710670955323d2d0e">
 <title>How-to guides — foreman</title>
 <link rel="canonical" href="https://foremanhq.genarosalomone.workers.dev/docs/how-to.html">
 <link rel="icon" href="../favicon.svg" type="image/svg+xml">
@@ -110,7 +110,7 @@ hw review myapp first-task</code></pre>
 <p>A Claude reviewer starts lighter than a builder: skills are listed by name only, and it has no claude.ai connectors, no ponytail session mode and only the agents a review launches. It keeps the Judgment Day judges only when the review declares <code>judgment-day</code>.</p>
 <p>A re-check reports only new blockers, plus at most three lines for defects a user would meet. It does not open the earlier <code>should</code> and <code>follow-up</code> rows. It starts from the last judged head, also when that dispatch never reached the build's receipt or the reviewer was reaped.</p>
 <p>Flags of <code>hw review</code>:</p>
-<ul><li><code>--at &lt;sha&gt;</code> reviews a past head. The build's receipt is not touched, so it never satisfies <code>hw done</code>'s merge gate.</li><li><code>--model &lt;m&gt;</code>, <code>--effort &lt;e&gt;</code> and <code>--account &lt;name&gt;</code> override the reviewer's defaults.</li><li><code>--no-report</code> routes it as it does for a dispatch.</li><li>A build gets at most three reviews: the first and two fix rounds. A third <code>changes-needed</code> dispatches no fix: <code>hw status</code> lists it as ESCALATED with its open blockers until you rule: land as is with follow-ups (<code>hw done --accept-review</code>), or a fix that names one cause, whose review takes <code>--lift-cap &quot;&lt;the cause&gt;&quot;</code>.</li><li>On a train lane the suite runs on the build's head while it is reviewed, so an approve whose tree it verified lands with no second suite.</li></ul>
+<ul><li><code>--at &lt;sha&gt;</code> reviews a past head. The build's receipt is not touched, so it never satisfies <code>hw done</code>'s merge gate.</li><li><code>--model &lt;m&gt;</code>, <code>--effort &lt;e&gt;</code> and <code>--account &lt;name&gt;</code> override the reviewer's defaults.</li><li><code>--no-report</code> routes it as it does for a dispatch.</li><li>A build gets at most three reviews: the first and two fix rounds. A fourth is refused: after a third <code>changes-needed</code>, <code>hw status</code> lists the build as ESCALATED with its open blockers until the brainer rules: land as is with follow-ups (<code>hw done --accept-review</code>), or a fix that names one cause, whose review takes <code>--lift-cap &quot;&lt;the cause&gt;&quot;</code>.</li><li>On a train lane the suite runs on the build's head while it is reviewed, so an approve whose tree it verified lands with no second suite.</li></ul>
 <p><code>hw done</code> offers the merge only for an approved review at the branch head, an opt-out, or <code>--accept-review &quot;&lt;why&gt;&quot;</code>, which only a brainer may pass. Code already read is not sent again: see the <a href="concepts.html#review-tier">decision table</a>.</p>
 <h2 id="close-a-task">Close a task</h2>
 <p>A task reported and you have read the report.</p>

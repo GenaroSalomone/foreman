@@ -214,7 +214,7 @@ Flags of `hw review`:
 - `--at <sha>` reviews a past head. The build's receipt is not touched, so it never satisfies `hw done`'s merge gate.
 - `--model <m>`, `--effort <e>` and `--account <name>` override the reviewer's defaults.
 - `--no-report` routes it as it does for a dispatch.
-- A build gets at most three reviews: the first and two fix rounds. A third `changes-needed` dispatches no fix: `hw status` lists it as ESCALATED with its open blockers until you rule: land as is with follow-ups (`hw done --accept-review`), or a fix that names one cause, whose review takes `--lift-cap "<the cause>"`.
+- A build gets at most three reviews: the first and two fix rounds. A fourth is refused: after a third `changes-needed`, `hw status` lists the build as ESCALATED with its open blockers until the brainer rules: land as is with follow-ups (`hw done --accept-review`), or a fix that names one cause, whose review takes `--lift-cap "<the cause>"`.
 - On a train lane the suite runs on the build's head while it is reviewed, so an approve whose tree it verified lands with no second suite.
 
 `hw done` offers the merge only for an approved review at the branch head, an opt-out, or `--accept-review "<why>"`, which only a brainer may pass. Code already read is not sent again: see the [decision table](CONCEPTS.md#review-tier).
