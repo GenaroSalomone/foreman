@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="foreman-source" content="README.md sha256:a55ec6489d899a01f7bd232548723517193bd2788ebf0e8518df4a4d31ba40d9">
+<meta name="foreman-source" content="README.md sha256:92101bf9ec38f926688a284e0d46407c2165b371707360c0e806628c82c50813">
 <title>foreman — foreman</title>
 <link rel="canonical" href="https://foremanhq.genarosalomone.workers.dev/docs/readme.html">
 <link rel="icon" href="../favicon.svg" type="image/svg+xml">
@@ -21,7 +21,7 @@
 </header>
 <main id="top" class="wrap page doc">
 <header><h1>foreman</h1><p class="src">From <code>README.md</code> of this release.</p></header>
-<details class="toc"><summary>On this page</summary><ul><li class="h2"><a href="#three-layouts">Three layouts</a></li><li class="h2"><a href="#what-a-prompt-looks-like">What a prompt looks like</a></li><li class="h2"><a href="#four-problems-it-solves">Four problems it solves</a></li><li class="h2"><a href="#requirements">Requirements</a></li><li class="h2"><a href="#quickstart">Quickstart</a></li><li class="h2"><a href="#new-in-20">New in 2.0</a></li><li class="h2"><a href="#learn-more">Learn more</a></li><li class="h2"><a href="#license">License</a></li></ul></details>
+<details class="toc"><summary>On this page</summary><ul><li class="h2"><a href="#what-a-prompt-looks-like">What a prompt looks like</a></li><li class="h2"><a href="#four-problems-it-solves">Four problems it solves</a></li><li class="h2"><a href="#requirements">Requirements</a></li><li class="h2"><a href="#quickstart">Quickstart</a></li><li class="h2"><a href="#three-layouts">Three layouts</a></li><li class="h2"><a href="#new-in-20">New in 2.0</a></li><li class="h2"><a href="#learn-more">Learn more</a></li><li class="h2"><a href="#license">License</a></li></ul></details>
 <article>
 <p><strong>One agent plans. Another builds. You merge.</strong></p>
 <p><a href="https://github.com/GenaroSalomone/foreman/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/GenaroSalomone/foreman/actions/workflows/ci.yml/badge.svg"></a></p>
@@ -30,9 +30,6 @@
 <p>foreman gives that job a structure, with one executor or many. You talk to a <strong>brainer</strong>, which plans and records orders and decisions in files that outlast its session. An <strong>executor</strong> builds each task in a git worktree of its own, and asks the brainer when it needs a decision. By default, an independent agent reviews builds that change code. In your repository, the merge is yours.</p>
 <p><img alt="foreman architecture: you talk to a brainer, guarded against stray writes to your repository; hw dispatches its briefs to executors, with a worktree per build; reports come back through done-invoker and ask-invoker, builds that change code get an independent review by default, you merge the approved work, engram is optional memory, and herdr hosts every session" src="../files/docs/foreman-architecture.png"></p>
 <p><strong>For you if</strong> you use coding agents on real repositories, one task at a time or several. A quick edit does not need it. If you need a sandbox, read the <a href="threat-model.html">threat model</a> first: agents run as your user, with permission prompts off by default. Not related to Ruby's <code>foreman</code>.</p>
-<h2 id="three-layouts">Three layouts</h2>
-<p>foreman runs on <a href="https://herdr.dev">herdr</a>, where every agent has a terminal you can open. The herdr app draws the same window in three layouts (<a href="reference.html#the-cockpit">REFERENCE.md</a>).</p>
-<p><a href="https://github.com/user-attachments/assets/60f93bd3-3383-4327-b81c-92f518fafdd5">https://github.com/user-attachments/assets/60f93bd3-3383-4327-b81c-92f518fafdd5</a></p>
 <h2 id="what-a-prompt-looks-like">What a prompt looks like</h2>
 <p>You type one line to the brainer:</p>
 <pre><code class="language-text">Logging in with a capitalised email returns a 500. Fix it.</code></pre>
@@ -60,7 +57,7 @@ npm test -- login
 - Touch only `src/auth/`.</code></pre>
 <p>Then it dispatches the brief from its own session, here on <code>myapp</code>, the lane you set up for that repository. Add <code>--dry-run</code> to see what would be launched, with nothing created:</p>
 <pre><code class="language-sh">hw myapp fix-login --brief ~/brain/myapp/briefs/fix-login.md --model sonnet --effort high</code></pre>
-<p>The executor opens in a herdr tab and commits on branch <code>task/fix-login</code>. Its report arrives in the brainer's session. This build changes code, so by default an independent reviewer starts on the branch. The review opens with its verdict, <code>approve</code> or <code>changes-needed</code>. Once it is approved, the brainer closes the task and you merge:</p>
+<p>The executor opens in a <a href="https://herdr.dev">herdr</a> tab and commits on branch <code>task/fix-login</code>. Its report arrives in the brainer's session. This build changes code, so by default an independent reviewer starts on the branch. The review opens with its verdict, <code>approve</code> or <code>changes-needed</code>. Once it is approved, the brainer closes the task and you merge:</p>
 <pre><code class="language-sh">hw done myapp fix-login                     # closes the tab and prints the merge commands
 git -C ~/code/myapp switch main             # the base branch
 git -C ~/code/myapp merge --no-ff task/fix-login
@@ -89,6 +86,9 @@ git -C ~/code/toy add README.md &amp;&amp; git -C ~/code/toy commit -m init
 cp docs/examples/demo/briefs/hello.md ~/brain/demo/briefs/
 hw demo hello --brief ~/brain/demo/briefs/hello.md --dry-run
 ./install.sh --brain ~/brain --lane myapp --repo ~/code/myapp   # optional: use an existing Git checkout</code></pre>
+<h2 id="three-layouts">Three layouts</h2>
+<p>foreman runs on <a href="https://herdr.dev">herdr</a>, where every agent has a terminal you can open. The herdr app draws the same window in three layouts (<a href="reference.html#the-cockpit">REFERENCE.md</a>).</p>
+<p><a href="https://github.com/user-attachments/assets/60f93bd3-3383-4327-b81c-92f518fafdd5">https://github.com/user-attachments/assets/60f93bd3-3383-4327-b81c-92f518fafdd5</a></p>
 <h2 id="new-in-20">New in 2.0</h2>
 <p>2.0 removes commands, dispatch flags and brief keys that had a replacement or did nothing. A removed verb or flag fails and names what to use; a retired brief key is refused or ignored with one line. Before upgrading, read the <a href="upgrade-2.0.html">upgrade guide</a>.</p>
 <h2 id="learn-more">Learn more</h2>

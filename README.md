@@ -14,12 +14,6 @@ foreman gives that job a structure, with one executor or many. You talk to a **b
 
 **For you if** you use coding agents on real repositories, one task at a time or several. A quick edit does not need it. If you need a sandbox, read the [threat model](docs/THREAT-MODEL.md) first: agents run as your user, with permission prompts off by default. Not related to Ruby's `foreman`.
 
-## Three layouts
-
-foreman runs on [herdr](https://herdr.dev), where every agent has a terminal you can open. The herdr app draws the same window in three layouts ([REFERENCE.md](docs/REFERENCE.md#the-cockpit)).
-
-https://github.com/user-attachments/assets/60f93bd3-3383-4327-b81c-92f518fafdd5
-
 ## What a prompt looks like
 
 You type one line to the brainer:
@@ -60,7 +54,7 @@ Then it dispatches the brief from its own session, here on `myapp`, the lane you
 hw myapp fix-login --brief ~/brain/myapp/briefs/fix-login.md --model sonnet --effort high
 ```
 
-The executor opens in a herdr tab and commits on branch `task/fix-login`. Its report arrives in the brainer's session. This build changes code, so by default an independent reviewer starts on the branch. The review opens with its verdict, `approve` or `changes-needed`. Once it is approved, the brainer closes the task and you merge:
+The executor opens in a [herdr](https://herdr.dev) tab and commits on branch `task/fix-login`. Its report arrives in the brainer's session. This build changes code, so by default an independent reviewer starts on the branch. The review opens with its verdict, `approve` or `changes-needed`. Once it is approved, the brainer closes the task and you merge:
 
 ```sh
 hw done myapp fix-login                     # closes the tab and prints the merge commands
@@ -118,6 +112,12 @@ cp docs/examples/demo/briefs/hello.md ~/brain/demo/briefs/
 hw demo hello --brief ~/brain/demo/briefs/hello.md --dry-run
 ./install.sh --brain ~/brain --lane myapp --repo ~/code/myapp   # optional: use an existing Git checkout
 ```
+
+## Three layouts
+
+foreman runs on [herdr](https://herdr.dev), where every agent has a terminal you can open. The herdr app draws the same window in three layouts ([REFERENCE.md](docs/REFERENCE.md#the-cockpit)).
+
+https://github.com/user-attachments/assets/60f93bd3-3383-4327-b81c-92f518fafdd5
 
 ## New in 2.0
 
