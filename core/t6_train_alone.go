@@ -159,7 +159,7 @@ func (r *trainRun) aloneCmd(run *trainAlone) *exec.Cmd {
 		run.why = err.Error()
 		return nil
 	}
-	args := r.underHeavy(run.dir, []string{"bash", "setup/test-hw", "--keep-going"})
+	args := r.underHeavy(run.dir, []string{"setup/test-hw", "--keep-going"})
 	cmd := exec.Command(args[0], args[1:]...)
 	cmd.Dir = run.dir
 	cmd.Env = append(os.Environ(), "HW_TRAIN_CHECKOUT="+r.co, "HW_TRAIN_BASE="+r.base, "HW_TEST_GATE=full",

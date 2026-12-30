@@ -73,9 +73,9 @@ import sys
 SUBJECT = re.compile(r"^setup/tests/[0-9][0-9]*-[^/]*\.sh$")
 # The runner and everything it loads: a change here can move any verdict.
 RUNNER = re.compile(
-    r"^setup/(test-hw|test-hw-snapshot\.py|fast-gate-budget\.sh"
+    r"^setup/(test-hw|test-hw-snapshot\.py"
     r"|gate-select|suite-data/retired-subjects\.txt|go-test-core\.sh)$|^setup/tests/(?!contract-hw/golden)"
-    r"|^core/(internal/(claudecfg|deps|devtools|engramhealth|gate|gatereceipt|jsonval|lanes|machine|proc|release|runstate|setup|suite|verdict)|cmd/foreman-dev)/|^setup/runner-shim\.sh$")
+    r"|^core/(internal/(claudecfg|deps|devtools|engramhealth|gate|gatereceipt|jsonval|lanes|machine|proc|release|runstate|setup|suite|verdict)|cmd/foreman-dev)/|^setup/runner$")
 GUARD = re.compile(
     r"^setup/guards/|^([^/]+/)?\.claude/hooks/deny-repo-writes\.py$")
 # Where the code a subject can run lives: the closure is taken over these.

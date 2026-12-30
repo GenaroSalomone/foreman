@@ -237,11 +237,11 @@ func (r *run) open() *record {
 	if r.Shadow || r.getenv("HW_TEST_ONLY") != "" || changed != "" && !r.Executor {
 		return rec
 	}
-	line, paths := "HW_TEST_GATE=full bash setup/test-hw"+keep, ""
+	line, paths := "HW_TEST_GATE=full setup/test-hw"+keep, ""
 	if r.fast {
-		line = "HW_TEST_GATE=fast bash setup/test-hw" + keep
+		line = "HW_TEST_GATE=fast setup/test-hw" + keep
 		if changed != "" {
-			line, paths = "HW_TEST_GATE=fast HW_TEST_CHANGED="+changed+" bash setup/test-hw"+keep, changed
+			line, paths = "HW_TEST_GATE=fast HW_TEST_CHANGED="+changed+" setup/test-hw"+keep, changed
 		}
 	}
 	rec.receipt = gatereceipt.Begin(verdict.Repo{Dir: rec.live, Env: r.env}, r.getenv, line, paths)
@@ -283,8 +283,9 @@ func (rec *record) openExec(changed, keep string) {
 	}
 	b, err := os.ReadFile(r.getenv("HW_WORKDIR") + "/.hw/" + r.getenv("HW_RUN") + "/verify")
 	line := strings.TrimSpace(string(b))
-	want := `git diff --name-only "$(git merge-base HEAD main)" > "$HW_ARTIFACTS/changed"; HW_TEST_CHANGED="$HW_ARTIFACTS/changed" HW_TEST_GATE=fast bash setup/test-hw` + keep
-	if err != nil || line != want || !gatereceipt.FreshPaths(verdict.Repo{Dir: rec.live, Env: r.env}, changed) {
+	want := `git diff --name-only "$(git merge-base HEAD main)" > "$HW_ARTIFACTS/changed"; HW_TEST_CHANGED="$HW_ARTIFACTS/changed" HW_TEST_GATE=fast setup/test-hw` + keep
+	legacy := strings.Replace(want, "fast setup/test-hw", "fast bash setup/test-hw", 1)
+	if err != nil || (line != want && line != legacy) || !gatereceipt.FreshPaths(verdict.Repo{Dir: rec.live, Env: r.env}, changed) {
 		return
 	}
 	if _, ok := r.clean(rec.live); !ok {

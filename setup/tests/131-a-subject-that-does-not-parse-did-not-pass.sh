@@ -27,7 +27,7 @@ bash -n "$broken" 2>/dev/null && fail "gate: the fixture parses, so it is not a 
 pass "gate: the fixture does not parse, which is the condition measure-tests must catch"
 
 root="$TMP/fakeroot"; mkdir -p "$root/setup/tests" "$root/setup/suite-data"
-. "$ROOT/setup/runner-shim.sh"; runner_build "$ROOT" || fail "foreman-dev did not build"
+"$ROOT/setup/runner" build || fail "foreman-dev did not build"
 cp "$broken" "$root/setup/tests/01-broken.sh"
 budget='{"fast_gate_threshold_seconds": 2.0, "files": {"01-broken.sh": {"exit": 0, "seconds": 0.05}}}'
 printf '%s\n' "$budget" > "$root/setup/suite-data/test-budgets.json"

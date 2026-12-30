@@ -144,17 +144,15 @@ DATA_DIR = re.compile(r"^setup/tests/(?:(?:fixtures|contract-hw)/)?([^/]+)/")  #
 VERDICT_NEUTRAL = (
     "setup/heavy",                        # test-hw does not read it; a full gate's jobs run in test-hw's own pool
     "setup/first-exec-count",             # the fast gate only
-    "setup/hw-test-prune",                # temp-dir pruning
     # These pick, order and account for the jobs. What a job checks is in its own file, the run that judges the change already
     # uses the new copy, and their readers run (2026-12-23: 7 of 64 merges paid the whole suite for one of them).
     "setup/test-hw",
-    "setup/runner-shim.sh",
+    "setup/runner",
     *(d + "/*" for d in VC.RUNNER_GO),
     "setup/verify-for-push",
     "setup/verdict-incremental",
     "setup/verdict-cache",
     "setup/gate-select",
-    "setup/gocache.sh",
 )
 GO_CORE = "setup/go-test-core.sh"  # runs the Go partitions, no bash subject
 GO_DIRS = ("bin/", "lib/", "setup/guards/")  # the MAPPED directories of go-test-deps.txt that are not Go
@@ -646,7 +644,7 @@ def retired_subjects(root, tests):
 
 def go_core(root, *args):
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-    return subprocess.run(["bash", os.path.join(root, GO_CORE), *args], capture_output=True, text=True, cwd=root, env=env)
+    return subprocess.run([os.path.join(root, GO_CORE), *args], capture_output=True, text=True, cwd=root, env=env)
 
 
 def go_namers(root, path):
@@ -671,7 +669,7 @@ def go_changed(root, changed):
     for p in changed:
         if re.match(r"core/.+/[^/]+_test\.go$", p):
             continue  # go_partitions answers for it
-        asked = p.startswith(GO_DIRS) or p in ("projects.json", "guards.json", "setup/test-hw", "setup/gocache.sh")
+        asked = p.startswith(GO_DIRS) or p in ("projects.json", "guards.json", "setup/test-hw")
         if listed and asked and p not in listed and os.path.isfile(os.path.join(root, p)):
             out += [f for f in go_namers(root, p) if f in listed or f.endswith("_test.go")]
         else:

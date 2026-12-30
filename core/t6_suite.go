@@ -114,7 +114,7 @@ parse:
 			return 0
 		}
 		if len(args) == 0 {
-			a.Die("hw suite: nothing to run. Put the command after `--`, e.g. hw suite " + proj + " -- bash setup/test-hw")
+			a.Die("hw suite: nothing to run. Put the command after `--`, e.g. hw suite " + proj + " -- setup/test-hw")
 		}
 		a.Info("the " + proj + " lane has no suite lock: setup/test-hw shares the machine's worker pool (" + pool + ") with every other suite and runs its timing subjects alone. Running now.")
 		rc, _ := s.gatedRun("hw suite "+proj+": "+strings.Join(args, " "), args)
@@ -138,7 +138,7 @@ parse:
 	}
 
 	if len(args) == 0 {
-		a.Die("hw suite: nothing to run. Put the command after `--`, e.g. hw suite setup -- bash setup/test-hw")
+		a.Die("hw suite: nothing to run. Put the command after `--`, e.g. hw suite setup -- setup/test-hw")
 	}
 
 	// A default long enough for the thing it waits on: a suite run is ~20-23 minutes, so 45 minutes.

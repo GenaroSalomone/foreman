@@ -19,6 +19,7 @@ import (
 
 func init() {
 	commands["go"] = goTests
+	commands["suite-support"] = suiteSupport
 	commands["sparse-widen"] = func(args []string) int {
 		root, subject := ".", ""
 		if len(args) > 0 && args[0] != "" {
@@ -36,6 +37,30 @@ func init() {
 	commands["measure-tests"] = func(args []string) int {
 		return suite.MeasureTests(treeRoot(), args, os.Getenv, time.Now, os.Stderr, os.Stdout)
 	}
+}
+
+// suiteSupport is the adapter for subjects still written in Bash. The same Go
+// helpers implement their cache setup and the runner's load reading.
+func suiteSupport(args []string) int {
+	c := suite.Cache{Env: os.Getenv, Err: os.Stderr, Now: time.Now}
+	switch {
+	case len(args) == 1 && args[0] == "cache-dir":
+		fmt.Println(c.Default())
+		return 0
+	case len(args) == 2 && args[0] == "load-scale":
+		if cap, err := strconv.Atoi(args[1]); err == nil && cap > 0 {
+			fmt.Println(suite.LoadScale(os.Getenv, machine.LocalLoad1, cap))
+			return 0
+		}
+	case len(args) == 3 && args[0] == "seed-mutants":
+		if err := c.SeedMutants(args[1], args[2]); err == nil {
+			return 0
+		} else {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+	}
+	return 2
 }
 
 // shims are the scripts that become this process under their own name; the export and the cut work on their tree.
@@ -190,7 +215,7 @@ func goTests(args []string) int {
 					if err != nil {
 						return fail(1, err)
 					}
-					return fail(1, syscall.Exec(bash, append([]string{bash, heavy, "--short", "--", "bash", filepath.Join(g.Root, "setup/go-test-core.sh")}, args...), os.Environ()))
+					return fail(1, syscall.Exec(bash, append([]string{bash, heavy, "--short", "--", filepath.Join(g.Root, "setup/go-test-core.sh")}, args...), os.Environ()))
 				}
 			}
 			if pkg == "" {
@@ -222,7 +247,7 @@ func goTests(args []string) int {
 			case "--run":
 				end := func(int) {}
 				if len(reached) > 0 { // a run of nothing leaves no row: it would read as a gate that ran green
-					end = receipt(g.Root, "bash setup/go-test-core.sh --affected "+strings.TrimPrefix(arg(1), g.Root+"/")+" --run", arg(1))
+					end = receipt(g.Root, "setup/go-test-core.sh --affected "+strings.TrimPrefix(arg(1), g.Root+"/")+" --run", arg(1))
 				}
 				rc, err := g.RunAffected(reached, paths)
 				rc = fail(rc, err)

@@ -40,10 +40,14 @@ type Host struct {
 
 // New is the Host of the real machine, under the caller's environment.
 func New(getenv func(string) string) *Host {
+	return newHost(getenv, 10*time.Second)
+}
+
+func newHost(getenv func(string) string, psBound time.Duration) *Host {
 	h := &Host{Now: time.Now, Sleep: time.Sleep, Getenv: getenv, Err: os.Stderr}
 	h.Procs = func() Table {
 		now := h.Now() // before ps: its ages count from when it started, however late it answers
-		return parseProcs(output("ps", "-axo", "pid=,ppid=,stat=,etime="), now)
+		return parseProcs(outputWithin(psBound, "ps", "-axo", "pid=,ppid=,stat=,etime="), now)
 	}
 	h.Read = func() Readings { return read(getenv) }
 	h.fullRead = func(cap int) Readings { return fullRead(getenv, cap) }
@@ -154,7 +158,11 @@ func (h *Host) EndTree(root int, grace time.Duration) {
 
 // output is a command's stdout, "" when it cannot run, fails or is cut: a partial `ps` would read as the whole table.
 func output(name string, args ...string) string {
-	_, c, cancel := proc.BoundedCmd(10*time.Second, time.Second, name, args...)
+	return outputWithin(10*time.Second, name, args...)
+}
+
+func outputWithin(bound time.Duration, name string, args ...string) string {
+	_, c, cancel := proc.BoundedCmd(bound, time.Second, name, args...)
 	defer cancel()
 	out, err := c.Output()
 	if err != nil {

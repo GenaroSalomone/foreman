@@ -75,6 +75,7 @@
             "type": "object", "additionalProperties": false, "required": ["name", "why", "at"],
             "properties": {
               "name": { "type": "string" }, "why": { "type": "string" }, "at": { "$ref": "#/$defs/ms" },
+              "request_id": { "type": "string", "minLength": 1 },
               "state": { "enum": ["given", "declined"] }, "notice": { "enum": ["pending", "uncertain"] }
             },
             "dependentRequired": { "state": ["notice"], "notice": ["state"] }

@@ -281,7 +281,7 @@ func (d *dsp) dispatchManifest(dir string) {
 			}
 		}
 		if d.verifyFullSuite { // # MUTATION-ANCHOR: 844-M22
-			verifyLine += "\n              WILL TIME OUT AT CLOSE: this names the full suite (~1000s) without HW_TEST_GATE=fast, against hw done's " + brVerifyTimeout() + "s timeout. Edit the brief now: HW_TEST_GATE=fast bash setup/test-hw"
+			verifyLine += "\n              WILL TIME OUT AT CLOSE: this names the full suite (~1000s) without HW_TEST_GATE=fast, against hw done's " + brVerifyTimeout() + "s timeout. Edit the brief now: HW_TEST_GATE=fast setup/test-hw"
 		}
 	} else if d.brief == "" {
 		verifyLine = "none — no brief, so nothing to run and nothing measured at close"
@@ -616,7 +616,7 @@ func (d *dsp) dispatchManifest(dir string) {
 	if d.verifyFullSuite {
 		d.Warn("this brief's verification names the full suite without HW_TEST_GATE=fast")
 		d.Warn("hw runs it itself at close, bounded at " + brVerifyTimeout() + "s; the full suite is ~1000s, so it will exit 124 and read as a FAILED verification, not a slow one")
-		d.Warn("full-suite coverage is already mandatory at push (setup/hooks/pre-push). Fix the brief now — it is free until this launches: HW_TEST_GATE=fast bash setup/test-hw")
+		d.Warn("full-suite coverage is already mandatory at push (setup/hooks/pre-push). Fix the brief now — it is free until this launches: HW_TEST_GATE=fast setup/test-hw")
 	}
 	if d.dispatchRoute == "reuse" {
 		return

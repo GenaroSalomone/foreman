@@ -1413,10 +1413,10 @@ func (w *hsWorld) putValueLocked(bw, lane, spec, value string, replace, saving b
 	return 0
 }
 
-const hsSaveUsage = "usage: hw secret save <lane>/<item>[.<field>] [--notice]   (a person's verb: Give on a brainer's cockpit request)"
+const hsSaveUsage = "usage: hw secret save <lane>/<item>[.<field>] [--notice=<request_id>]   (a person's verb: Give on a brainer's cockpit request)"
 
 func (w *hsWorld) cmdSave(args []string) int {
-	noticeOnly := len(args) == 2 && args[1] == "--notice"
+	noticeOnly := len(args) == 2 && strings.HasPrefix(args[1], "--notice=") && args[1] != "--notice="
 	if len(args) != 1 && !noticeOnly {
 		w.die(hsSaveUsage)
 	}
@@ -1425,6 +1425,12 @@ func (w *hsWorld) cmdSave(args []string) int {
 		w.die(hsSaveUsage)
 	}
 	entry, ok := chanidx.Find(w.chanLoad(lane, chanidx.BrainerTask), spec)
+	if noticeOnly && ok && entry.RequestID == "" {
+		w.die("the vault request has no ID; refresh the cockpit")
+	}
+	if noticeOnly && ok && "--notice="+entry.RequestID != args[1] {
+		w.die("the vault request was replaced; refresh the cockpit")
+	}
 	if noticeOnly && (!ok || entry.Dir != chanidx.DirToAgent || entry.Notice != "pending" ||
 		(entry.State != chanidx.StateGiven && entry.State != chanidx.StateDeclined)) {
 		w.die("no pending notice for " + args[0] + "; refresh the cockpit")
@@ -1493,18 +1499,39 @@ func (w *hsWorld) cmdSave(args []string) int {
 	if entry.State == chanidx.StateDeclined {
 		answer = "Decline recorded."
 		msg = spec + " was declined"
-		fmt.Fprintln(w.out, msg)
+		if !noticeOnly {
+			fmt.Fprintln(w.out, msg)
+		}
 	}
 	const check = "Delivery is uncertain. Check the brainer; do not resend."
 	if entry.Notice == "uncertain" {
 		w.die(answer + " " + check)
 	}
-	failure, uncertain := w.wakeVault(lane, entry.Route, msg)
+	pane, failure := w.vaultPane(lane, entry.Route)
+	if failure == "" && noticeOnly {
+		// The lookup can block, so it neither holds the index nor comes after the claim: a request that changed meanwhile is refused here,
+		// and a retry killed while it sends stays uncertain.
+		if !record("uncertain") {
+			paused = false
+			w.die("the vault request was replaced or its notice changed; refresh the cockpit")
+		}
+		if entry.State == chanidx.StateDeclined {
+			fmt.Fprintln(w.out, msg)
+			if entry.At != "" { // the send can wait: a brainer that has asked again meanwhile must see which request this answers
+				msg += " (the one asked at " + entry.At + ")"
+			}
+		}
+	}
+	uncertain := false
+	if failure == "" {
+		failure, uncertain = w.sendVault(entry.Route, pane, msg)
+	}
 	if uncertain {
 		record("uncertain")
 		w.die(answer + " " + failure + " " + check)
 	}
 	if failure != "" {
+		record("pending")
 		w.die(answer + " " + failure + " Use Retry notice once the problem is resolved.")
 	}
 	record("")
@@ -1512,32 +1539,36 @@ func (w *hsWorld) cmdSave(args []string) int {
 	return 0
 }
 
-func (w *hsWorld) wakeVault(lane, route, msg string) (failure string, uncertain bool) {
-	var pane string
+// vaultPane is the lane's one live brainer on route, or why there is none.
+func (w *hsWorld) vaultPane(lane, route string) (pane, failure string) {
 	switch route {
 	case mux.HC:
 		root := w.getenv("HW_BRAIN_ROOT")
 		if root == "" {
-			return "Cannot locate the brainer: HW_BRAIN_ROOT is unset.", false
+			return "", "Cannot locate the brainer: HW_BRAIN_ROOT is unset."
 		}
 		hits, listed := invokers.LaneBrainers(func(args ...string) (string, bool) {
 			return hcOut(5*time.Second, args...)
 		}, filepath.Join(root, lane), "")
 		if !listed {
-			return "Could not list live hc brainers.", false
+			return "", "Could not list live hc brainers."
 		}
 		if len(hits) != 1 {
-			return fmt.Sprintf("Expected one live hc brainer for %s; found %d.", lane, len(hits)), false
+			return "", fmt.Sprintf("Expected one live hc brainer for %s; found %d.", lane, len(hits))
 		}
 		pane = hits[0]
 	case mux.Herdr:
 		pane = w.brainerPane(lane)
 	default:
-		return "The request has no supported notice route.", false
+		return "", "The request has no supported notice route."
 	}
 	if pane == "" {
-		return "Could not identify a single live brainer for " + lane + ".", false
+		return "", "Could not identify a single live brainer for " + lane + "."
 	}
+	return pane, ""
+}
+
+func (w *hsWorld) sendVault(route, pane, msg string) (failure string, uncertain bool) {
 	found, err := w.sendReport([]string{route, pane, "-", "-"}, msg, io.Discard)
 	if !found {
 		return "channel-send not found.", false

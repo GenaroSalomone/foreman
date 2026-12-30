@@ -1,8 +1,1 @@
-#!/usr/bin/env bash
-# verify-for-push — a shim of `foreman-dev verify-for-push` (core/internal/gate), built from this tree; it keeps the name verify-for-push, which the queue
-# knows a full suite by.
-set -euo pipefail
-here="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-. "$here/runner-shim.sh"
-cd "$here/.."
-runner_exec "$here/verify-for-push" verify-for-push "$@"
+runner

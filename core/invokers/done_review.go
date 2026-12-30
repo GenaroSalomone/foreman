@@ -102,8 +102,11 @@ func FindingsIndex(report string) (items []string, problem string, present bool)
 	if parts == nil {
 		return nil, "Findings index missing (use Findings: none or list the items)", false
 	}
-	if len(parts) == 1 && parts[0] == "none" {
-		return nil, "", true
+	if len(parts) == 1 {
+		if rest, ok := strings.CutPrefix(parts[0], "none"); ok &&
+			(rest == "" || strings.IndexAny(strings.TrimSpace(rest), ".;,:-–—") == 0) {
+			return nil, "", true
+		}
 	}
 	for _, part := range parts {
 		if part == "" {

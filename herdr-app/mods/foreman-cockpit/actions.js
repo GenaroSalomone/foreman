@@ -66,12 +66,12 @@ export function offers(row, table) {
     add("Rule", "ruling", { pane: row.pane, expected_task: `${row.run}/${row.task_n}` });
   }
   if (row.attention === "report" && row.actions?.done === true) add("Done", "done", { project: row.project, task: row.task });
-  // A value is given or looked at in a terminal, by name: the name is all the row carries.
+  // Values stay in the terminal; a notice retry also needs the identity of the answered request.
   if (row.attention === "ask" && ask?.kind === "secret" && ask.secret) {
     const verb = row.vault ? "vault-put" : "secret-give";
     const notice = row.vault ? ask.secret.notice : undefined;
     if (table[verb]?.tty && notice !== "uncertain") add(notice === "pending" ? "Retry notice" : "Give", verb,
-      { project: row.project, task: row.task, name: ask.secret.name, why: ask.secret.why ?? "", multiline: ask.secret.read === true, notice: notice === "pending" });
+      { project: row.project, task: row.task, name: ask.secret.name, why: ask.secret.why ?? "", multiline: ask.secret.read === true, notice: notice === "pending", request_id: ask.secret.request_id });
   }
   for (const e of leftOf(row)) add("Look", "secret-look", { project: row.project, task: row.task, name: e.name }); // `c` in its terminal copies
   return out;
@@ -83,12 +83,13 @@ export function offers(row, table) {
 export const queueOffers = (row, table) => offers(row, table).filter((o) => o.verb !== "done" && !(o.verb === "ruling" && onlyLeft(row)));
 
 // The argv a verb runs: the template with every `<name>` (a word, or inside one: `<project>/<task>`) replaced by exactly
-// one element of `params`, a `[--flag]` word kept only when `params.flag` is true, and for a verb that takes text, the
+// one element of `params`, a bracketed option (`[--flag]` or `[--flag=<name>]`) kept only when `params.flag` is true, and for a verb that takes text, the
 // text as the ONE last element in place of the lone `-`. Throws on a missing parameter.
 export function argvOf(spec, params, text) {
   const argv = spec.argv.flatMap((w) => {
-    const opt = /^\[--([a-z]+)\]$/.exec(w);
-    if (opt !== null) return params[opt[1]] === true ? [`--${opt[1]}`] : [];
+    const opt = /^\[--([a-z]+)(?:=<[a-z_]+>)?\]$/.exec(w);
+    if (opt !== null && params[opt[1]] !== true) return [];
+    if (opt !== null) w = w.slice(1, -1);
     return [w.replace(/<([a-z_]+)>/g, (_m, name) => {
       const v = params[name];
       if (typeof v !== "string" || v === "") throw new Error(`the row has no ${name}`);
@@ -105,6 +106,10 @@ export function argvOf(spec, params, text) {
 export function ttyArgv(table, verb, params, bin = null) {
   const spec = table?.[verb];
   if (!spec?.tty) return { refused: "Not run: that action is not a terminal verb of cockpit/verbs.txt." };
+  if (verb === "vault-put" && params.notice === true) {
+    if (!spec.argv.includes("[--notice=<request_id>]")) return { refused: "Retry notice not run: the installed cockpit verb cannot carry a request ID. Update Foreman." };
+    if (!params.request_id) return { refused: "Retry notice not run: the vault request has no ID. Refresh the cockpit." };
+  }
   try {
     const argv = argvOf(spec, params, null);
     return { argv: bin ? [`${bin}/${argv[0]}`, ...argv.slice(1)] : argv };

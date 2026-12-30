@@ -1,9 +1,11 @@
 package invokers
 
 import (
+	"bufio"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -96,17 +98,19 @@ func piWorkflowOutputs(root, runID, callID string) map[string]string {
 	return outputs
 }
 
+type piNoticeChild struct{ WorkflowKey, RunID, Agent, Status string }
+
+type piNoticeRun struct {
+	RunID, WorkflowRunID, Agent, Status, WorkflowReceiptPath string
+	ChildRuns, ChildOutputs                                  []piNoticeChild
+}
+
 // The native notification carries child metadata and bounded previews. A truncated or absent preview is not a result;
 // in that case only the full workflow record can prove the pair and feed the frozen-ledger check.
 func (e *piExtractor) piAsyncNotice(raw []byte, p *TranscriptProof) {
 	var notice struct {
 		CustomType, Content string
-		Details             struct {
-			Runs []struct {
-				RunID, WorkflowRunID, Agent, Status string
-				ChildOutputs                        []struct{ WorkflowKey, RunID, Agent, Status string }
-			}
-		}
+		Details             struct{ Runs []piNoticeRun }
 	}
 	if json.Unmarshal(raw, &notice) != nil || notice.CustomType != "subagent-notify" {
 		return
@@ -114,6 +118,9 @@ func (e *piExtractor) piAsyncNotice(raw []byte, p *TranscriptProof) {
 	_, previews, _ := strings.Cut(notice.Content, "\nChild outputs:\n")
 	blocks := strings.Split("\n"+previews, "\n- key=")[1:]
 	for _, run := range notice.Details.Runs {
+		if len(e.nested) != 0 {
+			e.piNestedNotice(p, run)
+		}
 		r, ok := e.async[run.RunID]
 		if !ok || run.WorkflowRunID != run.RunID || run.Agent != "workflow" || run.Status != "completed" || len(run.ChildOutputs) != 2 {
 			continue
@@ -145,4 +152,105 @@ func (e *piExtractor) piAsyncNotice(raw []byte, p *TranscriptProof) {
 			delete(e.async, run.RunID)
 		}
 	}
+}
+
+// Resolve before opening: neither the notice nor the receipt can widen either trusted root.
+func piContainedFile(root, path string) string {
+	r, er := filepath.EvalSymlinks(root)
+	f, ef := filepath.EvalSymlinks(path)
+	rel, err := filepath.Rel(r, f)
+	if root == "" || !filepath.IsAbs(path) || er != nil || ef != nil || err != nil || !filepath.IsLocal(rel) || !isRegular(f) {
+		return ""
+	}
+	return f
+}
+
+func (e *piExtractor) piNestedNotice(p *TranscriptProof, n piNoticeRun) {
+	if n.Agent != "workflow" || n.Status != "completed" || n.RunID != n.WorkflowRunID || !filepath.IsLocal(n.RunID) || filepath.Base(n.RunID) != n.RunID || len(n.ChildRuns) != 2 {
+		return
+	}
+	path := piContainedFile(e.asyncRoot, filepath.Join(e.asyncRoot, n.RunID, "workflow-receipt.json"))
+	if named, err := filepath.EvalSymlinks(n.WorkflowReceiptPath); path == "" || err != nil || named != path { // /tmp and /private/tmp are one root
+		return
+	}
+	var receipt struct {
+		WorkflowRunID, State string
+		WorkflowChildren     struct {
+			ParentToolCallID, WorkflowRunID string
+			Children                        []struct{ ChildID, RunID, Agent, State, SessionFile string }
+		}
+	}
+	body, err := os.ReadFile(path)
+	if err != nil || json.Unmarshal(body, &receipt) != nil || receipt.State != "complete" || receipt.WorkflowRunID != n.RunID {
+		return
+	}
+	w := receipt.WorkflowChildren
+	slot, ok := e.nested[w.ParentToolCallID]
+	if !ok || w.WorkflowRunID != n.RunID || len(w.Children) != 2 || w.Children[0].RunID == w.Children[1].RunID {
+		return
+	}
+	var names, prompts []string
+	native := piWorkflowOutputs(e.asyncRoot, n.RunID, w.ParentToolCallID)
+	outputs := map[string]string{}
+	for _, c := range w.Children {
+		if c.State != "completed" || !isJudgeName(c.Agent) || !slices.Contains(n.ChildRuns, piNoticeChild{c.ChildID, c.RunID, c.Agent, c.State}) {
+			return
+		}
+		file := piContainedFile(e.root, c.SessionFile)
+		runDir := filepath.Dir(file)
+		want := filepath.Join(strings.TrimSuffix(e.file, ".jsonl"), c.RunID)
+		if filepath.Base(file) != "session.jsonl" || !strings.HasPrefix(filepath.Base(runDir), "run-") || filepath.Base(filepath.Dir(runDir)) != c.RunID || !sameDir(filepath.Dir(runDir), want) {
+			return
+		}
+		prompt, output := piChildSession(file)
+		if prompt == "" || output == "" || slices.Contains(names, c.Agent) {
+			return
+		}
+		names, prompts = append(names, c.Agent), append(prompts, prompt)
+		if text := native[c.Agent]; strings.TrimSpace(text) != "" {
+			output = text
+		}
+		outputs[c.Agent] = output
+	}
+	if (piAsyncRound{piCall{names: names, args: strings.Join(prompts, "\n")}, slot}).prove(p, outputs) {
+		delete(e.nested, w.ParentToolCallID)
+	}
+}
+
+func piChildSession(file string) (prompt, output string) {
+	f, err := os.Open(file)
+	if err != nil {
+		return "", ""
+	}
+	defer f.Close()
+	s := bufio.NewScanner(f)
+	s.Buffer(make([]byte, 1<<16), 1<<28)
+	seenUser := false
+	for s.Scan() {
+		var l struct {
+			Type    string
+			Message struct {
+				Role, StopReason string
+				Content          json.RawMessage
+			}
+		}
+		if json.Unmarshal(s.Bytes(), &l) != nil {
+			return "", ""
+		}
+		if l.Type != "message" {
+			continue
+		}
+		m := l.Message
+		output = ""
+		if m.Role == "user" && !seenUser {
+			prompt, seenUser = textOfContent(m.Content), true
+		}
+		if m.Role == "assistant" && m.StopReason == "stop" {
+			output = textOfContent(m.Content)
+		}
+	}
+	if s.Err() != nil {
+		return "", ""
+	}
+	return strings.TrimSpace(prompt), strings.TrimSpace(output)
 }

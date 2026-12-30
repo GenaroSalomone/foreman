@@ -66,4 +66,4 @@ jobs:
         env:
           HW_TEST_GATE: fast
           HW_TEST_JOBS: '2'
-        run: bash setup/test-hw
+        run: setup/test-hw

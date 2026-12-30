@@ -14,6 +14,21 @@ import (
 
 var trainStopGrace = 30 * time.Second // a test shortens it
 
+// pushEvent tracks the unmatched start and serializes normal verdicts with the signal handler.
+func (r *trainRun) pushEvent(verb, sha string, verdict ...string) {
+	r.mu.Lock()
+	if r.stopping {
+		r.mu.Unlock()
+		select {}
+	}
+	defer r.mu.Unlock()
+	r.pendingPush = ""
+	if verb == "push-start" {
+		r.pendingPush = sha
+	}
+	r.event(verb, "", sha, verdict...)
+}
+
 // startSuite starts a suite the signal handler knows how to end. Its wait, and any later start, never return once the train is
 // stopping: what a suite cut short said must move nothing.
 func (r *trainRun) startSuite(cmd *exec.Cmd) (wait func() error, err error) {

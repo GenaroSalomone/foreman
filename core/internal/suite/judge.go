@@ -241,9 +241,12 @@ func only(o Options, root string) int {
 func (r *run) prepare() error {
 	r.host = machine.New(os.Getenv)
 	r.host.Err = r.Err
-	if r.getenv("HW_TEST_TMPROOT") == "" && r.has("hw-test-prune") {
-		if root, err := r.tool("bash", r.sub("hw-test-prune"), "--print-root"); err == nil && root != "" {
-			r.set("HW_TEST_TMPROOT", root)
+	c := Cache{Env: r.getenv, Err: r.Err, Now: r.host.Now}
+	if r.getenv("HW_TEST_TMPROOT") == "" {
+		if root := c.tmpRoot(); makeCacheRoot(root) {
+			if real := realDir(root); real != "" {
+				r.set("HW_TEST_TMPROOT", real)
+			}
 		}
 	}
 	base := cmp.Or(r.getenv("TMPDIR"), "/tmp")
@@ -254,12 +257,10 @@ func (r *run) prepare() error {
 	if r.dir, err = os.MkdirTemp(base, "hw-test-jobs."); err != nil {
 		return err
 	}
-	if r.getenv("GOCACHE") == "" && r.has("gocache.sh") {
-		if c, err := r.tool("bash", "-c", `. "$1" && gocache_default`, "_", r.sub("gocache.sh")); err == nil && c != "" {
-			r.set("GOCACHE", c)
-		}
+	if r.getenv("GOCACHE") == "" {
+		r.set("GOCACHE", c.Default())
 	}
-	r.sweep()
+	r.sweep(c)
 	if r.Shadow && r.cacheable() { // its own store: it writes, clears and replays nothing the old runner reads
 		if d, err := r.cacheTool("dir"); err == nil && d != "off" {
 			r.set("HW_VERDICT_CACHE", r.apart(d))
@@ -385,7 +386,7 @@ func (j *job) secs() int64 {
 }
 
 // judge is what one run of j concluded.
-func (r *run) judge(j *job, ran Ran) outcome {
+func (r *run) judge(j *job, ran Ran, afterBudgetOverrun bool) outcome {
 	name := filepath.Base(j.Path)
 	label := "setup/tests/" + name
 	switch j.Kind {
@@ -411,17 +412,39 @@ func (r *run) judge(j *job, ran Ran) outcome {
 		out.quiet = true
 		return out
 	}
+	if ran.Code != 0 && afterBudgetOverrun {
+		return red(retryable("red"), ran.Code, fmt.Sprintf("%s failed (exit %d)", j.Name, ran.Code),
+			"runner: %s failed (exit %d) on its re-run alone after a budget overrun — a subject that passes once and fails once is not in the fast gate", label, ran.Code)
+	}
 	if ran.Code != 0 {
 		return red(retryable("red"), ran.Code, fmt.Sprintf("%s failed (exit %d)", j.Name, ran.Code), "suite: %s failed (exit %d)", label, ran.Code)
 	}
 	if j.Kind != Subject {
 		return outcome{}
 	}
-	if wall := ran.End.Sub(ran.Start); j.Budget > 0 && wall > j.Budget {
-		out := red(retryable("budget"), 1, fmt.Sprintf("%s over its fast-gate budget (%dms > %dms)", label, wall.Milliseconds(), j.Budget.Milliseconds()),
-			"runner: %s took %dms, over the %dms budget in setup/suite-data/test-budgets.json", label, wall.Milliseconds(), j.Budget.Milliseconds())
-		out.quiet = true
-		return out
+	if wall := ran.End.Sub(ran.Start); j.Budget > 0 && wall.Milliseconds() > j.Budget.Milliseconds() {
+		load := readBudgetLoad(r.getenv, machine.LocalLoad1)
+		v := decideBudget(wall, ran.CPU, j.Budget, load)
+		w, cpu, limit := wall.Milliseconds(), ran.CPU.Milliseconds(), j.Budget.Milliseconds()
+		if v.code != 0 {
+			attempt := ""
+			if afterBudgetOverrun {
+				attempt = " alone on its re-run after a budget overrun"
+			}
+			out := red(retryable("budget"), v.code, fmt.Sprintf("%s over its fast-gate budget (%dms > %dms)", label, w, limit),
+				"runner: %s took %dms%s (CPU %dms), over the %dms budget in setup/suite-data/test-budgets.json — judged on %s (%s; %s)", label, w, attempt, cpu, limit, v.mode, v.reason, load.description())
+			out.quiet = true
+			return out
+		}
+		if v.mode == "cpu" {
+			r.sayf("runner: %s BUDGET APPLIED TO CPU, NOT WALL: wall %dms is over the %dms budget (%s; %s); CPU user+sys %dms is within twice that budget\n", label, w, limit, v.reason, load.description(), cpu)
+		} else if v.mode == "grace" {
+			r.sayf("runner: %s NEAR MISS, NOT REFUSED: %dms is over the %dms budget by at most a quarter, and its CPU user+sys %dms is within the budget — it waited, it did not compute (%s)\n", label, w, limit, cpu, load.description())
+		}
+	}
+	if wall, own := ran.End.Sub(ran.Start).Milliseconds(), r.Budgets.Own(j.Name).Milliseconds(); j.Budget > 0 && own > 0 &&
+		own*2 > (seconds(r.Budgets.Threshold)+time.Second).Milliseconds() && wall*2 > own*3 {
+		r.sayf("runner: %s DRIFT WARNING (not a failure): %dms is %d%% of its own %dms in test-budgets.json, and it is only inside the gate because its ceiling is twice that number — re-measure it with setup/measure-tests.sh when the machine is quiet\n", label, wall, wall*100/own, own)
 	}
 	var cov bytes.Buffer
 	if code := HostCoverage(r.sub("mutation")).MutationCoverage(j.Path, ran.Out, &cov, &cov); code != 0 {
@@ -475,7 +498,7 @@ func (r *run) gate() int {
 	sig := r.run(children, func(n int, ran Ran) {
 		j := r.jobs[of[n]]
 		j.ran, j.turn, j.seen, j.ranIt = ran, ran, true, true
-		j.out = r.judge(j, ran)
+		j.out = r.judge(j, ran, false)
 		r.emit()
 	})
 	if sig != nil && sig != redStop {
@@ -506,6 +529,10 @@ func (r *run) run(children []Child, done func(int, Ran)) os.Signal {
 	return sig
 }
 
+func budgetRetryRecovered(name string, elapsed, limit time.Duration) string {
+	return fmt.Sprintf("budget overrun under load: %s %dms/%dms (refused once in the pool, alone it fits)\n", name, elapsed.Milliseconds(), limit.Milliseconds())
+}
+
 // again runs each retryable red once more, alone, in print order: the second run decides.
 func (r *run) again() int {
 	of := r.retry
@@ -521,10 +548,13 @@ func (r *run) again() int {
 		j := of[n]
 		first, was := j.out, j.ran
 		j.ran = ran
-		j.out = r.judge(j, ran)
+		j.out = r.judge(j, ran, first.why == "budget")
 		r.show(j)
 		if j.out.why == "" {
 			r.count(j)
+			if first.why == "budget" {
+				r.printf("%s", budgetRetryRecovered(j.Name, ran.End.Sub(ran.Start), j.Budget))
+			}
 			r.flaky(j, first, was)
 			return
 		}

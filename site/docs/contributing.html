@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="foreman-source" content="CONTRIBUTING.md sha256:f3d9defb7ad61c0d9ad138d9aef202041e2b07c29f2ec5cce1c564500a1279e2">
+<meta name="foreman-source" content="CONTRIBUTING.md sha256:e8792a016e293dc6fd45a7b09190e5d2047d7e672bec12f7c244f956cf30cec6">
 <title>Contributing to foreman — foreman</title>
 <link rel="canonical" href="https://foremanhq.genarosalomone.workers.dev/docs/contributing.html">
 <link rel="icon" href="../favicon.svg" type="image/svg+xml">
@@ -32,7 +32,7 @@ your agent. The issue templates ask for exactly that.</p>
 <p>A vulnerability is not an issue: see <a href="security.html"><code>SECURITY.md</code></a>.</p>
 <h2 id="changing-something">Changing something</h2>
 <ol><li>Clone the repository (the <a href="readme.html#quickstart">README</a> has the command)
-and run the fast gate once in it, to see it green before you start:<pre><code class="language-sh">HW_TEST_GATE=fast bash setup/test-hw</code></pre></li><li>Open a pull request with the test that fails without your change. A
+and run the fast gate once in it, to see it green before you start:<pre><code class="language-sh">HW_TEST_GATE=fast setup/test-hw</code></pre></li><li>Open a pull request with the test that fails without your change. A
 behaviour fix ships its test; a refactor changes no expectation.</li><li>Run the fast gate again before you send it. CI runs the same gate on Linux
 and macOS.</li><li>A change to what a guard allows or refuses comes with a vector in
 <code>setup/guards/</code> for the new case.</li><li>Commit messages follow <a href="https://www.conventionalcommits.org/">Conventional Commits</a>

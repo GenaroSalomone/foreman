@@ -1,124 +1,84 @@
-#!/usr/bin/env bash
-# build-core — hw-core for the four targets, from one machine, reproducibly.
-#
-#     setup/build-core                  all four targets into core/dist/<os>-<arch>/, plus SHA256SUMS
-#     setup/build-core --native         only this machine's target
-#     setup/build-core --verify         build everything a second time elsewhere and require the same sha256 (outside the short lane)
-#     setup/build-core --pack           also pack each target as hw-core-<os>-<arch>.tar.gz (hw-core and its SHA256SUMS: what a
-#                                       release attaches and the Homebrew formula's resources fetch), and list those archives' sha256 in SHA256SUMS.tgz
-#     setup/build-core --time           also print how long each target took to build
-#     setup/build-core --out <dir>      write there instead of core/dist (a new or empty directory, or one a
-#                                       previous build-core made; anything else is refused, never emptied)
-#
-# Except --verify, it runs in setup/heavy's short lane (<= 120 s beside the slot holder; it takes ~11 s), so it never waits
-# behind a long run.
-# The targets: darwin arm64 and amd64, linux amd64 and arm64. Windows was removed in 0.7.0.
-# Nothing on the building machine is needed beyond the Go toolchain: CGO_ENABLED=0 and the standard
-# library only, so no linker, no C compiler, and no host for the other systems.
-#
-# REPRODUCIBLE MEANS THE SAME BYTES: -trimpath (no build path in the binary), -buildvcs=false (no
-# commit stamp), an empty build id and stripped symbols (-ldflags "-s -w -buildid="), GOFLAGS cleared,
-# GOTOOLCHAIN=local (the toolchain is the one installed, never one downloaded mid-build), and the
-# sources read from core/ only. `--verify` proves it on this machine; `SHA256SUMS` carries it to others.
-set -euo pipefail
+#!/usr/bin/env python3
+"""build-core — hw-core for the four targets, from one machine, reproducibly.
 
-HERE="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-ROOT="$(cd -P "$HERE/.." && pwd)"
-SRC="$ROOT/core"
-OUT="$SRC/dist"
-NATIVE=0; VERIFY=0; TIME=0; PACK=0; OUT_GIVEN=0
-MARK=.build-core   # what marks a directory as one build-core made, and so may rebuild
-TARGETS="darwin/arm64 darwin/amd64 linux/amd64 linux/arm64"
+    setup/build-core              all four targets into core/dist/<os>-<arch>/, plus SHA256SUMS
+    setup/build-core --native     only the Go toolchain's configured target
+    setup/build-core --verify     build twice at different paths and compare SHA256SUMS (outside the short lane)
+    setup/build-core --pack       also write hw-core-<os>-<arch>.tar.gz and SHA256SUMS.tgz
+    setup/build-core --time       print how long each target took to build
+    setup/build-core --out <dir>  write to a new, empty, or previously owned output directory
+"""
+# It builds and becomes core/cmd/buildcore, without depending on hw-core or heavy.
+import hashlib
+import os
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
 
-ARGS=("$@")   # the loop below shifts them away; the short lane re-runs this script with them
-while [ $# -gt 0 ]; do
-  case "$1" in
-    --native) NATIVE=1; shift ;;
-    --verify) VERIFY=1; shift ;;
-    --time)   TIME=1; shift ;;
-    --pack)   PACK=1; shift ;;
-    --out)    [ $# -ge 2 ] || { echo "build-core: --out needs a directory" >&2; exit 64; }; OUT="$2"; OUT_GIVEN=1; shift 2 ;;
-    -h|--help) sed -n '2,/^set -/{/^set -/!p;}' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
-    *) echo "build-core: unknown argument $1 (see --help)" >&2; exit 64 ;;
-  esac
-done
-command -v go >/dev/null 2>&1 || { echo "build-core: no go toolchain on PATH" >&2; exit 1; }
 
-# An 11-second build does not queue behind a run of hours: take setup/heavy's short lane (<= 120 s, beside the slot
-# holder). Not when already inside a slot or a short job (HW_HEAVY_RUNNING), and not for --verify, which builds twice
-# and has no business under a 120 s cap on a cold Go cache. Not for core-rebuild's build either: it has its own lock, and
-# setup/heavy asking for it would wait for itself.
-if [ "$VERIFY" = 0 ] && [ -z "${HW_HEAVY_RUNNING:-}" ] && [[ "$OUT" != */hw-core-rebuild.* ]] && [ -x "$HERE/heavy" ]; then
-  exec "$HERE/heavy" --short --tag build-core -- "${BASH_SOURCE[0]}" ${ARGS[@]+"${ARGS[@]}"}
-fi
+def check(argv):
+    """The only reading of help and usage: neither needs a compiler that works."""
+    args = iter(argv)
+    for arg in args:
+        if arg in ("-h", "--help"):
+            print(__doc__, end="")
+            sys.exit(0)
+        if arg == "--out":
+            if next(args, None) is not None:
+                continue
+            error = "--out needs a directory"
+        elif arg in ("--native", "--verify", "--pack", "--time"):
+            continue
+        else:
+            error = f"unknown argument {arg} (see --help)"
+        print("build-core:", error, file=sys.stderr)
+        sys.exit(64)
 
-if [ "$NATIVE" = 1 ]; then
-  TARGETS="$(go env GOOS)/$(go env GOARCH)"
-fi
 
-sha256() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
+def main():
+    check(sys.argv[1:])
+    go = shutil.which("go")
+    if go is None:
+        sys.exit("build-core: no go toolchain on PATH")
+    entry = Path(__file__).absolute().parent.resolve() / "build-core"
+    source = entry.parent.parent / "core/cmd/buildcore/main.go"
+    tool = Path(go).resolve()
+    st = tool.stat()
+    code = source.read_bytes()
+    key = hashlib.sha256(code + os.fsencode(f"{tool}:{st.st_ctime_ns}")).hexdigest()
+    home_cache = Path.home() / ("Library/Caches" if sys.platform == "darwin" else ".cache")
+    cache = Path(os.environ.get("XDG_CACHE_HOME") or home_cache) / "foreman/buildcore"
+    try:
+        cache.mkdir(mode=0o700, parents=True, exist_ok=True)
+        writable = os.access(cache, os.W_OK | os.X_OK)
+    except OSError:
+        writable = False
+    if not writable and not os.access(cache / key, os.X_OK):
+        # A home that cannot be written still builds: the same cache, private to this user, in the temporary folder.
+        cache = Path(tempfile.gettempdir()) / f"foreman-buildcore-{os.getuid()}"
+        cache.mkdir(mode=0o700, exist_ok=True)
+        st = cache.lstat()
+        if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid() or st.st_mode & 0o077:
+            sys.exit(f"build-core: {cache} is not a private folder of this user; refusing to run a builder from it")
+    program = cache / key
+    if not os.access(program, os.X_OK):
+        # --native can target another architecture; the builder must run on the host.
+        env = dict(os.environ, GOOS="", GOARCH="", GOENV="off", GOFLAGS="", GO111MODULE="off",
+                   GOWORK="off", GOTOOLCHAIN="local", CGO_ENABLED="0", GOPROXY="off", GOSUMDB="off")
+        with tempfile.TemporaryDirectory(dir=cache) as staging:
+            built = Path(staging) / "buildcore"
+            snapshot = built.with_suffix(".go")
+            snapshot.write_bytes(code)
+            status = subprocess.call([go, "build", "-trimpath", "-o", str(built), str(snapshot)], env=env)
+            if status:
+                sys.exit(status if status > 0 else 128 - status)
+            built.replace(program)
+    # exec preserves the builder's exit status (including 75) and signal identity.
+    os.execv(program, [str(program), "--bootstrap", str(entry), *sys.argv[1:]])
 
-# build_all <out dir>: every target, then SHA256SUMS in that directory.
-build_all() {
-  local out="$1" t os arch ext dest start end
-  # only what this script creates is removed, never the directory itself
-  # no target directory is removed first: each binary is renamed into place, so a command run meanwhile meets the old one or the new one
-  for t in $TARGETS; do rm -f "$out/${t%/*}-${t#*/}/invokers" "$out/${t%/*}-${t#*/}/SHA256SUMS"; done
-  rm -f "$out/SHA256SUMS" "$out/SHA256SUMS.invokers" "$out/SHA256SUMS.tgz" "$out"/hw-core-*.tar.gz; mkdir -p "$out"; : > "$out/$MARK"
-  for t in $TARGETS; do
-    os="${t%/*}"; arch="${t#*/}"; dest="$out/$os-$arch/hw-core"
-    mkdir -p "$(dirname "$dest")"
-    start="$(date +%s)"
-    ( cd "$SRC" && env -u GOFLAGS CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" GOTOOLCHAIN=local GOWORK=off \
-        go build -trimpath -buildvcs=false -ldflags "-s -w -buildid=" -o "$dest.new.$$" . )
-    mv -f "$dest.new.$$" "$dest"
-    end="$(date +%s)"
-    [ "$TIME" = 0 ] || printf 'build-core: %-14s %3ss  %s bytes\n' "$os/$arch" "$((end - start))" "$(wc -c < "$dest" | tr -d ' ')"
-  done
-  # only what THIS run built: a target directory left by an earlier, wider build is not named
-  local -a built=()
-  for t in $TARGETS; do built+=("${t%/*}-${t#*/}/hw-core"); done
-  ( cd "$out" && sha256 -- "${built[@]}" | sed 's|  \*\{0,1\}|  |' | LC_ALL=C sort -k2 > SHA256SUMS )
-  if [ "$PACK" = 1 ]; then
-    # the pair's own sums go beside it: what install.sh checks a prebuilt against, wherever the pair was unpacked
-    for t in $TARGETS; do
-      ( cd "$out/${t%/*}-${t#*/}" && sha256 -- hw-core | sed 's|  \*\{0,1\}|  |' > SHA256SUMS )
-      tar -C "$out/${t%/*}-${t#*/}" -czf "$out/hw-core-${t%/*}-${t#*/}.tar.gz" hw-core SHA256SUMS
-    done
-    ( cd "$out" && sha256 -- hw-core-*.tar.gz | sed 's|  \*\{0,1\}|  |' | LC_ALL=C sort -k2 > SHA256SUMS.tgz )
-  fi
-}
 
-if [ "$OUT_GIVEN" = 1 ] && [ -e "$OUT" ] && [ ! -e "$OUT/$MARK" ]; then
-  { [ -d "$OUT" ] && [ -z "$(ls -A "$OUT")" ]; } || { echo "build-core: --out $OUT exists and build-core did not make it; refusing to write there (name a new or empty directory)" >&2; exit 64; }
-fi
-build_all "$OUT"
-# The tracked links use dist/native; hw needs a real file at bin/hw for the brain guards.
-host="$(cd "$SRC" && go env GOHOSTOS)-$(cd "$SRC" && go env GOHOSTARCH)"
-if [ "$OUT" = "$SRC/dist" ] && [ -x "$OUT/$host/hw-core" ]; then
-  [ "$(readlink "$OUT/native" 2>/dev/null)" = "$host" ] || ln -sfn "$host" "$OUT/native"
-  if [ -d "$ROOT/bin" ]; then
-    next="$(mktemp "$ROOT/bin/.hw.XXXXXX")"
-    cp -p "$OUT/$host/hw-core" "$next" && [ ! -d "$ROOT/bin/hw" ] && mv -f "$next" "$ROOT/bin/hw" || { rm -f "$next"; exit 1; }
-  fi
-fi
-printf 'build-core: %s target(s) in %s\n' "$(printf '%s\n' $TARGETS | wc -l | tr -d ' ')" "$OUT"
-cat "$OUT/SHA256SUMS"
-
-if [ "$VERIFY" = 1 ]; then
-  other="$(mktemp -d "${TMPDIR:-/tmp}/hw-core-verify.XXXXXX")"
-  trap 'rm -rf "$other"' EXIT
-  # a second build from a COPY of the sources, in another directory: the build path must not matter
-  # dist/ (the release binaries, 82M in a main checkout) is never copied: entries one by one, not cp -R then rm
-  mkdir -p "$other/core"
-  for e in "$SRC"/* "$SRC"/.[!.]*; do [ -e "$e" ] || continue; [ "${e##*/}" = dist ] || cp -R "$e" "$other/core/"; done
-  SRC="$other/core"
-  build_all "$other/out"
-  if cmp -s "$OUT/SHA256SUMS" "$other/out/SHA256SUMS"; then
-    echo "build-core: reproducible — a second build from a copy at another path gave the same sha256 for every target"
-  else
-    echo "build-core: NOT reproducible:" >&2
-    diff "$OUT/SHA256SUMS" "$other/out/SHA256SUMS" >&2 || true
-    exit 1
-  fi
-fi
+if __name__ == "__main__":
+    main()

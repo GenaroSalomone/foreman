@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"hwcore/internal/claudecfg"
 	"hwcore/internal/deps"
@@ -136,6 +137,8 @@ type Options struct {
 
 	BeforeAccount     func()        // after the prerequisites: where a new lane is asked about
 	ChoosePermissions func() string // set when a person can be asked; "" answers skip
+
+	versionProbeBound time.Duration
 }
 
 // Report is the evaluated list.
@@ -332,7 +335,7 @@ func (r *Report) floor(name string, optional bool, why string) error {
 		}
 		return v.Get(k)
 	}
-	state, ver := deps.Status(getenv, row, v.environ()...)
+	state, ver := deps.StatusWithin(r.o.versionProbeBound, getenv, row, v.environ()...)
 	row = deps.UpdateFor(getenv, row)
 	switch {
 	case state == "ok":

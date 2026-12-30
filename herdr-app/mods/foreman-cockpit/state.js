@@ -138,6 +138,7 @@ export function parseState(text) {
   if (!isObj(r.cut) || typeof r.cut.running !== "boolean" || !orNull(isStr)(r.cut.holder)) return null;
   if (s.vault_requests !== undefined && (!isStr(s.lane) || !Array.isArray(s.vault_requests) ||
     !s.vault_requests.every((x) => isObj(x) && isStr(x.name) && isStr(x.why) && isMs(x.at) &&
+      (x.request_id === undefined || (isStr(x.request_id) && x.request_id !== "")) &&
       ((x.notice === undefined && x.state === undefined) ||
         (["pending", "uncertain"].includes(x.notice) && ["given", "declined"].includes(x.state)))))) return null;
   const e = s.escalations;

@@ -151,7 +151,7 @@ async function failures(dir, tag) {
   await check("answered vault rows count and offer only the outstanding notice", () => {
     const state = parseState(JSON.stringify({ ...fixture, lane: "setup", rows: [], vault_requests: [
       { name: "asked", why: "first key", at: 7 },
-      { name: "saved", why: "other key", at: 8, state: "given", notice: "pending" },
+      { name: "saved", why: "other key", at: 8, state: "given", notice: "pending", request_id: "selected-request" },
       { name: "uncertain", why: "third key", at: 9, state: "given", notice: "uncertain" },
     ] }));
     assert.ok(state);
@@ -161,8 +161,25 @@ async function failures(dir, tag) {
     const [retry] = queueOffers(rows[1], table);
     assert.equal(retry.label, "Retry notice");
     assert.equal(retry.params.why, "other key");
-    assert.deepEqual(ttyArgv(table, retry.verb, retry.params, "/b").argv, ["/b/hw", "secret", "save", "setup/saved", "--notice"]);
+    assert.deepEqual(ttyArgv(table, retry.verb, retry.params, "/b").argv, ["/b/hw", "secret", "save", "setup/saved", "--notice=selected-request"]);
     assert.deepEqual(queueOffers(rows[2], table), [], "do not resend an uncertain notice");
+  });
+
+  await check("Retry notice refuses older verb tables rather than starting Give or an unbound retry", () => {
+    const row = { ...secretAsk(false), vault: true };
+    Object.assign(row.ask.secret, { notice: "pending", request_id: "selected-request" });
+    for (const legacy of ["", " [--notice]"]) {
+      const oldTable = parseVerbs(verbsText.replace(" [--notice=<request_id>]", legacy));
+      const [retry] = queueOffers(row, oldTable);
+      assert.equal(retry.label, "Retry notice");
+      const refused = ttyArgv(oldTable, retry.verb, retry.params);
+      assert.equal(refused.argv, undefined);
+      assert.match(refused.refused, /installed cockpit verb cannot carry a request ID/);
+    }
+    const [retry] = queueOffers({ ...row, ask: { ...row.ask, secret: { ...row.ask.secret, request_id: undefined } } }, table);
+    const refused = ttyArgv(table, retry.verb, retry.params);
+    assert.equal(refused.argv, undefined);
+    assert.match(refused.refused, /request has no ID/);
   });
 
   await check("rule 6: a failed sheet says the reason `hw secret` printed, in the button's words, never the verb id and never a value", () => {
@@ -213,7 +230,7 @@ async function failures(dir, tag) {
 // ---- the real sources, then each mutant: one line changed in a copy, and a check must go red ----
 const MUTANTS = [
   ["actions.js", "  if (spec.tty) return { state: \"refused\"", "  if (false) return { state: \"refused\"", "dispatch lets a tty verb reach exec"],
-  ["actions.js", "params[opt[1]] === true ?", "params[opt[1]] !== undefined ?", "--multiline added to every give"],
+  ["actions.js", "params[opt[1]] !== true", "params[opt[1]] === undefined", "--multiline added to every give"],
   ["actions.js", "  if (!spec?.tty) return { refused:", "  if (!spec) return { refused:", "any verb may start in a terminal"],
   ["actions.js", "row.attention === \"ask\" && ask?.kind === \"ask\" && hold !== null", "row.attention === \"ask\" && ask?.kind !== \"challenge\" && hold !== null", "a secret ask offers Reply"],
   ["actions.js", "multiline: ask.secret.read === true", "multiline: false", "a read ask is not marked"],
@@ -240,6 +257,7 @@ const MUTANTS = [
   ["state.js", ' && vaultNotice(r) === undefined), (k) =>', '), (k) =>', "a saved key is still counted as asked"],
   ["actions.js", ' && notice !== "uncertain"', '', "an uncertain notice offers a second send"],
   ["actions.js", 'notice: notice === "pending"', 'notice: false', "a notice retry launches Give"],
+  ["actions.js", 'if (!spec.argv.includes("[--notice=<request_id>]"))', 'if (false)', "a stale verb table launches Give or an unbound retry"],
   ["state.js", "const rows = s.rows.filter((r) => !(", "const rows = s.rows.filter((r) => (", "the reader keeps the row with an unknown ask kind"],
 ];
 

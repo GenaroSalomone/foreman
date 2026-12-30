@@ -238,18 +238,24 @@ def snapshot_parent():
     (a lane's briefs/.gitkeep, an empty decisions.md), and ended 'private candidate changed during execution' with 629 jobs
     green (MEASURED 2026-12-06: the train's candidate was /var/folders/.../T/hw-source-i4kuh8tg/brain, dirhelper logged at
     03:35:02 inside a 02:54-03:38 run). The suite's own root is where setup/test-hw already puts its jobs for the same reason.
-    The shell twin of this /var/folders test is tmp_is_dirhelper_cleaned in setup/gocache.sh (tests/_common.sh keeps a copy of its own).
+    The runner keeps the equivalent dirhelper and root rules in core/internal/suite/cache.go.
     """
     if sys.platform != 'darwin' or not re.match(r'/private/var/folders/.+/T(/|$)', os.path.realpath(tempfile.gettempdir())):
         return None
     root = os.environ.get('HW_TEST_TMPROOT')
-    if not root:
-        done = subprocess.run(['bash', str(Path(__file__).resolve().parent / 'hw-test-prune'), '--print-root'], capture_output=True, text=True)
-        root = done.stdout.strip() if done.returncode == 0 else ''
-    if not root:
+    if root:
+        os.makedirs(root, mode=0o700, exist_ok=True)
+        return root
+    cache = os.environ.get('XDG_CACHE_HOME') or os.environ.get('HOME', '') + '/.cache'
+    root = os.path.join(cache, 'hw-test-%d' % os.getuid())
+    try:
+        os.makedirs(root, mode=0o700, exist_ok=True)
+        if os.path.islink(root):
+            return None
+        os.chmod(root, 0o700)
+    except OSError:
         return None
-    os.makedirs(root, mode=0o700, exist_ok=True)
-    return root
+    return os.path.realpath(root)
 
 
 def alive(pids):
@@ -328,6 +334,7 @@ def main():
         env = dict(os.environ, TEST_HW_SNAPSHOT_ROOT=str(candidate),
                    TEST_HW_TRACKING_MANIFEST=str(manifest), TEST_HW_LIVE_ROOT=str(root),
                    TEST_HW_GIT_USABLE='1' if tracked['usable'] else '0',
+                   TEST_HW_SUITE_SUPPORT=cmd[0] if cmd and Path(cmd[0]).name == 'foreman-dev' else '',
                    TEST_HW_FAST_VERDICT_HANDOFF=str(handoff),
                    PYTHONDONTWRITEBYTECODE='1')
         # Copies retain their modes: subjects copy these bytes into writable
@@ -351,7 +358,7 @@ def main():
         for signum in [getattr(signal, n) for n in ('SIGTERM', 'SIGHUP', 'SIGINT') if hasattr(signal, n)]:  # MUTATION-ANCHOR: 881-M01
             signal.signal(signum, forward)  # MUTATION-ANCHOR-END: 881-M01
         # the Go runner passes its own command line; it runs with the candidate as its directory
-        proc = subprocess.Popen(cmd or ['bash', str(candidate / 'setup/test-hw')],
+        proc = subprocess.Popen(cmd or [str(candidate / 'setup/test-hw')],
                                 cwd=candidate, env=env, stdout=subprocess.PIPE)
         child.append(proc)
         pending = []

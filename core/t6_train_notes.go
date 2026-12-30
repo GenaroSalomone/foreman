@@ -40,6 +40,10 @@ func deadTrainPush(state, proj string) (at time.Time, sha string, ok bool) {
 		if n, err := strconv.Atoi(bashSub(string(pid))); err == nil && n > 0 && proc.PidAlive(n) {
 			return
 		}
+		// A push writes its push-end before it lets go of the lock: one that ended between the two reads is seen now.
+		if now, err := os.ReadFile(state + "/" + proj + ".events"); err != nil || string(now) != string(raw) {
+			return
+		}
 		return t, f[3], true
 	}
 	return

@@ -34,7 +34,7 @@ func parseMerge(args []string) (m gate.Merge, help bool, err error) {
 		case a == "--advance" && i+2 >= len(args):
 			return m, false, fmt.Errorf("--advance needs <old> <new>")
 		case a == "-m":
-			m.Msg = next()
+			m.Msg = appendMessage(m.Msg, next())
 		case a == "--base":
 			m.Base = next()
 		case a == "--advance":

@@ -252,7 +252,7 @@ func Touched(c Change, getenv func(string) string) error {
 		fmt.Fprintf(c.Out, "gate: NOT RUN here (they stay the batch gate's): %s\n", strings.Join(later, "; "))
 	}
 	if hard != nil {
-		return refusal("touched-subject", "a subject this commit touches is red:\n%s\nRun it alone for the whole output: bash setup/tests/<n>-*.sh. Is the red the branch's or the base's: bash setup/test-hw --base \"$(git merge-base HEAD main)\" setup/tests/<n>-*.sh", indent(strings.Join(hard, "\n")))
+		return refusal("touched-subject", "a subject this commit touches is red:\n%s\nRun it alone for the whole output: bash setup/tests/<n>-*.sh. Is the red the branch's or the base's: setup/test-hw --base \"$(git merge-base HEAD main)\" setup/tests/<n>-*.sh", indent(strings.Join(hard, "\n")))
 	}
 	return nil
 }

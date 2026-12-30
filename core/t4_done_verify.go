@@ -30,9 +30,9 @@ import (
 
 var (
 	doneReHex40   = regexp.MustCompile(`^[0-9a-f]{40}$`)
-	doneFastGate  = "HW_TEST_GATE=fast bash setup/test-hw"
-	doneFullSuite = "bash setup/test-hw"
-	doneForPush   = "bash setup/verify-for-push"
+	doneFastGate  = "HW_TEST_GATE=fast setup/test-hw"
+	doneFullSuite = "setup/test-hw"
+	doneForPush   = "setup/verify-for-push"
 )
 
 func doneFileLines(path string) ([]string, bool) {
@@ -49,7 +49,7 @@ func doneFileLines(path string) ([]string, bool) {
 // tree's file is none.
 func doneCachedVerdict(common, tree, cmd string) (string, bool) {
 	var need verdict.Need
-	switch cmd {
+	switch doneGateCmd(cmd) {
 	case doneFastGate:
 		need = verdict.Fast
 	case doneFullSuite, doneForPush:
@@ -66,12 +66,35 @@ func doneCachedVerdict(common, tree, cmd string) (string, bool) {
 }
 
 // doneGateCmd is the pinned line with the one flag test-hw has stripped: `--keep-going` changes when a red stops the
-// run, not what a green run means, so `HW_TEST_GATE=fast bash setup/test-hw --keep-going` is the fast gate.
+// run, not what a green run means. Canonicalize only the recognized old spellings, not arbitrary pins.
 func doneGateCmd(cmd string) string {
-	if c := strings.TrimSuffix(cmd, " --keep-going"); c == doneFastGate || c == doneFullSuite {
-		return c
+	c := strings.TrimSuffix(cmd, " --keep-going")
+	switch c {
+	case doneFastGate, "HW_TEST_GATE=fast bash setup/test-hw":
+		return doneFastGate
+	case doneFullSuite, "bash setup/test-hw":
+		return doneFullSuite
+	}
+	if cmd == "bash setup/verify-for-push" {
+		return doneForPush
 	}
 	return cmd
+}
+
+var doneBashLauncher = regexp.MustCompile(`^((?:[A-Z_]+=\S+ )*)bash (setup/(?:test-hw|verify-for-push|go-test-core\.sh)(?: .*)?)$`)
+
+// doneRunnable is how a pin starts in this tree: one written when the launchers were Bash still says `bash setup/test-hw`, and bash cannot
+// read the Python entry they became. The receipt keeps the pin as it was written.
+func doneRunnable(dir, cmd string) string {
+	m := doneBashLauncher.FindStringSubmatch(cmd)
+	if m == nil {
+		return cmd
+	}
+	entry, _ := os.ReadFile(dir + "/" + strings.Fields(m[2])[0])
+	if line, _, _ := strings.Cut(string(entry), "\n"); !strings.HasPrefix(line, "#!") || !strings.Contains(line, "python") {
+		return cmd
+	}
+	return m[1] + m[2]
 }
 
 // doneCmdVerdictDir is where setup/heavy leaves `<sha256 of the command>.<tree>` after a green run of that command
@@ -506,12 +529,12 @@ func (d *doneRun) verifyAtClose(rundir, workdir, vproj, vtask, branch string) {
 		n++
 		log := rundir + "/verify-" + strconv.Itoa(n) + ".log"
 		if doneNamesFullSuite(cmd) {
-			a.Warn("verify command names the full suite without HW_TEST_GATE=fast — that is ~1000s against a " + secs + "s timeout, and it will read as a failed verification, not a slow one. Full-suite coverage is already mandatory at push (setup/hooks/pre-push); point this brief's verify at the fast gate instead: HW_TEST_GATE=fast bash setup/test-hw")
+			a.Warn("verify command names the full suite without HW_TEST_GATE=fast — that is ~1000s against a " + secs + "s timeout, and it will read as a failed verification, not a slow one. Full-suite coverage is already mandatory at push (setup/hooks/pre-push); point this brief's verify at the fast gate instead: HW_TEST_GATE=fast setup/test-hw")
 			a.Warn("this was also said at dispatch, where the brief could still be edited for free")
 		}
 		a.Info("verifying: " + cmd)
 		headBefore, _ := d.cleanHead(workdir) // "" when dirty: recordGreen then records nothing
-		out, rc := d.runPinned(workdir, doneCeiling(secs), cmd, extraEnv)
+		out, rc := d.runPinned(workdir, doneCeiling(secs), doneRunnable(workdir, cmd), extraEnv)
 		os.WriteFile(log, []byte(out+"\n"), 0o666)
 		sum := sha256.Sum256([]byte(out))
 		d.receiptInto(rundir, "verify_run",

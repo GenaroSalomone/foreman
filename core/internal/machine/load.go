@@ -73,6 +73,14 @@ func loadavg() []string {
 	return strings.Fields(strings.Trim(output("sysctl", "-n", "vm.loadavg"), "{} \n")) // `{ 3.49 3.12 2.80 }`
 }
 
+// LocalLoad1 reads just the one-minute average, without the memory and CPU inventory probes.
+func LocalLoad1() (float64, bool) {
+	if load := loadavg(); len(load) > 0 {
+		return number(load[0])
+	}
+	return 0, false
+}
+
 // Stretch is how many seconds of wall count as one against a subject's ceiling: load1 per cpu, from 1 up to
 // HW_TEST_TIMEOUT_LOAD_MAX (4). The budgets were measured on an idle machine. HW_TEST_CAP_LOAD pins the load.
 func (h *Host) Stretch() float64 {

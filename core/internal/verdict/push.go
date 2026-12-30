@@ -92,7 +92,7 @@ func DecidePush(repo Repo, remote string, refs io.Reader) (allowed bool, report 
 		}
 	}
 	if missing.Len() > 0 {
-		return refuse("no verdict for what you are about to push to '%s'.\n%sRun it, then push again:  HW_TEST_GATE=fast bash setup/test-hw\nIf you are certain: git push --no-verify", remote, missing.String())
+		return refuse("no verdict for what you are about to push to '%s'.\n%sRun it, then push again:  HW_TEST_GATE=fast setup/test-hw\nIf you are certain: git push --no-verify", remote, missing.String())
 	}
 	if len(pushed) == 0 {
 		say("nothing new is pushed to '%s': nothing to check.", remote)

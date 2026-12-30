@@ -136,7 +136,7 @@ type vendorTranscript struct {
 var transcriptVendors = map[string]vendorTranscript{
 	"claude": {files: (*Ctx).transcriptFiles, extractor: func(*Ctx, string, bool) transcriptExtractor { return &claudeExtractor{} }},
 	"pi": {files: (*Ctx).piTranscriptFiles, extractor: func(c *Ctx, file string, main bool) transcriptExtractor {
-		return &piExtractor{asyncRoot: c.piAsyncRoot(file), main: main}
+		return &piExtractor{asyncRoot: c.piAsyncRoot(file), root: c.piSessionsRoot(), file: file, main: main}
 	}},
 }
 

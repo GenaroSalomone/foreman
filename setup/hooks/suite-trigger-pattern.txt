@@ -1,1 +1,1 @@
-^(bin/|lib/|setup/test-hw|setup/runner-shim\.sh|setup/gate-select|setup/suite-data/retired-subjects\.txt|setup/go-test-core\.(sh|old)|setup/tests/|setup/guards/|core/|setup/heavy|setup/verify-for-push|setup/hooks/|setup/release/|([^/]+/)?\.claude/hooks/deny-repo-writes\.py)
+^(bin/|lib/|setup/test-hw|setup/runner$|setup/gate-select|setup/suite-data/retired-subjects\.txt|setup/go-test-core\.(sh|old)|setup/tests/|setup/guards/|core/|setup/heavy|setup/verify-for-push|setup/hooks/|setup/release/|([^/]+/)?\.claude/hooks/deny-repo-writes\.py)

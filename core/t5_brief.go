@@ -936,7 +936,7 @@ func (d *dsp) checkBriefAffectedPlaceholder() {
 	if len(line) > 200 {
 		line = line[:200] + "…"
 	}
-	d.Warn("the brief hands `--affected` a placeholder (" + line + ") as if it took a source file. It takes a FILE OF CHANGED PATHS, one per line: `--affected <file>` names nothing on disk and a shell reads `<file>` as a redirect, so the line does not run. Spell the two that do: `git diff --name-only \"$(git merge-base HEAD main)\" > /tmp/changed` then `bash setup/go-test-core.sh --affected /tmp/changed` (the same pair setup/go-test-core.sh --help prints).")
+	d.Warn("the brief hands `--affected` a placeholder (" + line + ") as if it took a source file. It takes a FILE OF CHANGED PATHS, one per line: `--affected <file>` names nothing on disk and a shell reads `<file>` as a redirect, so the line does not run. Spell the two that do: `git diff --name-only \"$(git merge-base HEAD main)\" > /tmp/changed` then `setup/go-test-core.sh --affected /tmp/changed` (the same pair setup/go-test-core.sh --help prints).")
 }
 
 // brAffectedPlaceholderRe matches an `--affected` argument that is a placeholder: `<` where a path would start.

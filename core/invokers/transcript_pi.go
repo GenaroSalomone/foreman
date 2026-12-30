@@ -165,10 +165,12 @@ type piCall struct {
 }
 
 type piExtractor struct {
-	pending   map[string]piCall
-	async     map[string]piAsyncRound // workflow id -> unresolved round
-	asyncRoot string
-	main      bool
+	pending    map[string]piCall
+	async      map[string]piAsyncRound // workflow id -> unresolved round
+	asyncRoot  string
+	nested     map[string]int // nested tool call id -> launch slot
+	root, file string
+	main       bool
 }
 
 // piJudgeRuns is how many Judgment Day judges one call's names launch.
@@ -186,6 +188,7 @@ func (e *piExtractor) flush(p *TranscriptProof) {
 	p.JudgeRounds = slices.DeleteFunc(p.JudgeRounds, func(r JudgeRound) bool { return r.Runs == 0 })
 	clear(e.pending)
 	clear(e.async)
+	clear(e.nested)
 }
 
 func piProveCall(p *TranscriptProof, call piCall) {
@@ -223,17 +226,24 @@ func (e *piExtractor) readCall(args json.RawMessage) piCall {
 }
 
 // Pi records each nested call's status even if the enclosing script later fails.
-// The record contains no subagent completion proof. A long args string is cut: its path counts only when it is whole.
+// Nested launches need a receipt; read args may also be cut, so only a whole path counts.
 var piWholePath = regexp.MustCompile(`^\{"path":"(?:[^"\\]|\\.)*"`)
 
-func (e *piExtractor) proveCodemodeReads(p *TranscriptProof, details json.RawMessage) {
+func (e *piExtractor) proveCodemodeCalls(p *TranscriptProof, details json.RawMessage) {
 	var d struct {
-		Calls []struct{ Name, Status, Args string }
+		Calls []struct{ ID, Name, Status, Args string }
 	}
 	if json.Unmarshal(details, &d) != nil {
 		return
 	}
 	for _, c := range d.Calls {
+		if c.Name == "subagent" && c.Status == "ok" && c.ID != "" {
+			if e.nested == nil {
+				e.nested = map[string]int{}
+			}
+			e.nested[c.ID] = len(p.JudgeRounds)
+			p.JudgeRounds = append(p.JudgeRounds, JudgeRound{})
+		}
 		if c.Name == "read" && c.Status == "ok" {
 			if whole := piWholePath.FindString(c.Args); whole != "" && !json.Valid([]byte(c.Args)) {
 				c.Args = whole + "}"
@@ -263,7 +273,7 @@ func (e *piExtractor) line(raw []byte, p *TranscriptProof) {
 	if json.Unmarshal(raw, &line) != nil {
 		return
 	}
-	if line.Type == "custom_message" && len(e.async) != 0 {
+	if line.Type == "custom_message" && (len(e.async) != 0 || len(e.nested) != 0) {
 		e.piAsyncNotice(raw, p)
 	}
 	if line.Type != "message" {
@@ -278,7 +288,7 @@ func (e *piExtractor) line(raw []byte, p *TranscriptProof) {
 			return
 		}
 		if call.tool == "codemode" {
-			e.proveCodemodeReads(p, line.Message.Details)
+			e.proveCodemodeCalls(p, line.Message.Details)
 			return
 		}
 		if line.Message.IsError {

@@ -36,6 +36,21 @@ func refused(who string, err error, stderr io.Writer) int {
 	return 1
 }
 
+// appendMessage adds one more -m as git commit does: a paragraph of its own, blank lines at the seam dropped.
+func appendMessage(message, paragraph string) string {
+	head, body := strings.TrimRight(message, " \t\n"), paragraph
+	for line, rest, more := strings.Cut(body, "\n"); more && strings.TrimSpace(line) == ""; line, rest, more = strings.Cut(body, "\n") {
+		body = rest
+	}
+	switch {
+	case head == "":
+		return paragraph
+	case strings.TrimSpace(body) == "":
+		return message
+	}
+	return head + "\n\n" + body
+}
+
 // commitArgs reads the command line; ok is false for one that is not a call.
 func commitArgs(args []string) (o gate.CommitTree, ok bool) {
 	haveMessage := false
@@ -56,7 +71,7 @@ func commitArgs(args []string) (o gate.CommitTree, ok bool) {
 		case strings.HasPrefix(a, "--onto="):
 			o.Onto = strings.TrimPrefix(a, "--onto=")
 		case a == "-m":
-			o.Message, haveMessage = value(), true
+			o.Message, haveMessage = appendMessage(o.Message, value()), true
 		case a == "-F":
 			o.File, haveMessage = value(), true
 		case a == "--":

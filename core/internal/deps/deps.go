@@ -129,6 +129,11 @@ func LookPath(getenv Getenv, name string) string {
 // Status is deps_status: DEPS_STATE (ok | below | absent | unknown) and DEPS_VERSION for a row, asked of the first
 // word of its command on PATH.
 func Status(getenv Getenv, r Row, env ...string) (state, version string) {
+	return StatusWithin(0, getenv, r, env...)
+}
+
+// StatusWithin checks the same floor with a caller-supplied probe bound; zero keeps the default.
+func StatusWithin(bound time.Duration, getenv Getenv, r Row, env ...string) (state, version string) {
 	words := strings.Fields(r.Cmd)
 	cmd0 := ""
 	var args []string
@@ -169,7 +174,10 @@ func Status(getenv Getenv, r Row, env ...string) (state, version string) {
 		}
 	}
 	if ver == "" {
-		_, c, cancel := proc.BoundedCmd(10*time.Second, 0, bin, args...)
+		if bound == 0 {
+			bound = 10 * time.Second
+		}
+		_, c, cancel := proc.BoundedCmd(bound, 0, bin, args...)
 		c.Env = env   // none given: this process's
 		c.Stdin = nil // /dev/null: a tool that reads stdin must not wait on the caller's
 		out, _ := c.CombinedOutput()

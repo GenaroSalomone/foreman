@@ -1,7 +1,1 @@
-#!/usr/bin/env bash
-# test-hw — the gate: `foreman-dev run` over this tree (core/internal/suite). Arguments: --keep-going, --base <ref> <subject>...
-set -euo pipefail
-here="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-unset ${!GIT_@}   # a hook's GIT_DIR answers for another repository
-. "$here/runner-shim.sh"
-runner_exec "$here/test-hw" run "${here%/setup}" "$@"
+runner

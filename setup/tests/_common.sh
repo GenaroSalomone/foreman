@@ -258,7 +258,7 @@ unset _v _HERDR_TEST_INPUTS 2>/dev/null || true
 
 # One directory deeper than the old single file, so two levels up, not one.
 ROOT="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-[ ! -f "$ROOT/.git" ] || [ ! -f "$(git -C "$ROOT" rev-parse --absolute-git-dir 2>/dev/null)/info/sparse-checkout" ] || ( . "$ROOT/setup/runner-shim.sh" && runner_exec "$ROOT/setup/test-hw" sparse-widen "$ROOT" "${BASH_SOURCE[1]:-}" ) || exit 1   # by-hand sparse review subject
+[ ! -f "$ROOT/.git" ] || [ ! -f "$(git -C "$ROOT" rev-parse --absolute-git-dir 2>/dev/null)/info/sparse-checkout" ] || "$ROOT/setup/runner" sparse-widen "$ROOT" "${BASH_SOURCE[1]:-}" || exit 1   # by-hand sparse review subject
 # AROOT: the agents root as hw derives it, `~/<dir>` from projects.json "root", spelled relative to HOME. A fixture that
 # hardcodes the old root directory in its fake tree went stale when the root moved to ~/agents (dac277a66): derive, never hardcode.
 AROOT="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["root"].replace("~/","",1))' "$ROOT/projects.json" 2>/dev/null || true)"   # a fixture that copies this file bare has no projects.json: empty, and it uses none of it
@@ -343,8 +343,7 @@ _hw_exit \$_hw_st" EXIT  # MUTATION-ANCHOR: 1507-M02
 }
 trap '_hw_err $LINENO' ERR
 trap '_hw_exit $?' EXIT
-# _gocache_fallback — gocache_default (setup/gocache.sh) for a harness that copies only _common.sh (145): the SAME rule, kept
-# identical by 1004 (it compares the two). Under set -u with TMPDIR unset it must not die (entorno-fix2-070).
+# Cache bootstrap for a harness that copies only _common.sh (145). Under set -u with TMPDIR unset it must not die.
 _gocache_fallback() {
   local root="${TMPDIR:-/tmp}" art safe
   # hw's per-run TMPDIR is <cache>/hw-run-tmp/<run> (core/run_tmp.go): outside every repo, per run, so a cache there would be cold.
@@ -363,10 +362,16 @@ _gocache_fallback() {
   fi
   printf '%s/hw-go-cache.v2' "$root"
 }
-# THE GO BUILD CACHE: one shared directory for the real builds, a throwaway clone for the mutants (setup/gocache.sh).
-if [ -f "$ROOT/setup/gocache.sh" ]; then . "$ROOT/setup/gocache.sh"; HW_GOCACHE_DEFAULT="$(gocache_default)"   # a harness that copies only _common.sh (145) has none
-else HW_GOCACHE_DEFAULT="$(_gocache_fallback)"   # no gocache.sh beside it
-fi
+HW_GOCACHE_DEFAULT="$(_gocache_fallback)"
+_suite_support() {
+  local dev="${TEST_HW_SUITE_SUPPORT:-}"  # the runner hands its own; alone, go build leaves an up-to-date binary as it is
+  [ -n "$dev" ] || { dev="$ROOT/core/dist/dev/foreman-dev"; TMPDIR=/tmp GOCACHE="${GOCACHE:-$HW_GOCACHE_DEFAULT}" "$ROOT/setup/runner" build || return 1; }
+  "$dev" suite-support "$@"
+}
+gocache_seed_mutants() {
+  _suite_support seed-mutants "${GOCACHE:-$HW_GOCACHE_DEFAULT}" "$1" || return
+  MUT_GOCACHE="$1"; export MUT_GOCACHE
+}
 # Checking the native entry's mode is suite bootstrap, not a subject invoking hw.
 # Keep that check out of the top-level references gate-select adds to every subject.
 _ensure_native_entries() {
@@ -383,7 +388,7 @@ hw_real() { printf '#!/usr/bin/env bash\nexec -a "$(dirname "$0")/hw" %q "$@"\n'
 go_shim() {
   local bin="$ROOT/core/dist/dev/foreman-dev"
   if [ -z "${_GO_SHIM_BUILT:-}" ]; then
-    (. "$ROOT/setup/runner-shim.sh" && runner_build "$ROOT") || { printf 'go_shim: foreman-dev did not build\n' >&2; exit 1; }
+    "$ROOT/setup/runner" build || { printf 'go_shim: foreman-dev did not build\n' >&2; exit 1; }
     _GO_SHIM_BUILT=1
   fi
   mkdir -p "$(dirname "$1")"
@@ -578,7 +583,7 @@ unset XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME CLAUDE_CONFIG_DIR 2>/dev/null 
 # block the same writes landed in the real ~/Library, unseen.
 export PYTHONDONTWRITEBYTECODE=1
 # AND NOT THE CI HOST'S LENIENCY. setup/test-hw relaxes every fast-gate budget
-# where CI or GITHUB_ACTIONS is true (setup/fast-gate-budget.sh, point 6); a
+# where CI or GITHUB_ACTIONS is true (core/internal/suite/budget.go); a
 # subject that drives a nested runner (217, 391) must judge its fixtures on
 # the budgets it wrote, on a laptop and on a runner alike.
 unset CI GITHUB_ACTIONS 2>/dev/null || true
@@ -1103,22 +1108,12 @@ par_wait() {
 
 # load_scale [<cap>] — how many times slower than an idle machine a wall-clock assertion should be
 # allowed to run RIGHT NOW: 1 on a quiet machine, up to <cap> (default 3) on a busy one. The larger of
-# the load rule (ceil(load1 / cpus), the 1-minute average) and the CPU probe of setup/fast-gate-budget.sh
+# the load rule (ceil(load1 / cpus), the 1-minute average) and the Go runner's CPU probe
 # (wall / cpu of a CPU-bound loop, rounded at 1.3x like the gate: 1.29 is 1, 1.30 is 2, what the scheduler is giving this process now), because the
 # average lags a burst by a minute: setup/tests/733. A subject scales the LIMIT of an elapsed-time
 # assertion with this and keeps the limit under the budget the defect would burn, so the assertion
 # still tells the defect from the load. HW_TEST_LOAD1 / HW_TEST_NCPU / HW_TEST_PROBE inject the readings.
-load_scale() {
-  local cap="${1:-3}" lc l c p s=1
-  . "$ROOT/setup/fast-gate-budget.sh" 2>/dev/null || { printf '1'; return 0; }
-  lc="$(fg_load_ncpu)"; l="${lc% *}"; c="${lc#* }"
-  case "$l:$c" in ''|*[!0-9:]*|:*|*:) ;; *) [ "$c" -gt 0 ] && s=$(( (l + 100 * c - 1) / (100 * c) )) ;; esac
-  p="$(fg_probe_x100)"
-  case "$p" in ''|*[!0-9]*) ;; *) [ $(( (p + 99) / 100 )) -le "$s" ] || s=$(( (p + 70) / 100 )) ;; esac
-  [ "$s" -ge 1 ] || s=1
-  [ "$s" -le "$cap" ] || s="$cap"
-  printf '%s' "$s"
-}
+load_scale() { _suite_support load-scale "${1:-3}" 2>/dev/null || printf '1'; }
 
 # seed_full_recorded <repo> — the FULL-suite verdict the release cut now requires for its candidate's tree (setup/release/cut, gate_full_recorded; the brainer's
 # per-batch run writes it in real life): a macOS one (no platform=linux, so the cut never reads it AS the suite — 1120d), for the repo's HEAD tree, unless a file

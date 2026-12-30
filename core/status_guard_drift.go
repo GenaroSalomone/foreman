@@ -76,7 +76,7 @@ func hookLines(root string) []string {
 	}
 	var out []string
 	for _, w := range gate.Check(verdict.Repo{Dir: root}, gate.Hooks) {
-		out = append(out, "hooks: "+w+" — run `bash setup/install/install-hooks.sh`")
+		out = append(out, "hooks: "+w+" — run `setup/install/install-hooks.sh`")
 	}
 	return out
 }

@@ -1,4 +1,4 @@
 #!/bin/sh
 # An older install left .git/hooks links to this path. It refuses until the hooks of this version are installed; remove these refusal hooks in 3.0.
-echo "foreman: ${0##*/}: the hooks of this version are not installed. Run: bash setup/install/install-hooks.sh" >&2
+echo "foreman: ${0##*/}: the hooks of this version are not installed. Run: setup/install/install-hooks.sh" >&2
 exit 1

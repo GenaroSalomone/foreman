@@ -641,7 +641,7 @@ func (g *GoTests) tableRe(key string) *regexp.Regexp {
 
 // PathList reads the file of changed paths `--affected` takes, and refuses one that is not such a list.
 func (g *GoTests) PathList(arg string) ([]string, error) {
-	spell := `Write the paths, then pass that file: git diff --name-only "$(git merge-base HEAD main)" > /tmp/changed; bash setup/go-test-core.sh --affected /tmp/changed`
+	spell := `Write the paths, then pass that file: git diff --name-only "$(git merge-base HEAD main)" > /tmp/changed; setup/go-test-core.sh --affected /tmp/changed`
 	if strings.HasSuffix(arg, ".go") || strings.HasSuffix(arg, ".sh") {
 		return nil, refuse(2, "--affected takes a FILE OF CHANGED PATHS (one per line), not a source file: %s. %s", arg, spell)
 	}
@@ -858,7 +858,7 @@ func (g *GoTests) RunAffected(partitions, paths []string) (int, error) {
 	est := g.estimate(tokens)
 	fmt.Fprintf(g.Err, "go-test-core: estimated %d s over %d partitions\n", est, len(partitions))
 	if budget := g.budget(); g.Env("HW_TASK") != "" && est > budget {
-		fmt.Fprintf(g.Err, "go-test-core: the affected batch is estimated at %d s, over the %d s budget (touched_budget_seconds in setup/suite-data/test-budgets.json): the brainer runs batches. If the change moves a line many contract goldens share, bless them in one step: bash setup/go-test-core.sh --bless <patterns> (see --help; the brainer runs it).\n", est, budget)
+		fmt.Fprintf(g.Err, "go-test-core: the affected batch is estimated at %d s, over the %d s budget (touched_budget_seconds in setup/suite-data/test-budgets.json): the brainer runs batches. If the change moves a line many contract goldens share, bless them in one step: setup/go-test-core.sh --bless <patterns> (see --help; the brainer runs it).\n", est, budget)
 		fmt.Fprintf(g.Err, "go-test-core: NOT RUN here, left to the train (affected partitions): %s\n", strings.Join(names, " "))
 		g.focusHint(names, "")
 		focus, left := g.FocusNames(paths)
@@ -896,16 +896,16 @@ func (g *GoTests) Focus(ref, run, pkg string) (int, error) {
 	one := func(core string) (word string, rc int, out string, secs int) {
 		t0 := g.Host.Now()
 		out, rc, _ = g.run(0, core, goEnv(g.Cache), "go", "test", "-v", "-count=1", "-timeout", "10m", "-run", run, pkg)
-		// -v so a skip shows: Go prints `ok` for a package whose selected tests all skipped, and that is not green
+		// Judge the verbose test results across packages; `ok` alone can mean no tests ran.
 		switch {
-		case rc == 0 && strings.Contains(out, "no tests to run"):
-			word = "none"
-		case rc == 0 && !passLine.MatchString(out):
-			word = "skipped"
-		case rc == 0:
-			word = "green"
-		default:
+		case rc != 0:
 			word = "red"
+		case passLine.MatchString(out):
+			word = "green"
+		case skipLine.MatchString(out):
+			word = "skipped"
+		default:
+			word = "none"
 		}
 		return word, rc, out, g.since(t0)
 	}

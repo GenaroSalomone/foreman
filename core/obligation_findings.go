@@ -244,15 +244,14 @@ func (a *app) findingStatus(project string) {
 			}
 			continue
 		}
-		var ids []string
-		for id, s := range b.Steps {
+		count := 0
+		for _, s := range b.Steps {
 			if s.Finding != nil && s.State == workPending && s.Finding.Owner == "" {
-				ids = append(ids, id)
+				count++
 			}
 		}
-		slices.Sort(ids)
-		for _, id := range ids {
-			a.Info(lane + ": finding without decision " + id + " — " + b.Steps[id].Task + " — " + strings.SplitN(b.Steps[id].Evidence, "\n", 2)[0])
+		if count > 0 {
+			a.Info(fmt.Sprintf("%s: %d undecided findings, the ownerless pending steps of %s", lane, count, filepath.Join(a.c.Brain, lane, obligationFile)))
 		}
 	}
 }

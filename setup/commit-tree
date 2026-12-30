@@ -1,10 +1,1 @@
-#!/usr/bin/env bash
-# commit-tree — commit exactly the paths you name, on a tree read from the ref that becomes the parent; no git hook runs.
-#
-#   setup/commit-tree [--onto <ref>] -m <msg>|-F <file> <path>...
-#
-# A shim of `foreman-dev commit-tree` (core/internal/gate), built from this tree.
-set -euo pipefail
-here="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-. "$here/runner-shim.sh"
-runner_exec "$here/commit-tree" commit-tree "$@"
+runner

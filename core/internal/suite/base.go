@@ -61,7 +61,7 @@ func BaseEach(root, ref string, subjects []string, errs io.Writer, stop <-chan o
 	}
 	// a subject that drives hw needs hw-core built at the base
 	if executable(tree + "/setup/build-core") {
-		if command(tree, "nice", "-n", "10", "bash", "setup/build-core", "--native").Run() != nil {
+		if command(tree, "nice", "-n", "10", "./setup/build-core", "--native").Run() != nil {
 			fmt.Fprintf(errs, "test-hw: --base: build-core failed at %s: a subject that needs hw-core will be red there for that reason\n", ref)
 		}
 	}

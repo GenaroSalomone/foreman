@@ -929,6 +929,8 @@ def vault_requests(lane):
             if e.get("dir") != "to-agent" or not isinstance(e.get("name"), str) or not isinstance(e.get("why"), str):
                 continue
             row = {"name": e["name"], "why": e["why"], "at": iso_ms(e.get("at")) or 0}
+            if isinstance(e.get("request_id"), str) and e["request_id"]:
+                row["request_id"] = e["request_id"]
             state, notice = e.get("state"), e.get("notice")
             if state in ("given", "declined") and notice in ("pending", "uncertain"):
                 row.update(state=state, notice=notice)

@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+"""Build the foreman-dev belonging to the invoked setup path and become it."""
+import hashlib
+import os
+from pathlib import Path
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+
+
+COMMANDS = {
+    "commit-tree": "commit-tree",
+    "export/clean-install-check": "clean-install",
+    "export/docs-site/build": "docs-site",
+    "export/generate": "export",
+    "go-test-core.sh": "go",
+    "install/install-hooks.sh": "hooks",
+    "merge-task": "merge-task",
+    "packaging/homebrew/render": "homebrew",
+    "release/site-check": "site-check",
+    "test-hw": "run",
+    "verify-for-push": "verify-for-push",
+}
+
+
+def entry_path():
+    # Follow external aliases, but keep the public name when it points at this entry.
+    entry = Path(__file__).absolute()
+    while True:
+        entry = entry.parent.resolve() / entry.name
+        if not entry.is_symlink():
+            return entry
+        target = entry.parent / os.readlink(entry)
+        if target.resolve() == target.parent.resolve() / "runner" and target.name == "runner":
+            return entry
+        entry = target
+
+
+def build_env():
+    env = dict(os.environ, CGO_ENABLED="0", GOTOOLCHAIN="local", GOWORK="off")
+    env.pop("GOFLAGS", None)
+    return env
+
+
+def build(core, output, package, env):
+    # A signal ends the compiler before this process: go cleans its own scratch on SIGINT, and the caller's cleanup still runs.
+    stopped = []
+
+    def stop(*_):
+        stopped.append(1)
+        if proc:
+            proc.send_signal(signal.SIGINT)
+
+    proc = None
+    watched = [s for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP) if signal.getsignal(s) != signal.SIG_IGN]
+    before = {s: signal.signal(s, stop) for s in watched}
+    try:
+        proc = subprocess.Popen(["go", "build", "-trimpath", "-buildvcs=false", "-o", output, package], cwd=core, env=env)
+        if stopped:
+            proc.send_signal(signal.SIGINT)
+        status = proc.wait()
+    finally:
+        for s, handler in before.items():
+            signal.signal(s, handler)
+    if stopped:
+        sys.exit(130)
+    return status
+
+
+def cut(entry, core, args):
+    # This small bootstrap is not foreman-dev. Its only release code runs in the candidate.
+    go = shutil.which("go")
+    if go is None:
+        return "cut: no go toolchain on PATH"
+    source = core / "cmd/cut-bootstrap/main.go"
+    code = source.read_bytes()
+    tool = Path(go).resolve()
+    key = hashlib.sha256(code + os.fsencode(f"{tool}:{tool.stat().st_ctime_ns}")).hexdigest()
+    program = core / "dist/dev" / ("cut-bootstrap-" + key)
+    if not os.access(program, os.X_OK):
+        program.parent.mkdir(parents=True, exist_ok=True)
+        env = dict(build_env(), GOOS="", GOARCH="", GOENV="off", GO111MODULE="off", GOPROXY="off", GOSUMDB="off")
+        with tempfile.TemporaryDirectory(dir=program.parent) as scratch:
+            snapshot = Path(scratch) / "main.go"
+            snapshot.write_bytes(code)
+            out = snapshot.with_suffix("")
+            if build(core, out, snapshot, env):
+                return "cut: bootstrap did not build; no gate ran"
+            out.replace(program)
+    os.execv(program, [entry, *args])
+
+
+def main():
+    entry = entry_path()
+    root = next((p for p in entry.parents if (p / "core/go.mod").is_file()), None)
+    if root is None:
+        sys.exit(f"{entry}: no source tree (core/go.mod)")
+    core = root / "core"
+    name = entry.relative_to(root / "setup").as_posix()
+    args = sys.argv[1:]
+    if name == "release/cut":
+        try:
+            error = cut(entry, core, args)
+        except OSError as exc:
+            error = f"cut: {exc}"
+        print(error, file=sys.stderr)
+        return 2
+    if name in ("test-hw", "install/install-hooks.sh"):
+        for key in list(os.environ):
+            if key.startswith("GIT_"):
+                del os.environ[key]
+    if name == "test-hw":
+        args = [root, *args]
+    if name == "install/install-hooks.sh":
+        action = (args or [""])[0]
+        if action not in ("", "--check"):
+            print("usage: install-hooks.sh [--check]", file=sys.stderr)
+            return 2
+        entry = entry.parent / "../install-hooks"  # the original argv[0], including its spelling
+        args = ["check" if action else "install"]
+    if name in ("install/install-hooks.sh", "verify-for-push"):
+        os.chdir(root)
+    if name == "runner" and args != ["build"] and args[:1] != ["sparse-widen"]:
+        return 2
+    binary = core / "dist/dev/foreman-dev"
+    try:
+        status = build(core, binary, "./cmd/foreman-dev", build_env())
+    except OSError as exc:
+        print(exc, file=sys.stderr)
+        status = 1
+    if status:
+        print(f"not ok - {entry.name}: foreman-dev did not build from {core}, so nothing ran", file=sys.stderr)
+        return 1
+    if name == "runner":
+        if args == ["build"]:
+            return 0
+    else:
+        args = [COMMANDS[name], *args]
+    os.execv(binary, [entry, *args])
+
+
+if __name__ == "__main__":
+    sys.exit(main())

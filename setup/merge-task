@@ -1,7 +1,1 @@
-#!/usr/bin/env bash
-# merge-task — run `foreman-dev merge-task` on the caller's checkout, built from this tree.
-# The queue knows the name merge-task.
-set -euo pipefail
-here="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-. "$here/runner-shim.sh"
-runner_exec "$here/merge-task" merge-task "$@"
+runner

@@ -51,7 +51,7 @@ esac
 # THE FIX IS NAMED, not just the problem. A warning that does not say what to
 # write instead sends the reader back to the same brief with the same question.
 case "$out" in
-  *"Fix the brief now"*"HW_TEST_GATE=fast bash setup/test-hw"*)
+  *"Fix the brief now"*"HW_TEST_GATE=fast setup/test-hw"*)
     pass "dispatch: the warning names the exact line to put in the brief instead" ;;
   *) fail "dispatch: the warning describes the problem and not the fix: $out" ;;
 esac

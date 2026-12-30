@@ -42,7 +42,7 @@ func tree(t *testing.T) string {
 	write(t, r, "setup/suite-data/test-budgets.json", `{"fast_gate_threshold_seconds":2,"touched_budget_seconds":90,"files":{
 "01-a.sh":{"exit":0,"seconds":0.5},"02-b.sh":{"exit":0,"seconds":1.9},"03-slow.sh":{"exit":0,"seconds":30}}}`)
 	write(t, r, "setup/suite-data/go-test-partitions.txt", table)
-	write(t, r, "setup/go-test-core.sh", "[ \"$AFFECTED\" != fail ] || { echo first >&2; echo last >&2; exit 1; }\nprintf '%b' \"$AFFECTED\"\n")
+	write(t, r, "setup/go-test-core.sh", "#!/bin/sh\n[ \"$AFFECTED\" != fail ] || { echo first >&2; echo last >&2; exit 1; }\nprintf '%b' \"$AFFECTED\"\n")
 	// answers $SELECT, PATTERN standing for the trigger it was passed; like the real one, `touched` over no path says nothing
 	write(t, r, "setup/gate-select", `import os, sys
 a = os.environ.get('SELECT', '')
@@ -577,7 +577,7 @@ func budgets(b box, threshold string, rows ...string) {
 // goSuite gives the box an in-process suite; `self` is what a partition runs.
 func goSuite(b box, table, self string) []string {
 	b.write("core/go.mod", "module m\n\ngo 1.22\n")
-	b.write("setup/go-test-core.sh", "case $1 in --affected) printf 'p1\\np2\\n';; esac\n")
+	b.write("setup/go-test-core.sh", "#!/bin/sh\ncase $1 in --affected) printf 'p1\\np2\\n';; esac\n")
 	b.write("setup/suite-data/go-test-partitions.txt", table)
 	b.write("self", "#!/bin/sh\n"+self+"\n")
 	// a coverage run compiles no shared test binary
@@ -623,9 +623,9 @@ func TestAnExecutorsGoBudgetAndWhatIsNamedWhenPartitionsStay(t *testing.T) {
 		{"touched, under budget", "t4\n", true, "t", 1, nil},
 		{"pre-commit, under budget", "t4\n", false, "t", 1, nil},
 		{"touched, over budget", "t4\nrest\n", true, "t", 0, []string{"2 Go partitions, estimated at 140 s, over an executor's budget: left to the batch gate",
-			"NOT RUN (batch gate), names your diff: Go partitions t4,rest", "(exit 75: the brainer's batch gate runs them)  est 140s, run it yourself: setup/heavy -- bash setup/go-test-core.sh --affected "}},
-		{"pre-commit, over budget", "t4\nrest\n", false, "t", 0, []string{"DEFERRED, names your diff: Go partitions t4,rest -> bash setup/go-test-core.sh +t4,rest  (the brainer's batch gate runs them)"}},
-		{"a mutation partition", "t4\nm1\n", false, "", 1, []string{"DEFERRED, names your diff: mutation partitions m1 -> bash setup/go-test-core.sh +m1  (the release gate runs them)"}},
+			"NOT RUN (batch gate), names your diff: Go partitions t4,rest", "(exit 75: the brainer's batch gate runs them)  est 140s, run it yourself: setup/heavy -- setup/go-test-core.sh --affected "}},
+		{"pre-commit, over budget", "t4\nrest\n", false, "t", 0, []string{"DEFERRED, names your diff: Go partitions t4,rest -> setup/go-test-core.sh +t4,rest  (the brainer's batch gate runs them)"}},
+		{"a mutation partition", "t4\nm1\n", false, "", 1, []string{"DEFERRED, names your diff: mutation partitions m1 -> setup/go-test-core.sh +m1  (the release gate runs them)"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := tree(t)

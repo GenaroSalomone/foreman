@@ -542,7 +542,7 @@ func (p *planner) partitions() ([]string, error) {
 	p.plan.GoAll = len(all)
 	pick, cases := slices.Clone(all), map[string]string{}
 	if p.gate == "fast" && p.paths != "" {
-		if out, err := p.call("bash", sh, "--affected", p.paths); err != nil {
+		if out, err := p.call(sh, "--affected", p.paths); err != nil {
 			p.note("--affected refused, queuing every partition: %s", said(err, false))
 		} else {
 			pick = nil
@@ -584,7 +584,7 @@ func (p *planner) filter(table Partitions, pick, all []string) ([]string, error)
 	})
 	if len(release) > 0 && p.paths != "" {
 		l := strings.Join(release, ",")
-		p.plan.GoLater = append(p.plan.GoLater, fmt.Sprintf("DEFERRED, names your diff: mutation partitions %s -> bash setup/go-test-core.sh +%s  (the release gate runs them)", l, l))
+		p.plan.GoLater = append(p.plan.GoLater, fmt.Sprintf("DEFERRED, names your diff: mutation partitions %s -> setup/go-test-core.sh +%s  (the release gate runs them)", l, l))
 	}
 	if p.selected && p.env("HW_TASK") != "" {
 		sum := 0.0
@@ -596,9 +596,9 @@ func (p *planner) filter(table Partitions, pick, all []string) ([]string, error)
 			l, lead, tail := strings.Join(pick, ","), "DEFERRED", "(the brainer's batch gate runs them)"
 			if p.execTouched() {
 				lead, p.plan.GoNotRun = "NOT RUN (batch gate)", true
-				tail = fmt.Sprintf("(exit 75: the brainer's batch gate runs them)  est %ds, run it yourself: setup/heavy -- bash setup/go-test-core.sh --affected %s --run", int(sum), p.env("HW_TEST_CHANGED"))
+				tail = fmt.Sprintf("(exit 75: the brainer's batch gate runs them)  est %ds, run it yourself: setup/heavy -- setup/go-test-core.sh --affected %s --run", int(sum), p.env("HW_TEST_CHANGED"))
 			}
-			p.plan.GoLater = append(p.plan.GoLater, fmt.Sprintf("%s, names your diff: Go partitions %s -> bash setup/go-test-core.sh +%s  %s", lead, l, l, tail))
+			p.plan.GoLater = append(p.plan.GoLater, fmt.Sprintf("%s, names your diff: Go partitions %s -> setup/go-test-core.sh +%s  %s", lead, l, l, tail))
 			pick = nil
 		}
 	}

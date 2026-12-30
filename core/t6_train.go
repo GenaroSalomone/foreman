@@ -67,6 +67,7 @@ type trainRun struct {
 	haveLock, havePush bool
 	suites             map[int]chan error // suites running, by pid: closed when waited (startSuite)
 	stopping           bool               // the train was signalled: no suite starts
+	pendingPush        string             // candidate with push-start but no push-end, under mu
 }
 
 func (a *app) cmdTrain() int {
@@ -327,6 +328,11 @@ func (r *trainRun) main(verb string, rest []string) (rc int) {
 	go func() {
 		if s, ok := <-sig; ok {
 			r.endSuites()
+			r.mu.Lock()
+			if r.pendingPush != "" {
+				r.event("push-end", "", r.pendingPush, "stopped")
+			}
+			r.mu.Unlock()
 			r.release()
 			n := 128
 			if ss, ok := s.(syscall.Signal); ok {
@@ -1035,7 +1041,7 @@ func (r *trainRun) pushOnce() (goOn bool) {
 	task, c := r.next()
 	if c == "" {
 		tip, _ := r.tip(r.tref)
-		r.event("push-end", "", tip, "held") // a revived dead push ends here: its story and its .repush mark with it
+		r.pushEvent("push-end", tip, "held") // a revived dead push ends here: its story and its .repush mark with it
 		return false
 	}
 	// The suite runs in the train's own detached worktree under the shared git dir: the verdict cache
@@ -1063,7 +1069,7 @@ func (r *trainRun) pushOnce() (goOn bool) {
 			what = task.task
 		}
 		r.say("suite on %s at %s in %s", what, r.short(c), w)
-		r.event("push-start", "", c)
+		r.pushEvent("push-start", c)
 		rc := r.runSuite(w, base)
 		var red []string
 		if rc != 0 {
@@ -1076,7 +1082,7 @@ func (r *trainRun) pushOnce() (goOn bool) {
 			}
 		}
 		if rc != 0 {
-			r.event("push-end", "", c, "red")
+			r.pushEvent("push-end", c, "red")
 			r.event("red", "", c)
 			if task == nil || len(task.jobs) == 0 {
 				r.hold(c, " tree="+r.gv("rev-parse", c+"^{tree}"), fmt.Sprintf("VERIFY FAILED on %s — %s did not move", r.short(c), r.base))
@@ -1085,7 +1091,7 @@ func (r *trainRun) pushOnce() (goOn bool) {
 			r.release()
 			return true
 		}
-		r.event("push-end", "", c, "green")
+		r.pushEvent("push-end", c, "green")
 		base = r.gv("rev-parse", c+"^{tree}")
 		h, _ = r.tip("refs/heads/" + r.base)
 		if r.has(h, c) {
@@ -1131,7 +1137,7 @@ func (r *trainRun) pushOnce() (goOn bool) {
 	os.Remove(r.failed)
 	hooks := r.co + "/setup/install/install-hooks.sh"
 	if st, err := os.Stat(hooks); err == nil && st.Mode().IsRegular() {
-		if proc.ExtRun(proc.ExtCall{Name: "bash", Args: []string{"setup/install/install-hooks.sh"}, Dir: r.co}).RC != 0 {
+		if proc.ExtRun(proc.ExtCall{Name: "setup/install/install-hooks.sh", Dir: r.co}).RC != 0 {
 			r.Errf("hw train: ERROR: setup/install/install-hooks.sh failed after the advance: the git hooks are not the gate's — run it by hand\n")
 		}
 	}
@@ -1289,13 +1295,13 @@ func (r *trainRun) coldFlag() string {
 // it and runs only what its own diff reaches; every cold full suite (the cut's) restarts the chain.
 const trainMaxChain = "50"
 
-// runSuite is `(cd "$W" && HW_VERDICT_MAX_CHAIN=<trainMaxChain> setup/heavy --tag <lane>-train -- bash setup/verify-for-push)`, or with --cold `HW_TEST_NO_CACHE=1 ... verify-for-push --full`, the
+// runSuite is `(cd "$W" && HW_VERDICT_MAX_CHAIN=<trainMaxChain> setup/heavy --tag <lane>-train -- setup/verify-for-push)`, or with --cold `HW_TEST_NO_CACHE=1 ... verify-for-push --full`, the
 // one verdict setup/release/cut accepts: the train's tree becomes main's tip, so the cut finds it and pays no second suite. The retake after main moved
 // drops --full: still cold, but incremental off the first run's record, pinned to it with HW_VERDICT_BASE_TREE (the nearest record may be a cache-on one the cut refuses): one hop, which the cut accepts, 1404c. Streamed, the suite takes
 // minutes. It holds a heavy slot like every other suite (queueing, WAITING lines in the train log, the cold-gate wait, which detects the cold gate by
 // what it runs); a train already inside a slot (HW_HEAVY_RUNNING) does not queue behind itself, as setup/merge-task does.
 func (r *trainRun) runSuite(w, base string) int {
-	args, env := []string{"bash", "setup/verify-for-push"}, []string{"HW_TRAIN_CHECKOUT=" + r.co, "HW_TRAIN_BASE=" + r.base}
+	args, env := []string{"setup/verify-for-push"}, []string{"HW_TRAIN_CHECKOUT=" + r.co, "HW_TRAIN_BASE=" + r.base}
 	if r.cold {
 		env = append(env, "HW_TEST_NO_CACHE=1")
 		if base == "" {

@@ -205,7 +205,7 @@ func (v Verify) run() (int, error) {
 // prepare refuses what cannot be verified and says when a verdict already answers.
 func (m *measured) prepare() (covered bool, err error) {
 	if m.Full && m.cold == "0" {
-		m.say("--full with the verdict cache on records cold=0: the release cut will refuse this verdict — for the pre-cut gate run HW_TEST_NO_CACHE=1 bash setup/verify-for-push --full")
+		m.say("--full with the verdict cache on records cold=0: the release cut will refuse this verdict — for the pre-cut gate run HW_TEST_NO_CACHE=1 setup/verify-for-push --full")
 	}
 	dirty, err := clean(m.repo, m.store.Paths)
 	if err != nil {
@@ -255,7 +255,7 @@ func (m measured) suite(log io.Writer) (rc int, cut os.Signal, err error) {
 	if timings == "" {
 		timings = filepath.Join(os.TempDir(), "verify-for-push-timings."+m.tree+".tsv")
 	}
-	c := exec.Command("bash", "setup/test-hw", "--keep-going")
+	c := exec.Command("setup/test-hw", "--keep-going")
 	// every knob of the runner is set here, never inherited: a narrowed or fast run must not be cached as a full one
 	c.Dir, c.Env = m.Root, append(os.Environ(), "HW_TEST_ONLY="+m.plan.only, "HW_TEST_RESULTS="+m.tmp+"/results",
 		"HW_TEST_REPLAYED="+m.tmp+"/replayed", "HW_TEST_TREE="+m.tree, "HW_TEST_TIMINGS="+timings, "HW_TEST_GATE=full")

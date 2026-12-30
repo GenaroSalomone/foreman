@@ -16,7 +16,7 @@ A vulnerability is not an issue: see [`SECURITY.md`](SECURITY.md).
    and run the fast gate once in it, to see it green before you start:
 
    ```sh
-   HW_TEST_GATE=fast bash setup/test-hw
+   HW_TEST_GATE=fast setup/test-hw
    ```
 
 2. Open a pull request with the test that fails without your change. A

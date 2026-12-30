@@ -208,9 +208,9 @@ def gate_from_process():
     wd = os.path.dirname(os.path.dirname(here["rundir"]))
     os.makedirs(os.path.join(wd, "setup"), exist_ok=True)
     script = os.path.join(wd, "setup", "test-hw")
-    open(script, "w").write("#!/bin/sh\nsleep 120\n")  # no exec: the shell stays `bash setup/test-hw`, as a run does
+    open(script, "w").write("#!/bin/sh\nsleep 120\n")  # the subprocess command line still names the runner
     os.chmod(script, 0o755)
-    p = sleeper(cwd=wd, argv=["bash", "setup/test-hw"])
+    p = sleeper(cwd=wd, argv=["setup/test-hw"])
     time.sleep(0.3)
     w.publish()
     s = state(w, HW_COCKPIT_PROCS_TTL_S="0")
