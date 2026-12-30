@@ -93,9 +93,15 @@ if [ "$OUT_GIVEN" = 1 ] && [ -e "$OUT" ] && [ ! -e "$OUT/$MARK" ]; then
   { [ -d "$OUT" ] && [ -z "$(ls -A "$OUT")" ]; } || { echo "build-core: --out $OUT exists and build-core did not make it; refusing to write there (name a new or empty directory)" >&2; exit 64; }
 fi
 build_all "$OUT"
-# the tracked links of bin/ point at core/dist/native: name this machine's target there
+# The tracked links use dist/native; hw needs a real file at bin/hw for the brain guards.
 host="$(cd "$SRC" && go env GOHOSTOS)-$(cd "$SRC" && go env GOHOSTARCH)"
-if [ "$OUT" = "$SRC/dist" ] && [ -x "$OUT/$host/hw-core" ] && [ "$(readlink "$OUT/native" 2>/dev/null)" != "$host" ]; then ln -sfn "$host" "$OUT/native"; fi
+if [ "$OUT" = "$SRC/dist" ] && [ -x "$OUT/$host/hw-core" ]; then
+  [ "$(readlink "$OUT/native" 2>/dev/null)" = "$host" ] || ln -sfn "$host" "$OUT/native"
+  if [ -d "$ROOT/bin" ]; then
+    next="$(mktemp "$ROOT/bin/.hw.XXXXXX")"
+    cp -p "$OUT/$host/hw-core" "$next" && [ ! -d "$ROOT/bin/hw" ] && mv -f "$next" "$ROOT/bin/hw" || { rm -f "$next"; exit 1; }
+  fi
+fi
 printf 'build-core: %s target(s) in %s\n' "$(printf '%s\n' $TARGETS | wc -l | tr -d ' ')" "$OUT"
 cat "$OUT/SHA256SUMS"
 

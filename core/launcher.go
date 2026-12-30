@@ -1,7 +1,7 @@
 package main
 
-// The names of bin/. Each bin/<name> is a tracked link to core/dist/native/hw-core, and the name it was called by picks
-// what runs: the environment, the argument rules and the early exits the Bash launcher of that name had. Under any other
+// The names of bin/. hw is a native file; the other launcher names link to core/dist/native/hw-core. The name it was
+// called by picks what runs: the environment, argument rules and early exits of that launcher. Under any other
 // name this binary is hw-core. HW_CORE (HW_INVOKERS for ask-invoker and done-invoker) still names another binary to run
 // instead, and such a binary is never rebuilt.
 
@@ -32,7 +32,7 @@ var launcherVerbs = map[string]string{"hw": "", "brain": "brain", "brain-archive
 	"statusline-usage-tee": "", "statusline-seg": "", "opencode-usage-tee": "",
 	"herdr-isolated": "", "agent-browser": "", "docker": "", "claude": ""}
 
-// selfExe is this binary, never the bin/<name> link it was called through: a child started from it must not be read as that name.
+// selfExe is the executable's real path, not the symlink it was invoked through.
 func selfExe() (string, error) {
 	exe, err := os.Executable()
 	if err != nil {

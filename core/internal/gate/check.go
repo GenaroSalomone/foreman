@@ -354,7 +354,7 @@ func testNumber(c Change, es []entry) error {
 					if ref == c.Tree {
 						where = "this tree"
 					}
-					return refusal("test-number", "%s takes test number %s, and %s already has %s under that number. Take a free one with setup/next-test-number.", p, n, where, h)
+					return refusal("test-number", "%s takes test number %s, and %s already has %s under that number. Take a free one with go run -C core ./cmd/foreman-dev next-test-number.", p, n, where, h)
 				}
 			}
 		}

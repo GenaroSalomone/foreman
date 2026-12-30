@@ -162,6 +162,9 @@ func piExe(path, home string) string {
 // the Pi process (and every descendant) as a script lineage on macOS.
 func piLaunchWords(exe, bin string, keys [][2]string) []string {
 	words := piKeyWords(keys)
+	if len(words) != 0 {
+		words[0] = filepath.Join(bin, "hw")
+	}
 	f, err := os.Open(exe)
 	if err != nil {
 		return append(words, exe)
@@ -180,11 +183,6 @@ func piLaunchWords(exe, bin string, keys [][2]string) []string {
 			node = fields[0]
 		}
 		if node != "" {
-			if len(words) != 0 {
-				// The secret wrapper execs its command; entering bin/hw by
-				// path would put the same mark back on the clean launch.
-				words = append([]string{"bash", filepath.Join(bin, "hw")}, words[1:]...)
-			}
 			return append(words, node, exe)
 		}
 	}

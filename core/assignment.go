@@ -45,7 +45,7 @@ type assignmentItem struct {
 	MissingSince                                  *time.Time                        `json:",omitempty"`
 	TrackingLost                                  bool                              `json:",omitempty"`
 	Due                                           bool                              // ended, lapsed or reported, and nobody has been asked about it yet
-	Results                                       map[string]string                 // digest -> transport evidence, not report text
+	Results                                       map[string]string                 // digest -> transport or approval merge evidence, not report text
 	Disposition                                   *idleDisposition                  `json:",omitempty"`
 	Seq                                           string                            `json:",omitempty"`
 	Next                                          string                            `json:",omitempty"` // build's own explicit reservation, even after discharge

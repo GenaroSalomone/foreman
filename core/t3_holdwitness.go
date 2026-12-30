@@ -192,9 +192,9 @@ func readSettleHold(path string) csSettleHold {
 	return csSettleHold{path, string(facts), uint64(id.Dev), uint64(id.Ino), st.ModTime().UnixNano()}
 }
 
-// retirePiReply reconciles the file and HC boundary under the same reply lock
-// used to create or activate a hold and to publish a Pi turn end.
-func (c *chanSend) retirePiReply(hold csSettleHold, target string) {
+// retireDeliveredReply reconciles an exact delivery receipt against the generation
+// validated before sending, not whatever hold happens to occupy that slot now.
+func (c *chanSend) retireDeliveredReply(hold csSettleHold, target string, ruling bool) {
 	dir := filepath.Dir(hold.Path)
 	unlock, err := runlock.LockReply(dir)
 	if err != nil {
@@ -204,7 +204,7 @@ func (c *chanSend) retirePiReply(hold csSettleHold, target string) {
 	if hold.Facts == "" || readSettleHold(hold.Path) != hold || os.Remove(hold.Path) != nil {
 		return
 	}
-	run, envelope := "", "-"
+	run, envelope, route := "", "-", ""
 	for _, row := range strings.Split(hold.Facts, "\n") {
 		k, v, _ := strings.Cut(row, "=")
 		switch k {
@@ -212,9 +212,18 @@ func (c *chanSend) retirePiReply(hold csSettleHold, target string) {
 			run = v
 		case "logical_id":
 			envelope = v
+		case "route":
+			route = v
 		}
 	}
-	csTranscriptAppend(dir, "ANSWER", envelope, c.message)
+	kind := "ANSWER"
+	if ruling {
+		kind = "RULING"
+	}
+	csTranscriptAppend(dir, kind, envelope, c.message)
+	if route != "hc" {
+		return
+	}
 	runDir := dir
 	if filepath.Base(dir) != run {
 		runDir = filepath.Dir(dir)

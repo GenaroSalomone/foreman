@@ -21,7 +21,7 @@
 # stopped being classified is a file that stopped running in either gate, and
 # that must fail loudly rather than default silently into one side.
 BUDGETS="$ROOT/setup/suite-data/test-budgets.json"
-[ -f "$BUDGETS" ] || fail "gate: $BUDGETS is missing — this is what setup/measure-tests.sh produces"
+[ -f "$BUDGETS" ] || fail "gate: $BUDGETS is missing — this is what foreman-dev measure-tests produces"
 python3 - "$BUDGETS" "$ROOT/setup/tests" <<'PY' || exit 1
 import json, pathlib, sys
 budgets = json.loads(pathlib.Path(sys.argv[1]).read_text())

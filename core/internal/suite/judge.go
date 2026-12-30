@@ -1,6 +1,7 @@
 package suite
 
 import (
+	"bytes"
 	"cmp"
 	"encoding/json"
 	"errors"
@@ -20,7 +21,6 @@ import (
 
 	"hwcore/internal/lanes"
 	"hwcore/internal/machine"
-	"hwcore/internal/proc"
 )
 
 // Options is what `foreman-dev run` was asked.
@@ -423,14 +423,13 @@ func (r *run) judge(j *job, ran Ran) outcome {
 		out.quiet = true
 		return out
 	}
-	cov, err := r.tool("bash", r.sub("mutation/mutation-coverage"), j.Path, ran.Out)
-	if err != nil {
-		code := proc.DoneExit(err)
+	var cov bytes.Buffer
+	if code := HostCoverage(r.sub("mutation")).MutationCoverage(j.Path, ran.Out, &cov, &cov); code != 0 {
 		return red("hard", 1, fmt.Sprintf("%s failed mutation coverage (exit %d)", label, code),
-			"suite: %s failed mutation coverage (exit %d) — a mutant nothing runs, or one nothing can see fail, is not coverage: %s", label, code, cov)
+			"suite: %s failed mutation coverage (exit %d) — a mutant nothing runs, or one nothing can see fail, is not coverage: %s", label, code, strings.TrimSpace(cov.String()))
 	}
-	if cov != "" {
-		r.printf("%s\n", cov)
+	if cov.Len() != 0 {
+		r.printf("%s", cov.String())
 	}
 	return outcome{}
 }

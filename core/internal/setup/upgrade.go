@@ -231,7 +231,7 @@ func (u *Upgrade) tarball(tag, url string) (int, error) {
 		return 1, fmt.Errorf("upgrade: cannot download %s — nothing was changed", url)
 	}
 	ok := os.Mkdir(src, 0o777) == nil && v.command("tar", "-xzf", archive, "-C", src, "--strip-components=1").Run() == nil
-	for _, f := range []string{"/install.sh", "/bin/hw"} {
+	for _, f := range []string{"/install.sh", "/core/go.mod"} {
 		st, err := os.Stat(src + f)
 		ok = ok && err == nil && st.Mode().IsRegular()
 	}

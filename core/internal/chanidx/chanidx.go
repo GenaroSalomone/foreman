@@ -80,11 +80,21 @@ func Path(secretDir, proj, task string) string {
 
 // Load is the task's entries; a missing or unreadable index is none.
 func Load(secretDir, proj, task string) []Entry {
-	var es []Entry
-	if b, err := os.ReadFile(Path(secretDir, proj, task)); err == nil {
-		json.Unmarshal(b, &es)
-	}
+	es, _ := Read(secretDir, proj, task)
 	return es
+}
+
+// Read is Load for a caller that must tell no index (nil error) from one it could not read.
+func Read(secretDir, proj, task string) ([]Entry, error) {
+	var es []Entry
+	b, err := os.ReadFile(Path(secretDir, proj, task))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err == nil {
+		err = json.Unmarshal(b, &es)
+	}
+	return es, err
 }
 
 // Edit is Update for a change that only touches entries already there: a task with no index has none, and gets no lock file.

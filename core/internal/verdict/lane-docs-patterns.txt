@@ -1,0 +1,3 @@
+^[a-z][a-z0-9-]*$
+^setup/(decisions\.md$|decisions/|ledger\.md$|drafts/)
+^(briefs/.+|decisions\.md|decisions/.+|ledger\.md|drafts/.+\.md)$

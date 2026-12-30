@@ -52,8 +52,8 @@ def copy_ignore(root):
 def inventory(root):
     """Include ignored files, new subjects, dependencies and symlink objects.
 
-    Git metadata and an executor's run state at the root (RUN_STATE) are the
-    only omissions: git metadata must never refer to the original
+    Git metadata, an executor's run state at the root (RUN_STATE) and what
+    setup/build-core writes (core/dist, bin/hw) are the only omissions: git metadata must never refer to the original
     index/worktree. Symlink targets outside the checkout are not followed.
     """
     result = {}
@@ -64,6 +64,8 @@ def inventory(root):
                          and os.path.join(parent, d) != os.path.join(root, 'core', 'dist'))  # gitignored build output: gtc_fresh_core rebuilds it mid-run
         if at_root:
             files = [f for f in files if not _run_state(f)]
+        elif parent == os.path.join(root, 'bin'):
+            files = [f for f in files if f != 'hw']  # gitignored build output too: setup/build-core writes it beside core/dist
         for name in sorted(dirs + [f for f in files if f != '.git']):
             path = Path(parent) / name
             rel = str(path.relative_to(root))
@@ -113,7 +115,7 @@ def tracking(root):
 # aborted because a lane brainer edited its decisions.md during the capture). Two answers,
 # neither of which weakens what the verdict certifies (the private candidate, hashed as copied):
 #   * a change confined to LANE DOCUMENTATION THE SUITE DOES NOT READ is tolerated — the rule is
-#     setup/hooks/suite-trigger-pattern.sh `docs_only_path`, the one pre-push already accepts a
+#     core/internal/verdict/lane-docs-patterns.txt, the rule pre-push already accepts a
 #     tree by (a lane's briefs/, decisions/, decisions.md, ledger.md and drafts/*.md, never setup's last four). A
 #     decisions.md counts only while its header (subject 113 reads it) is the one the candidate
 #     holds, and only when it was neither created nor deleted;
@@ -128,22 +130,29 @@ class CaptureDrift(RuntimeError):
 
 
 def lane_docs(root, paths):
-    """Which of `paths` the pre-push cover calls lane documentation (one bash call, one rule)."""
-    hook = Path(root) / 'setup/hooks/suite-trigger-pattern.sh'
-    if not paths or not hook.is_file():
-        return set()  # fail closed: nothing is documentation
-    script = '. "$1"; docs_only_init "$2"; while IFS= read -r p; do docs_only_path "$p" && printf "%s\\n" "$p"; done; true'
-    try:
-        proc = subprocess.run(['bash', '-c', script, '_', str(hook), str(root)],
-                              input='\n'.join(paths) + '\n', stdout=subprocess.PIPE,
-                              stderr=subprocess.DEVNULL, universal_newlines=True)
-    except (OSError, UnicodeError):
+    """Classify paths with the same data the Go verdict code embeds."""
+    if not paths:
         return set()
-    return set(proc.stdout.split('\n')) & set(paths) if proc.returncode == 0 else set()
+    try:
+        root = Path(root)
+        lanes = json.loads((root / 'projects.json').read_text(encoding='utf-8'))['lanes']
+        name, excluded, relative = map(re.compile, (root / 'core/internal/verdict/lane-docs-patterns.txt').read_text(encoding='utf-8').splitlines())
+        pattern = (root / 'setup/hooks/suite-trigger-pattern.txt').read_text(encoding='utf-8').rstrip('\n')
+        if not pattern or not isinstance(lanes, dict) or any(not name.fullmatch(k) for k in lanes):
+            return set()
+        trigger = re.compile(pattern)
+    except (OSError, ValueError, KeyError, TypeError, re.error):
+        return set()  # fail closed: nothing is documentation
+    docs = set()
+    for path in paths:
+        lane, _, rest = path.partition('/')
+        if lane in lanes and relative.fullmatch(rest) and not excluded.search(path) and not trigger.search(path):
+            docs.add(path)
+    return docs
 
 
 def decisions_header(path):
-    """Everything before the first `---` line after the first (decisions_header in the hook)."""
+    """Everything before the first `---` line after the first (verdict.Paths.header)."""
     lines = Path(path).read_bytes().split(b'\n')
     for i, line in enumerate(lines):
         if i and line == b'---':

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="foreman-source" content="docs/REVIEW-BRIEF.md sha256:4e7cabe4b2912655355c9dd00f34497f4786ddfca8d738a7d0c660bccb68704b">
+<meta name="foreman-source" content="docs/REVIEW-BRIEF.md sha256:a509fbd9c52c5cb641226e351c261c995b7668dfb3e2f0494beb78913b920ccb">
 <title>REVIEW-BRIEF — foreman</title>
 <link rel="canonical" href="https://foremanhq.genarosalomone.workers.dev/docs/review-brief.html">
 <link rel="icon" href="../favicon.svg" type="image/svg+xml">
@@ -50,7 +50,7 @@ the builder's. Judge the bytes at `{{head}}` without changing the checkout. {{wr
 {{tests}}
 - **Your tools:** `Glob` and `Grep` may be absent from this session. Search with `rg` and `fd` in Bash and read ranges with
   `sed -n 'A,Bp' file` (or `Read`, if you have it).
-- **The worktree is sparse** (the contract goldens and the other lanes' `briefs/` are not on disk; `git ls-files` still lists them). The test runners (`setup/test-hw`, a Go partition, a subject run by hand) widen it on their own once they will run something, not when they refuse; a bare `go test` in `core/` does not: run `setup/sparse-widen` first.
+- **The worktree is sparse** (the contract goldens and the other lanes' `briefs/` are not on disk; `git ls-files` still lists them). The test runners (`setup/test-hw`, a Go partition, a subject run by hand) widen it on their own once they will run something, not when they refuse; a bare `go test` in `core/` does not: from the repository root, run `go -C core run ./cmd/foreman-dev sparse-widen "$PWD"` first.
 - **Reading a skill's references** (`~/.claude/skills/judgment-day/references/*`): `cat` or `sed -n` them in a command with no
   `mkdir`, redirect or other write: the brain-checkout guard refuses a command that reads there and writes anywhere else.
 

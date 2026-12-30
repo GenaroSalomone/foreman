@@ -63,7 +63,11 @@ func installCore(o *Brain, log *Log) error {
 			log.wrote(changed, rel, "")
 		}
 	}
-	// The commands of bin/ are links through core/dist/native. bin/hw is a file and says nothing about them.
+	changed, err := copyFile(o.Staged+"/"+host+"/hw-core", o.Brain+"/bin/hw")
+	if err != nil {
+		return err
+	}
+	log.wrote(changed, "bin/hw", "")
 	link := filepath.Join(o.Brain, "core/dist/native")
 	if have, _ := os.Readlink(link); have == host {
 		return nil

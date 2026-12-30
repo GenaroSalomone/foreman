@@ -25,7 +25,7 @@ the builder's. Judge the bytes at `{{head}}` without changing the checkout. {{wr
 {{tests}}
 - **Your tools:** `Glob` and `Grep` may be absent from this session. Search with `rg` and `fd` in Bash and read ranges with
   `sed -n 'A,Bp' file` (or `Read`, if you have it).
-- **The worktree is sparse** (the contract goldens and the other lanes' `briefs/` are not on disk; `git ls-files` still lists them). The test runners (`setup/test-hw`, a Go partition, a subject run by hand) widen it on their own once they will run something, not when they refuse; a bare `go test` in `core/` does not: run `setup/sparse-widen` first.
+- **The worktree is sparse** (the contract goldens and the other lanes' `briefs/` are not on disk; `git ls-files` still lists them). The test runners (`setup/test-hw`, a Go partition, a subject run by hand) widen it on their own once they will run something, not when they refuse; a bare `go test` in `core/` does not: from the repository root, run `go -C core run ./cmd/foreman-dev sparse-widen "$PWD"` first.
 - **Reading a skill's references** (`~/.claude/skills/judgment-day/references/*`): `cat` or `sed -n` them in a command with no
   `mkdir`, redirect or other write: the brain-checkout guard refuses a command that reads there and writes anywhere else.
 

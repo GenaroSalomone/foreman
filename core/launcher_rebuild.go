@@ -178,10 +178,14 @@ func coreRebuild(bin, stale, prog string) (int, string) {
 		remember(failed)
 		return fail(2, "the builder made no "+target+"/"+binaryName, "stale")
 	}
+	// Leave dist alone when the guard-recognized entry cannot be replaced.
+	if err := placeFile(built, bin+"/hw"); err != nil {
+		return fail(2, "the new "+bin+"/hw could not be put in place", "stale")
+	}
 	dist := root + "/core/dist/" + target
 	os.MkdirAll(dist, 0o755)
 	if err := placeFile(built, dist+"/"+binaryName); err != nil {
-		return fail(2, "the new "+dist+"/"+binaryName+" could not be put in place", "stale")
+		return fail(2, "bin/hw was updated but the new "+dist+"/"+binaryName+" could not be put in place", "stale")
 	}
 	if _, err := os.Lstat(root + "/core/dist/native"); err != nil {
 		os.Symlink(target, root+"/core/dist/native")

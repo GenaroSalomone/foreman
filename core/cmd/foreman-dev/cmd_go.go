@@ -8,6 +8,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -18,7 +19,20 @@ import (
 
 func init() {
 	commands["go"] = goTests
+	commands["sparse-widen"] = func(args []string) int {
+		root, subject := ".", ""
+		if len(args) > 0 && args[0] != "" {
+			root = args[0]
+		}
+		if len(args) > 1 {
+			subject = args[1]
+		}
+		suite.WidenSparse(root, subject, os.Stderr)
+		return 0
+	}
 	commands["mutation-coverage"] = mutationCoverage
+	commands["next-test-number"] = nextTestNumber
+	commands["test-number-check"] = testNumberCheck
 	commands["measure-tests"] = func(args []string) int {
 		return suite.MeasureTests(treeRoot(), args, os.Getenv, time.Now, os.Stderr, os.Stdout)
 	}
@@ -52,6 +66,39 @@ func mutationCoverage(args []string) int {
 	return suite.HostCoverage(filepath.Join(treeRoot(), "setup", "mutation")).MutationCoverage(args[0], args[1], os.Stdout, os.Stderr)
 }
 
+func testNumberCheck(args []string) int {
+	if len(args) != 2 || args[0] == "" || args[1] == "" {
+		fmt.Fprintln(os.Stderr, "usage: foreman-dev test-number-check TESTS_DIR BASELINE")
+		return 1
+	}
+	if err := suite.CheckTestNumbers(args[0], args[1]); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	return 0
+}
+
+func nextTestNumber(args []string) int {
+	n := 1
+	if len(args) > 0 && args[0] != "" {
+		var err error
+		n, err = strconv.Atoi(args[0])
+		if err != nil || n < 1 || strings.Trim(args[0], "0123456789") != "" {
+			fmt.Fprintln(os.Stderr, "usage: foreman-dev next-test-number [N]")
+			return 2
+		}
+	}
+	dir, err := os.Getwd()
+	if err == nil {
+		err = suite.NextTestNumbers(dir, n, os.Stdout)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "next-test-number:", err)
+		return 1
+	}
+	return 0
+}
+
 const goHelp = `foreman-dev go — the in-process suite: go test over core/, cut into the partitions of setup/suite-data/go-test-partitions.txt.
 It runs with the in-process switch on, and refuses a partition in which an in-process test skipped. The core test binary is compiled once a run.
 
@@ -63,6 +110,7 @@ It runs with the in-process switch on, and refuses a partition in which an in-pr
   go --hand                         the in-process tests the gate leaves to a hand run
   go --plan                         how many partitions run at once, and each one's GOMAXPROCS
   go --affected <file> [--run]      the partitions a FILE OF CHANGED PATHS (one per line) reaches; --run runs them
+                                   or focuses over budget in an executor (75: affected partitions not covered here)
   go -run <TestName> [<subpkg>]     one focused test on this tree
   go --base <ref> -run <TestName> [<subpkg>]   the same on <ref>'s tree and on this one: red/green/none/skipped on each
   go --bless <patterns> [partition...]         bless the contract goldens a change moved: <patterns> is a file of regexes, one per line,

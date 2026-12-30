@@ -143,10 +143,8 @@ DATA_DIR = re.compile(r"^setup/tests/(?:(?:fixtures|contract-hw)/)?([^/]+)/")  #
 # setup/heavy change paid a 654-job full run). A change to one reruns what reads it; gate-select is asked for it as for any path.
 VERDICT_NEUTRAL = (
     "setup/heavy",                        # test-hw does not read it; a full gate's jobs run in test-hw's own pool
-    "setup/gate-receipt.sh",              # writes the executor's receipt row after the run
     "setup/first-exec-count",             # the fast gate only
     "setup/hw-test-prune",                # temp-dir pruning
-    "setup/sparse-widen",                 # review worktrees
     # These pick, order and account for the jobs. What a job checks is in its own file, the run that judges the change already
     # uses the new copy, and their readers run (2026-12-23: 7 of 64 merges paid the whole suite for one of them).
     "setup/test-hw",
@@ -564,12 +562,11 @@ def run_gate_select(root, paths, mode=None):
     gs = load_gate_select(root)
     if gs is None:
         raise RuntimeError("setup/gate-select is absent")
-    pat = ""
-    lib = os.path.join(root, "setup", "hooks", "suite-trigger-pattern.sh")
-    if os.path.isfile(lib):
-        r = subprocess.run(["bash", "-c", '. "$1" && printf %s "${SUITE_TRIGGER_PATTERN:-}"', "_", lib],
-                           capture_output=True, text=True)
-        pat = r.stdout
+    try:
+        with open(os.path.join(root, "setup", "hooks", "suite-trigger-pattern.txt"), encoding="utf-8") as f:
+            pat = f.read().rstrip("\n")
+    except FileNotFoundError:
+        pat = ""
     with tempfile.NamedTemporaryFile("w", delete=False, prefix="vi-changed.") as fh:
         fh.write("\n".join(paths) + "\n")
         name = fh.name

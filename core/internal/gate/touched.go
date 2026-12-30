@@ -42,9 +42,13 @@ func (c Change) selected(changed []string, budgets suite.Budgets) ([]subject, er
 	if err := errors.Join(err, list.Close()); err != nil {
 		return nil, err
 	}
+	pattern, err := suite.TriggerPattern(c.Repo.Dir)
+	if err != nil || pattern == "" {
+		return nil, fmt.Errorf("%s is absent, unreadable or empty; no subject was selected", suite.TriggerPatternFile)
+	}
 	var names []string
 	for _, form := range []struct{ args, kinds []string }{{nil, []string{"subject"}}, {[]string{"touched"}, []string{"touched", "touched-skipped"}}} {
-		cmd := exec.Command("bash", append([]string{"-c", `. setup/hooks/suite-trigger-pattern.sh || exit; exec python3 -I setup/gate-select "$1" "$2" "${SUITE_TRIGGER_PATTERN:?}" "${@:3}"`, "_", c.Repo.Dir, list.Name()}, form.args...)...)
+		cmd := exec.Command("python3", append([]string{"-I", "setup/gate-select", c.Repo.Dir, list.Name(), pattern}, form.args...)...)
 		cmd.Dir = c.Repo.Dir
 		// git's ambient environment answers for another repository, and HW_TASK for the executor's own run
 		cmd.Env = slices.DeleteFunc(os.Environ(), func(e string) bool { return strings.HasPrefix(e, "GIT_") || strings.HasPrefix(e, "HW_TASK=") })
@@ -116,7 +120,7 @@ func noteRows(raw []byte) []string {
 // Touched has suite run the subjects of seconds that the commit's paths reach, on the working tree, and refuses a red one
 // that is not red on the parent too. It never waits past its wall: what did not run is named and stays the batch gate's.
 func Touched(c Change, getenv func(string) string) error {
-	for _, f := range []string{"setup/gate-select", "setup/suite-data/test-budgets.json", "setup/hooks/suite-trigger-pattern.sh"} {
+	for _, f := range []string{"setup/gate-select", "setup/suite-data/test-budgets.json", suite.TriggerPatternFile} {
 		if ok, err := c.has(f); !ok || err != nil {
 			return err
 		}

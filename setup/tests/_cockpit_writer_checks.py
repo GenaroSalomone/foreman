@@ -18,6 +18,7 @@ import sys
 import tempfile
 import threading
 import time
+from unittest.mock import patch
 
 # python3 -I ignores PYTHONDONTWRITEBYTECODE, so the flag is set here: a .pyc beside the tree under test is a change to it
 sys.dont_write_bytecode = True
@@ -931,6 +932,22 @@ def loop_revives_a_dead_train_push():
     got = open(log).read().splitlines() if os.path.exists(log) else []
     assert got == ["train status setup"], "the bound beat did not ask `hw train status setup` exactly once: %s" % got
 
+    # Exercise an actual native default sibling, not the script override.
+    os.unlink(hw)
+    os.symlink("/bin/echo", hw)
+    loader = importlib.machinery.SourceFileLoader("cs_revive", os.path.join(BIN, "cockpit-state"))
+    mod = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(mod)
+    mod.__file__ = os.path.join(w.tmp, "cockpit-state")
+    mod.LANE = "setup"
+    popen = subprocess.Popen
+    with patch.dict(os.environ, {"HW_COCKPIT_HW": ""}), patch.object(mod.subprocess, "Popen",
+            side_effect=lambda argv, **kw: popen(argv, **dict(kw, stdout=subprocess.PIPE, stderr=subprocess.PIPE))):
+        mod.revive_train(0)
+    proc, _ = mod._TRAINS[0]
+    got, err = proc.communicate(timeout=5)
+    assert proc.returncode == 0 and got == b"train status setup\n", "native sibling: rc=%s stdout=%r stderr=%r" % (proc.returncode, got, err)
+
 
 def ctx_from_transcript():
     d = tmpdir()
@@ -1121,7 +1138,7 @@ def durable_escalation():
     lane = os.path.join(w.tmp, "fat")
     os.makedirs(lane)
     book = os.path.join(lane, "assignments.json")
-    item = {"id": "approved-reviews/linux", "ref": "abcdef1", "at": 1767225600123}
+    item = {"id": "approved-reviews/linux", "ref": "abcdef1 · falta prueba: head en base o PR mergeado con ese head exacto", "at": 1767225600123}
 
     def snapshot():
         r = cw.run_writer(w, BIN, "--stdout", "--lane", "fat", HW_BRAIN_ROOT=w.tmp)
@@ -1133,12 +1150,17 @@ def durable_escalation():
 
     with open(book, "w") as f:
         json.dump({"approved-reviews": {"Escalated": {"linux": {"At": "2025-12-31T21:00:00.123456789-03:00", "Head": "abcdef1"}}}}, f)
-    assert snapshot() == snapshot() == {"items": [item], "error": None}, "new writer lost or duplicated lane escalation"
+    initial = snapshot()
     migrated = os.path.join(lane, "obligations.json")
-    for state, want in (("pending", {"items": [item], "error": None}), ("resolved", None)):
-        with open(migrated, "w") as f:
-            json.dump({"Steps": {"approved-reviews/linux": {"State": state}}}, f)
-        assert snapshot() == want, "a %s step of the migrated book is shown wrong" % state
+    with open(migrated, "w") as f:
+        json.dump({"Steps": {
+            "approved-reviews/linux": {"State": "resolved"},
+            "approved-reviews/linux-" + "1" * 40: {"State": "pending", "Dependency": {
+                "Review": {"Task": "linux", "Head": "1" * 40, "At": "2025-12-31T22:00:00-03:00"}}},
+        }}, f)
+    mixed = snapshot()
+    assert mixed == initial, "work steps must neither suppress nor duplicate the legacy approval"
+    assert mixed == {"items": [item], "error": None}, "the unknown approval must explain the missing proof"
     with open(migrated, "w") as f:
         f.write("invalid JSON")
     assert snapshot() == {"items": [], "error": "assignment escalations unavailable"}

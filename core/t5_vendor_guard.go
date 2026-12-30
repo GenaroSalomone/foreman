@@ -52,6 +52,24 @@ func (d *dsp) vdCommandV(name string) string {
 	return ""
 }
 
+// Pi asks config(HW_PROJECT) before every write; Claude and Antigravity's
+// executor hook uses config("brain"). Reuse does not start a new guard.
+func (d *dsp) guardRowPreflight() {
+	if d.agent != "pi" || d.routeNow != "fresh" || !d.c.T.Known(d.proj) {
+		return
+	}
+	root := brainRoot(d.getenv) // HW_BRAIN_ROOT is passed to the Pi adapter
+	if module, err := filepath.EvalSymlinks(filepath.Join(root, "setup/guards/deny_repo_writes.py")); err == nil {
+		root = filepath.Dir(filepath.Dir(filepath.Dir(module))) // match Python's POLICY_PATH
+	}
+	policy := filepath.Join(root, "guards.json")
+	var doc struct{ Lanes map[string]*json.RawMessage }
+	// This checks for a missing row, not the guard's policy schema.
+	if b, err := os.ReadFile(policy); err == nil && json.Unmarshal(b, &doc) == nil && doc.Lanes != nil && doc.Lanes[d.proj] == nil {
+		d.Die("lane " + d.proj + " has no guard row in " + policy + " — add lanes." + d.proj + " with repo, worktrees, write_here and where; a Pi executor would refuse every write. Nothing was built.")
+	}
+}
+
 func (d *dsp) brainGuardApplies() bool { return d.vdLane(d.proj, "brain_guard") != "0" } // # MUTATION-ANCHOR: 844-B68
 
 func (d *dsp) brainGuardDir() string { return d.vdRoot() + "/setup/guards" }

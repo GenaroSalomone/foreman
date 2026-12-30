@@ -64,6 +64,7 @@ per transcript that exists for the session, or nothing when none does yet.
 import glob
 import json
 import os
+import re
 import sys
 import time
 
@@ -110,7 +111,17 @@ def watermark(target):
     return marks
 
 
-def scan(path, message, since):
+def held_body(body):
+    # Only whole-prompt transport wrappers, not somebody quoting a ruling in another message.
+    for wrapper in (r'<pasted_content id="[^"\n]*">\s*(.*?)\s*</pasted_content>',
+                    r'<hc from="[^"\n]*">\s*(.*?)\s*</hc>'):
+        match = re.fullmatch(wrapper, body, re.DOTALL)
+        if match:
+            body = match[1]
+    return body
+
+
+def scan(path, message, since, held=False):
     """`exact`, `contained`, or None — how this file carries `message`.
 
     Reading starts at `since`, the size this file had before the send. A record
@@ -139,12 +150,18 @@ def scan(path, message, since):
                 record = json.loads(line)
             except ValueError:
                 continue
+            if held and record.get("type") == "user":
+                origin = (record.get("origin") or {}).get("kind")
+                if record.get("isMeta") or origin not in (None, "human"):
+                    continue
             for value in carried(record):
                 if not isinstance(value, str):
                     continue
                 body = value.strip()
-                if body == message:
+                if body == message or held and held_body(body) == message:
                     return "exact"
+                if held:
+                    continue
                 # A harness that wraps the payload still put the receiver's copy
                 # of these bytes on the receiver's disk, which is the fact being
                 # established. Reported distinctly so a reader can tell.
@@ -204,7 +221,7 @@ def main():
     while True:
         for path in transcripts(target):
             saw_a_file = True
-            how = scan(path, message, since.get(path, 0))
+            how = scan(path, message, since.get(path, 0), os.environ.get("CHANNEL_HELD_REPLY") == "true")
             if how:
                 print("%s match in %s" % (how, os.path.basename(path)))
                 return 0

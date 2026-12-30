@@ -209,9 +209,7 @@ func (g *GoTests) Run(tokens []string, batch bool) (int, error) {
 		return 1, err
 	}
 	// after the budget: a refused run widens nothing; a review worktree is cut sparse and the partitions read the goldens
-	if w := filepath.Join(g.Root, "setup/sparse-widen"); executable(w) {
-		g.run(0, g.Root, nil, "bash", w, g.Root)
-	}
+	WidenSparse(g.Root, "", g.Err)
 	if batch {
 		t0 := g.Host.Now()
 		if out, rc, _ := g.run(0, filepath.Join(g.Root, "core"), goEnv(g.Cache, "GOPATH="+g.Tmp+"/gopath"), "go", "vet", "./..."); rc != 0 {
@@ -772,7 +770,16 @@ func (g *GoTests) FocusNames(paths []string) (focus, left []string) {
 func (g *GoTests) focusRun(names []string) int {
 	rx := "^(" + strings.Join(names, "|") + ")$"
 	fmt.Fprintf(g.Err, "go-test-core: running the focused tests instead: %d Test* (-run '%s', -timeout 400s)\n", len(names), rx)
-	argv := []string{"sh", "-c", `cd core && go test -count=1 -timeout 400s -run "$1" . $([ ! -d internal ] || echo ./internal/...)`, "_", rx}
+	script, words := `cd core && go test -count=1 -timeout 400s -run "$1" . $([ ! -d internal ] || echo ./internal/...)`, []string{"_", rx}
+	if sparsePattern(g.Root) != "" { // widened inside the slot: a heavy that refuses leaves a sparse tree as it was
+		self, err := os.Executable()
+		if err != nil {
+			fmt.Fprintln(g.Err, "not ok - go-test-core: "+err.Error())
+			return 1
+		}
+		script, words = `"$2" sparse-widen . || exit 1; `+script, append(words, self)
+	}
+	argv := append([]string{"sh", "-c", script}, words...)
 	if heavy := filepath.Join(g.Root, "setup/heavy"); g.Env("HW_HEAVY_RUNNING") != "1" && executable(heavy) {
 		argv = append([]string{"bash", heavy, "--tag", "gtc-focus", "--"}, argv...)
 	}
@@ -831,8 +838,8 @@ func regularFile(path string) bool {
 	return err == nil && i.Mode().IsRegular()
 }
 
-// RunAffected runs what Affected printed: as one batch, or, for an executor whose batch is over its budget, the focused
-// tests of the change.
+// RunAffected runs what Affected printed as one batch. Over budget, an executor tries focused tests, but they don't
+// cover the affected partitions: even a focused pass returns 75.
 func (g *GoTests) RunAffected(partitions, paths []string) (int, error) {
 	var tokens, names []string
 	for _, l := range partitions {
@@ -852,6 +859,7 @@ func (g *GoTests) RunAffected(partitions, paths []string) (int, error) {
 	fmt.Fprintf(g.Err, "go-test-core: estimated %d s over %d partitions\n", est, len(partitions))
 	if budget := g.budget(); g.Env("HW_TASK") != "" && est > budget {
 		fmt.Fprintf(g.Err, "go-test-core: the affected batch is estimated at %d s, over the %d s budget (touched_budget_seconds in setup/suite-data/test-budgets.json): the brainer runs batches. If the change moves a line many contract goldens share, bless them in one step: bash setup/go-test-core.sh --bless <patterns> (see --help; the brainer runs it).\n", est, budget)
+		fmt.Fprintf(g.Err, "go-test-core: NOT RUN here, left to the train (affected partitions): %s\n", strings.Join(names, " "))
 		g.focusHint(names, "")
 		focus, left := g.FocusNames(paths)
 		if len(left) > 0 {
@@ -860,7 +868,10 @@ func (g *GoTests) RunAffected(partitions, paths []string) (int, error) {
 		if len(focus) == 0 {
 			return 75, refuse(75, "no test of a changed core/*_test.go or core/X_test.go, nor one selected by a changed function, can run focused (in-process ones are the batch's), so there is nothing to run here: name the test your change reaches: setup/heavy --tag <t> -- sh -c 'cd core && go test -count=1 -timeout 400s -run <TestName> .' (from the repo root, in the background, never piped to tail)")
 		}
-		return g.focusRun(focus), nil
+		if rc := g.focusRun(focus); rc != 0 {
+			return rc, nil
+		}
+		return 75, nil
 	}
 	fmt.Fprintf(g.Err, "go-test-core: running the affected batch: setup/go-test-core.sh +%s\n", strings.Join(tokens, ","))
 	return g.Run(tokens, true)
@@ -907,6 +918,7 @@ func (g *GoTests) Focus(ref, run, pkg string) (int, error) {
 		}
 		base, _, baseOut, baseSecs = one(tree + "/core")
 	}
+	WidenSparse(g.Root, "", g.Err)
 	now, rc, out, secs := one(filepath.Join(g.Root, "core"))
 	fmt.Fprintf(g.Err, "go-test-core: %s-run %s\n", strings.Repeat("--base ", min(len(ref), 1)), run)
 	if ref != "" {

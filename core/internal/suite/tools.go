@@ -1,7 +1,6 @@
 package suite
 
-// Two tools of setup/: mutation-coverage (did a subject exercise the arms it declares?) and measure-tests (what each
-// subject costs, written to setup/suite-data/test-budgets.json).
+// Developer tools for subject coverage, timing, and test numbers.
 
 import (
 	"bytes"
@@ -145,6 +144,102 @@ func (c Coverage) MutationCoverage(subject, output string, out, errs io.Writer) 
 	return 1
 }
 
+// CheckTestNumbers applies the suite's duplicate check to a directory without planning a run.
+func CheckTestNumbers(dir, baseline string) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return refuse(1, "%v", err)
+	}
+	var files []string
+	for _, e := range entries {
+		if subjectName.MatchString(e.Name()) {
+			files = append(files, e.Name())
+		}
+	}
+	return checkTestNumbers(files, baseline)
+}
+
+func checkTestNumbers(files []string, baseline string) error {
+	old, err := optional(baseline)
+	if err != nil {
+		return err
+	}
+	allowed := lines(string(old))
+	byNum := map[string][]string{}
+	for _, name := range files {
+		n := subjectNum.FindString(name)
+		byNum[n] = append(byNum[n], name)
+	}
+	numbers := make([]string, 0, len(byNum))
+	for n := range byNum {
+		numbers = append(numbers, n)
+	}
+	slices.Sort(numbers)
+	var repeated []string
+	for _, n := range numbers {
+		if names := byNum[n]; len(names) > 1 && !slices.Contains(allowed, n) {
+			repeated = append(repeated, fmt.Sprintf("subject number %s is repeated: %s", n, strings.Join(names, " ")))
+		}
+	}
+	if len(repeated) > 0 {
+		return refuse(1, "%s", strings.Join(repeated, "\n"))
+	}
+	return nil
+}
+
+// NextTestNumbers prints consecutive numbers after the highest one in the checkout, main, HEAD or a live task/train branch.
+// It reserves nothing: a subject on another branch becomes visible only once committed.
+func NextTestNumbers(dir string, count int, out io.Writer) error {
+	git := func(args ...string) ([]byte, error) { return command(dir, "git", args...).Output() }
+	root, err := git("rev-parse", "--show-toplevel")
+	if err != nil {
+		return fmt.Errorf("find checkout: %w", err)
+	}
+	dir = strings.TrimSuffix(string(root), "\n")
+	refs, err := git("for-each-ref", "--format=%(refname)", "refs/heads/task/", "refs/heads/train*")
+	if err != nil {
+		return fmt.Errorf("list task and train branches: %w", err)
+	}
+	top := 0
+	see := func(path string) {
+		name := filepath.Base(path)
+		n := subjectNum.FindString(name)
+		if n != "" && strings.HasPrefix(name[len(n):], "-") {
+			v, err := strconv.Atoi(n)
+			if err != nil {
+				top = math.MaxInt // cannot offer a number greater than the one already held
+			} else {
+				top = max(top, v)
+			}
+		}
+	}
+	for _, ref := range append([]string{"main", "HEAD"}, strings.Fields(string(refs))...) {
+		names, err := git("ls-tree", "-z", "--name-only", ref, "setup/tests/")
+		if err != nil && ref != "main" && ref != "HEAD" {
+			return fmt.Errorf("list subjects at %s: %w", ref, err)
+		}
+		for _, name := range strings.Split(string(names), "\x00") {
+			see(name)
+		}
+	}
+	entries, err := os.ReadDir(filepath.Join(dir, "setup", "tests"))
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	for _, e := range entries {
+		see(e.Name())
+	}
+	if count < 1 || count > math.MaxInt-top {
+		return fmt.Errorf("cannot allocate %d consecutive test numbers after %d", count, top)
+	}
+	for i := range count {
+		if _, err := fmt.Fprintln(out, top+i+1); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 var subjectFile = regexp.MustCompile(`^[0-9][0-9][0-9]*-.*\.sh$`)
 
 // pyFloat writes a float as python's json does.
@@ -162,7 +257,9 @@ func MeasureTests(root string, names []string, env func(string) string, now func
 	setup := filepath.Join(root, "setup")
 	tests, manifest := filepath.Join(setup, "tests"), filepath.Join(setup, "suite-data", "test-budgets.json")
 	fail := func(format string, a ...any) int { fmt.Fprintf(errs, "measure-tests: "+format+"\n", a...); return 1 }
-	for _, n := range names {
+	names = slices.Clone(names)
+	for i, n := range names {
+		names[i] = filepath.Base(n) // the manifest's key
 		if !regularFile(filepath.Join(tests, n)) {
 			return fail("%s does not exist", filepath.Join(tests, n))
 		}

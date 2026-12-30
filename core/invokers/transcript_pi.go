@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -159,7 +160,7 @@ type piCall struct {
 	args  string
 	async bool
 	tool  string
-	path  string        // a candidate direct read, proved only by its own successful result
+	path  string        // a candidate read, proved only by its own successful result
 	chain []piChainStep // 0.91: preserve each step's task text for its judgment scope
 }
 
@@ -188,10 +189,58 @@ func (e *piExtractor) flush(p *TranscriptProof) {
 }
 
 func piProveCall(p *TranscriptProof, call piCall) {
-	for _, n := range call.names {
-		p.Names[n] = true
+	if call.path != "" {
+		if p.piReadPaths == nil {
+			p.piReadPaths = map[string]bool{}
+		}
+		p.piReadPaths[call.path] = true
 	}
-	p.Groups = append(p.Groups, call.names)
+	if len(call.names) > 0 {
+		for _, n := range call.names {
+			p.Names[n] = true
+		}
+		p.Groups = append(p.Groups, call.names)
+	}
+}
+
+func (e *piExtractor) readCall(args json.RawMessage) piCall {
+	var a struct{ Path string }
+	if json.Unmarshal(args, &a) != nil {
+		return piCall{}
+	}
+	var call piCall
+	if e.main && filepath.IsAbs(a.Path) && filepath.Base(a.Path) == "SKILL.md" {
+		call.path = a.Path
+	}
+	full, bare := piSkillName(a.Path)
+	if bare != "" {
+		call.names = append(call.names, bare)
+	}
+	if full != "" {
+		call.names = append(call.names, full)
+	}
+	return call
+}
+
+// Pi records each nested call's status even if the enclosing script later fails.
+// The record contains no subagent completion proof. A long args string is cut: its path counts only when it is whole.
+var piWholePath = regexp.MustCompile(`^\{"path":"(?:[^"\\]|\\.)*"`)
+
+func (e *piExtractor) proveCodemodeReads(p *TranscriptProof, details json.RawMessage) {
+	var d struct {
+		Calls []struct{ Name, Status, Args string }
+	}
+	if json.Unmarshal(details, &d) != nil {
+		return
+	}
+	for _, c := range d.Calls {
+		if c.Name == "read" && c.Status == "ok" {
+			if whole := piWholePath.FindString(c.Args); whole != "" && !json.Valid([]byte(c.Args)) {
+				c.Args = whole + "}"
+			}
+			piProveCall(p, e.readCall(json.RawMessage(c.Args)))
+		}
+	}
 }
 
 func (e *piExtractor) line(raw []byte, p *TranscriptProof) {
@@ -225,7 +274,14 @@ func (e *piExtractor) line(raw []byte, p *TranscriptProof) {
 		id := line.Message.ToolCallID
 		call, ok := e.pending[id]
 		delete(e.pending, id)
-		if !ok || line.Message.IsError {
+		if !ok {
+			return
+		}
+		if call.tool == "codemode" {
+			e.proveCodemodeReads(p, line.Message.Details)
+			return
+		}
+		if line.Message.IsError {
 			return
 		}
 		if call.async {
@@ -237,15 +293,6 @@ func (e *piExtractor) line(raw []byte, p *TranscriptProof) {
 			return
 		}
 		if call.tool == "subagent_workflow" && !piReviewChildRan(line.Message.Details) {
-			return
-		}
-		if call.path != "" {
-			if p.piReadPaths == nil {
-				p.piReadPaths = map[string]bool{}
-			}
-			p.piReadPaths[call.path] = true
-		}
-		if len(call.names) == 0 {
 			return
 		}
 		piProveCall(p, call)
@@ -268,26 +315,11 @@ func (e *piExtractor) line(raw []byte, p *TranscriptProof) {
 			case "subagent":
 				call.names, call.async, call.chain = piSubagentCall(b.Arguments)
 			case "read":
-				var a struct {
-					Path string `json:"path"`
-				}
-				if json.Unmarshal(b.Arguments, &a) != nil {
-					continue
-				}
-				if e.main && filepath.IsAbs(a.Path) && filepath.Base(a.Path) == "SKILL.md" {
-					call.path = a.Path
-				}
-				full, bare := piSkillName(a.Path)
-				if bare != "" {
-					call.names = append(call.names, bare)
-				}
-				if full != "" {
-					call.names = append(call.names, full)
-				}
+				call = e.readCall(b.Arguments)
 			default:
 				call.names = piCallNames(b.Name, b.Arguments)
 			}
-			if len(call.names) > 0 || len(call.chain) > 0 || call.path != "" {
+			if len(call.names) > 0 || len(call.chain) > 0 || call.path != "" || call.tool == "codemode" {
 				if e.pending == nil {
 					e.pending = map[string]piCall{}
 				}

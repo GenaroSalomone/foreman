@@ -3,6 +3,7 @@
 package verdict
 
 import (
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -63,11 +64,15 @@ const (
 	Notes                   // what setup/release/notes writes, and the dependency table no test reads
 )
 
+//go:embed lane-docs-patterns.txt
+var docsPolicy string
+
 var (
-	laneName  = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
+	docRules  = strings.Split(strings.TrimSuffix(docsPolicy, "\n"), "\n")
+	laneName  = regexp.MustCompile(docRules[0])
 	notesPath = regexp.MustCompile(`^(setup/export/overlay/(CHANGELOG\.md|docs/RELEASE-NOTES\.md|changes/[^/]+\.md)|setup/releases/highlights/[^/]+\.md|setup/suite-data/subject-deps\.txt)$`)
 	// setup's own decisions, ledger and drafts are read by tests
-	setupRead = regexp.MustCompile(`^setup/(decisions\.md$|decisions/|ledger\.md$|drafts/)`)
+	setupRead = regexp.MustCompile(docRules[1])
 )
 
 // Paths is the one path rule. Without lanes nothing is documentation.
@@ -92,7 +97,7 @@ func LoadPaths(repo Repo, ref string) Paths {
 		lanes = append(lanes, name)
 	}
 	slices.Sort(lanes)
-	p.doc = regexp.MustCompile(`^(` + strings.Join(lanes, "|") + `)/(briefs/.+|decisions\.md|decisions/.+|ledger\.md|drafts/.+\.md)$`)
+	p.doc = regexp.MustCompile(`^(` + strings.Join(lanes, "|") + `)/` + strings.TrimPrefix(docRules[2], "^"))
 	return p
 }
 

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -21,6 +22,10 @@ func guardDriftLines(root, home string) []string {
 	if err != nil {
 		return nil
 	}
+	policy := filepath.Join(root, verdict.AttributionPatternFile)
+	if st, err := os.Lstat(policy); err == nil {
+		entries = append(entries, fs.FileInfoToDirEntry(st))
+	}
 	var out, missing, hints []string
 	for _, e := range entries {
 		if !e.Type().IsRegular() {
@@ -39,12 +44,16 @@ func guardDriftLines(root, home string) []string {
 		if err != nil {
 			continue
 		}
-		tree, err := os.ReadFile(filepath.Join(treeDir, n))
+		rel := filepath.Join("setup", "guards", n)
+		if n == filepath.Base(verdict.AttributionPatternFile) {
+			rel = verdict.AttributionPatternFile
+		}
+		tree, err := os.ReadFile(filepath.Join(root, rel))
 		if err != nil || bytes.Equal(installed, tree) {
 			continue
 		}
 		hint, _ := guardInstallHint(n)
-		out = append(out, "guards: ~/.claude/hooks/"+n+" differs from setup/guards/"+n+" — Claude executors run the INSTALLED copy, not the tree's; "+hint)
+		out = append(out, "guards: ~/.claude/hooks/"+n+" differs from "+rel+" — Claude executors run the INSTALLED copy, not the tree's; "+hint)
 	}
 	if len(missing) != 0 {
 		out = append(out, "guards: missing from ~/.claude/hooks: "+strings.Join(missing, ", ")+" — "+strings.Join(hints, "; "))
@@ -54,7 +63,7 @@ func guardDriftLines(root, home string) []string {
 
 // guardInstallHint gives the installer and whether the tree declares one for this guard.
 func guardInstallHint(n string) (string, bool) {
-	if slices.Contains(setup.DispatcherGuards[:], n) {
+	if slices.Contains(setup.DispatcherGuards[:], n) || n == filepath.Base(verdict.AttributionPatternFile) {
 		return "run `core/dist/dev/foreman-dev install-guard-dispatcher` from the main checkout (build: `go -C core build -o dist/dev/foreman-dev ./cmd/foreman-dev`) (the brainer's step; an executor never writes ~/.claude*)", true
 	}
 	return "no maintainer installer manages it: copy it by hand (the brainer's step; an executor never writes ~/.claude*)", false

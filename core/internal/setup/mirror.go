@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -18,11 +19,11 @@ func Mechanism(o *Brain, log *Log) error {
 	if err := os.MkdirAll(o.Brain+"/setup/guards", 0o777); err != nil {
 		return err
 	}
-	mirror := func(rel string) error {
+	mirror := func(rel string, keep ...string) error {
 		if err := os.MkdirAll(filepath.Dir(o.Brain+"/"+rel), 0o777); err != nil {
 			return err
 		}
-		n, err := mirrorDir(o.Source+"/"+rel, o.Brain+"/"+rel)
+		n, err := mirrorDir(o.Source+"/"+rel, o.Brain+"/"+rel, keep...)
 		if err != nil {
 			return fmt.Errorf("could not mirror %s into %s: %w", o.Source+"/"+rel, o.Brain+"/"+rel, err)
 		}
@@ -37,7 +38,11 @@ func Mechanism(o *Brain, log *Log) error {
 	if err := installCore(o, log); err != nil {
 		return err
 	}
-	rels := []string{"bin", "lib", "layouts"}
+	// bin/hw comes from the staged core, not from the release archive's compatibility marker.
+	if err := mirror("bin", "hw"); err != nil {
+		return err
+	}
+	rels := []string{"lib", "layouts"}
 	mods, _ := filepath.Glob(o.Source + "/herdr-app/mods/foreman-*")
 	for _, dir := range append([]string{o.Source + "/_agents", o.Source + "/cockpit"}, mods...) {
 		if jsonval.PyIsDir(dir) {
@@ -102,8 +107,10 @@ func copyFile(src, dst string) (changed bool, err error) {
 	if err != nil {
 		return false, err
 	}
-	if old, err := os.ReadFile(dst); err == nil && bytes.Equal(old, data) {
-		return false, nil
+	if have, err := os.Lstat(dst); err == nil && have.Mode() == st.Mode() && have.Mode().IsRegular() {
+		if old, err := os.ReadFile(dst); err == nil && bytes.Equal(old, data) {
+			return false, nil
+		}
 	}
 	if err := os.MkdirAll(filepath.Dir(dst), 0o777); err != nil {
 		return false, err
@@ -112,8 +119,8 @@ func copyFile(src, dst string) (changed bool, err error) {
 }
 
 // mirrorDir makes dst the same tree as src (content, mode and links), deleting what src does not
-// have, and counts the entries it wrote or deleted.
-func mirrorDir(src, dst string) (n int, err error) {
+// have, and counts the entries it wrote or deleted. Kept names are managed separately.
+func mirrorDir(src, dst string, kept ...string) (n int, err error) {
 	st, err := os.Lstat(src)
 	if err != nil {
 		return 0, err
@@ -165,6 +172,9 @@ func mirrorDir(src, dst string) (n int, err error) {
 		return n, err
 	}
 	keep := map[string]bool{}
+	for _, name := range kept {
+		keep[name] = true
+	}
 	for _, e := range from {
 		keep[e.Name()] = true
 	}
@@ -178,6 +188,9 @@ func mirrorDir(src, dst string) (n int, err error) {
 		}
 	}
 	for _, e := range from {
+		if slices.Contains(kept, e.Name()) {
+			continue
+		}
 		m, err := mirrorDir(src+"/"+e.Name(), dst+"/"+e.Name())
 		if n += m; err != nil {
 			return n, err

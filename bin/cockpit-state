@@ -1476,8 +1476,8 @@ def assignment_escalations(lane):
         items = []
         for aid, assignment in book.items():
             for key, mark in (assignment.get("Escalated") or {}).items():
-                # A migrated lane closes its work in obligations.json; the mark stays behind in the retained old book.
-                if (steps.get(f"{aid}/{key}") or {}).get("State") == "resolved":
+                # Only non-approval marks may be retired by the work list.
+                if aid != "approved-reviews" and (steps.get(f"{aid}/{key}") or {}).get("State") == "resolved":
                     continue
                 # Go writes RFC3339Nano; system Python 3.9 only accepts 3 or 6 fractional digits.
                 at = re.sub(r"\.(\d{1,9})(?=Z|[+-])", lambda m: "." + m[1][:6].ljust(6, "0"), mark["At"])
@@ -1485,6 +1485,8 @@ def assignment_escalations(lane):
                 ref = mark.get("Head") or ("order:" + mark["Order"] if mark.get("Order") else mark["Reference"])
                 if not isinstance(ref, str) or when.tzinfo is None or when.timestamp() < 0:
                     raise ValueError("invalid escalation")
+                if aid == "approved-reviews":
+                    ref += " · falta prueba: head en base o PR mergeado con ese head exacto"
                 items.append({"id": f"{aid}/{key}", "ref": ref, "at": int(when.timestamp() * 1000)})
         return {"items": sorted(items, key=lambda e: (e["at"], e["id"])), "error": None} if items else None
     except FileNotFoundError:

@@ -518,11 +518,13 @@ func (c *chanSend) checkHold() {
 	probe := func() (string, int) {
 		// Pin the generation that holdfacts validated, not a later occupant of the slot.
 		var hold csSettleHold
-		if c.isReport && c.vendor == "hc" {
+		if c.vendor == "hc" {
 			if unlock, err := runlock.LockReply(filepath.Dir(c.replyHold)); err == nil {
 				defer unlock()
 				hold = readSettleHold(c.replyHold)
 			}
+		} else {
+			hold = readSettleHold(c.replyHold)
 		}
 		r := proc.ExtRun(proc.ExtCall{Name: c.binDir + "/holdfacts", Args: hargs, Env: childEnv(), Merge: true})
 		if r.RC == 0 && hold.Facts != "" {
@@ -577,9 +579,9 @@ func (c *chanSend) clearReplyHold() {
 	if !c.holdProven {
 		return
 	}
-	if c.settlePi != nil && c.isReport && c.vendor == "hc" {
+	if c.settlePi != nil && c.vendor == "hc" {
 		if c.settleHold != nil {
-			c.retirePiReply(*c.settleHold, c.tgt)
+			c.retireDeliveredReply(*c.settleHold, c.tgt, c.isRuling)
 		}
 		return
 	}

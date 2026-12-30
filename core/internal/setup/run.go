@@ -260,8 +260,8 @@ func coreChecks(env Vars, src string, check bool) (out []Check) {
 		out = []Check{{Name: "go", State: OK, Text: "  ok    " + how + " (builds hw-core)"}}
 	}
 	if st, err := os.Lstat(src + "/bin/brain"); check && err == nil && st.Mode()&os.ModeSymlink != 0 {
-		if _, err := os.Stat(src + "/bin/brain"); err != nil {
-			out = append(out, Check{Name: "unbuilt", State: Warn, Text: "  WARN  " + src + " is an unbuilt checkout: the commands of its bin/ are links to core/dist/native, which is not there — run " + src + "/setup/build-core --native"})
+		if _, err := os.Stat(src + "/bin/brain"); err != nil || !installedHW(src) {
+			out = append(out, Check{Name: "unbuilt", State: Warn, Text: "  WARN  " + src + " is an unbuilt checkout — run " + src + "/setup/build-core --native to install its bin/ commands"})
 		}
 	}
 	return out
@@ -371,6 +371,11 @@ func (r *run) oldForm(byHand bool) (out []string) {
 	return out
 }
 
+func installedHW(root string) bool {
+	st, err := os.Lstat(root + "/bin/hw")
+	return err == nil && st.Mode().IsRegular() && st.Mode()&0o111 != 0
+}
+
 func (r *run) apply(binOut, cfg string) error {
 	o, env := &r.o, r.env
 	log := Log{r.out}
@@ -388,8 +393,8 @@ func (r *run) apply(binOut, cfg string) error {
 		}
 	}
 	if r.own {
-		// the links below point into this checkout's bin/, whose commands are links to the binary
-		if _, err := os.Stat(o.Brain + "/core/dist/native/hw-core"); err != nil {
+		// The links below point into this checkout's bin/.
+		if _, err := os.Stat(o.Brain + "/core/dist/native/hw-core"); err != nil || !installedHW(o.Brain) {
 			if err := installCore(o, &log); err != nil {
 				return err
 			}

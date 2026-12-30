@@ -15,7 +15,7 @@
 #   4. the keg is not written to, and nothing in the brain or the bin dir links
 #      into it (`brew upgrade` deletes the old keg).
 #
-# setup/packaging/homebrew/verify does the same against a real `brew install`.
+# foreman-dev homebrew verify does the same against a real `brew install`.
 #
 # Point it at another tree to watch it fail there:
 #     SUBJECT_ROOT=/path/to/old/tree bash setup/tests/572-la-formula-instala-un-cerebro.sh

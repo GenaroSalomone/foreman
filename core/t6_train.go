@@ -94,6 +94,13 @@ func (a *app) cmdTrain() int {
 	if !a.c.T.Known(proj) {
 		a.Die("unknown lane: " + args[1] + " — try: " + a.laneNamesHint())
 	}
+	// The cockpit already runs status asynchronously for each lane, including
+	// PR lanes that have no train. Reconcile their approvals before that check.
+	if verb == "status" && len(args) == 2 {
+		if err := a.reconcileReviewMerges(proj, obligationNow()); err != nil {
+			a.Warn("approved reviews: " + err.Error())
+		}
+	}
 	co := a.c.Checkout(proj)
 	if co == "" || !isDir(co) || trainPhys(co) != trainPhys(a.c.Brain) {
 		a.Die("hw train: " + proj + "'s checkout is not brain (" + a.c.Brain + "), so it has no train — its repo lands through PRs")

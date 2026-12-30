@@ -1,4 +1,7 @@
 .DS_Store
+/core/dist/
+/bin/.hw.*
+/bin/hw.new.*
 # written by `hw reap`
 .hw-reap-*
 .hw-db-ledger-*

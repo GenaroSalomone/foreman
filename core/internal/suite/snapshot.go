@@ -19,11 +19,7 @@ func Snapshot(root string, cmd []string) error {
 		return nil
 	}
 	// a sparse review worktree is made whole before the copy: inside it there is no .git to widen from
-	if widen := filepath.Join(root, "setup/sparse-widen"); executable(widen) {
-		c := exec.Command("bash", widen, root)
-		c.Stderr = os.Stderr
-		c.Run() // it never fails
-	}
+	WidenSparse(root, "", os.Stderr)
 	python, err := exec.LookPath("python3")
 	if err != nil {
 		return err

@@ -112,7 +112,8 @@ func (c *chanSend) hcLanded(sid, since string, ms int64) (string, bool) {
 
 func (c *chanSend) hcPayloadLanded(payload, sid, since string, ms int64) (string, bool) {
 	cmd := exec.Command("python3", c.binDir+"/claude-delivery-receipt.py")
-	cmd.Env = append(os.Environ(), "CHANNEL_TARGET="+sid, "CHANNEL_MESSAGE="+payload, "CHANNEL_LAND_MS="+strconv.FormatInt(ms, 10), "CHANNEL_SINCE="+since)
+	cmd.Env = append(os.Environ(), "CHANNEL_TARGET="+sid, "CHANNEL_MESSAGE="+payload, "CHANNEL_LAND_MS="+strconv.FormatInt(ms, 10), "CHANNEL_SINCE="+since,
+		"CHANNEL_HELD_REPLY="+strconv.FormatBool(c.holdProven))
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	if cmd.Run() != nil {
@@ -245,7 +246,7 @@ func (c *chanSend) routeHC() {
 	app, _ := proc.BjGet(term, "status", "app").(string)
 	knownNonPi := hcStr(term, "state") == "live" && !hcRunsPi(term) &&
 		((app != "" && app != "unknown") || filepath.Base(hcFirstArg(term)) == "claude")
-	requiresReceipt := (c.isReport || c.atOnce) && !knownNonPi
+	requiresReceipt := (c.isReport || c.atOnce || c.holdProven) && !knownNonPi
 	sid := ""
 	if !requiresReceipt {
 		sid = hcSessionIn(c.getenv, term)
@@ -268,7 +269,7 @@ func (c *chanSend) routeHC() {
 		}
 		var ok bool
 		if since, ok = c.transcriptMark(sid); !ok {
-			sid = "" // no watermark, no transcript proof: the counters decide
+			sid = "" // no watermark, no transcript proof; a held reply stays unconfirmed
 		}
 	}
 	c.settleSid, c.settleMark = sid, since
@@ -311,7 +312,7 @@ func (c *chanSend) routeHC() {
 	deadline := nextEpoch()*1000 + proofMS
 	for {
 		now, got := c.hcState(c.tgt)
-		if got && hcMoved(before, now) {
+		if got && !c.holdProven && hcMoved(before, now) {
 			c.setSent(csSent)
 			if before.status == "working" {
 				c.printf("channel-send: %s was MID-TURN when this was sent, so WHERE it landed was not your choice: either a new turn interleaved with the work in flight, or queued until that turn ended. To re-task properly use `hw next`.\n", c.tgt)
@@ -335,7 +336,7 @@ func (c *chanSend) routeHC() {
 			return
 		}
 	}
-	c.printf("channel-send: hc send to %s went in (exit 0), but none of its own signals moved within %dms (status was %q, turn %s, hw_turns %q): ADMITTED, NOT CONFIRMED YET; %s.\n",
+	c.printf("channel-send: hc send to %s went in (exit 0), but no receiver signal proved delivery within %dms (status was %q, turn %s, hw_turns %q): ADMITTED, NOT CONFIRMED YET; %s.\n",
 		c.tgt, proofMS, strings.TrimSpace(before.status), before.turn, before.turns, c.settleNote())
 	c.exit(5)
 }

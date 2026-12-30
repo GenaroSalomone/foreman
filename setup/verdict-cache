@@ -64,15 +64,15 @@ TABLE = "setup/suite-data/go-test-partitions.txt"
 DEPS_GO = "setup/suite-data/go-test-deps.txt"
 DEPS_SUBJECT = "setup/suite-data/subject-deps.txt"
 # The runner and what it loads, as data: verdict-incremental reads it here, never from the runner's text (the entry points are shims).
-RUNNER_GO = tuple("core/" + d for d in "cmd/foreman-dev internal/devtools internal/jsonval internal/lanes internal/machine internal/proc internal/runstate internal/suite internal/verdict internal/gate internal/deps internal/release internal/setup internal/claudecfg internal/engramhealth".split())
+RUNNER_GO = tuple("core/" + d for d in "cmd/foreman-dev internal/devtools internal/jsonval internal/lanes internal/machine internal/proc internal/runstate internal/suite internal/gatereceipt internal/verdict internal/gate internal/deps internal/release internal/setup internal/claudecfg internal/engramhealth".split())
 RUNNER_FILES = [d + "/*" for d in RUNNER_GO] + """
-    core/go.mod setup/runner-shim.sh projects.json setup/fast-gate-budget.sh setup/first-exec-count setup/gate-receipt.sh setup/gate-select
-    setup/go-test-core.sh setup/gocache.sh setup/heavy setup/hooks/suite-trigger-pattern.sh setup/hw-test-prune
-    setup/mutation/mutation-coverage setup/sparse-widen setup/suite-data/retired-subjects.txt setup/suite-data/test-budget-ceilings.tsv
+    core/go.mod setup/runner-shim.sh projects.json setup/fast-gate-budget.sh setup/first-exec-count setup/gate-select
+    setup/go-test-core.sh setup/gocache.sh setup/heavy setup/hooks/suite-trigger-pattern.txt setup/hw-test-prune
+    setup/suite-data/retired-subjects.txt setup/suite-data/test-budget-ceilings.tsv
     setup/suite-data/test-budgets.json setup/suite-data/test-number-dups.txt setup/test-budget-gate setup/test-hw
-    setup/test-hw-snapshot.py setup/test-number-check setup/verdict-cache""".split()
+    setup/test-hw-snapshot.py setup/verdict-cache""".split()
 # what every job rides on: a change here is a change to what a green means
-COMMON_FILES = ["setup/test-hw", "setup/runner-shim.sh", "setup/mutation/mutation-coverage", "setup/mutation/mutation-anchors.tsv", "setup/mutation/mutation-exceptions.tsv",
+COMMON_FILES = ["setup/test-hw", "setup/runner-shim.sh", "setup/mutation/mutation-anchors.tsv", "setup/mutation/mutation-exceptions.tsv",
                 "setup/mutation/mutation-exempt-no-security.tsv", "setup/mutation/mutation-exempt-not-macos.tsv"]
 # the HW_* knobs that change WHAT a job checks (which implementation, which in-process switch), not how fast or where it runs
 ENV_ALLOW = re.compile(r"^HW_(IMPL_|INPROC_|CONTRACT_|C[0-9]+_)[A-Z0-9_]*$")
@@ -89,7 +89,7 @@ REPLAY_MAX_AGE = 24 * 3600   # a red run's greens, by the epoch they were first 
 # (the planner's own blind spot, verdict-incremental: gate-select names a new test file's own subject, not what counts the tests).
 NARROWED = "setup/tests"
 ENUM_MIN = 8
-LISTERS = ("setup/next-test-number", "setup/test-hw", "core/internal/suite/plan.go", "setup/verdict-incremental", "setup/export/narrow_budgets.py")
+LISTERS = ("core/internal/suite/tools.go", "setup/test-hw", "core/internal/suite/plan.go", "setup/verdict-incremental", "setup/export/narrow_budgets.py")
 
 
 def run_state(name):

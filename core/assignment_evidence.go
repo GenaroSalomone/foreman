@@ -39,8 +39,8 @@ func assignmentReviewVerdicts(brain, lane string, g func(string) string) assignm
 	latest := assignmentReviewEvidence{}
 	remember := func(r invokers.AssignmentReviewVerdict) {
 		// A negative verdict is neither an obligation nor authority to retire one.
-		if r.Verdict == "approve" && r.NewerThan(latest[r.Task].AssignmentReviewVerdict) {
-			latest[r.Task] = assignmentReviewApproval{AssignmentReviewVerdict: r}
+		if r.Verdict == "approve" {
+			latest[r.Task] = assignmentReviewApproval{AssignmentReviewVerdict: newestApproval(latest[r.Task].AssignmentReviewVerdict, r)}
 		}
 	}
 	invokers.AssignmentReviewReports(brain, lane, remember)
@@ -96,6 +96,18 @@ func assignmentReviewVerdicts(brain, lane string, g func(string) string) assignm
 	return latest
 }
 
+// The date orders generations; an older spelling can still supply the full
+// object name of the same generation.
+func newestApproval(old, next invokers.AssignmentReviewVerdict) invokers.AssignmentReviewVerdict {
+	if !next.NewerThan(old) {
+		old, next = next, old
+	}
+	if len(old.Head) > len(next.Head) && assignmentSameReviewHead(old.Head, next.Head) {
+		next.Head = old.Head
+	}
+	return next
+}
+
 // Materialize approved reviews in the same book and under the same lock as
 // regular reservations. A final item retains its review identity so rereading
 // a report cannot undo a dispatch or revocation. No timer or wake is armed.
@@ -131,13 +143,11 @@ func assignmentReconcileReviews(b assignmentBook, verdicts assignmentReviewEvide
 				// A later scan can find admission for an already-materialized approval.
 				if evidence.linked && !r.At.Before(old.Review.At) && old.Reservation != nil {
 					old.Reservation = nil
+					delete(a.Escalated, task)
 					a.move(old, "done")
 					dirty = true
 				}
-				if r.NewerThan(*old.Review) {
-					if len(r.Head) < len(old.Review.Head) {
-						r.Head = old.Review.Head
-					}
+				if r = newestApproval(*old.Review, r); r != *old.Review {
 					old.Review, dirty = &r, true // same commit: don't rearm if discharged
 				}
 				continue
@@ -151,6 +161,7 @@ func assignmentReconcileReviews(b assignmentBook, verdicts assignmentReviewEvide
 			i.State, i.Reservation = "pending", &assignmentReservation{Ready: true}
 			a.Closed = false
 		}
+		delete(a.Escalated, task) // a mark belongs to the replaced generation
 		a.Items[task] = i
 		a.Epoch++
 		dirty = true
@@ -291,11 +302,38 @@ func assignmentDispatchedFrontmatter(brain, path, sha string) ([]string, bool) {
 	return nextFmLinesOf(data), ok
 }
 
+// Disambiguate object names explicitly: revision lookup would accept a branch
+// called abcdef1 even if no commit with that prefix exists.
+func assignmentCommitName(checkout, head string) string {
+	if !shaBase.MatchString(head) {
+		return ""
+	}
+	if len(head) == 40 {
+		return head
+	}
+	out, _ := assignmentEvidenceGit(checkout, nil, "rev-parse", "--disambiguate="+head)
+	commit := ""
+	for _, oid := range strings.Fields(string(out)) {
+		kind, ok := assignmentEvidenceGit(checkout, nil, "cat-file", "-t", oid)
+		if !ok {
+			return ""
+		}
+		if strings.TrimSpace(string(kind)) == "commit" {
+			if commit != "" {
+				return ""
+			}
+			commit = oid
+		}
+	}
+	return commit
+}
+
 func assignmentBaseIncludes(checkout, approved, base string) bool {
-	if !shaBase.MatchString(base) || !shaBase.MatchString(approved) {
+	approved, base = assignmentCommitName(checkout, approved), assignmentCommitName(checkout, base)
+	if approved == "" || base == "" {
 		return false
 	}
-	if len(base) == 40 && base == approved {
+	if base == approved {
 		return true // identical recorded object names need no surviving worktree
 	}
 	_, ok := assignmentEvidenceGit(checkout, nil, "merge-base", "--is-ancestor", approved, base)

@@ -39,7 +39,7 @@ capture another writer's edits. Use `setup/commit-tree` ([`setup/CLAUDE.md`](../
 **`commit-msg`** refuses a message carrying AI attribution: a `Co-Authored-By:` naming an agent vendor, or a
 "Generated with [Claude Code]" line, at column 1. A quotation is indented or mid-line and passes; a `#`-prefixed line
 passes too (a known gap). Only git's own `-v` diff, under its three-line marker, is left out. The rule is
-`core/internal/verdict/message.go`, held equal to `attribution-pattern.sh`: `commit-msg`
+`core/internal/verdict/attribution-pattern.txt`, shared by the Go commit rules and the Python PR guard: `commit-msg`
 does not see a `commit-tree` commit, and `pre-push` covers those.
 
 **`pre-push`** permits only the `backup` and `github` remotes, and needs a verdict for everything but lane documentation and

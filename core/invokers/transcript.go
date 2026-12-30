@@ -25,7 +25,7 @@ type TranscriptProof struct {
 	// (budget, frozen ledger) off these.
 	JudgeRounds []JudgeRound
 
-	piReadPaths      map[string]bool   // successful direct reads in the main Pi session
+	piReadPaths      map[string]bool   // successful reads in the main Pi session
 	reviewSkillPaths map[string]string // exact declarations from the review task's brief, when closing a review
 }
 

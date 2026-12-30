@@ -79,6 +79,7 @@ type csSettleJob struct {
 	Typed                                                       int64          `json:",omitempty"` // unix ms of a send typed on the hc route
 	Pi                                                          *csSettlePi    `json:",omitempty"`
 	Hold                                                        *csSettleHold  `json:",omitempty"`
+	Ruling                                                      bool           `json:",omitempty"`
 	TurnNotice                                                  *turnNoticeRef `json:",omitempty"`
 	NoticeOfferID, NoticeSession                                string         `json:",omitempty"`
 }
@@ -128,8 +129,8 @@ func (c *chanSend) startSettler() {
 	if !c.settleTyped.IsZero() {
 		job.Typed = c.settleTyped.UnixMilli()
 	}
-	if job.Pi != nil && c.holdProven {
-		job.Hold = c.settleHold
+	if c.holdProven {
+		job.Hold, job.Ruling = c.settleHold, c.isRuling
 	}
 	job.SenderVendor, job.Sender = "herdr", c.getenv("HERDR_PANE_ID")
 	if mux.Backend(c.getenv) == mux.HC {
@@ -184,6 +185,7 @@ func (c *chanSend) settle(raw string) {
 		poll = 2000
 	}
 	c.message = job.Message // the witness (hcLanded) looks for it
+	c.holdProven = job.Hold != nil
 	what, envelope := "your message", ""
 	if m := reEnvelope.FindStringSubmatch(job.Message); m != nil {
 		envelope = m[1]
@@ -227,8 +229,8 @@ func (c *chanSend) settle(raw string) {
 			poll = min(poll*2, 15000)
 		}
 	}
-	if landed && job.Pi != nil && job.Hold != nil {
-		c.retirePiReply(*job.Hold, job.Target)
+	if job.Hold != nil && (landed || !seen.IsZero()) {
+		c.retireDeliveredReply(*job.Hold, job.Target, job.Ruling)
 	}
 	verdict := fmt.Sprintf("landed at %s", time.Now().Format("15:04"))
 	if !landed && watchable {
@@ -259,7 +261,8 @@ func (c *chanSend) settle(raw string) {
 
 // csPiSession is the session file the adapter of hc terminal target names now, "" while it has none.
 func csPiSession(target string) string {
-	conn, _, offer, _ := piAdapter(hcDoc(target), false)
+	// Reading the hello does not submit an offer. Pi executors may expose only the report socket.
+	conn, _, offer, _ := piAdapter(hcDoc(target), true)
 	if conn != nil {
 		conn.Close()
 	}

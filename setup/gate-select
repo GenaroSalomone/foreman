@@ -53,7 +53,7 @@ none of it under-selects a subject whose text names what it runs.
 
 WHAT IT CANNOT SEE, AND THE ANSWER FOR IT: a path built at runtime
 (`"$ROOT/bin/$tool"`) names nothing. So a TRIGGER path (the suite's own
-pattern, setup/hooks/suite-trigger-pattern.sh) that reaches NO fast subject
+pattern, setup/hooks/suite-trigger-pattern.txt) that reaches NO fast subject
 is not "nothing to run": it is `all`, the whole fast gate of today. The
 runner's own machinery (setup/test-hw and what it loads, and everything under
 setup/tests/ that is not a subject, except a contract golden: setup/tests/contract-hw/golden*
@@ -74,8 +74,8 @@ SUBJECT = re.compile(r"^setup/tests/[0-9][0-9]*-[^/]*\.sh$")
 # The runner and everything it loads: a change here can move any verdict.
 RUNNER = re.compile(
     r"^setup/(test-hw|test-hw-snapshot\.py|fast-gate-budget\.sh"
-    r"|mutation/mutation-coverage|gate-select|suite-data/retired-subjects\.txt|go-test-core\.sh)$|^setup/tests/(?!contract-hw/golden)"
-    r"|^core/(internal/(claudecfg|deps|devtools|engramhealth|gate|jsonval|lanes|machine|proc|release|runstate|setup|suite|verdict)|cmd/foreman-dev)/|^setup/runner-shim\.sh$")
+    r"|gate-select|suite-data/retired-subjects\.txt|go-test-core\.sh)$|^setup/tests/(?!contract-hw/golden)"
+    r"|^core/(internal/(claudecfg|deps|devtools|engramhealth|gate|gatereceipt|jsonval|lanes|machine|proc|release|runstate|setup|suite|verdict)|cmd/foreman-dev)/|^setup/runner-shim\.sh$")
 GUARD = re.compile(
     r"^setup/guards/|^([^/]+/)?\.claude/hooks/deny-repo-writes\.py$")
 # Where the code a subject can run lives: the closure is taken over these.

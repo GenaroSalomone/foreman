@@ -1104,9 +1104,8 @@ homebrew-core already has a different formula with that name.
 
 ## Source layout (for contributors)
 
-`bin/hw` and `bin/brain` are shims. They find `hw-core`, the Go
-binary built from `core/` (one `main` package, standard library only) by
-`setup/build-core`, and run it; every verb lives in `core/`, and so does a fix
-to one. `lib/hw/deps.conf` holds the tool floors `install.sh` checks. The invokers and `channel-send` are shims to the same core. The cockpit
+`bin/hw` is a native executable. Run `setup/build-core --native` in a new checkout before calling it, or use `./install.sh`.
+A direct build in a public clone shows `bin/hw` as modified: the build replaces the tracked text marker that older updaters need. Do not commit the binary.
+`bin/brain`, the invokers and `channel-send` link to the same Go program in `core/dist/native/`. Every verb lives in `core/`. `lib/hw/deps.conf` holds the tool floors `install.sh` checks. The cockpit
 is `cockpit/` (the mod) plus `bin/cockpit-state` and `bin/hw-actions`, which
 write the state it reads and decide which buttons are live.

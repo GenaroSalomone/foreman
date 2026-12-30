@@ -42,7 +42,7 @@ main() {
   TMP=""
   trap '[ -z "$TMP" ] || rm -rf "$TMP"' EXIT
   local src
-  [ -n "$SELF" ] && { [ -f "$(dirname "$SELF")/bin/hw" ] || [ -L "$(dirname "$SELF")/bin/hw" ]; } || piped "$@"
+  [ -n "$SELF" ] && [ -f "$(dirname "$SELF")/core/go.mod" ] || piped "$@"
   src="$(cd -P "$(dirname "$SELF")" && pwd)"
   TMP="$(mktemp -d "${TMPDIR:-/tmp}/foreman-setup.XXXXXX")" || die "cannot create a temporary directory"
 

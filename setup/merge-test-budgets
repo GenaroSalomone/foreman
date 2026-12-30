@@ -8,7 +8,7 @@ setup/suite-data/test-budgets.json: one new key in `files` and a new `measured_a
 branches touch neighbouring lines of one JSON object and git's text merge stops
 on all of them, though the two changes never disagree. This driver merges the
 DOCUMENT, not the lines, and writes the result to OURS in the format
-setup/measure-tests.sh writes (indent 2, sorted keys, trailing newline):
+foreman-dev measure-tests writes (indent 2, sorted keys, trailing newline):
 
   - `files`, key by key, three ways: a key only one side added, changed or
     removed takes that side; both sides with the same value take it.

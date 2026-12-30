@@ -177,22 +177,8 @@ func (p *planner) subjects() ([]string, error) {
 			stray = append(stray, n)
 		}
 	}
-	old, err := optional(filepath.Join(p.setup, "suite-data", "test-number-dups.txt"))
-	if err != nil {
+	if err := checkTestNumbers(files, filepath.Join(p.setup, "suite-data", "test-number-dups.txt")); err != nil {
 		return nil, err
-	}
-	if old != nil && p.has("test-number-check") {
-		byNum := map[string][]string{}
-		for _, n := range files {
-			k := subjectNum.FindString(n)
-			byNum[k] = append(byNum[k], n)
-		}
-		allowed := strings.Fields(string(old))
-		for k, v := range byNum {
-			if len(v) > 1 && !slices.Contains(allowed, k) {
-				return nil, refuse(1, "subject number %s is repeated: %s", k, strings.Join(v, " "))
-			}
-		}
 	}
 	if len(files) == 0 {
 		return nil, refuse(1, "no subject files in %s", p.tests)
@@ -273,9 +259,20 @@ func picks(out string) (all string, byKind map[string][][]string) {
 	return all, byKind
 }
 
-// gateSelect calls setup/gate-select with SUITE_TRIGGER_PATTERN.
+// TriggerPatternFile is the canonical ERE used by the gate selectors.
+const TriggerPatternFile = "setup/hooks/suite-trigger-pattern.txt"
+
+func TriggerPattern(root string) (string, error) {
+	data, err := os.ReadFile(filepath.Join(root, TriggerPatternFile))
+	return strings.TrimRight(string(data), "\n"), err
+}
+
 func (p *planner) gateSelect(file string, extra ...string) (string, error) {
-	return p.call("bash", append([]string{"-c", `[ ! -f "$1" ] || . "$1" || exit; exec python3 "$2" "$3" "$4" "${SUITE_TRIGGER_PATTERN:-}" "${@:5}"`, "_", filepath.Join(p.setup, "hooks", "suite-trigger-pattern.sh"), filepath.Join(p.setup, "gate-select"), p.root, file}, extra...)...)
+	pattern, err := TriggerPattern(p.root)
+	if err != nil && !os.IsNotExist(err) {
+		return "", err
+	}
+	return p.call("python3", append([]string{filepath.Join(p.setup, "gate-select"), p.root, file, pattern}, extra...)...)
 }
 
 // wholeFastInTask says an hw task asks for the whole fast gate, which it does not start.

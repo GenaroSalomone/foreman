@@ -128,14 +128,6 @@ bad_calls="$(grep -Ev '^herdr (agent get)|^rpc call pane.read' "$TMP/state/calls
 [ -z "$bad_calls" ] || fail "R05 reconciler used a pane-mutating route: $bad_calls"
 pass "R05 reconciliation sends no prompt, key, or pane mutation; its observed calls are reads only"
 
-# Mutation arms: M01-M03 edited the bash text of the detector (MUTATION_ANCHOR_TURNS, _DONE_STATUS, _HOLD_AGE). They are three Go anchors now,
-# and a Go anchor is killed by the Go test that holds its claim (setup/tests/1298 builds each mutant of core/ and runs R01, R03 and R04
-# there); here the three are proved to be where the detector is.
-go_anchor_killed bpr4-turns core/wrappers_reconcile.go "a durable ended turn (turns > 0, report-worthy, no live agent readable) is raised"
-go_anchor_killed bpr4-done core/wrappers_reconcile.go "done_status=done on the live pane is completion evidence"
-go_anchor_killed bpr4-holdage core/wrappers_reconcile.go "a delivered hold is raised only once it is older than the threshold"
-go_anchor_killed bpr4-live core/wrappers_reconcile.go "the witness is asked only when the pane is readable and the run ended unreported"
-go_anchor_killed bpr4-brief core/wrappers_reconcile.go "a brief-backed run on a lane with a repository is raised with no artifact"
-go_anchor_killed bpr4-readable core/wrappers_reconcile.go "an agent record that names another pane is not the live reading"
-
-printf 'coverage - 5 behavior claims, 6 dedicated detector anchors held on the Go\n'
+# The detector's anchors (bpr4-*) are not proved here: 540 holds each one to its line and its mutant row, and 1298 kills them. The export
+# ships this subject without that registry.
+printf 'coverage - 5 behavior claims; the detector mutants are killed by setup/tests/1298\n'

@@ -141,7 +141,7 @@ unset _v 2>/dev/null || true
 #   HW_CHECK_LIVE_REVIEW_BINDING   36-review-binding-producer.sh:232
 # The last two GATE AN OPTIONAL LIVE ARM. Sweeping them would silently turn a
 # deliberate opt-in off, which is the "an arm nobody runs is not coverage"
-# failure `setup/mutation/mutation-coverage` exists to catch — a fix that caused it would
+# failure the runner's mutation-coverage check exists to catch — a fix that caused it would
 # be worse than the bug.
 # HW_TEST_LOAD1/NCPU/PROBE are the readings load_scale takes in place of the machine's (below): they are kept so a run of ANY subject can be
 # made under a simulated load, `HW_TEST_LOAD1=30 HW_TEST_NCPU=14 bash setup/tests/<n>-*.sh` (1395 F; swept before, so load_scale read the real
@@ -194,15 +194,9 @@ stage_core() {
 # starts reading a live daemon again would not fail it. Pinning that too means a
 # runner-level witness rather than a subject, which is its own piece of work.
 #
-# AND THE SECOND RUNNER WAS MEASURED, NOT ASSUMED. `setup/test-channel-send` is
-# not globbed by ../test-hw, has its own environment sweep, and is where the
-# HW_* enumeration bug recurred a fourth time (54's header). Driven the same way
-# on 2026-09-15 it sent the recording socket ZERO requests: it builds its own
-# `$HARNESS/bin` and puts a mocked `herdr-rpc` in it, so the invokers it drives
-# resolve `$INVOKER_BIN_DIR/herdr-rpc` to that mock rather than to brain/bin.
-# It is protected by construction rather than by a sweep, so nothing is added
-# there — but a fixture in that file that reached brain/bin directly would be
-# unguarded, and that is stated rather than left to be rediscovered.
+# The release's Go channel check does not source this library. Its candidate
+# subprocess is given a private HOME and an allowlisted environment; its fake
+# receiver and hc tripwire never consult live terminal tools.
 #
 # THE CHAIN, and every link of it is a design decision that is individually
 # correct. `hw executor-turn-end` publishes a turn record for whatever pane it
@@ -264,7 +258,7 @@ unset _v _HERDR_TEST_INPUTS 2>/dev/null || true
 
 # One directory deeper than the old single file, so two levels up, not one.
 ROOT="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-[ ! -f "$ROOT/.git" ] || [ ! -x "$ROOT/setup/sparse-widen" ] || "$ROOT/setup/sparse-widen" "$ROOT" "${BASH_SOURCE[1]:-}"   # a review worktree is cut sparse (a worktree has a .git FILE); a subject run by hand that reads the goldens needs it whole
+[ ! -f "$ROOT/.git" ] || [ ! -f "$(git -C "$ROOT" rev-parse --absolute-git-dir 2>/dev/null)/info/sparse-checkout" ] || ( . "$ROOT/setup/runner-shim.sh" && runner_exec "$ROOT/setup/test-hw" sparse-widen "$ROOT" "${BASH_SOURCE[1]:-}" ) || exit 1   # by-hand sparse review subject
 # AROOT: the agents root as hw derives it, `~/<dir>` from projects.json "root", spelled relative to HOME. A fixture that
 # hardcodes the old root directory in its fake tree went stale when the root moved to ~/agents (dac277a66): derive, never hardcode.
 AROOT="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["root"].replace("~/","",1))' "$ROOT/projects.json" 2>/dev/null || true)"   # a fixture that copies this file bare has no projects.json: empty, and it uses none of it
@@ -373,10 +367,14 @@ _gocache_fallback() {
 if [ -f "$ROOT/setup/gocache.sh" ]; then . "$ROOT/setup/gocache.sh"; HW_GOCACHE_DEFAULT="$(gocache_default)"   # a harness that copies only _common.sh (145) has none
 else HW_GOCACHE_DEFAULT="$(_gocache_fallback)"   # no gocache.sh beside it
 fi
-# bin/'s commands are links to core/dist/native: an unbuilt tree (the export's, a fresh checkout) is built before a subject runs one.
-if [ -L "$ROOT/bin/brain" ] && [ ! -x "$ROOT/bin/brain" ] && [ -x "$ROOT/setup/build-core" ]; then
-  "$ROOT/setup/build-core" --native >/dev/null 2>&1 || { printf 'runner: setup/build-core --native failed, so bin/ has nothing to run\n' >&2; exit 1; }
-fi
+# Checking the native entry's mode is suite bootstrap, not a subject invoking hw.
+# Keep that check out of the top-level references gate-select adds to every subject.
+_ensure_native_entries() {
+  if [ -L "$ROOT/bin/brain" ] && { [ ! -x "$ROOT/bin/brain" ] || [ ! -x "$ROOT/bin/hw" ]; } && [ -x "$ROOT/setup/build-core" ]; then
+    "$ROOT/setup/build-core" --native >/dev/null 2>&1 || { printf 'runner: setup/build-core --native failed, so bin/ has nothing to run\n' >&2; exit 1; }
+  fi
+}
+_ensure_native_entries
 # hw_real <path> — `hw` under another file name, for a subject that puts its own stub at <dir>/hw: the binary is told it was
 # called <dir>/hw, since the name it is called by is the command.
 hw_real() { printf '#!/usr/bin/env bash\nexec -a "$(dirname "$0")/hw" %q "$@"\n' "$ROOT/core/dist/native/hw-core" > "$1"; chmod +x "$1"; }
@@ -743,7 +741,7 @@ link_tool() {
 # and at least one must be in the mutant's output. A mutant that could not run
 # fails here as VACUOUS, with the tail of what it actually printed, instead of
 # passing as dead. Kill lines it prints carry the `mutant killed:` marker, so
-# setup/mutation/mutation-coverage counts them as exercised arms.
+# the runner's mutation-coverage check counts them as exercised arms.
 saw_mutant() {
   local arm="$1" out="$2"; shift 2
   [ $# -ge 1 ] || fail "$arm: saw_mutant needs at least one needle — a kill with no evidence is the defect this helper exists to refuse"
@@ -1063,7 +1061,7 @@ PYANCHOR
 # 2026-10-07: twelve mutants took 275s one by one and 99s side by side). `par_run` forks a
 # subshell, so the `fail` (an `exit 1`) inside it ends that job only; its stdout and stderr are
 # kept, and `par_wait` replays them in start order — the same lines a serial run prints, in the
-# same order, which is what setup/mutation/mutation-coverage reads — and fails the subject, naming the
+# same order, which is what the runner's mutation-coverage check reads — and fails the subject, naming the
 # job, if any of them did. At most HW_TEST_PAR (default 4) are in flight: a subject is one pooled
 # job, and the pool counts jobs, not the processes a job starts.
 #

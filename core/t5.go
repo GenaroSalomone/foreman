@@ -185,6 +185,7 @@ func (d *dsp) run(argv []string) {
 	if d.reusePane != "" {
 		d.routeNow = "reuse"
 	}
+	d.guardRowPreflight()
 	// a dry run never checks or drops the forecast: that is the launch's (bin/hw "if [ "$DISPATCH_DRY" != 1 ]")
 	if !d.dispatchDry {
 		if !d.checkReuse {

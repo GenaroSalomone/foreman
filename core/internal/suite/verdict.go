@@ -4,14 +4,13 @@ import (
 	"bytes"
 	"cmp"
 	"fmt"
-	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
 
+	"hwcore/internal/gatereceipt"
 	"hwcore/internal/machine"
 	"hwcore/internal/verdict"
 )
@@ -207,8 +206,7 @@ type record struct {
 	r                          *run
 	live, head, tree, pin, why string
 	source, fastTree           string
-	receipt                    io.WriteCloser
-	done                       *exec.Cmd
+	receipt                    func(int)
 }
 
 func (r *run) git(live string, args ...string) (string, error) {
@@ -219,17 +217,6 @@ func (r *run) clean(live string) (head string, ok bool) {
 	head, err := r.git(live, "rev-parse", "--verify", "-q", "HEAD^{commit}")
 	dirty, err2 := r.git(live, "status", "--porcelain", "--untracked-files=normal")
 	return head, err == nil && err2 == nil && dirty == ""
-}
-
-// freshPaths says the paths file is the branch's diff against main, byte for byte.
-func (r *run) freshPaths(live, file string) bool {
-	base, err := r.git(live, "merge-base", "HEAD", "main")
-	if err != nil {
-		return false
-	}
-	diff, err := r.git(live, "diff", "--name-only", base)
-	b, err2 := os.ReadFile(file)
-	return err == nil && err2 == nil && strings.TrimSuffix(string(b), "\n") == diff
 }
 
 // open decides, before anything runs, what this run may record.
@@ -247,8 +234,7 @@ func (r *run) open() *record {
 		rec.openFast()
 		rec.openExec(changed, keep)
 	}
-	receipt := r.sub("gate-receipt.sh")
-	if !r.has("gate-receipt.sh") || r.Shadow || r.getenv("HW_TEST_ONLY") != "" || changed != "" && !r.Executor {
+	if r.Shadow || r.getenv("HW_TEST_ONLY") != "" || changed != "" && !r.Executor {
 		return rec
 	}
 	line, paths := "HW_TEST_GATE=full bash setup/test-hw"+keep, ""
@@ -258,26 +244,16 @@ func (r *run) open() *record {
 			line, paths = "HW_TEST_GATE=fast HW_TEST_CHANGED="+changed+" bash setup/test-hw"+keep, changed
 		}
 	}
-	// one shell holds the script's state from the start of the run to its exit status
-	rec.done = exec.Command("bash", "-c", `. "$1"; gate_receipt_begin "$2" "$3" "$4"; echo; read -r rc; gate_receipt_end "$rc"`, "_", receipt, rec.live, line, paths)
-	rec.done.Env = r.env
-	in, err := rec.done.StdinPipe()
-	out, err2 := rec.done.StdoutPipe()
-	if err != nil || err2 != nil || rec.done.Start() != nil {
-		rec.done = nil
-		return rec
-	}
-	out.Read(make([]byte, 1)) // it has read the checkout
-	rec.receipt = in
+	rec.receipt = gatereceipt.Begin(verdict.Repo{Dir: rec.live, Env: r.env}, r.getenv, line, paths)
 	return rec
 }
 
 // openFast names the tree a green whole fast gate would be recorded for: the bytes under test.
 func (rec *record) openFast() {
 	r := rec.r
-	pattern, err := r.tool("bash", "-c", `. "$1" && printf %s "$SUITE_TRIGGER_PATTERN"`, "_", r.sub("hooks/suite-trigger-pattern.sh"))
+	pattern, err := TriggerPattern(r.root)
 	if err != nil || pattern == "" {
-		rec.why = "setup/hooks/suite-trigger-pattern.sh is absent or names nothing"
+		rec.why = TriggerPatternFile + " is absent or names nothing"
 		return
 	}
 	dirty, err := r.git(rec.live, "diff", "--name-only", "HEAD")
@@ -308,7 +284,7 @@ func (rec *record) openExec(changed, keep string) {
 	b, err := os.ReadFile(r.getenv("HW_WORKDIR") + "/.hw/" + r.getenv("HW_RUN") + "/verify")
 	line := strings.TrimSpace(string(b))
 	want := `git diff --name-only "$(git merge-base HEAD main)" > "$HW_ARTIFACTS/changed"; HW_TEST_CHANGED="$HW_ARTIFACTS/changed" HW_TEST_GATE=fast bash setup/test-hw` + keep
-	if err != nil || line != want || !r.freshPaths(rec.live, changed) {
+	if err != nil || line != want || !gatereceipt.FreshPaths(verdict.Repo{Dir: rec.live, Env: r.env}, changed) {
 		return
 	}
 	if _, ok := r.clean(rec.live); !ok {
@@ -365,7 +341,9 @@ func (rec *record) close(code int) int {
 			rec.execVerdict(common)
 		}
 	}
-	rec.receiptEnd(code)
+	if rec.receipt != nil {
+		rec.receipt(code)
+	}
 	return code
 }
 
@@ -413,14 +391,6 @@ func (rec *record) execVerdict(common string) {
 	tree, terr := r.git(rec.live, "rev-parse", "HEAD^{tree}")
 	if _, ok := r.clean(rec.live); ok && terr == nil && tree == rec.tree {
 		rec.write(r.apart(machine.VerdictFile(common, rec.tree, rec.pin)), machine.VerdictBody(rec.tree, rec.pin, time.Now()))
-	}
-}
-
-func (rec *record) receiptEnd(code int) {
-	if rec.done != nil {
-		fmt.Fprintln(rec.receipt, code)
-		rec.receipt.Close()
-		rec.done.Wait()
 	}
 }
 

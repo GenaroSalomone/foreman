@@ -1328,8 +1328,8 @@ func (a *app) reviewBriefText(p *reviewPlan) (string, error) {
 const reviewTestsSelf = "- **Tests: one command, in the background.** `git diff --name-only {{base}} > \"$HW_ARTIFACTS/changed\"`, then run\n" +
 	"  `setup/go-test-core.sh --affected \"$HW_ARTIFACTS/changed\" --run` with `run_in_background: true` and wait for its completion\n" +
 	"  notice: a foreground `go test` in `core/` is refused by `deny-executor-sleep-poll`, and so is a `sleep` poll. It runs the\n" +
-	"  partitions the diff reaches, not the whole suite: a test outside that list is yours to name, not to assume. When it refuses (`not ok … over the\n" +
-	"  … s budget`, exit 75), run the focused test of the change instead, from the repo root and in the background: `setup/heavy --tag <t> -- sh -c 'cd core && go test -count=1 -timeout 400s -run <T> .'`."
+	"  affected partitions, or focused tests over budget. Exit 75 means the affected partitions did not run: report the partitions left to the train; do not rerun what passed.\n" +
+	"  If the review needs a test that did not run, run just that test from the repo root in the background: `setup/go-test-core.sh -run <TestName> [<subpkg>]` (or use its named contract case slice)."
 
 const reviewTestsLane = "- **Tests: the lane's own command, in the background.** `git diff --name-only {{base}} > \"$HW_ARTIFACTS/changed\"`, then run the\n" +
 	"  local test command of this repo for what the diff touches with `run_in_background: true` and wait for its completion notice.\n" +
@@ -1401,7 +1401,7 @@ func (a *app) reviewGateGreen(p *reviewPlan) (gate, when, quarantined string) {
 	return "`" + pinned + "`", when, quarantined
 }
 
-// reviewGateRows is the gate runs the build's receipt records of itself (`gate_run` rows, written by setup/gate-receipt.sh whenever an executor runs
+// reviewGateRows is the gate runs the build's receipt records of itself (`gate_run` rows, written by gatereceipt whenever an executor runs
 // the gate line or `go-test-core.sh --affected --run`: the receipt carried the gate in 19 of 366 runs while the builder ran it in nearly all). A
 // row counts only if it exited 0, on a checkout with nothing uncommitted from its start to its end, at exactly this tree: a dirty run or another
 // head names a tree no review reads. The commands are every distinct one that qualified, the time the last one's.

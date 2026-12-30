@@ -2,7 +2,6 @@ package suite
 
 import (
 	"errors"
-	"fmt"
 	"maps"
 	"os"
 	"os/exec"
@@ -228,7 +227,6 @@ func TestPlanRefusals(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			r := tree(t)
 			write(t, r, "setup/suite-data/test-number-dups.txt", "")
-			write(t, r, "setup/test-number-check", "")
 			for _, f := range c.setup {
 				f(t, r)
 			}
@@ -385,12 +383,12 @@ func TestPlanFallbacks(t *testing.T) {
 		{name: "gate-select fails", env: map[string]string{"SELECT": "fail"}, want: "go-test-core.sh:3-at-once 01-a.sh 02-b.sh", note: "exit status 1: cause"},
 		{name: "--affected fails", env: map[string]string{"SELECT": "core 02-b.sh\n", "AFFECTED": "fail"}, want: "go-test-core.sh:3-at-once 02-b.sh", note: "exit status 1: first"},
 		{name: "guards alone", env: map[string]string{"SELECT": "guards bin/x\n"}, want: "go-test-core.sh:1-at-once " + guards},
-		{name: "the trigger pattern", env: map[string]string{"SELECT": "all PATTERN\n"}, setup: map[string]string{"setup/hooks/suite-trigger-pattern.sh": "SUITE_TRIGGER_PATTERN='^abc'\n"},
+		{name: "the trigger pattern", env: map[string]string{"SELECT": "all PATTERN\n"}, setup: map[string]string{TriggerPatternFile: "^abc\n"},
 			want: "go-test-core.sh:3-at-once 01-a.sh 02-b.sh", note: "^abc"},
 		{name: "retired and missing are not added back", env: map[string]string{"SELECT": "core 02-b.sh\nreference 03-slow.sh x\nreference 77-nope.sh x\n"},
 			setup: map[string]string{"setup/suite-data/retired-subjects.txt": "03-*.sh gone\n"}, want: "go-test-core.sh:1-at-once 02-b.sh"},
-		{name: "an unreadable hook", env: map[string]string{"SELECT": "core 02-b.sh\n"}, setup: map[string]string{"setup/hooks/suite-trigger-pattern.sh": "true\n"},
-			lock: "setup/hooks/suite-trigger-pattern.sh", want: "go-test-core.sh:3-at-once 01-a.sh 02-b.sh", note: "gate-select failed"},
+		{name: "an unreadable pattern", env: map[string]string{"SELECT": "core 02-b.sh\n"}, setup: map[string]string{TriggerPatternFile: "^abc\n"},
+			lock: TriggerPatternFile, want: "go-test-core.sh:3-at-once 01-a.sh 02-b.sh", note: "gate-select failed"},
 		{name: "a directory replaced by a file", env: map[string]string{"SELECT": "core 02-b.sh\n"}, setup: map[string]string{"was-a-dir": "now a file\n", "changed": "was-a-dir/x.sh\n"},
 			want: "go-test-core.sh:1-at-once 02-b.sh"},
 	} {
@@ -527,12 +525,12 @@ func TestTouchedSubjectsRunAndTheCutOnesAreSaid(t *testing.T) {
 	}
 }
 
-// What a run changes in the checkout while it goes (a program, the coverage check, a guard, what git tracks) is not what it judges.
+// What a run changes in the checkout while it goes (a program, a guard, what git tracks) is not what it judges.
 func TestARunJudgesTheCopyAndItsTracking(t *testing.T) {
 	t.Parallel()
 	b := newBox(t)
 	b.write("bin/payload", "FROZEN\n")
-	b.write("setup/tests/05-writes.sh", "#!/usr/bin/env bash\nw='"+b.root+"'\necho CHANGED >\"$w/bin/payload\"\nprintf '#!/bin/sh\\nexit 32\\n' >\"$w/setup/mutation/mutation-coverage\"\n"+
+	b.write("setup/tests/05-writes.sh", "#!/usr/bin/env bash\nw='"+b.root+"'\necho CHANGED >\"$w/bin/payload\"\n"+
 		"echo 'process.exit(33)' >\"$w/setup/guards/test-deny-repo-writes.mjs\"\ngit -C \"$w\" add setup/tests/30-new.sh\necho 'ok - wrote'\n")
 	b.subject("20-reads.sh", `[ "$(cat "$(dirname "$0")/../../bin/payload")" = FROZEN ] && echo 'ok - frozen'`)
 	b.commit()
@@ -686,24 +684,5 @@ func TestTheTouchedFormsCallsStdinAndVerdictLine(t *testing.T) {
 	}
 	if got, want := read(b.home+"/heavy"), "heavy --short 20-in.sh\nheavy 30-mid.sh\nheavy --short 40-red.sh\n"; got != want {
 		t.Errorf("heavy calls %q, want %q", got, want)
-	}
-}
-
-// An executor's touched form, which ends on its own path, leaves its row in the run receipt, green or red.
-func TestATouchedRunLeavesItsReceiptRow(t *testing.T) {
-	t.Parallel()
-	for exit, body := range map[int]string{0: "echo 'ok - ref'", 1: "exit 1"} {
-		b := newBox(t)
-		env := b.touched("20-ref.sh")
-		b.subject("20-ref.sh", body)
-		b.write("setup/suite-data/test-budgets.json", `{"fast_gate_threshold_seconds": 5, "touched_budget_seconds": 90, "files": {"10-ok.sh": {"exit":0,"seconds":0.1}, "20-ref.sh": {"exit":0,"seconds":1}}}`)
-		b.commit()
-		pin := b.home + "/work/.hw/r1"
-		os.MkdirAll(pin, 0o755)
-		got := b.run("go", append(env, "HW_WORKDIR="+b.home+"/work", "HW_RUN=r1")...)
-		row := read(pin + "/receipt.jsonl")
-		if got.code != exit || !strings.Contains(got.out, "touched-run:") || strings.Count(row, `"gate_run"`) != 1 || !strings.Contains(row, fmt.Sprintf(`"exit": %d,`, exit)) {
-			t.Errorf("exit %d, row %q\n%s%s", got.code, row, got.out, got.err)
-		}
 	}
 }

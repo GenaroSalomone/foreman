@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"hwcore/internal/chanidx"
@@ -404,7 +405,7 @@ func (c *Ctx) askVault(lane, name, why string, read bool) error {
 		return die("could not identify the vault request: %v", err)
 	}
 	if err := chanidx.Put(chanidx.Dir(c.get), lane, chanidx.BrainerTask, chanidx.Entry{
-		Name: name, Dir: chanidx.DirToAgent, Why: why, State: chanidx.StateAsked, At: c.stamp(),
+		Name: name, Dir: chanidx.DirToAgent, Why: why, State: chanidx.StateAsked, At: c.Now().UTC().Format(time.RFC3339Nano),
 		Route: mux.Backend(c.get), RequestID: hex.EncodeToString(id[:]),
 	}); err != nil {
 		return die("could not record the vault request: %v", err)

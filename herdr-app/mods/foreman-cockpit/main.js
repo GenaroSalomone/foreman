@@ -499,7 +499,7 @@ export default class Cockpit extends View {
           .child(div().flex_1().min_w(0).font_bold().child(`${r.project} · ${r.task}`))
           .child(div().flex_none().text_size(TEXT.label).text_color(t.blocked).child(age(r, now))))
         .child(div().w_full().min_w(0).pl(22).text_size(TEXT.label).text_color(t.muted)
-          .child(`${shortShas(r.escalation.ref)} · tope agotado: despacho vinculado o revocación con autoridad`));
+          .child(shortShas(r.escalation.ref) + (r.task.startsWith("approved-reviews/") ? "" : " · tope agotado: despacho vinculado o revocación con autoridad")));
     }
     const c = look.id === "c";
     const stop = queueTier(r) === "stop";

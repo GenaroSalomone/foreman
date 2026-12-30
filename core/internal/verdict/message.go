@@ -1,13 +1,20 @@
 package verdict
 
 import (
+	_ "embed"
 	"fmt"
 	"regexp"
 	"strings"
 )
 
 // A trailer starts at column 1; an indented quotation is evidence.
-const attributionPattern = `^(co-authored-by:.*(claude|anthropic|gpt|codex|opencode|copilot)|generated with \[?claude|🤖 generated)`
+//
+//go:embed attribution-pattern.txt
+var attributionData string
+
+const AttributionPatternFile = "core/internal/verdict/attribution-pattern.txt"
+
+var attributionPattern = strings.TrimSuffix(attributionData, "\n")
 
 var (
 	attribution = regexp.MustCompile(`(?i)` + attributionPattern)
@@ -53,5 +60,5 @@ func Edited(msg string) string {
 }
 
 // Recipe rebuilds a refused commit without its attribution, keeping its tree and so its verdict.
-const Recipe = "  git log --format=%B -1 <sha> | LC_ALL=C grep -ivE '" + attributionPattern + "' | git commit-tree <sha>^{tree} -p <parent>\n" +
+var Recipe = "  git log --format=%B -1 <sha> | LC_ALL=C grep -ivE '" + attributionPattern + "' | git commit-tree <sha>^{tree} -p <parent>\n" +
 	"A rebuilt commit has a new sha, so every later commit of the branch must be rebuilt too, each with -p <the new sha of its parent>, and the branch moved to the last one.\n"

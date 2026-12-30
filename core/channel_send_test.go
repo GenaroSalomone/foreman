@@ -1126,16 +1126,47 @@ func TestReplyHoldWaitsForTheAskToProveDelivery(t *testing.T) {
 	}
 }
 
+// hcClaudeReplyTranscript pins the fake terminal to a real reader of its transcript.
+func (w *csWorld) hcClaudeReplyTranscript() {
+	w.t.Helper()
+	const sid = "11111111-2222-4333-8444-555555555555"
+	w.set("HOME", w.dir)
+	session := w.dir + "/.claude/projects/demo/" + sid + ".jsonl"
+	receipt, err := os.ReadFile("../bin/claude-delivery-receipt.py")
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	for path, body := range map[string]string{
+		w.dir + "/.claude/sessions/222.json": fmt.Sprintf(`{"sessionId":%q,"cwd":%q}`, sid, w.dir),
+		session:                              "",
+	} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			w.t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			w.t.Fatal(err)
+		}
+	}
+	if err := warmexec.WriteFile(w.bin+"/claude-delivery-receipt.py", receipt, 0o755); err != nil {
+		w.t.Fatal(err)
+	}
+	w.set("STUB_CLAUDE_TRANSCRIPT", session)
+	w.set("STUB_CLAUDE_CWD", w.dir)
+}
+
+const hcAnswerReceipt = `printf '%s\n' '{"type":"user","message":{"role":"user","content":"the answer"}}' >> "$STUB_CLAUDE_TRANSCRIPT" || exit 1`
+
 // rc1-app-live-qa F6: an hc terminal keeps its labels, so after the answer of a delivered ask `hc get` still read
 // hw_ask_state=delivered. The reply that clears the hold also labels the executor's terminal answered; a report
 // without a hold, and a reply that was never delivered, leave the labels alone.
 func TestReplyToAnHCTerminalMarksTheAskAnswered(t *testing.T) {
 	w := newCSWorld(t)
+	w.hcClaudeReplyTranscript()
 	hcStub := `printf 'hc %s\n' "$*" >> "$STUB_DIR/calls"
 case "$1" in
   get) n=$(cat "$STUB_DIR/hc-turn" 2>/dev/null || echo 0)
-       printf '{"address":"%s","state":"live","turn":%s,"status":{"app":"claude-code","state":"idle"},"labels":{"hw_ask_state":"delivered"}}\n' "$2" "$n" ;;
-  send) n=$(cat "$STUB_DIR/hc-turn" 2>/dev/null || echo 0); echo $((n+1)) > "$STUB_DIR/hc-turn" ;;
+       printf '{"address":"%s","state":"live","turn":%s,"pid":222,"cwd":"%s","status":{"app":"claude-code","state":"idle"},"labels":{"hw_ask_state":"delivered"}}\n' "$2" "$n" "$STUB_CLAUDE_CWD" ;;
+  send) n=$(cat "$STUB_DIR/hc-turn" 2>/dev/null || echo 0); echo $((n+1)) > "$STUB_DIR/hc-turn"; ` + hcAnswerReceipt + ` ;;
   label) ;;
 esac
 exit 0
@@ -1158,9 +1189,10 @@ exit 0
 	if strings.Contains(w.calls(), "hc label") {
 		t.Errorf("a report with no reply hold labelled the terminal; calls:\n%s", w.calls())
 	}
-	// not delivered (hc send nothing moves => exit 5): the ask stays delivered
+	// A counter moves but no new receipt arrives: the earlier identical receipt does not count.
 	os.WriteFile(w.stub+"/calls", nil, 0o644)
-	warmexec.WriteFile(w.bin+"/hc", []byte("#!/bin/bash\n"+strings.Replace(hcStub, `echo $((n+1)) > "$STUB_DIR/hc-turn"`, `:`, 1)), 0o755)
+	warmexec.WriteFile(w.bin+"/hc", []byte("#!/bin/bash\n"+strings.Replace(hcStub, hcAnswerReceipt, `:`, 1)), 0o755)
+	w.set("HW_HC_LAND_MS", "0")
 	w.set("HW_HC_PROOF_MS", "300")
 	os.WriteFile(hold, []byte("logical_id=x\n"), 0o644)
 	r = w.cs("--report", "--reply-hold", hold, "hc", "t7", "-", "the answer")
@@ -1346,12 +1378,13 @@ exit 0
 // flag the hc route takes works on it.
 func TestChannelSendClaudeTargetInAnHCTerminalTakesReplyHold(t *testing.T) {
 	w := newCSWorld(t)
+	w.hcClaudeReplyTranscript()
 	hcStub := `printf 'hc %s\n' "$*" >> "$STUB_DIR/calls"
 n() { cat "$STUB_DIR/hc-turn" 2>/dev/null || echo 0; }
 case "$1" in
   ls) echo '{"terminals":[{"address":"t7","agent":"claude-code","name":"","state":"live"}]}' ;;
-  get) case "$2" in t7) printf '{"address":"t7","state":"live","turn":%s,"status":{"app":"claude-code","state":"idle"},"labels":{"hw_ask_state":"delivered"}}\n' "$(n)" ;; *) exit 3 ;; esac ;;
-  send) echo $(( $(n)+1 )) > "$STUB_DIR/hc-turn" ;;
+  get) case "$2" in t7) printf '{"address":"t7","state":"live","turn":%s,"pid":222,"cwd":"%s","status":{"app":"claude-code","state":"idle"},"labels":{"hw_ask_state":"delivered"}}\n' "$(n)" "$STUB_CLAUDE_CWD" ;; *) exit 3 ;; esac ;;
+  send) echo $(( $(n)+1 )) > "$STUB_DIR/hc-turn"; ` + hcAnswerReceipt + ` ;;
   label) ;;
 esac
 exit 0

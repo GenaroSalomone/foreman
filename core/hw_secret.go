@@ -1201,6 +1201,7 @@ func (w *hsWorld) pipedValue(cmd string) string {
 }
 
 func (w *hsWorld) cmdPut(args []string) int {
+	started := w.now()
 	spec, replace := "", false
 	for _, a := range args {
 		switch {
@@ -1220,6 +1221,21 @@ func (w *hsWorld) cmdPut(args []string) int {
 	if !hsValidSpec(spec) {
 		w.die("not an item name: " + spec)
 	}
+	// Pin the request before reading stdin or touching the vault. A new ask
+	// can reuse the spec while the person or vault is still working.
+	lane := w.lookupLane()
+	var entry chanidx.Entry
+	var found bool
+	var indexErr error
+	if lanes.ReWord.MatchString(lane) {
+		var es []chanidx.Entry
+		es, indexErr = chanidx.Read(w.secretDir(), lane, chanidx.BrainerTask)
+		entry, found = chanidx.Find(es, spec)
+	}
+	asked, _ := time.Parse(time.RFC3339Nano, entry.At)
+	pending := found && entry.Dir == chanidx.DirToAgent && entry.State == chanidx.StateAsked &&
+		entry.Notice == "" && !asked.After(started)
+
 	var value string
 	if f, ok := w.in.(*os.File); ok && proc.IsTerminal(f) {
 		// a person in their own terminal: a hidden prompt, so no command carrying the key has to be copied
@@ -1236,28 +1252,48 @@ func (w *hsWorld) cmdPut(args []string) int {
 	if !w.sessionOrAuto(bw) {
 		w.die(w.stillLocked() + "; report this blocked")
 	}
-	return w.putValue(bw, spec, value, replace, nil)
-}
-
-// putValue is the store half of put, shared with `hw secret save`: the value is already in hand and travels only to bw's stdin.
-// An existing value is overwritten with replace, or when confirm (save's y/N) says yes; otherwise nothing is changed.
-func (w *hsWorld) putValue(bw, spec, value string, replace bool, confirm func() bool) int {
-	rc := w.putValueLocked(bw, spec, value, replace, confirm != nil)
-	if rc == 2 && confirm != nil && confirm() {
-		// Reread under the lock: somebody may have edited another field while we prompted.
-		return w.putValueLocked(bw, spec, value, true, true)
+	dest := w.getenv("HW_PROJECT")
+	if pending {
+		dest = lane // the value goes where the lane that asked looks first
+	}
+	rc := w.putValue(bw, dest, spec, value, replace, nil)
+	if rc == 0 && pending {
+		if _, indexErr = chanidx.Read(w.secretDir(), lane, chanidx.BrainerTask); indexErr == nil {
+			indexErr = chanidx.Edit(w.secretDir(), lane, chanidx.BrainerTask, func(es []chanidx.Entry) ([]chanidx.Entry, bool) {
+				for i := range es {
+					if es[i] == entry {
+						es[i].State = chanidx.StateGiven // the caller already knows; no notice to send
+						return es, true
+					}
+				}
+				return es, false
+			})
+		}
+	}
+	if rc == 0 && indexErr != nil {
+		fmt.Fprintln(w.err, "hw secret: value stored, but could not close the vault request:", indexErr)
 	}
 	return rc
 }
 
-func (w *hsWorld) putValueLocked(bw, spec, value string, replace, saving bool) int {
+// putValue is the store half of put, shared with `hw secret save`: the value is already in hand and travels only to bw's stdin.
+// An existing value is overwritten with replace, or when confirm (save's y/N) says yes; otherwise nothing is changed.
+func (w *hsWorld) putValue(bw, lane, spec, value string, replace bool, confirm func() bool) int {
+	rc := w.putValueLocked(bw, lane, spec, value, replace, confirm != nil)
+	if rc == 2 && confirm != nil && confirm() {
+		// Reread under the lock: somebody may have edited another field while we prompted.
+		return w.putValueLocked(bw, lane, spec, value, true, true)
+	}
+	return rc
+}
+
+func (w *hsWorld) putValueLocked(bw, lane, spec, value string, replace, saving bool) int {
 	// the copied command replaced the key on the clipboard: a command-shaped value is that mistake, never a secret
 	if strings.Contains(value, "pbpaste") || strings.Contains(value, "hw secret") || strings.Contains(value, " | ") { // # MUTATION-ANCHOR: 1009-G17
 		w.die("that looks like a command, not a secret: copy the secret itself. Nothing was stored")
 	}
 	defer w.hold()() // bw edit replaces the whole item, not just this field
 	// a new item goes to `agents/<lane>`, which put creates when it is missing; with no lane, to `agents`
-	lane := w.getenv("HW_PROJECT")
 	fs := w.folders(bw, lane)
 	if len(fs) == 0 {
 		w.die("there is no Bitwarden folder " + hsAgentsFolder + ": a person creates it once in the vault")
@@ -1442,7 +1478,7 @@ func (w *hsWorld) cmdSave(args []string) int {
 			fmt.Fprintln(w.out, "Saving to the vault…")
 		}
 		entry.State = chanidx.StateDeclined
-		if value != "" && w.putValue(bw, spec, value, false, func() bool {
+		if value != "" && w.putValue(bw, w.getenv("HW_PROJECT"), spec, value, false, func() bool {
 			return strings.EqualFold(strings.TrimSpace(typed(spec+" already exists. Replace it? [y/N] ", true)), "y")
 		}) == 0 {
 			entry.State = chanidx.StateGiven

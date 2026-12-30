@@ -1,11 +1,1 @@
-#!/usr/bin/env bash
-# hw is a file, not a link like the other commands of bin/: the brain guards know it by its real path. What it does is core/launcher.go.
-dn() { case "$1" in */*) d="${1%/*}" ;; *) d=. ;; esac; }
-src="${BASH_SOURCE[0]}"; while [ -L "$src" ]; do dn "$src"; d="$(cd -P "$d" && pwd)"; src="$(readlink "$src")"; case "$src" in /*) ;; *) src="$d/$src" ;; esac; done
-dn "$src"; core="$d/../core/dist/native/hw-core"
-[ -x "$core" ] || core="${HW_CORE:-}"
-if [ ! -x "$core" ]; then
-  hint=""; [ -z "${HW_TASK:-}${HW_RUN:-}" ] || hint="; a worktree has no hw-core of its own (core/dist/ is gitignored): run the hw on PATH, not bin/hw"
-  printf '  ✗ hw-core is not built: run setup/build-core --native (it needs Go 1.22 or newer, https://go.dev/dl)%s\n' "$hint" >&2; exit 1
-fi
-exec -a "$d/hw" "$core" "$@"   # hw under any copy's name too
+This file is a release marker for older Foreman updaters. Run setup/build-core --native (Go 1.22 or newer) to build bin/hw, or use ./install.sh to install Foreman.
